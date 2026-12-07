@@ -5,7 +5,7 @@
 [![license](https://img.shields.io/static/v1?label=license&message=Apache-2.0&color=blue)](https://github.com/vite-hub/vitehub/blob/main/LICENSE)
 [![docs](https://img.shields.io/static/v1?label=docs&message=vitehub.dev&color=blue)](https://vitehub.dev/docs)
 
-`@vite-hub/queue` discovers background job handlers during a Vite build and connects `sendQueue()` to Cloudflare Queues, Vercel Queues, or a Node server that runs the jobs from Postgres or from local files. In `vite dev`, every app runs its jobs in the dev server, so you can test a handler without an account. A successful enqueue means the provider accepted the job. It does not mean the handler finished.
+`@vite-hub/queue` discovers background job handlers during a Vite build and connects `sendQueue()` to Cloudflare Queues, Netlify Async Workloads, Vercel Queues, or a Node server that runs the jobs from Postgres or from local files. In `vite dev`, every app runs its jobs in the dev server, so you can test a handler without an account. A successful enqueue means the provider accepted the job. It does not mean the handler finished.
 
 Apps turn on Queue in `vitehub()` and import from `vite-hub/queue`. The [Queue guide](https://vitehub.dev/docs/queue) covers that setup.
 
@@ -23,6 +23,12 @@ For Vercel Queues, also install the provider package and the ambient types used 
 ```sh
 pnpm add @vercel/queue @vercel/functions
 pnpm add -D @types/node @types/ws
+```
+
+For Netlify, install the Async Workloads client, and turn on the Async Workloads extension for the site in the Netlify UI:
+
+```sh
+pnpm add @netlify/async-workloads
 ```
 
 ## Build the first Queue Definition
@@ -85,13 +91,14 @@ That build proves discovery and generated output only. In the built Worker, `sen
 | Provider   | Choose it when                                                                                        | Generated output                                                    | Enqueue options                                                |
 | ---------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- |
 | Cloudflare | The deployed runtime supplies request-scoped Cloudflare Queue bindings                                | Worker bundle and `wrangler.json` producer and consumer entries     | `contentType`, `delay`                                         |
+| Netlify    | The site has the Async Workloads extension on                                                         | One Async Workloads function per Queue Definition and one Nitro route | `delay`                                                        |
 | Vercel     | The deployment runs Vercel Queue callbacks and has a Queue region when the installed SDK requires one | One Nitro route per Queue Definition, with a Vercel queue trigger | `delay`, `idempotencyKey`, `region`, `retention`               |
 | Local      | One Node server runs the jobs: `node .output/server/index.mjs`, Docker, or a WebContainer               | A Nitro plugin that runs stored jobs in the server process         | `delay`, `idempotencyKey`                                      |
 | Postgres   | One or more Node servers share a Postgres database                                                    | A Nitro plugin that starts workers in each server process           | `delay`, `idempotencyKey`, `transaction`                       |
 
-The ViteHub framework host selects Cloudflare for `host: "cloudflare"` and Vercel for `host: "vercel"`. For `host: "node"` and a Nitro `node-server` preset, it selects the postgres driver when the app has a Postgres Default Database, else the local driver. `vitehub({ queue: { driver: "postgres" } })` or `{ driver: "local" }` picks one on Node. The `cloudflare` and `vercel` drivers work only on their own host, because their Queues deliver jobs only to that platform. ViteHub provides no Queue driver for Netlify or Deno, so `vitehub({ queue })` fails there, also with `driver`. Set `queue: false` on those hosts. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
+The ViteHub framework host selects Cloudflare for `host: "cloudflare"`, Netlify for `host: "netlify"`, and Vercel for `host: "vercel"`. For `host: "node"` and a Nitro `node-server` preset, it selects the postgres driver when the app has a Postgres Default Database, else the local driver. `vitehub({ queue: { driver: "postgres" } })` or `{ driver: "local" }` picks one on Node. The `cloudflare`, `netlify`, and `vercel` drivers work only on their own host, because their Queues deliver jobs only to that platform. ViteHub provides no Queue driver for Deno, so `vitehub({ queue })` fails there, also with `driver`. Set `queue: false` on Deno. Netlify keeps each job, and its scheduler can start a delayed job or a retry 1 to 2 minutes late; see [Run on Netlify](https://vitehub.dev/docs/queue/hosts#run-on-netlify). Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
 
-Cloudflare needs a concrete request-scoped binding at runtime. Its generated queue resources can be created through the ViteHub Cloudflare provision step when the required account credentials are present. Cloudflare rejects Vercel-only options such as `idempotencyKey`, `region`, and `retention`.
+Cloudflare needs a concrete request-scoped binding at runtime. Its generated queue resources can be created through the ViteHub Cloudflare provision step when the required account credentials are present. Cloudflare accepts `idempotencyKey` when the app has a Default Database (D1 or Postgres), and holds a key for 24 hours. Without a Database it returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. Cloudflare rejects Vercel-only options such as `region` and `retention`.
 
 Vercel needs a generated topic and the `@vercel/queue` runtime. It rejects Cloudflare's `contentType` option. The [Vercel host guide](https://vitehub.dev/docs/frameworks-hosts/vercel) explains the generated Build Output boundary.
 
@@ -160,7 +167,7 @@ The dev server follows the limits of the provider of the build and the `retries`
 | Retention | None | `retention` from `"1m"` to `"7d"`, default `"1d"` | None |
 | Largest payload | 128 KB of JSON | 100 MB of JSON | No limit |
 | Largest `sendBatch()` | 100 jobs, 256 KB | 100 jobs | No limit |
-| Rejected options | `idempotencyKey`, `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
+| Rejected options | `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
 
 The sources are the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails `sendQueue()` with `QUEUE_PROVIDER_FAILED`, and `error.cause` names the limit. A rejected option fails with `QUEUE_UNSUPPORTED_OPTION` and names the provider of the build.
 
@@ -198,7 +205,7 @@ type QueueSendResult = {
 };
 ```
 
-ViteHub generates the message ID; an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Pass `idempotencyKey` to deduplicate sends on the local, postgres, and Vercel providers. When `send()` returns a `messageId`, the handler receives the same `id`. The local and postgres providers return the ID of the stored job, and Vercel returns the ID from its enqueue response. Cloudflare returns no `messageId`, because its binding does not report the ID that the delivery gets. In every case, `status: "queued"` is the portable acceptance signal. Queue handlers run later and return no value to the producer. Use a [Workflow](https://vitehub.dev/docs/workflows) when the caller needs a tracked run, durable steps, waits, or progress.
+ViteHub generates the message ID; an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Pass `idempotencyKey` to deduplicate sends on the local, postgres, and Vercel providers, and on Cloudflare with a Default Database. When `send()` returns a `messageId`, the handler receives the same `id`. The local and postgres providers return the ID of the stored job, and Vercel returns the ID from its enqueue response. Cloudflare returns no `messageId`, because its binding does not report the ID that the delivery gets. In every case, `status: "queued"` is the portable acceptance signal. Queue handlers run later and return no value to the producer. Use a [Workflow](https://vitehub.dev/docs/workflows) when the caller needs a tracked run, durable steps, waits, or progress.
 
 `deferQueue()` does not wait for provider acceptance. It schedules enqueue work through the current request's `waitUntil`, logs dispatch failures, and calls the Queue Definition's `onDispatchError` hook when present.
 
@@ -212,11 +219,11 @@ When a job cannot run yet but nothing failed, return `job.retry({ delay: "5m" })
 
 Set `retries.maxDelay`, such as `"5m"`, to cap the default wait. The backoff stops growing at that cap. Cloudflare and Vercel round the cap down to whole seconds. An explicit delay from `job.retry()` or an error hook does not use this cap.
 
-Providers, the local one included, can retry failed delivery, so handlers must tolerate another invocation after a partial side effect. ViteHub does not expose an exactly-once delivery guarantee. Vercel sends an idempotency key, using the generated message ID by default; pass a stable application key when repeated enqueue attempts should share one key. Cloudflare does not accept `idempotencyKey`, so protect non-repeatable side effects inside the handler.
+Providers, the local one included, can retry failed delivery, so handlers must tolerate another invocation after a partial side effect. ViteHub does not expose an exactly-once delivery guarantee. Vercel sends an idempotency key, using the generated message ID by default; pass a stable application key when repeated enqueue attempts should share one key. Cloudflare deduplicates `idempotencyKey` in the Default Database for 24 hours, so protect non-repeatable side effects inside the handler.
 
 On Cloudflare, successful handlers acknowledge the message. Failed handlers retry by default unless the error is a Queue error that a retry cannot fix or `onError` returns an explicit acknowledge or retry action. For `QUEUE_RETRY_EXHAUSTED`, ViteHub leaves the message to Cloudflare's retry limit so it can reach a configured dead-letter queue, unless `onError` overrides the action. On Vercel, `callbackOptions.retry` can return an explicit directive while retries remain. Returning nothing uses the Queue Definition's delay, capped at 1 hour and shortened if the message expires sooner. ViteHub acknowledges deliveries beyond the attempt limit without calling the handler. Application error codes do not choose retry policy.
 
-`sendQueue()`, `dynamicQueue.send()`, `send()`, and `sendBatch()` return `[error, data]`. `error.code` is `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_TRANSACTION_DATABASE_MISMATCH`, `QUEUE_UNSUPPORTED_OPTION`, or `RUNTIME_DURATION_INVALID`, and each error has `why`, `fix`, `docs`, and `cause`. Configuration errors, for example an unknown Queue name or a missing Cloudflare binding, throw. `JSON.stringify(error)` and Queue delivery reports omit `cause`, so keep credentials and provider responses there. Throw `ViteHubError` from a handler for an application code. See the [Queue error reference](https://vitehub.dev/docs/queue/limits-and-errors) for each code and the retry policy.
+`sendQueue()`, `dynamicQueue.send()`, `send()`, and `sendBatch()` return `[error, data]`. `error.code` is `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, `QUEUE_NETLIFY_SEND_REFUSED`, `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_TRANSACTION_DATABASE_MISMATCH`, `QUEUE_UNSUPPORTED_OPTION`, or `RUNTIME_DURATION_INVALID`, and each error has `why`, `fix`, `docs`, and `cause`. Configuration errors, for example an unknown Queue name or a missing Cloudflare binding, throw. `JSON.stringify(error)` and Queue delivery reports omit `cause`, so keep credentials and provider responses there. Throw `ViteHubError` from a handler for an application code. See the [Queue error reference](https://vitehub.dev/docs/queue/limits-and-errors) for each code and the retry policy.
 
 ## Add a Queue from another plugin
 

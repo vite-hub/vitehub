@@ -41,7 +41,8 @@ import type {
   ResolvedAgentRuntimeContext,
 } from "../types.ts"
 
-import type { WorkflowDuration, WorkflowExecutionContext, WorkflowDriver, WorkflowProviderContext } from "@vite-hub/workflow"
+import type { WorkflowDuration, WorkflowDriver, WorkflowStep } from "@vite-hub/workflow"
+import { invariant } from "@vite-hub/internal/invariant"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 export { workspaceAgentWithSourceRoot }
 
@@ -73,6 +74,17 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   runtimeConfig?: AgentRuntimeConfig
 }
 
+/** One Agent turn as its Workflow runs it: the fields of the run event, and the `step` of `run(event, step)`. */
+export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
+  id?: string
+  name: string
+  payload: AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined
+  /** The driver of the run. Defaults to the configured driver. */
+  driver?: WorkflowDriver
+  /** Invocation recovery needs it to check the run and to sleep between checks. */
+  step?: Pick<WorkflowStep, "do" | "sleep">
+}
+
 function workflowRecoveryDelay(attempt: number): WorkflowDuration {
   if (attempt < 60) return "1 second"
   if (attempt < 120) return "1 minute"
@@ -81,7 +93,7 @@ function workflowRecoveryDelay(attempt: number): WorkflowDuration {
 
 async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRuntimeConfig>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
-  context: Pick<WorkflowExecutionContext, "sleep">,
+  step: Pick<WorkflowStep, "do" | "sleep">,
   runtimeContext: AgentRuntimeContext<TRuntimeConfig>,
   recovery: NonNullable<AgentWorkflowInvocationPayload["invocationRecovery"]>,
 ): Promise<void> {
@@ -97,19 +109,23 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
     { agentName: recovery.agentName, deferClaim: true, executionMode: "workflow", terminalTakeover: true },
   )
   if (!journal) return
-  const { getWorkflowRun } = await loadAgentWorkflowModule()
+  const workflow = (await loadAgentWorkflowModule()).useWorkflow(recovery.workflowName)
   for (let attempt = 0; attempt < 166; attempt++) {
-    try {
-      const [error, run] = await getWorkflowRun(recovery.workflowName, recovery.runId)
-      if (error) throw error
-      if (run.status === "cancelled" || run.status === "completed" || run.status === "failed") {
+    const settled = await step.do("reconcile invocation", async () => {
+      try {
+        const [error, run] = await workflow.get(recovery.runId)
+        if (error) throw error
+        if (run.status !== "cancelled" && run.status !== "completed" && run.status !== "failed") return false
         await journal.finish(run.status, run.status === "failed" ? run.error : undefined)
         await Promise.all(agentInvocationRecoveryTasks(runtimeContext))
         const record = await invocations.getByRunId(recovery.sourceRunId, recovery.agentName)
-        if (record?.status === run.status) return
+        return record?.status === run.status
+      } catch {
+        return false
       }
-    } catch {}
-    if (attempt < 165) await context.sleep(workflowRecoveryDelay(attempt))
+    })
+    if (settled) return
+    if (attempt < 165) await step.sleep("reconcile invocation", workflowRecoveryDelay(attempt))
   }
 }
 
@@ -299,12 +315,14 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
 
 export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, CALL_OPTIONS = unknown>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
-  context: WorkflowProviderContext<AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined> & Partial<Pick<WorkflowExecutionContext, "sleep">>,
+  turn: AgentWorkflowTurn<CALL_OPTIONS>,
   runAgentInline: AgentWorkflowRunner<TRuntimeConfig, CALL_OPTIONS>,
 ): Promise<Response | AgentRunResult | unknown> {
-  const payload = context.payload || {}
-  const { getWorkflowRuntimeEvent } = await loadAgentWorkflowRuntimeStateModule()
-  const cloudflareEnv = context.provider === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(getWorkflowRuntimeEvent()) : undefined
+  const payload = turn.payload || {}
+  const { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent } = await loadAgentWorkflowRuntimeStateModule()
+  const config = getWorkflowRuntimeConfig()
+  const context = { ...turn, driver: turn.driver ?? (config ? config.driver : "vercel") }
+  const cloudflareEnv = context.driver === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(getWorkflowRuntimeEvent()) : undefined
   const channelDeliveryBinding = payload.input?.context?.[agentChannelDeliveryWorkflowContextKey]
   const runId = isAgentChannelDeliveryWorkflowBinding(channelDeliveryBinding) ? payload.run?.runId || context.id : context.id || payload.run?.runId
   const backgroundTasks: Promise<unknown>[] = []
@@ -312,7 +330,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   // SAFETY: The workflow payload's runtimeConfig was serialized from the same generic Agent runtime definition.
   const runtimeConfig = (payload.runtimeConfig ?? {}) as TRuntimeConfig
   const runtimeInput: Omit<AgentRuntimeContext<TRuntimeConfig>, "memo"> & { memo?: AgentRuntimeContext<TRuntimeConfig>["memo"] } = {
-    runtime: payload.runtime || agentRuntimeFromWorkflowProvider(context.provider),
+    runtime: payload.runtime || agentRuntimeFromWorkflowProvider(context.driver),
     runtimeConfig,
     waitUntil(promise: Promise<unknown>) {
       backgroundTasks.push(Promise.resolve(promise).catch(() => undefined))
@@ -323,7 +341,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   if (Object.keys(capabilities).length) runtimeInput.capabilities = capabilities
   if (cloudflareEnv) runtimeInput.cloudflare = { env: cloudflareEnv }
   if (payload.requestUrl) runtimeInput.request = new Request(payload.requestUrl)
-  if (runId) runtimeInput.run = { origin: `workflow:${context.provider}`, ...payload.run, runId }
+  if (runId) runtimeInput.run = { origin: `workflow:${context.driver}`, ...payload.run, runId }
   if (payload.trace) runtimeInput.trace = payload.trace
   // SAFETY: runtimeConfig was normalized to TRuntimeConfig above before the Runtime boundary completes the context.
   let runtimeContext = createExecutionContext({
@@ -339,7 +357,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   }
 
   if (payload.invocationClaimToken) {
-    Object.defineProperty(runtimeContext, agentInvocationWorkflowBinding, { enumerable: true, value: { name: context.name, provider: context.provider, id: context.id } })
+    Object.defineProperty(runtimeContext, agentInvocationWorkflowBinding, { enumerable: true, value: { name: context.name, provider: context.driver, id: context.id } })
     Object.defineProperty(runtimeContext, inheritedAgentInvocationClaim, { enumerable: true, value: payload.invocationClaimToken })
   }
 
@@ -355,8 +373,8 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   })
 
   if (payload.invocationRecovery) {
-    // SAFETY: ViteHub gives every Workflow handler `context.sleep()`. Only test contexts that never recover leave it out.
-    await reconcileAgentWorkflowInvocation(agent, context as Pick<WorkflowExecutionContext, "sleep">, runtimeContext, payload.invocationRecovery)
+    invariant(context.step, "the recovery Workflow passes the step of run(event, step) to its Agent turn")
+    await reconcileAgentWorkflowInvocation(agent, context.step, runtimeContext, payload.invocationRecovery)
     return
   }
 

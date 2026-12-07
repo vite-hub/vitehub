@@ -8,6 +8,7 @@
  */
 import type { TelegramAdapterConfig } from "@chat-adapter/telegram"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
+import type { ChannelEvent } from "@vite-hub/channels"
 import type { Adapter, AdapterPostableMessage, FileUpload } from "chat"
 import { createHash } from "node:crypto"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -33,6 +34,7 @@ import type {
   MaybePromise,
   MaybeResolvable,
 } from "../types.ts"
+import type { ChatMention } from "../internal/chat-channel-handlers.ts"
 import { channelAdapter, type AgentChannelOptions } from "./channel-adapter.ts"
 import { adapterSetThreadTitle } from "./message-delivery.ts"
 import { cleanSecret, isAdapter, isResolver, maybeString } from "./values.ts"
@@ -514,6 +516,11 @@ export type ChatChannelAdapter<TChannel, TMessage = ChatMessage> = TChannel & {
   sendPaced: (message: TMessage, options: ChatSendOptions, beforePost: () => Promise<void>) => Promise<{ id?: string }>
   /** The connector keeps `idempotencyKey` per recipient for `update` and `replace`, so Channels passes it through. */
   readonly handlesIdempotencyKey: true
+  /**
+   * Only a type: it gives `on: { mention }` its `event.data`. The chat adapters do not read raw events, so
+   * `useChannel(name).receive()` takes a `mention` event as is.
+   */
+  receive?: (event: ChannelEvent<ChatMention>) => ChannelEvent<ChatMention>
 }
 
 function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: TChannel, createConnector: () => ChatConnector<TMessage>): ChatChannelAdapter<TChannel, TMessage> {

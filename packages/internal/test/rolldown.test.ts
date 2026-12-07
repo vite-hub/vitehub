@@ -1428,6 +1428,22 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     expect(loaded.default).toBe("# Root context\n")
   })
 
+  it("resolves a raw import by its file path when the Vite root has no such file", async () => {
+    const rootDir = await createTempDir()
+    const context = join(rootDir, "src", "context.md")
+    const entry = join(rootDir, "entry.mjs")
+    const outfile = join(rootDir, "bundle.mjs")
+    await mkdir(dirname(context), { recursive: true })
+    await writeFile(context, "# File context\n", "utf8")
+    await writeFile(entry, `import context from ${JSON.stringify(`${context}?raw`)}\nexport default context\n`, "utf8")
+
+    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
+    await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
+
+    const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
+    expect(loaded.default).toBe("# File context\n")
+  })
+
   it("resolves public and /@fs/ raw imports with Vite semantics", async () => {
     const rootDir = await createTempDir()
     const publicDir = join(rootDir, "public")

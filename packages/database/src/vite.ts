@@ -517,6 +517,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     const source = renderMigrateOnStartPlugin(runtimeConfig, {
       databases,
       dev,
+      postgresServers: dev && settings.explicit,
       localDatabases: dev ? [] : selectLocalStartDatabases(runtimeConfig, settings, host),
       registryImport: resolveRuntimeModule(packageDir, "runtime/registry"),
       migrationsImport: DB_INTERNAL_VIRTUAL_MIGRATIONS_ID,
@@ -624,6 +625,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
             list: () => inspectDatabaseDefinitions({
               http: !!cloudflareOptions(database)?.http,
               implicitDefault: true,
+              options: database,
               plugins: resolved?.plugins,
               projectRoot: resolveViteHubProjectRoot(resolved?.root ?? process.cwd()),
               readReplication: integrationReadReplication(),
