@@ -790,6 +790,7 @@ describe("vitehub", () => {
       workflow: true,
       workspace: true,
     }))).toEqual([
+      "vite-hub/nitro-host",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
