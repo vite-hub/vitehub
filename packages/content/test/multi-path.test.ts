@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { useWorkspace } from "@vite-hub/workspace"
+import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
 
 import { documents, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
@@ -219,7 +219,7 @@ describe("content.resolve()", () => {
     { kind: "malformed", text: "---\ntitle: [unclosed\n---\n", ref: "draft", readable: false },
   ] as const)("matches read eligibility for $kind files on $ref with a url function, including collisions", async ({ text, ref, readable }) => {
     const workspace = await historyWorkspace(cleanup)
-    await useWorkspace(workspace as never, { mode: "write" }).history.commit({
+    await useWorkspaceFacade(workspace as never, { mode: "write" }).history.commit({
       ref,
       ifHead: null,
       changes: { put: { "a/same.md": text, "a/only.md": text, "b/same.md": "---\ntitle: Valid\n---\n" } },

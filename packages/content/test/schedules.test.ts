@@ -8,7 +8,8 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
+import { registerWorkspacePlugin } from "@vite-hub/workspace"
+import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
@@ -134,7 +135,7 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
 
     const [published] = (await content.revisions("posts", "hello", { ref: "published" })).revisions
     expect(published).toMatchObject({ id: result.published[0]!.revision, message: "Launch", metadata: { author: { id: "ada" }, content: { action: "publish", schedule: schedule.id } } })
-    const history = useWorkspace(workspace as never).history
+    const history = useWorkspaceFacade(workspace as never).history
     const { revisions } = await history.list({ ref: contentSchedulesRef })
     expect(revisions.map(revision => revision.metadata?.content)).toMatchObject([
       { action: "schedule-published", schedule: schedule.id, revision: published!.id },
