@@ -304,7 +304,7 @@ async function ensureHostWorkspaceRoot(host: WorkspaceSessionHost, root: string,
   const directory = !symlink && await isHostPath(host, root, "-d", abortSignal)
   if (directory) return false
   if (symlink || await inspectHost(host, async () => await host.files.exists(root, { signal: abortSignal }), abortSignal))
-    await host.files.remove(root, { recursive: false, signal: abortSignal })
+    await host.files.rm(root, { recursive: false, signal: abortSignal })
   await host.files.mkdir(root, { recursive: true, signal: abortSignal })
   await assertHostWorkspaceRoot(host, root, abortSignal)
   return true
@@ -316,7 +316,7 @@ async function removeHostSymlinkAncestors(host: WorkspaceSessionHost, root: stri
     ancestor = posix.join(ancestor, component)
     abortSignal?.throwIfAborted()
     if (!await isHostPath(host, ancestor, "-L", abortSignal)) continue
-    await host.files.remove(ancestor, { recursive: false, signal: abortSignal })
+    await host.files.rm(ancestor, { recursive: false, signal: abortSignal })
     if (await isHostPath(host, ancestor, "-L", abortSignal))
       throw workspaceError(`[vitehub] Failed to remove Workspace symlink ancestor: ${ancestor}.`)
     return
@@ -326,7 +326,7 @@ async function removeHostSymlinkAncestors(host: WorkspaceSessionHost, root: stri
 async function removeHostPath(host: WorkspaceSessionHost, root: string, path: string, recursive: boolean, abortSignal?: AbortSignal) {
   abortSignal?.throwIfAborted()
   await removeHostSymlinkAncestors(host, root, path, abortSignal)
-  await host.files.remove(path, { recursive: await isHostPath(host, path, "-L", abortSignal) ? false : recursive, signal: abortSignal })
+  await host.files.rm(path, { recursive: await isHostPath(host, path, "-L", abortSignal) ? false : recursive, signal: abortSignal })
 }
 
 async function assertNoHostSymlinkParent(host: WorkspaceSessionHost, root: string, target: string, abortSignal?: AbortSignal) {
@@ -378,7 +378,7 @@ async function writeHostSymlink(host: WorkspaceSessionHost, root: string, path: 
 async function readHostFile(host: WorkspaceSessionHost, root: string, path: string, abortSignal?: AbortSignal): Promise<WorkspaceFile | undefined> {
   await assertHostWorkspaceRoot(host, root, abortSignal)
   if (!await inspectHost(host, async () => await host.files.exists(path, { signal: abortSignal }), abortSignal)) return undefined
-  const content = await inspectHost(host, async () => await host.files.read(path, { signal: abortSignal }), abortSignal)
+  const content = await inspectHost(host, async () => await host.files.readFile(path, { signal: abortSignal }), abortSignal)
   return content ? { content, path: fromHostPath(root, path) } : undefined
 }
 
@@ -468,7 +468,7 @@ async function captureHostEntriesState(host: WorkspaceSessionHost, root: string,
     const content = isGitSymlinkEntry(entry)
       ? await readHostSymlinkTarget(host, root, toHostPath(root, entry.path), abortSignal, batch)
       : await inspectHost(host, async () => {
-          const content = await host.files.read(toHostPath(root, entry.path), { signal: abortSignal })
+          const content = await host.files.readFile(toHostPath(root, entry.path), { signal: abortSignal })
           if (content === null) throw workspaceError(`[vitehub] Workspace host file disappeared while snapshotting: ${entry.path}.`)
           return content
         }, abortSignal, batch)
@@ -540,7 +540,7 @@ async function restoreHostEntries(
     await ensureHostParent(host, target, abortSignal)
     if (entry.metadata?.gitMode === "120000") await writeHostSymlink(host, root, target, String(content), abortSignal)
     else {
-      await host.files.write(target, contentToBytes(content), { signal: abortSignal })
+      await host.files.writeFile(target, contentToBytes(content), { signal: abortSignal })
       if (entry.metadata?.gitMode === "100755") await makeHostFileExecutable(host, root, target, abortSignal)
     }
   }
@@ -695,7 +695,7 @@ async function extractRevisionArchive(
   const archive = posix.join(stagingRoot, "revision.tar.gz")
   const staging = posix.join(stagingRoot, "extracted")
   await host.files.mkdir(stagingRoot, { recursive: true, signal })
-  await host.files.write(archive, materialization.archive, { signal })
+  await host.files.writeFile(archive, materialization.archive, { signal })
   await host.files.mkdir(staging, { recursive: true, signal })
   try {
     const listed = await inspectHost(host, async () => await host.exec("tar", ["-tzf", archive], { signal }), signal)
@@ -766,7 +766,7 @@ async function extractSessionArchive(host: WorkspaceSessionHost, root: string, a
   const path = posix.join(root, `.vitehub-workspace-${randomUUID()}.tar.gz`)
   signal?.throwIfAborted()
   try {
-    await host.files.write(path, archive, { signal })
+    await host.files.writeFile(path, archive, { signal })
     signal?.throwIfAborted()
     const extracted = await host.exec("tar", ["-xzf", path, "-C", root], { signal })
     signal?.throwIfAborted()
@@ -778,7 +778,7 @@ async function extractSessionArchive(host: WorkspaceSessionHost, root: string, a
   }
   finally {
     try {
-      if (await host.files.exists(path)) await host.files.remove(path, { recursive: false })
+      if (await host.files.exists(path)) await host.files.rm(path, { recursive: false })
     }
     finally {
       signal?.throwIfAborted()
@@ -793,8 +793,8 @@ async function sanitizeHostSymlinks(host: WorkspaceSessionHost, root: string, ab
     const path = toHostPath(root, entry.path)
     const target = await readHostSymlinkTarget(host, root, path, abortSignal)
     if (isSafeHostSymlink(root, entry.path, target)) continue
-    await host.files.remove(path, { recursive: false, signal: abortSignal })
-    await host.files.write(path, contentToBytes(target), { signal: abortSignal })
+    await host.files.rm(path, { recursive: false, signal: abortSignal })
+    await host.files.writeFile(path, contentToBytes(target), { signal: abortSignal })
   }
 }
 
@@ -936,11 +936,11 @@ async function materializeWorkspace(
           await writeHostSymlink(host, root, target, symlinkTarget, abortSignal)
         else {
           matchesRetained = false
-          await host.files.write(target, contentToBytes(symlinkTarget), { signal: abortSignal })
+          await host.files.writeFile(target, contentToBytes(symlinkTarget), { signal: abortSignal })
         }
       }
       else {
-        await host.files.write(target, content, { signal: abortSignal })
+        await host.files.writeFile(target, content, { signal: abortSignal })
         if (entry.metadata?.gitMode === "100755") await makeHostFileExecutable(host, root, target, abortSignal)
       }
       if (matchesRetained && !await matchesRetainedWorkspaceFile(workspace, entry, content, retained?.files.get(entry.path))) matchesRetained = false
@@ -1085,7 +1085,7 @@ export async function createHostedWorkspaceSession(
       if (symlinkTarget !== undefined && isSafeHostSymlink(root, fromHostPath(root, target), symlinkTarget))
         await writeHostSymlink(host, root, target, symlinkTarget)
       else {
-        await host.files.write(target, contentToBytes(content))
+        await host.files.writeFile(target, contentToBytes(content))
         const workspacePath = fromHostPath(root, target)
         const preserveExecutable = writeOptions?.metadata?.gitMode === "100755"
           || baseline.entries[workspacePath]?.metadata?.gitMode === "100755"
@@ -1141,7 +1141,7 @@ export async function createHostedWorkspaceSession(
       const hits: WorkspaceSearchHit[] = []
       for (const entry of filterSessionEntries(await listHostEntries(host, root, "", true), sessionPaths).filter(item => item.type === "file")) {
         if (scopedSearchRoots.length && !scopedSearchRoots.some(path => entry.path === path || entry.path.startsWith(`${path}/`))) continue
-        const content = await inspectHost(host, async () => await host.files.read(toHostPath(root, entry.path)))
+        const content = await inspectHost(host, async () => await host.files.readFile(toHostPath(root, entry.path)))
         if (content === null) continue
         const text = new TextDecoder().decode(content)
         hits.push(...searchText(entry.path, text, { ...scoped, limit: limit - hits.length }))
@@ -1212,7 +1212,7 @@ export async function createHostedWorkspaceSession(
           if (content === undefined) continue
           const target = toHostPath(root, entry.path)
           await removeHostPath(host, root, target, false)
-          await host.files.write(target, contentToBytes(content))
+          await host.files.writeFile(target, contentToBytes(content))
         }
         try {
           await commitHostChanges(workspace, publicationDiff, capturedState.contents, mediaTypes, commitOptions?.message)

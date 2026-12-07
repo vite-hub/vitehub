@@ -944,7 +944,10 @@ describe("local queue delivery with hosted provider rules", () => {
     const client = createLocalQueueClient(engine, "welcome")
 
     const [unsupported] = await client.send({}, { idempotencyKey: "once" })
-    expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The cloudflare queue provider does not support the enqueue option `idempotencyKey`." })
+    expect(unsupported).toMatchObject({ code: "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" })
+    expect(await client.sendBatch([{ body: {}, idempotencyKey: "once" }])).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
+    const withDatabase = createLocalQueueClient(engine, "welcome", true)
+    expect(await withDatabase.send({}, { idempotencyKey: "once" })).toMatchObject([undefined, { status: "queued" }])
     const [accepted] = await client.send({}, { contentType: "json" })
     expect(accepted).toBeUndefined()
 

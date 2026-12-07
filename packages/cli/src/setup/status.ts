@@ -1,5 +1,6 @@
+import { existsSync, readFileSync } from "node:fs"
 import { parse } from "@babel/parser"
-import { cmsPresetStoreSync } from "@vite-hub/cms/preset-discovery"
+import { cmsStoreSync } from "@vite-hub/cms/store-discovery"
 import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
 import { featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -71,7 +72,33 @@ export function installCommand(packageManager: SetupPackageManager, prod: readon
   return commands.length ? commands.join(" && ") : undefined
 }
 
-function readHost(project: SetupProject, env: NodeJS.ProcessEnv): SetupStatus["host"] {
+function parseOrUndefined(source: string) {
+  try {
+    return parse(source, { plugins: ["typescript"], sourceType: "module" }).program
+  }
+  catch {
+    return undefined
+  }
+}
+
+function readNitroConfigPreset(root: string): string | undefined {
+  const file = ["ts", "mts", "cts", "js", "mjs", "cjs"].map(extension => join(root, `nitro.config.${extension}`)).find(path => existsSync(path))
+  if (!file) return
+  const program = parseOrUndefined(readFileSync(file, "utf8"))
+  for (const node of program?.body ?? []) {
+    if (node.type !== "ExportDefaultDeclaration") continue
+    const declaration = node.declaration
+    const config = declaration.type === "CallExpression" ? declaration.arguments[0] : declaration
+    if (config?.type !== "ObjectExpression") return
+    for (const property of config.properties) {
+      if (property.type !== "ObjectProperty" || property.computed) continue
+      const key = property.key.type === "Identifier" ? property.key.name : property.key.type === "StringLiteral" ? property.key.value : undefined
+      if (key === "preset" && property.value.type === "StringLiteral") return property.value.value
+    }
+  }
+}
+
+export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fileOptions?: { host?: unknown }): SetupStatus["host"] {
   const config = project.config
   if (config && !config.ok && config.reason !== "no-vitehub") return { name: "unknown", source: "config" }
   const site = config?.ok ? config.site : undefined
@@ -79,6 +106,13 @@ function readHost(project: SetupProject, env: NodeJS.ProcessEnv): SetupStatus["h
   const fromConfig = host?.kind === "literal" && typeof host.value === "string" ? hostFromNitroPreset(host.value) : undefined
   if (fromConfig) return { name: fromConfig, source: "config" }
   if (host || site?.spread) return { name: "unknown", source: "config" }
+  if (project.viteHubConfigRoot && !fileOptions) return { name: "unknown", source: "config" }
+  if (fileOptions?.host !== undefined) {
+    const fromFile = typeof fileOptions.host === "string" ? hostFromNitroPreset(fileOptions.host) : undefined
+    return { name: fromFile ?? "unknown", source: "config" }
+  }
+  const fromNitroConfig = hostFromNitroPreset(readNitroConfigPreset(project.viteHubConfigRoot ?? project.root))
+  if (fromNitroConfig) return { name: fromNitroConfig, source: "config" }
   const fromEnv = detectHost(env)
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
 }
@@ -104,10 +138,10 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   return { enabled: discovered ? "on" : "off", reason: "default" }
 }
 
-export function setupContentStore(project: SetupProject): ReturnType<typeof cmsPresetStoreSync> {
+export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {
   if (project.framework === "nuxt" && !project.serverDirs?.length) return
   try {
-    return cmsPresetStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
+    return cmsStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
       sourceType: "unambiguous",
       plugins: ["estree", ...(lang === "ts" || lang === "tsx" ? ["typescript" as const] : []), ...(lang === "jsx" || lang === "tsx" ? ["jsx" as const] : [])],
     }).program)
@@ -179,7 +213,7 @@ function featureFix(project: SetupProject, id: FeatureId, support: SetupFeatureS
 
 /** What the project enables, on which host, and what each enabled feature still needs. Reads the config without running it. */
 export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, withoutDefinitions?: ReadonlySet<FeatureId>): SetupStatus {
-  const host = readHost(project, env)
+  const host = readSetupHost(project, env)
   const enabled = new Map(featureIds.map(id => [id, readEnabled(project, id, withoutDefinitions)]))
   const on = featureIds.filter(id => enabled.get(id)!.enabled === "on")
   const keep = featureIds.filter(id => enabled.get(id)!.enabled !== "on" && enabled.get(id)!.reason === "config")
@@ -214,7 +248,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
         : id === "content" && state.enabled === "on" && contentStore !== "blob-database"
           ? { level: "unknown", detail: "The editable Blob and Database starter is not selected." }
           : id === "workspace" && state.reason === "implied" && contentStore
-            ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The CMS preset selects its own Workspace store.", guarantee: "native" }
+            ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The Content store selects its own Workspace store.", guarantee: "native" }
             : featureSupport(id, host.name)
       const definition = features[id]
       const literal = literalValue(id)

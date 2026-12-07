@@ -60,7 +60,7 @@ If you use Database, including for Connections, Comments, Forms, Sync, or Webhoo
 
 A build with an enabled feature whose package is missing fails with the `pnpm add` command to run. Incompatible ViteHub packages fail the build; most other out-of-range peers only warn. An unsupported `drizzle-orm` version also fails the build with `VITE_HUB_PEER_VERSION_UNSUPPORTED` when Database is enabled or the build loads the Drizzle query adapter for Agent Invocations. Agent builds that do not load the adapter can keep an unrelated Drizzle version.
 
-Vercel Workflow requires `@vercel/functions` for all definitions; add `workflow` and `@workflow/builders` for native durable definitions. See the [Workflow hosts guide](https://vitehub.dev/docs/workflows/hosts) for installation. Other provider SDKs, such as `@vercel/sandbox` for Sandbox Tasks, stay with their feature guides.
+Vercel Workflow requires `@vercel/functions` for all definitions; add `workflow` and `@workflow/builders` to run discovered Workflows durably. See the [Workflow hosts guide](https://vitehub.dev/docs/workflows/hosts) for installation. Other provider SDKs, such as `@vercel/sandbox` for Sandbox Tasks, stay with their feature guides.
 
 You need Node.js 24.15 or newer, Vite 8 or newer, and an ESM package with `"type": "module"` or a `vite.config.mts` file. Hosted primitives and model providers can also require credentials, network access, and billed accounts. Their feature guides list those requirements before the first provider call.
 
@@ -77,6 +77,8 @@ export default defineConfig({
   plugins: [vitehub({ host: "node" })],
 });
 ```
+
+The options can also live in an optional `vitehub.config.{ts,mts,js,mjs}` in the project root: `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. `vitehub()` and `vite-hub/nuxt` load it. Inline options win over `vitehub:` in `nuxt.config.ts`, which wins over the file. `vitehub inspect config` prints the final options and the source of each one, and `loadVitehubConfig(root)` returns `{ file, options }`. Read [Config file](https://vitehub.dev/docs/reference/config-file).
 
 This registers ViteHub's build integration. Your application still needs a server entry or a framework such as Nuxt. For Nuxt, use the `vite-hub/nuxt` module shown in the [installation guide](https://vitehub.dev/docs/getting-started/installation).
 
@@ -246,6 +248,8 @@ Vite config resolution and builds also refresh the entry. Defining `files` in th
 ## Write server routes
 
 `vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major.
+
+If you already import from `h3`, check the APIs you use against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`.
 
 ```ts
 // server/api/notes/[id].get.ts

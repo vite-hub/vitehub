@@ -1523,21 +1523,30 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async #moveLegacyMeta(): Promise<void> {
-    const exists = (path: string) => lstat(path).then(() => true, (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return false
-      throw error
+    const lookup = (path: string) => lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return undefined
     })
     const legacy = `${this.root}.meta.json`
     const move = this.#legacyMetaMove ??= (async () => {
-      if (!await exists(legacy)) return
+      if (!(await lookup(legacy))?.isFile()) return
       await this.#pathLock(this.root, ".vitehub/metadata", async () => {
-        if (!await exists(legacy) || await exists(this.#metaPath)) return
+        if (await lookup(this.#metaPath) || !(await lookup(legacy))?.isFile()) return
+        const permissionErrors = ["EACCES", "EPERM", "EROFS"]
         await rename(legacy, this.#metaPath).catch(async (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EXDEV") throw error
+          if (error.code !== "EXDEV" && !permissionErrors.includes(error.code ?? "")) throw error
           const temp = `${this.#metaPath}.${randomUUID()}.tmp`
-          await copyFile(legacy, temp)
-          await rename(temp, this.#metaPath)
-          await rm(legacy, { force: true })
+          try {
+            await copyFile(legacy, temp)
+            await rename(temp, this.#metaPath)
+          }
+          catch (error) {
+            await rm(temp, { force: true }).catch(() => undefined)
+            throw error
+          }
+          await rm(legacy, { force: true }).catch((error: NodeJS.ErrnoException) => {
+            if (!permissionErrors.includes(error.code ?? "")) throw error
+          })
         })
       })
     })()

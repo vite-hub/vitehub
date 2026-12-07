@@ -207,13 +207,13 @@ export interface WorkspaceSessionHostFiles {
   exists(path: string, options?: { signal?: AbortSignal }): Promise<boolean>
   list(path: string, options?: { exclude?: readonly string[], recursive?: boolean, signal?: AbortSignal }): Promise<readonly WorkspaceSessionHostFileEntry[]>
   mkdir(path: string, options?: { recursive?: boolean, signal?: AbortSignal }): Promise<void>
-  read(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array | null>
-  remove(path: string, options?: { recursive?: boolean, signal?: AbortSignal }): Promise<void>
-  write(path: string, content: Uint8Array, options?: { signal?: AbortSignal }): Promise<void>
+  readFile(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array | null>
+  rm(path: string, options?: { recursive?: boolean, signal?: AbortSignal }): Promise<void>
+  writeFile(path: string, content: Uint8Array, options?: { signal?: AbortSignal }): Promise<void>
 }
 
 export interface WorkspaceSessionHost {
-  /** Maximum compressed archive bytes accepted by `files.write`, after allowing for transport overhead. Omit to copy files individually. */
+  /** Maximum compressed archive bytes accepted by `files.writeFile`, after allowing for transport overhead. Omit to copy files individually. */
   readonly archiveMaxBytes?: number
   readonly executionAuthority: ExecutionAuthority
   readonly inspectionConcurrency?: number

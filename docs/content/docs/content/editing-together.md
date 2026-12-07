@@ -28,13 +28,11 @@ export default defineDatabase({
 Run `vitehub database generate` and `vitehub database migrate`. Content finds the Database through the Workspace Store, so `defineContent()` needs no new option. The examples on this page edit this `posts` collection:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({ path: 'posts/**/*.md', fields: { title: z.string() } }),
   },

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
 
@@ -245,7 +246,7 @@ export default defineEval({
       ])
       await installApp(nuxtApp, "--no-strict-peer-dependencies")
       const build = await run("pnpm", ["exec", "nuxt", "build"], nuxtApp, { ...process.env, CI: "1", NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" })
-      expect(`${build.stdout}${build.stderr}`, "a bare h3 import turns on the Nitro 2 layer of Nuxt 5").not.toContain("B9003")
+      expect(`${build.stdout}${build.stderr}`, "Nuxt must not report module imports that require Nitro 2 compatibility").not.toContain("B9003")
       await expectNotFound(nuxtApp)
     }
     finally {
@@ -436,7 +437,7 @@ export default {
       await expect(run("pnpm", ["exec", "vite", "build"], appDir)).rejects.toThrow('pnpm add @vite-hub/comments @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
       await rm(join(appDir, "server/comments.ts"))
       await writeFile(join(appDir, "server/content.cts"), 'export { default } from "./definition"\n', "utf8")
-      await writeFile(join(appDir, "server/definition.ts"), 'import { cms } from "vite-hub/cms"\nexport default { extends: cms }\n', "utf8")
+      await writeFile(join(appDir, "server/definition.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n', "utf8")
       await expect(run("pnpm", ["exec", "vite", "build"], appDir)).rejects.toThrow('pnpm add @vite-hub/content @vite-hub/cms @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0" @vite-hub/workspace')
     }
     finally {
@@ -892,6 +893,7 @@ export default {
             "@vite-hub/agent": specs["@vite-hub/agent"],
             "@vite-hub/channels": specs["@vite-hub/channels"],
             "@vite-hub/database": specs["@vite-hub/database"],
+            "@vite-hub/sandbox": specs["@vite-hub/sandbox"],
             "@vite-hub/workflow": specs["@vite-hub/workflow"],
             "drizzle-orm": "1.0.0-rc.6",
             h3: "2.0.8",
@@ -924,7 +926,7 @@ export default {
       ])
 
       await installApp(appDir, "--no-strict-peer-dependencies")
-      await assertOnlyViteHubDependencies(appDir, ["@vite-hub/agent", "@vite-hub/channels", "@vite-hub/database", "@vite-hub/workflow", "vite-hub"])
+      await assertOnlyViteHubDependencies(appDir, ["@vite-hub/agent", "@vite-hub/channels", "@vite-hub/database", "@vite-hub/sandbox", "@vite-hub/workflow", "vite-hub"])
       await run("pnpm", ["run", "typecheck"], appDir)
       await run("pnpm", ["run", "build"], appDir)
 
@@ -1346,6 +1348,12 @@ export default {
       await usePackedPeerManifests(appDir, specs)
       await writeFile(join(appDir, "pnpm-workspace.yaml"), workspaceConfig(specs), "utf8")
       await installApp(appDir, "--strict-peer-dependencies")
+
+      const appRequire = createRequire(join(appDir, "package.json"))
+      const authRequire = createRequire(appRequire.resolve("@vite-hub/auth/package.json"))
+      for (const peer of ["better-auth", "@better-auth/drizzle-adapter/relations-v2"]) {
+        expect(authRequire.resolve(peer), `packed Auth must resolve the app's ${peer}`).toBe(appRequire.resolve(peer))
+      }
 
       await run("node", [
         "--input-type=module",

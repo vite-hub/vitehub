@@ -7,7 +7,7 @@ import { parseArgs } from "node:util"
 
 import { fingerprint, repoRoot, summarize } from "./lib.mjs"
 
-const usage = `Usage: vp run bench dev-start [--sizes 10,100,1000] [--runs 5] [--warmup 1] [--out file] [--keep] [--budget file]
+const usage = `Usage: vp run bench dev-start [--sizes 10,100,1000] [--runs 5] [--warmup 1] [--out file] [--keep] [--budget file] [--config-file]
 
 Generates one app for each size with that many Definitions spread over Agents, Workflows, Schedules, Queues,
 Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fresh process and records:
@@ -19,7 +19,9 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
 and counts the Definition files that the process read and parsed in each phase.
 
 --budget file compares the response and rediscover medians of each size with the ms in file, such as
-scripts/bench/dev-start.budget.json, prints a table, and exits 1 when a median is above its budget or a size has none.`
+scripts/bench/dev-start.budget.json, prints a table, and exits 1 when a median is above its budget or a size has none.
+
+--config-file moves the ViteHub options from vite.config.ts to vitehub.config.ts.`
 
 const budgetMetrics = /** @type {const} */ (["response", "rediscover"])
 
@@ -54,7 +56,7 @@ const kinds = [
   },
   {
     dir: "workflows",
-    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  handler: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
+    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  run: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
   },
   {
     dir: "schedules",
@@ -79,7 +81,7 @@ const manifestFile = ".vitehub/rate-limit/manifest.json"
 const touchedRoute = "server/api/limited/limited-0.get.ts"
 const touchedId = "limit-touched"
 
-export function generateApp(directory, count) {
+export function generateApp(directory, count, { configFile = false } = {}) {
   rmSync(directory, { force: true, recursive: true })
   const server = join(directory, "server")
   for (let index = 0; index < count; index++) {
@@ -93,7 +95,9 @@ export function generateApp(directory, count) {
   mkdirSync(join(server, "api"), { recursive: true })
   writeFileSync(join(server, "api/bench-health.get.ts"), "export default () => ({ ok: true })\n")
   writeFileSync(join(directory, "package.json"), `${JSON.stringify({ name: `bench-dev-start-${count}`, private: true, type: "module" }, null, 2)}\n`)
-  writeFileSync(join(directory, "vite.config.ts"), `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub({ host: "node", kv: true, rateLimit: true })],\n})\n`)
+  const options = `{ host: "node", kv: true, rateLimit: true }`
+  if (configFile) writeFileSync(join(directory, "vitehub.config.ts"), `import { defineVitehubConfig } from "vite-hub"\n\nexport default defineVitehubConfig(${options})\n`)
+  writeFileSync(join(directory, "vite.config.ts"), `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub(${configFile ? "" : options})],\n})\n`)
 }
 
 function counter(appRoot) {
@@ -297,6 +301,7 @@ async function main(argv) {
     args: argv,
     options: {
       budget: { type: "string" },
+      "config-file": { type: "boolean" },
       help: { type: "boolean" },
       keep: { type: "boolean" },
       out: { type: "string" },
@@ -314,7 +319,7 @@ async function main(argv) {
   const results = []
   for (const size of values.sizes.split(",").map(Number)) {
     const appRoot = join(repoRoot, ".bench/dev-start", `app-${size}`)
-    generateApp(appRoot, size)
+    generateApp(appRoot, size, { configFile: values["config-file"] })
     await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
     for (let index = 0; index < Number(values.warmup); index++) await runChild(appRoot)
     const runs = []

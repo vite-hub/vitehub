@@ -39,6 +39,12 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/blob/src/drivers/netlify-blobs.ts` | `createListPageFetcher` | [primitives#859](https://github.com/netlify/primitives/issues/859) | `store.list()` returns `size` and `last_modified`. Then the driver does not need to read the list endpoint and fetch metadata for each key. |
 
+### netlify/async-workloads
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/queue/src/vite.ts` | `queueNetlifyModule` (the Node 24 message) | Not reported. `@netlify/async-workloads` 0.0.106 has no public tracker. | The Async Workloads build step finds workloads on Node 24. It reads `Dirent.path`, which Node 24 removed, so it finds no file. |
+
 ### vercel/vercel
 
 | File | Symbol | Upstream | Remove when |
@@ -81,6 +87,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/plugins.ts` | `deploymentNitroModule` (the `nitro.options.commands.deploy` assignment) | [nitro#5147](https://github.com/nitrojs/nitro/issues/5147) | `nitro deploy` works when a parent directory has a Wrangler config. |
+| `packages/daemon/src/vite.ts` | `finalizeDaemonWrangler` | Nitro merges inline migrations before migrations from the Wrangler file. | Nitro can append a generated migration after the existing history in the default and named environments. |
 
 ### drizzle-team/drizzle-orm
 
@@ -123,7 +130,7 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/docs/src/markdown.ts` | `docsBlocks` (the `diagrams: false` default) | [comark-ui#446](https://github.com/onmax/comark-ui/issues/446), fixed by [comark-ui#447](https://github.com/onmax/comark-ui/pull/447) (merged 2026-11-17) | The lowest supported comark-ui has #447. Version 0.14.3 is the first 0.14 release and is newer than the merge, and the docs package requires `^0.14.3`, so the Kroki override can go now. comark-ui then passes `{ draw: false }` when `diagrams` is not set. |
+| `packages/docs/src/markdown.ts` | `docsBlocks` (the `diagrams: false` to `{ draw: false }` mapping) | [comark-ui#447](https://github.com/onmax/comark-ui/pull/447) (merged 2026-11-17, released in 0.14.3) | comark-ui keeps the authored `::diagram` SVG check when `diagrams: false` is set. In 0.14.3, `diagrams: false` drops the plugin, so the SVG renders unchecked. The default is fixed and the docs default no longer sets `diagrams`. |
 
 ### nuxt-modules/mcp-toolkit
 

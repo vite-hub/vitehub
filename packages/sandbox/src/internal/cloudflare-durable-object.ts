@@ -1,6 +1,7 @@
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
 import { readCloudflareFailure } from "./cloudflare-failure.ts";
 import { writeCommandInput } from "./command-input.ts";
+import { decodeBase64, encodeBase64 } from "./file-stream.ts";
 
 export interface CloudflareContainerExecProcess {
   readonly exitCode: Promise<number>;
@@ -584,16 +585,7 @@ function signalNumber(signal: string | undefined) {
   return number;
 }
 
-function decodeBase64(value: string) {
-  return Uint8Array.from(atob(value), character => character.charCodeAt(0));
-}
 
-function encodeBase64(value: Uint8Array) {
-  let binary = "";
-  for (let offset = 0; offset < value.length; offset += 8192)
-    binary += String.fromCharCode(...value.subarray(offset, offset + 8192));
-  return btoa(binary);
-}
 
 async function waitForStart(starting: Promise<void>) {
   let timer: ReturnType<typeof setTimeout> | undefined;

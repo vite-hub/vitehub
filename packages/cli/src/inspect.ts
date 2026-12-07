@@ -1,10 +1,12 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 
-import { collectViteHubDefinitionInspectors, collectViteHubProviderOutputEntries, collectViteHubResourceSummaries, redactInspectionValue } from "@vite-hub/internal/inspect"
+import { collectViteHubConfigInspection, collectViteHubDefinitionInspectors, collectViteHubProviderOutputEntries, collectViteHubResourceSummaries, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { PROVISION_STATE_FILE, readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { isRecord } from "@vite-hub/internal/object"
 import { operationCliPath } from "@vite-hub/internal/operations"
 import { basename, dirname, relative, resolve } from "pathe"
+
+import { capabilityReaders } from "./capabilities.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ViteHubDefinitionSummary, ViteHubProviderOutputEntry, ViteHubResourceSummary } from "@vite-hub/internal/inspect"
@@ -19,6 +21,8 @@ interface ParsedInspectArgs {
   kind?: string
 }
 
+const capabilitiesUsage = "vitehub inspect capabilities [primitive] [--json]"
+const configUsage = "vitehub inspect config [--json]"
 const definitionsUsage = "vitehub inspect definitions [--kind <kind>] [--json]"
 const providerOutputUsage = "vitehub inspect output [--json]"
 const resourcesUsage = "vitehub inspect resources [--json]"
@@ -424,11 +428,126 @@ async function runRoutes(args: string[], context: InspectContext, handlers: read
   return 0
 }
 
+async function runConfig(args: string[], context: InspectContext, plugins: readonly unknown[]): Promise<number> {
+  const parsed = parseArgs(args, { kind: false })
+  if (parsed.help) {
+    context.stdout.write([
+      `Usage: ${configUsage}`,
+      "",
+      "Prints the final ViteHub options and where each top-level option comes from:",
+      "file (vitehub.config.ts), nuxt.config, inline (vitehub() or the module options), or default.",
+      "",
+      "Options:",
+      "  --json      Print machine-readable JSON.",
+      "  -h, --help  Show this help.",
+      "",
+    ].join("\n"))
+    return 0
+  }
+  if (parsed.error) {
+    context.stderr.write(`${parsed.error}\nUsage: ${configUsage}\n`)
+    return 1
+  }
+  const config = await collectViteHubConfigInspection(plugins)
+  if (!config) {
+    context.stderr.write("No ViteHub options found. Add vitehub() to the Vite plugins or vite-hub/nuxt to the Nuxt modules.\n")
+    return 1
+  }
+  const options = Object.fromEntries(Object.entries(config.options).map(([key, value]) => [key, redactInspectionValue(value, key)]))
+  const report = { file: config.file ? relative(context.rootDir, config.file) : null, options, sources: config.sources }
+  if (parsed.json) {
+    context.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    return 0
+  }
+  const keys = Object.keys(config.sources).sort()
+  const keyWidth = Math.max(6, ...keys.map(key => key.length))
+  const sourceWidth = Math.max(6, ...keys.map(key => config.sources[key]!.length))
+  const lines = [`Config file: ${report.file ?? "none"}`, "", `${"OPTION".padEnd(keyWidth)}  ${"SOURCE".padEnd(sourceWidth)}  VALUE`]
+  for (const key of keys) {
+    lines.push(`${key.padEnd(keyWidth)}  ${config.sources[key]!.padEnd(sourceWidth)}  ${JSON.stringify(options[key])}`)
+  }
+  lines.push("")
+  context.stdout.write(lines.join("\n"))
+  return 0
+}
+
+function formatCapability(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value)
+}
+
+async function runCapabilities(args: string[], context: InspectContext): Promise<number> {
+  const primitives = capabilityReaders.map(reader => reader.primitive)
+  const parsed = parseArgs(args.filter(arg => arg.startsWith("-")), { kind: false })
+  const names = args.filter(arg => !arg.startsWith("-"))
+  if (parsed.help) {
+    context.stdout.write([
+      `Usage: ${capabilitiesUsage}`,
+      "",
+      "Shows what the driver of each primitive can do: each flag or limit, and the reason for each flag that is false.",
+      `Primitives: ${primitives.join(", ")}.`,
+      "",
+      "Options:",
+      "  --json      Print machine-readable JSON.",
+      "  -h, --help  Show this help.",
+      "",
+    ].join("\n"))
+    return 0
+  }
+  const error = parsed.error ?? (names.length > 1 ? `Unexpected argument: ${names[1]}` : undefined)
+  if (error) {
+    context.stderr.write(`${error}\nUsage: ${capabilitiesUsage}\n`)
+    return 1
+  }
+  const readers = names.length ? capabilityReaders.filter(reader => reader.primitive === names[0]) : capabilityReaders
+  if (!readers.length) {
+    context.stderr.write(`Unknown primitive: ${names[0]}\nAvailable primitives: ${primitives.join(", ")}\n`)
+    return 1
+  }
+  const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = []
+  for (const reader of readers) {
+    try {
+      for (const report of await reader.read({ rootDir: context.rootDir })) reports.push({ primitive: reader.primitive, ...report })
+    }
+    catch (cause) {
+      context.stderr.write(`${reader.primitive}: ${cause instanceof Error ? cause.message : String(cause)}\n`)
+      if (names.length) return 1
+    }
+  }
+  if (parsed.json) {
+    writeJson(context, { capabilities: reports })
+    return 0
+  }
+  const lines: string[] = []
+  for (const report of reports) {
+    lines.push(`${report.primitive}  driver: ${report.driver}`)
+    const keyWidth = Math.max(0, ...Object.keys(report.flags).map(key => key.length))
+    for (const [key, value] of Object.entries(report.flags)) {
+      const reason = report.reasons[key]
+      lines.push(`  ${key.padEnd(keyWidth)}  ${formatCapability(value)}${reason ? `  ${reason}` : ""}`)
+    }
+    lines.push("")
+  }
+  context.stdout.write(lines.join("\n"))
+  return 0
+}
+
 /** Built-in namespace that renders package-owned inspection data. */
 export function createInspectNamespace(plugins: readonly unknown[], operations: readonly AnyOperation[] = [], handlers: readonly unknown[] = []): ViteHubCliCommandNamespace {
   return {
-    description: "Inspect discovered Definitions, host resources, server routes, and generated Provider Output.",
+    description: "Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.",
     features: [
+      {
+        description: "Show what the driver of each primitive can do, with the reason for each missing capability.",
+        name: "capabilities",
+        run: (args, context) => runCapabilities(args, context),
+        usage: capabilitiesUsage,
+      },
+      {
+        description: "Print the final ViteHub options and the source of each option.",
+        name: "config",
+        run: (args, context) => runConfig(args, context, plugins),
+        usage: configUsage,
+      },
       {
         description: "List Definitions discovered by each active package.",
         name: "definitions",

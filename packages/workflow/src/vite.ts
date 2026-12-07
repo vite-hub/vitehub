@@ -284,7 +284,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       ?.vitehub?.agent?.transformWorkflowRegistry, definitionRootDir, artifactDir ? resolve(artifactDir, "output") : undefined, retainedAgentInstructions, true, retainedSources?.resolve(rootDir) ?? rootDir, artifactDir ? { projectRoot: rootDir, sourcesDir: resolve(artifactDir, ".vitehub", "workflow", "sources") } : undefined)
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
     const retainedAliases = retainedSources ? retainProviderOutputAliases(aliases, retainedSources) : aliases
-    const native = hasVercelNativeWorkflowEntry(rootDir, artifacts.providerDefinitions, retainedAliases, artifacts.vercelNativeFiles)
+    const native = hasVercelNativeWorkflowEntry(artifacts.vercelNativeFiles)
     const workflowRequire = native ? createRequire(import.meta.url) : undefined
     const workflowApi = workflowRequire?.resolve("workflow/api")
     return {
@@ -396,7 +396,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       .find(plugin => plugin.vitehub?.agent?.transformWorkflowRegistry)
       ?.vitehub?.agent?.transformWorkflowRegistry, config.root, undefined, undefined, true, rootDir)
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
-    const native = hasVercelNativeWorkflowEntry(rootDir, artifacts.providerDefinitions, await providerImportAliases(config), artifacts.vercelNativeFiles)
+    const native = hasVercelNativeWorkflowEntry(artifacts.vercelNativeFiles)
     vercelModuleTransform = native ? await createVercelWorkflowModuleTransform(rootDir) : undefined
     return { native, registryFile: artifacts.registryFile }
   }
@@ -425,10 +425,11 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         if (startupBuild && !internalOptions.hosting && !resolveNitroVercelFunctionName(config, "workflow")) return
         const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         devRootDir = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined })
-        const { plugin } = await writeDevRegistry(devRootDir, startupBuild ? undefined : devWorkflow ?? false)
+        const { middleware, plugin } = await writeDevRegistry(devRootDir, startupBuild ? undefined : devWorkflow ?? false)
         devStartupPlugin = plugin
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin, "start")
+        if (devWorkflow) kit.addHandler({ handler: middleware, middleware: true, route: "/**" }, "start")
         Reflect.set(config, "nitro", kit.config)
         if (process.env.VITEST) {
           const testConfig: UserConfig & { test: { setupFiles: string[] } } = {

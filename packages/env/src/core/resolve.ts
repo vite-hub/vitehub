@@ -244,12 +244,11 @@ function claimCanonicalName(owners: Map<string, EnvVariableClaim>, root: string,
   owners.set(canonical, claim)
 }
 
-function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, prefix?: string | false): void {
-  const owners = new Map<string, EnvVariableClaim>()
+function visitBuildEnvSources(declarations: unknown, path: string, prefix: string | false | undefined, read: (source: Extract<EnvSource, { kind: "env" }>, path: string, declaration: EnvVariableDeclaration) => void): void {
   const visit = (value: unknown, valuePath: string, valuePrefix?: string | false): void => {
     if (isEnvVariableDeclaration(value)) {
       const source = resolveEnvSource(value, valuePath, valuePrefix)
-      if (source.kind === "env" && source.canonical !== false) claimCanonicalName(owners, path, source.canonical, { builtIn: false, path: valuePath })
+      if (source.kind === "env") read(source, valuePath, value)
       return
     }
     if (!isPlainRecordSafe(value)) return
@@ -258,6 +257,23 @@ function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, pr
     }
   }
   visit(declarations, path, prefix)
+}
+
+function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, prefix?: string | false): void {
+  const owners = new Map<string, EnvVariableClaim>()
+  visitBuildEnvSources(declarations, path, prefix, (source, valuePath) => {
+    if (source.canonical !== false) claimCanonicalName(owners, path, source.canonical, { builtIn: false, path: valuePath })
+  })
+}
+
+export function buildEnvVariableNames(options?: EnvOptions): string[] {
+  const names = new Set<string>()
+  const collect: Parameters<typeof visitBuildEnvSources>[3] = (source, _path, declaration) => {
+    if (!declaration.secret) for (const name of source.names ?? [source.name]) names.add(name)
+  }
+  visitBuildEnvSources(options?.public, "env.public", options?.prefix, collect)
+  visitBuildEnvSources(options?.define, "env.define", options?.prefix, collect)
+  return [...names].sort()
 }
 
 function assertUniqueCanonicalNames(registry: EnvRuntimeRegistry, path: string): void {

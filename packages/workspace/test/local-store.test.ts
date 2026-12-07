@@ -2092,6 +2092,55 @@ describe("local workspace store", () => {
     await expect(createLocalWorkspaceStore(root).getMeta!("second")).resolves.toBe(2)
   })
 
+  it("leaves a sibling Store directory at the legacy metadata path untouched", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(directory)
+    const root = join(directory, "workspace")
+    const sibling = createLocalWorkspaceStore(`${root}.meta.json`)
+    await sibling.writeFile("notes.txt", { path: "notes.txt", content: "keep me" })
+
+    const store = createLocalWorkspaceStore(root)
+    await expect(store.getMeta!("ready")).resolves.toBeUndefined()
+    await store.setMeta!("ready", true)
+    await expect(readFile(join(`${root}.meta.json`, "notes.txt"), "utf8")).resolves.toBe("keep me")
+  })
+
+  it.skipIf(process.platform === "win32")("does not migrate a symlink at the legacy metadata path", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(directory)
+    const root = join(directory, "workspace")
+    const target = join(directory, "unrelated.json")
+    await writeFile(target, JSON.stringify({ ready: "unrelated" }))
+    await symlink(target, `${root}.meta.json`)
+
+    const store = createLocalWorkspaceStore(root)
+    await expect(store.getMeta!("ready")).resolves.toBeUndefined()
+    await store.setMeta!("ready", true)
+    expect((await lstat(`${root}.meta.json`)).isSymbolicLink()).toBe(true)
+    await expect(readFile(target, "utf8")).resolves.toBe(JSON.stringify({ ready: "unrelated" }))
+  })
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("copies legacy metadata from a read-only parent", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(directory)
+    const root = join(directory, "workspace")
+    const legacy = `${root}.meta.json`
+    const contents = JSON.stringify({ ready: "persisted" })
+    await mkdir(root)
+    await writeFile(legacy, contents)
+    await chmod(directory, 0o500)
+    try {
+      const store = createLocalWorkspaceStore(root)
+      await expect(store.getMeta!("ready")).resolves.toBe("persisted")
+      await store.setMeta!("ready", "updated")
+      await expect(createLocalWorkspaceStore(root).getMeta!("ready")).resolves.toBe("updated")
+      await expect(readFile(legacy, "utf8")).resolves.toBe(contents)
+    }
+    finally {
+      await chmod(directory, 0o700)
+    }
+  })
+
   it("writes streamed files without buffering through fs.writeFile", async () => {
     const store = await createStore()
     const content = new Uint8Array([0, 1, 2, 3, 254, 255])

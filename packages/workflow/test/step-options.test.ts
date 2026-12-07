@@ -1,16 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { WorkflowDefinition, WorkflowProviderStep, WorkflowStepOptions } from "../src/types.ts"
-import { readWorkflowStepOptions } from "../src/internal/step-options.ts"
-import { assertVercelStepRetries, writeProviderEntries } from "../src/internal/vite-build.ts"
-import { getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
-import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
-import { createWorkflowSteps, resolveWorkflowStepOptions, runProviderStep } from "../src/runtime/execute.ts"
+import { defineWorkflow } from "../src/definition.ts"
+import type { WorkflowDefinition, WorkflowStepContext, WorkflowStepOptions } from "../src/types.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
+import { runCloudflareWorkflow, type CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
+import { resolveWorkflowStepOptions, runWithWorkflowRetries, runWorkflowStepAttempt } from "../src/runtime/execute.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
@@ -19,14 +15,13 @@ import { unwrap } from "./unwrap.ts"
 const attempts: string[] = []
 const signals: AbortSignal[] = []
 
-function folderWorkflow(options: WorkflowStepOptions, run: (input: unknown, context: { signal: AbortSignal }) => unknown): WorkflowDefinition {
-  return {
-    rootStep: false,
-    handler: async context => await createWorkflowSteps(context, [{ name: "01.sync.ts", options, run }]).sync!(context.payload),
-  }
+function syncWorkflow(options: WorkflowStepOptions, run: (context: WorkflowStepContext) => unknown): WorkflowDefinition {
+  return defineWorkflow({
+    run: async (_event, step) => await step.do("sync", options, run),
+  })
 }
 
-async function waitForAbort(_input: unknown, { signal }: { signal: AbortSignal }) {
+async function waitForAbort({ signal }: WorkflowStepContext) {
   attempts.push("sync")
   signals.push(signal)
   await delay(300, undefined, { signal })
@@ -41,29 +36,46 @@ beforeEach(() => {
 
 describe("step options", () => {
   it("fills in the default retries", () => {
-    expect(resolveWorkflowStepOptions("report/01.sync.ts", undefined)).toEqual({ retries: { backoff: "exponential", delay: "10 seconds", limit: 3 } })
-    expect(resolveWorkflowStepOptions("report/01.sync.ts", { retries: { limit: 0 }, timeout: "2 minutes" }))
-      .toEqual({ retries: { backoff: "exponential", delay: "10 seconds", limit: 0 }, timeout: "2 minutes" })
+    expect(resolveWorkflowStepOptions("sync", undefined)).toEqual({ retries: { backoff: "exponential", delayMs: 10_000, limit: 3 } })
+    expect(resolveWorkflowStepOptions("sync", { retries: { limit: 0 }, timeout: "2 minutes" }))
+      .toEqual({ retries: { backoff: "exponential", delayMs: 10_000, limit: 0 }, timeout: "2 minutes" })
   })
 
   it.each([
-    [{ retries: { limit: -1 } }, "retries.limit"],
-    [{ retries: { limit: 1.5 } }, "retries.limit"],
-    [{ retries: { delay: "soon" } }, "retries.delay"],
-    [{ retries: { backoff: "linear" } }, "retries.backoff"],
-    [{ retries: { attempts: 3 } }, "retries.attempts"],
-    [{ timeout: 0 }, "timeout"],
-    [{ timeout: "1 fortnight" }, "timeout"],
-    [{ retry: 3 }, "retry"],
-  ])("rejects %j", (options, option) => {
-    expect(() => resolveWorkflowStepOptions("report/01.sync.ts", options)).toThrow(expect.objectContaining({
-      code: "WORKFLOW_STEP_OPTIONS_INVALID",
+    [{ retries: { limit: -1 } }, "RUNTIME_RETRIES_INVALID", "retries.limit"],
+    [{ retries: { limit: 1.5 } }, "RUNTIME_RETRIES_INVALID", "retries.limit"],
+    [{ retries: { delay: "soon" } }, "RUNTIME_DURATION_INVALID", "retries.delay"],
+    [{ retries: { delay: 5 } }, "RUNTIME_DURATION_INVALID", "retries.delay"],
+    [{ retries: { backoff: "random" } }, "RUNTIME_RETRIES_INVALID", "retries.backoff"],
+    [{ retries: { attempts: 3 } }, "RUNTIME_RETRIES_INVALID", "retries.attempts"],
+    [{ timeout: 0 }, "RUNTIME_DURATION_INVALID", "timeout"],
+    [{ timeout: "1 fortnight" }, "RUNTIME_DURATION_INVALID", "timeout"],
+    [{ retry: 3 }, "WORKFLOW_STEP_OPTIONS_INVALID", "retry"],
+  ])("rejects %j", (options, code, option) => {
+    expect(() => resolveWorkflowStepOptions("sync", options)).toThrow(expect.objectContaining({
+      code,
       message: expect.stringContaining(`\`${option}\``),
     }))
   })
 
+  it("keeps maxDelay as a cap in milliseconds", () => {
+    expect(resolveWorkflowStepOptions("sync", { retries: { backoff: "linear", delay: "1s", maxDelay: "5s" } }))
+      .toEqual({ retries: { backoff: "linear", delayMs: 1_000, limit: 3, maxDelayMs: 5_000 } })
+  })
+
+  it("caps the scheduled retry delay", async () => {
+    const options = resolveWorkflowStepOptions("sync", { retries: { limit: 2, delay: "100ms", backoff: "exponential", maxDelay: "150ms" } })
+    const wait = vi.fn(async () => {})
+
+    await expect(runWithWorkflowRetries(options, async (attempt) => {
+      if (attempt < 3) throw new Error("retry")
+      return attempt
+    }, wait)).resolves.toBe(3)
+    expect(wait.mock.calls).toEqual([[100, 1], [150, 2]])
+  })
+
   it("fails an inline attempt at its timeout and aborts the step's signal", async () => {
-    await expect(runProviderStep(undefined, "report/01.sync.ts", context => waitForAbort(undefined, context), { timeout: 20 }))
+    await expect(runWorkflowStepAttempt("sync", "20ms", waitForAbort))
       .rejects.toMatchObject({ code: "WORKFLOW_STEP_TIMEOUT" })
     expect(signals[0]?.aborted).toBe(true)
     expect(signals[0]?.reason).toMatchObject({ code: "WORKFLOW_STEP_TIMEOUT" })
@@ -73,13 +85,14 @@ describe("step options", () => {
 describe("Cloudflare", () => {
   it("passes the step options to step.do() and aborts the signal at the timeout", async () => {
     const configs: unknown[] = []
-    const step: WorkflowProviderStep = {
+    const step: CloudflareWorkflowStep = {
       do: async (_name, options, run) => {
         configs.push(options)
         return await run()
       },
+      sleep: async () => {},
     }
-    const definition = folderWorkflow({ retries: { backoff: "constant", delay: "30 seconds", limit: 5 }, timeout: 20 }, waitForAbort)
+    const definition = syncWorkflow({ retries: { backoff: "constant", delay: "30 seconds", limit: 5 }, timeout: "20ms" }, waitForAbort)
 
     await expect(runCloudflareWorkflow({
       config: { driver: "cloudflare" },
@@ -90,7 +103,7 @@ describe("Cloudflare", () => {
       step,
     })).rejects.toMatchObject({ code: "WORKFLOW_STEP_TIMEOUT" })
 
-    expect(configs).toEqual([{ retries: { backoff: "constant", delay: "30 seconds", limit: 5 }, timeout: 20 }])
+    expect(configs).toEqual([{ retries: { backoff: "constant", delay: 30_000, limit: 5 }, timeout: 1_020 }])
     expect(signals[0]?.aborted).toBe(true)
   })
 })
@@ -110,106 +123,48 @@ describe("OpenWorkflow (SQLite)", () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     setWorkflowRuntimeRegistry({
       report: async () => ({
-        default: folderWorkflow({ retries: { delay: 0, limit: 1 } }, () => {
+        default: syncWorkflow({ retries: { delay: "0ms", limit: 1 } }, () => {
           attempts.push("sync")
           throw new Error("GitHub is down")
         }),
       }),
     })
-    const started = await unwrap(startWorkflow("report"))
+    const started = await unwrap(useWorkflow("report").start())
 
     for (let tickCount = 0; tickCount < 4; tickCount++) await tick()
 
     expect(attempts).toEqual(["sync", "sync"])
-    await expect(unwrap(getWorkflowRun("report", started.id))).resolves.toMatchObject({ error: { message: "GitHub is down" }, status: "failed" })
+    await expect(unwrap(useWorkflow("report").get(started.id))).resolves.toMatchObject({ error: { message: "GitHub is down" }, status: "failed" })
   })
 
   it.each([0, 1])("enforces explicit step timeouts with %i retries", async (limit) => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     setWorkflowRuntimeRegistry({
       report: async () => ({
-        default: {
-          rootStep: false,
-          handler: async context => await context.step!.do!("slow", { retries: { delay: 0, limit }, timeout: 20 }, async () => {
-            attempts.push("slow")
-            await delay(120)
-            return "done"
-          }),
-        },
+        default: syncWorkflow({ retries: { delay: "0ms", limit }, timeout: "20ms" }, async () => {
+          attempts.push("slow")
+          await delay(120)
+          return "done"
+        }),
       }),
     })
-    const started = await unwrap(startWorkflow("report"))
+    const started = await unwrap(useWorkflow("report").start())
     for (let tickCount = 0; tickCount < 4; tickCount++) await tick()
 
     expect(attempts).toHaveLength(limit + 1)
-    await expect(unwrap(getWorkflowRun("report", started.id))).resolves.toMatchObject({ error: { name: "WORKFLOW_STEP_TIMEOUT" }, status: "failed" })
+    await expect(unwrap(useWorkflow("report").get(started.id))).resolves.toMatchObject({ error: { name: "WORKFLOW_STEP_TIMEOUT" }, status: "failed" })
   })
 
   it("fails an attempt at its timeout", async () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({ report: async () => ({ default: folderWorkflow({ retries: { limit: 0 }, timeout: 20 }, waitForAbort) }) })
-    const started = await unwrap(startWorkflow("report"))
+    setWorkflowRuntimeRegistry({ report: async () => ({ default: syncWorkflow({ retries: { limit: 0 }, timeout: "20ms" }, waitForAbort) }) })
+    const started = await unwrap(useWorkflow("report").start())
 
     await tick()
     await tick()
 
     expect(attempts).toEqual(["sync"])
     expect(signals[0]?.aborted).toBe(true)
-    await expect(unwrap(getWorkflowRun("report", started.id))).resolves.toMatchObject({ error: { message: expect.stringContaining("timeout of 20 ms"), name: "WORKFLOW_STEP_TIMEOUT" }, status: "failed" })
-  })
-})
-
-describe("build", () => {
-  const roots: string[] = []
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-  })
-
-  async function stepFile(source: string): Promise<{ file: string, root: string }> {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-step-options-"))
-    roots.push(root)
-    const directory = join(root, "server", "workflows", "report")
-    await mkdir(directory, { recursive: true })
-    const file = join(directory, "01.sync.ts")
-    await writeFile(file, source)
-    return { file, root }
-  }
-
-  it("reads literal options from the step file", async () => {
-    const { file } = await stepFile([
-      "import type { WorkflowStepRetries } from '@vite-hub/workflow'",
-      "export const retries = { limit: 5, delay: '30 seconds' } satisfies WorkflowStepRetries",
-      "export const timeout = '2 minutes'",
-      "export default async function sync() {}",
-    ].join("\n"))
-
-    await expect(readWorkflowStepOptions(file)).resolves.toEqual({ retries: { delay: "30 seconds", limit: 5 }, timeout: "2 minutes" })
-  })
-
-  it("rejects options that the build cannot read or that are invalid", async () => {
-    const dynamic = await stepFile("const limit = Number(process.env.LIMIT)\nexport const retries = { limit }\nexport default async function sync() {}\n")
-    await expect(readWorkflowStepOptions(dynamic.file)).rejects.toMatchObject({ code: "WORKFLOW_STEP_OPTIONS_NOT_STATIC" })
-
-    const invalid = await stepFile("export const timeout = '1 fortnight'\nexport default async function sync() {}\n")
-    await expect(readWorkflowStepOptions(invalid.file)).rejects.toMatchObject({ code: "WORKFLOW_STEP_OPTIONS_INVALID" })
-  })
-
-  it("writes the retry limit and the timeout into the Vercel step", async () => {
-    const { root } = await stepFile("export const retries = { limit: 5 }\nexport const timeout = '2 minutes'\nexport default async function sync() {}\n")
-
-    const artifacts = await writeProviderEntries(root, { driver: "vercel" })
-    const native = await readFile(artifacts.vercelNativeFiles[0]!, "utf8")
-
-    expect(native).toMatch(/Step0\.maxRetries = 5/)
-    expect(native).toContain(`runWorkflowStepAttempt("report/01.sync.ts", "2 minutes"`)
-    await expect(assertVercelStepRetries(artifacts.providerDefinitions)).resolves.toBeUndefined()
-  })
-
-  it("fails a Vercel build whose step sets a retry delay", async () => {
-    const { root } = await stepFile("export const retries = { limit: 5, delay: '1 minute' }\nexport default async function sync() {}\n")
-
-    const artifacts = await writeProviderEntries(root, { driver: "vercel" })
-
-    await expect(assertVercelStepRetries(artifacts.providerDefinitions)).rejects.toMatchObject({ code: "WORKFLOW_STEP_RETRY_DELAY_UNSUPPORTED" })
+    await expect(unwrap(useWorkflow("report").get(started.id))).resolves.toMatchObject({ error: { message: expect.stringContaining("timeout of 20ms"), name: "WORKFLOW_STEP_TIMEOUT" }, status: "failed" })
   })
 })

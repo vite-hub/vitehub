@@ -1,8 +1,60 @@
+import { table } from "../envelope.ts"
+import { callConsole, write } from "./call.ts"
+
+import type { ConsoleInvitation, ConsoleMemberEntry } from "@vite-hub/internal/console-operations"
 import type { ConsoleNamespaceDescriptions, ConsolePresenters } from "./call.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  invitations: "List, create, and cancel the invitations of a team in the ViteHub Console. Needs `vitehub login`.",
-  members: "List the members of a team in the ViteHub Console, and change or remove them. Needs `vitehub login`.",
+  invitations: "List, create, resend, cancel, and accept the invitations of a team in the ViteHub Console. The Console sends no email: give the invited person the link. Needs `vitehub login`.",
+  members: "List the members of a team in the ViteHub Console, change their role or apps, and remove them. Needs `vitehub login`.",
 }
 
-export const presenters: ConsolePresenters = {}
+function appsOf(member: Pick<ConsoleMemberEntry, "projectIds">): string {
+  if (!member.projectIds) return "all"
+  return `${member.projectIds.length} app${member.projectIds.length === 1 ? "" : "s"}`
+}
+
+function invitationRows(invitations: readonly ConsoleInvitation[]): string {
+  return `${table([["id", "invitee", "role", "expires", "link"], ...invitations.map(item => [item.id, item.invitee, item.role, item.expiresAt, item.link])])}\n`
+}
+
+export const presenters: ConsolePresenters = {
+  "invitations.accept": async (call) => {
+    const result = await callConsole(call, "invitations.accept")
+    return write(call, result, `Joined ${result.team.name} as ${result.member.role}.\n`)
+  },
+  "invitations.cancel": async (call) => {
+    const result = await callConsole(call, "invitations.cancel")
+    return write(call, result, `Canceled the invitation of ${result.invitation.invitee}.\n`)
+  },
+  "invitations.create": async (call) => {
+    const result = await callConsole(call, "invitations.create")
+    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}.\n${result.next}\n`)
+  },
+  "invitations.list": async (call) => {
+    const { invitations, team } = await callConsole(call, "invitations.list")
+    return write(call, { invitations, team }, invitations.length ? invitationRows(invitations) : `Team ${team.name} has no pending invitations. Run \`vitehub invitations create --email <address>\`.\n`)
+  },
+  "invitations.mine": async (call) => {
+    const { invitations } = await callConsole(call, "invitations.mine")
+    return write(call, { invitations }, invitations.length
+      ? `${table([["id", "team", "role", "expires"], ...invitations.map(item => [item.id, item.teamName, item.role, item.expiresAt])])}\n`
+      : "You have no pending invitations.\n")
+  },
+  "invitations.resend": async (call) => {
+    const result = await callConsole(call, "invitations.resend")
+    return write(call, result, `Renewed the invitation of ${result.invitation.invitee}.\n${result.next}\n`)
+  },
+  "members.list": async (call) => {
+    const { members, team } = await callConsole(call, "members.list")
+    return write(call, { members, team }, `${table([["id", "name", "email", "role", "apps"], ...members.map(item => [item.id, item.name, item.email ?? "", item.role, appsOf(item)])])}\n`)
+  },
+  "members.remove": async (call) => {
+    const result = await callConsole(call, "members.remove")
+    return write(call, result, `Removed ${result.member.name} from the team.\n`)
+  },
+  "members.update": async (call) => {
+    const { member } = await callConsole(call, "members.update")
+    return write(call, { member }, `${member.name} is now ${member.role}${member.projectIds ? ` and reaches ${appsOf(member)} of the team` : ""}.\n`)
+  },
+}

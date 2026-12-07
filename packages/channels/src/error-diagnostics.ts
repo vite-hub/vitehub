@@ -8,17 +8,29 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel }: { channel: string }) => `The Channel Definition "${channel}" is missing or failed to load.`,
       fix: "Add `server/channels/<name>.ts` with a default export from `defineChannel()`. Read `error.cause` for the load error.",
     },
+    CHANNEL_INVALID_RECEIVE: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Pass the raw event that the adapter's `receive()` reads, or `{ name, id, data }` with a non-empty `name` and `id` when the adapter has no `receive()`. Use JSON-safe `data` and give the event name an `on` handler function.",
+    },
     CHANNEL_INVALID_SEND: {
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass non-empty text and an options object. Send through a Channel whose adapter has `send`, such as `slack()` or `{ kind, send }`.",
+    },
+    CHANNEL_PULL_FAILED: {
+      why: ({ channel, kind }: { channel: string, kind: string }) => `The "${kind}" adapter of Channel "${channel}" failed to pull events.`,
+      fix: "Read `error.cause` for the adapter error. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`.",
     },
     CHANNEL_RECEIPT_STORE_FAILED: {
       why: ({ channel, deliveryId }: { channel: string, deliveryId: string }) => `Channel "${channel}" sent delivery "${deliveryId}" but could not save its receipt.`,
       fix: "Do not retry automatically. Read `error.cause` for the store error and check the delivery in the provider before you send again.",
     },
-    CHANNEL_TRIGGER_FAILED: {
-      why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
-      fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
+    CHANNEL_RECEIVE_FAILED: {
+      why: ({ channel, name }: { channel: string, name: string }) => `Channel "${channel}" could not run or queue the \`on\` handler of event "${name}".`,
+      fix: "Read `error.cause` for the handler or Queue error. The event ID is free again, so receive the event again to retry it.",
+    },
+    CHANNEL_RECEIVE_IN_PROGRESS: {
+      why: ({ channel, id }: { channel: string, id: string }) => `Channel "${channel}" is still taking the event ${JSON.stringify(id)} from an earlier \`receive()\`.`,
+      fix: "Receive the event again later. The repeat then is a `duplicate`, or runs the event when the first `receive()` failed.",
     },
     CHANNEL_SEND_FAILED: {
       why: ({ channel, detail, kind }: { channel: string, detail?: string, kind: string }) => `The "${kind}" adapter of Channel "${channel}" failed to send the message.${detail ? ` ${detail}` : ""}`,
@@ -28,13 +40,51 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ key }: { key: string }) => `Another send with the idempotency key ${JSON.stringify(key)} is still running.`,
       fix: "Send again after the first send ends. The repeat then gets the receipt of the first send, or sends the message when the first send failed.",
     },
+    CHANNEL_SEND_PACED: {
+      why: ({ channel, retryAfter }: { channel: string, retryAfter: number }) => `Channel "${channel}" is in a send interval. The next send can go in ${retryAfter} seconds.`,
+      fix: "Send again after `error.retryAfter` seconds. In a Queue handler, cap each retry delay at 3600 seconds and allow enough attempts for the full wait.",
+    },
     CHANNEL_STORE_FAILED: {
-      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys.`,
+      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
+    },
+    CHANNEL_TRIGGER_FAILED: {
+      why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
+      fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
     },
   },
 })
 
+/** The errors of the Bluesky adapter, returned as the `cause` of a Channel error. */
+export const blueskyErrors = /*#__PURE__*/ defineErrors({
+  docs: "https://vitehub.dev/docs/channels/diagnostics",
+  codes: {
+    BLUESKY_CONNECTIONS_LOAD_FAILED: {
+      why: "The Bluesky adapter could not load Connections.",
+      fix: "Install `@vite-hub/connections`. If it is already installed, read `error.cause` for the load error.",
+    },
+    BLUESKY_NOT_CONNECTED: {
+      why: ({ connection }: { connection: string }) => `The Connection "${connection}" has no Bluesky account yet.`,
+      fix: "Set the app password with `vitehub connections set-key <name>`, then send again.",
+    },
+    BLUESKY_POST_INVALID: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Send text of at most 300 graphemes and 3,000 UTF-8 bytes, with one link card or up to 4 images, each with `alt` text and at most 1 MB. Labels are `porn`, `sexual`, `nudity`, or `graphic-media`.",
+    },
+    BLUESKY_PULL_CURSOR_INVALID: {
+      why: "The cursor is not a Bluesky notification timestamp.",
+      fix: "Pass the cursor from the last successful Bluesky pull, or omit it to start from the newest page.",
+    },
+    BLUESKY_PULL_INCOMPLETE: {
+      why: ({ pages }: { pages: number }) => `The Bluesky pull did not cover the reconciliation window in ${pages} pages.`,
+      fix: "Keep the last successful cursor and retry with a larger page limit (up to 100).",
+    },
+    BLUESKY_REPLY_NOT_ALLOWED: {
+      why: ({ did }: { did: string }) => `The adapter does not reply to ${did}, because it is not in \`replyTo.dids\`.`,
+      fix: "Reply only to accounts that you list in `bluesky({ replyTo: { dids } })`. Anyone can mention a public account, so list only the DIDs that you trust.",
+    },
+  },
+})
 
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
@@ -53,15 +103,11 @@ export const channelsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     CHANNELS_C0008: {
       ...dynamicError,
-      fix: "Make `send` of the adapter in `defineChannel({ adapter })` a function, or remove `send` from the adapter.",
+      fix: "Make `send` and `receive` of the adapter in `defineChannel({ adapter })` functions, or remove them from the adapter.",
     },
     CHANNELS_C0009: {
       ...dynamicError,
       fix: "Pass `defineChannel({ on })` an object that maps each non-empty event name to a function or to a trigger from `defineChannelTrigger()`.",
-    },
-    CHANNELS_C0010: {
-      ...dynamicError,
-      fix: "Use `webhook()` or `stripe()` as the adapter of a Channel with `on` handlers, or make the target a trigger from `defineChannelTrigger()`.",
     },
     CHANNELS_C0011: {
       ...dynamicError,

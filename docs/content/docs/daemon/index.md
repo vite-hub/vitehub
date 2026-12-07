@@ -62,8 +62,8 @@ Pick Daemon for work that must stay on, such as a stream reader. Pick Schedule f
   With a Default Database, servers share one Lease for each Daemon. A new holder starts in about 30 seconds.
   :::
 
-  :::product-feature-item{title="Node and Docker for now" icon="i-lucide-cloud-cog" to="/docs/daemon/hosts#host-support"}
-  Cloudflare and Vercel builds fail until support lands. Netlify and Deno cannot run a Daemon.
+  :::product-feature-item{title="Node, Docker, and Cloudflare" icon="i-lucide-cloud-cog" to="/docs/daemon/hosts#host-support"}
+  On Cloudflare, one Durable Object runs each Daemon. Vercel builds fail until support lands. Netlify and Deno cannot run a Daemon.
   :::
 ::
 

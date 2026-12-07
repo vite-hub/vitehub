@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
 
 describe("Sandbox definition boundaries", () => {
   it.each(["from", "contents"] as const)(
