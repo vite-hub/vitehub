@@ -53,7 +53,7 @@ export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean 
     const current = definition ?? generatedDefinition()
     return current !== undefined && current.canSend !== false
   },
-  async send(input) {
+  async send(input, options) {
     const generated = generatedDefinition()
     client ??= generated ? createEmail(generated) : undefined
     if (!client) throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({})
@@ -65,7 +65,7 @@ export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean 
     }
     else message = input
     const test = getViteHubTestMode()
-    if (test) return await test.backend("email", createTestEmail).send(message)
-    return await client.send(message)
+    if (test) return await test.backend("email", createTestEmail).send(message, options)
+    return await client.send(message, options)
   },
 }

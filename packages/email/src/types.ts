@@ -1,4 +1,4 @@
-import type { ResultError } from "@vite-hub/runtime"
+import type { Duration, ResultError } from "@vite-hub/runtime"
 import type { EmailCapabilities } from "./capabilities.ts"
 
 export type MaybePromise<T> = T | Promise<T>
@@ -198,13 +198,22 @@ export type EmailResult<TData> =
   | [error: EmailError, data: undefined]
   | [error: undefined, data: TData]
 
+/** The options of `send()`. */
+export interface EmailSendOptions {
+  /** Stops the send when it aborts. `send()` returns `EMAIL_PROVIDER_FAILED`, and the provider can have accepted the message. */
+  signal?: AbortSignal
+  /** The longest time to wait for the provider, such as `"10s"`. `send()` returns `EMAIL_TIMEOUT` when it passes. */
+  timeout?: Duration
+}
+
 /** `createEmail()` clients take an `EmailMessage`. The `email` helper also takes an `EmailTemplateMessage`. */
 export interface EmailClient<TMessage = EmailMessage> {
   /** What the driver can do. A `send()` with an option whose flag is `false` returns `EMAIL_OPERATION_UNSUPPORTED`. */
   readonly capabilities: EmailCapabilities
   /**
    * Sends one message and returns `[error, data]`. `data` tells that the provider accepted the message.
-   * `EMAIL_NOT_CONFIGURED` and an invalid driver throw, because the config must change.
+   * `EMAIL_NOT_CONFIGURED` and an invalid driver throw, because the config must change. A `timeout` that is not a
+   * duration throws `RUNTIME_DURATION_INVALID`.
    */
-  send: (message: TMessage) => Promise<EmailResult<EmailSendResult>>
+  send: (message: TMessage, options?: EmailSendOptions) => Promise<EmailResult<EmailSendResult>>
 }

@@ -142,7 +142,6 @@ interface InternalEmailVitePluginOptions {
   hosting?: string
   importBase?: string
   runtimeEnvImport?: string
-  workflowDriver?: string
 }
 
 function isRuntimeEnvEntry(value: unknown): value is { default?: unknown, secret: boolean, source: Record<string, unknown> } {
@@ -653,7 +652,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       if (smtp && cloudflare) {
         throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "smtp" })
       }
-      vercel = hosting === "vercel" || internalOptions.workflowDriver === "vercel"
+      vercel = hosting === "vercel"
       contributeServerEnv(config, "email", emailServerEnv(configured.options))
       updateTemplateRoots(resolveEmailProjectRoot(config))
       if (cloudflare && configureNitroCloudflareWorkers(config as Record<string, unknown>, cloudflareEmail)) addedEmailBinding = true

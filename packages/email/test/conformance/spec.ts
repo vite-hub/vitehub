@@ -62,6 +62,20 @@ export function defineEmailConformanceSuite(host: EmailConformanceHost): void {
       expect(host.delivered()).toBe(before)
     })
 
+    it("delivers nothing when the signal is already aborted", async () => {
+      const before = host.delivered()
+      const [error] = await client.send(base, { signal: AbortSignal.abort() })
+      expect(error?.code).toBe("EMAIL_PROVIDER_FAILED")
+      expect(error?.retryable).toBe(false)
+      expect(host.delivered()).toBe(before)
+    })
+
+    it("sends with a signal and a timeout", async () => {
+      const [error, sent] = await client.send(base, { signal: new AbortController().signal, timeout: "30s" })
+      expect(error).toBeUndefined()
+      expect(sent?.driver).toBe(host.name)
+    })
+
     it.skipIf(!host.failure)("returns a typed error with retryable for a provider failure", async () => {
       host.failure?.arm()
       const [error, sent] = await send(base)

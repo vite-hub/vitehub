@@ -3,6 +3,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { emailProviderError, isEmailProviderError } from "./provider.ts"
 import { createEmailDriverResolver } from "./driver.ts"
 import { customEmailCapabilities } from "./driver-capabilities.ts"
+import { readTimeout, runWithSendOptions } from "./send-options.ts"
 import { applyUnsubscribe } from "./drivers/shared.ts"
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -89,7 +90,8 @@ export function createEmail(options: EmailDefinition): EmailClient {
 
   return {
     capabilities,
-    async send(message) {
+    async send(message, sendOptions) {
+      const timeout = readTimeout(sendOptions)
       let driverName = "unknown"
       try {
         const driver = await resolveDriver()
@@ -100,7 +102,13 @@ export function createEmail(options: EmailDefinition): EmailClient {
         if (unsupported) return [markRetryable(unsupportedOperation("EMAIL", driver.capabilities ?? capabilities, unsupported), false), undefined]
         await driver.initialize?.()
         const preparedMessage = applyUnsubscribe(message, driver.name)
-        const [failure, sent] = await driver.send(preparedMessage, { attempt: 1, driver: driver.name, meta: {}, signal: undefined })
+        const [failure, sent] = await runWithSendOptions(
+          sendOptions,
+          timeout,
+          driver.name,
+          preparedMessage.idempotencyKey !== undefined,
+          signal => Promise.resolve(driver.send(preparedMessage, { attempt: 1, driver: driver.name, meta: {}, signal })),
+        )
         if (failure) return [sendError(failure, driverName), undefined]
         if (typeof sent.id !== "string" || sent.id.trim().length === 0) {
           const cause = new Error(`The ${driverName} Email driver returned an invalid message id.`)

@@ -187,6 +187,19 @@ describe("primitives", () => {
     expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`resolveSandbox` no longer exists in `vite-hub/sandbox`")
   })
 
+  it("applies the Email table", async () => {
+    const cwd = await createApp({
+      "server/api/outbox.ts": [
+        "import { emailOutboxRuntimeId } from \"vite-hub/email\"",
+        "import { listEmailOutbox } from \"@vite-hub/email/runtime/console\"",
+        "export const captured = () => listEmailOutbox(emailOutboxRuntimeId)",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`emailOutboxRuntimeId` no longer exists in `vite-hub/email`. Import `emailOutboxRuntimeId` from `@vite-hub/email/runtime/console`")
+  })
+
   it("applies the Shell table", async () => {
     const cwd = await createApp({
       "server/api/search.ts": [

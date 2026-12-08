@@ -12,6 +12,7 @@ import {
   type EmailResult,
   type EmailMessage,
   type EmailSendMessage,
+  type EmailSendOptions,
   type EmailSendResult,
   type RenderedEmail,
 } from "../src/index.ts"
@@ -60,7 +61,7 @@ it("exports the portable Email contract", () => {
   expectTypeOf<EmailAddress>().toEqualTypeOf<string | { email: string; name?: string }>()
   expectTypeOf(createEmail).parameters.toEqualTypeOf<[options: EmailDefinition]>()
   expectTypeOf(createEmail).returns.toEqualTypeOf<EmailClient>()
-  expectTypeOf(email.send).parameters.toEqualTypeOf<[message: EmailSendMessage]>()
+  expectTypeOf(email.send).parameters.toEqualTypeOf<[message: EmailSendMessage, options?: EmailSendOptions | undefined]>()
   expectTypeOf(email.send).returns.toEqualTypeOf<Promise<EmailResult<EmailSendResult>>>()
   expectTypeOf(email.canSend).toEqualTypeOf<boolean>()
   expectTypeOf(message.to).toEqualTypeOf<EmailAddressList>()
