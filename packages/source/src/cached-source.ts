@@ -36,7 +36,7 @@ export function cachedSource<const TReader extends KeyedSourceReader>(
 
   async function readCached(key: Key) {
     cachedGet ??= import("nitro/cache").then(({ defineCachedFunction }) => defineCachedFunction(
-      async (value: Key) => {
+      async (value: Key): Promise<Value> => {
         const result = await get.call(reader, value)
         if (isFailedResult(result)) {
           failures.set(result[0], result)

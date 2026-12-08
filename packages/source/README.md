@@ -71,6 +71,7 @@ const articles = defineSource({
 })
 
 const [error, article] = await useSource(articles).get("article_123")
+if (error) throw error
 article.data.title
 article.metadata.version
 ```

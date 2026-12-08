@@ -65,7 +65,7 @@ describe("cached Source readers", () => {
   it("returns a failed result without caching it", async () => {
     const failure = { code: "SOURCE_FAILED" }
     const get = vi.fn(async (key: string): Promise<[typeof failure, undefined] | [undefined, string]> => get.mock.calls.length === 1 ? [failure, undefined] : [undefined, key])
-    const source = cachedSource({ get }, { name: "failure" })
+    const source = cachedSource({ get: (key: string) => get(key) }, { name: "failure" })
 
     await expect(source.get("news")).resolves.toEqual([failure, undefined])
     await expect(source.get("news")).resolves.toEqual([undefined, "news"])

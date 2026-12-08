@@ -150,7 +150,7 @@ const remote = github({ auth: false, repo: "vite-hub/vitehub" })
 const matches = glob({ include: "**/*.md" })
 const document = markdown({ content: "# ok", workspacePath: "readme.md" })
 
-export default { fetch: async () => new Response((await useSource(local).read("ok"))[1] + (await useSource(inline).read("inline.txt"))[1] + remote.name + matches.name + document.name) }
+export default { fetch: async () => new Response(String((await useSource(local).read("ok"))[1]) + String((await useSource(inline).read("inline.txt"))[1]) + remote.name + matches.name + document.name) }
 `),
         writeFile(join(appDir, "src/mcp.ts"), `
 import { mcpResources } from "vite-hub/source/mcp"
