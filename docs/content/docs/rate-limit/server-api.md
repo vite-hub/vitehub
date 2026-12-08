@@ -81,12 +81,13 @@ An app error handler that builds its own response must copy `error.headers`, or 
 ```ts [server/api/og.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
+import { toResponse } from 'vite-hub/runtime'
 
 export default defineEventHandler(async (event) => {
   const [error] = await checkRateLimit(event, 'og-image', { limit: 20, window: '1m' })
   // Over the limit, answer with the generic card instead of rendering one
   if (error?.code === 'RATE_LIMIT_LIMITED') return { image: '/og/generic.png' }
-  if (error) throw error
+  if (error) return toResponse(error)
   return { image: `/og/render.png?path=${encodeURIComponent(event.url.pathname)}` }
 })
 ```
@@ -96,7 +97,7 @@ export default defineEventHandler(async (event) => {
 - `RATE_LIMIT_LIMITED`, status 429, when the budget is used up. `error.data` has `limit`, `windowMs`, and, when the driver reports them, `remaining`, `used`, `resetAt`, and `retryAfter` in seconds.
 - `RATE_LIMIT_UNAVAILABLE`, status 503, when the check cannot run: the driver failed and `failure` is `deny`, the request has no client address and the call has no `key`, or the Cloudflare Durable Object or Rate Limiting binding is missing. `error.cause` has the driver error.
 
-With `failure: 'allow'`, an unavailable driver returns a decision with `cause` set to the driver error. `requireRateLimit()` throws the same errors as HTTP errors. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
+With `failure: 'allow'`, an unavailable driver returns a decision with `cause` set to the driver error. Use `toResponse(error)` to send a Result error with its HTTP status, including for requests that accept HTML. `requireRateLimit()` throws H3 HTTP errors. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
 
 ## Give back a request
 

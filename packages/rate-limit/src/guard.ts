@@ -13,7 +13,7 @@ import { getRateLimitRuntimeConfig, getRuntimeRateLimiter, isRateLimitPrerender,
 
 import type { ViteHubContext } from "@vite-hub/runtime"
 import type { CloudflareRateLimitBinding } from "./drivers/cloudflare.ts"
-import type { ResolvedRateLimitPolicy, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRequest, RateLimitRequestEvent, RateLimitResult, RateLimitRuntimeConfig, RateLimitUnavailableError, RequireRateLimitOptions } from "./types.ts"
+import type { ResolvedRateLimitPolicy, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitRequest, RateLimitRequestEvent, RateLimitResult, RateLimitRuntimeConfig, RateLimitUnavailableError, RequireRateLimitOptions } from "./types.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
 import { operationCapabilities, rateLimitUnavailable, rateLimitUnsupported } from "./errors.ts"
 import { isObject } from "@vite-hub/internal/object"
@@ -215,14 +215,22 @@ function refusalText(options: RequireRateLimitOptions, option: "code" | "message
  * Consumes one request from a managed Rate Limit inside a handler. Returns the decision when the request is allowed, so
  * `decision.refund()` can give the request back when its work fails. Otherwise it throws an HTTP error: `429` with
  * `Retry-After` when the limit is reached, `503` when the driver failed. `message` and `code` set the message and
- * `data.code` of the `429` error. A request without a key or a missing Cloudflare binding throws the
- * `RATE_LIMIT_UNAVAILABLE` error.
+ * `data.code` of the `429` error. A request without a key or a missing Cloudflare binding throws a `503` with
+ * `RATE_LIMIT_UNAVAILABLE` in `data.code` and the diagnostic in its cause chain.
  */
 export async function requireRateLimit(event: RateLimitRequestEvent, name: string, options: RequireRateLimitOptions): Promise<RateLimitDecision> {
   const message = refusalText(options, "message")
   const code = refusalText(options, "code")
   const outcome = await consumeRateLimit(event, name, options, "requireRateLimit")
-  if (outcome.setup) throw outcome.setup
+  if (outcome.setup) {
+    throw createError({
+      cause: outcome.setup,
+      data: { code: outcome.setup.code },
+      message: outcome.setup.message,
+      status: 503,
+      statusText: "Service Unavailable",
+    })
+  }
   const [error, decision] = outcome.result
   if (!error) return decision
 

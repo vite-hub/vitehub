@@ -42,14 +42,18 @@ function providerError(code: "RATE_LIMIT_LIMITED" | "RATE_LIMIT_UNAVAILABLE", ca
 }
 
 describe("rateLimit capability", () => {
-  it("preserves peek and reset on callback limiters", async () => {
+  it.each(["built-in", "custom"])("preserves peek and reset on %s callback limiters", async (kind) => {
     const { defineAgent } = await import("../src/index.ts")
     const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const counter = limiter()
+    const { enforcement, rejectedAttempts, scope } = counter.capabilities
+    const custom = { ...counter, capabilities: { enforcement, rejectedAttempts, scope } }
     const onAllowed = vi.fn(async (event: import("../src/capabilities/rate-limit.ts").RateLimitEvent) => {
+      expect(event.limiter.capabilities).toMatchObject({ peek: true, refund: kind === "built-in", reset: true })
       expect(await event.limiter.peek({ key: event.decision.key })).toMatchObject([undefined, { used: 1 }])
       expect(await event.limiter.reset({ key: event.decision.key })).toEqual([undefined, undefined])
     })
-    const agent = defineAgent({ capabilities: [rateLimit({ identity: () => "user", limiter: limiter(), onAllowed })], driver: { run: () => "ok" } })
+    const agent = defineAgent({ capabilities: [rateLimit({ identity: () => "user", limiter: kind === "built-in" ? counter : custom, onAllowed })], driver: { run: () => "ok" } })
     await expect(runAgentWithContext(agent, runtime(), {})).resolves.toBe("ok")
     expect(onAllowed).toHaveBeenCalledOnce()
   })

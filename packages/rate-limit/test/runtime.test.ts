@@ -1,4 +1,9 @@
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
+import { pathToFileURL } from "node:url"
+
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { toResponse } from "@vite-hub/runtime"
 import { createRequestLogger, initLogger } from "evlog"
 import { H3, HTTPError, mockEvent } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -9,7 +14,7 @@ import { durableObjectRateLimitDriver, rateLimitDurableObjectBinding } from "../
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
-import type { H3Event } from "h3"
+import type { H3Config, H3Event } from "h3"
 
 afterEach(() => {
   setRateLimitRuntimeConfig({ driver: "memory" })
@@ -132,6 +137,25 @@ describe("managed Rate Limit guard", () => {
     const [error, decision] = await checkRateLimit(requestEvent(), "background-checks", { limit: 1, window: "1m" })
     expect(decision).toBeUndefined()
     expect(error).toMatchObject({ code: "RATE_LIMIT_UNAVAILABLE", message: expect.stringContaining("`checkRateLimit()` could not determine a request key") })
+  })
+
+  it.each(["application/json", "text/html"])("preserves HTTP statuses through production Nitro for %s", async (accept) => {
+    const nitroRoot = dirname(createRequire(import.meta.url).resolve("nitro/package.json"))
+    const { default: onError }: { default: NonNullable<H3Config["onError"]> } = await import(pathToFileURL(join(nitroRoot, "dist/runtime/internal/error/prod.mjs")).href)
+    const app = new H3({ onError })
+      .get("/guard", async (event) => {
+        await requireRateLimit(event, "production-guard", { limit: 1, window: "1m" })
+        return "ok"
+      })
+      .get("/check", async (event) => {
+        const [error] = await checkRateLimit(event, "production-check", { key: accept, limit: 1, window: "1m" })
+        return error ? toResponse(error) : "ok"
+      })
+    const get = (path: string) => app.fetch(new Request(`https://example.com${path}`, { headers: { accept } }))
+
+    expect(await get("/guard")).toMatchObject({ status: 503 })
+    expect(await get("/check")).toMatchObject({ status: 200 })
+    expect(await get("/check")).toMatchObject({ status: 429 })
   })
 
   it("isolates budgets by stable ID", async () => {
@@ -369,14 +393,18 @@ describe("managed Rate Limit guard", () => {
     })).resolves.toMatchObject({ cause: expect.any(Error) })
   })
 
-  it("does not translate a missing binding into an H3 response", async () => {
+  it("throws an H3 503 with the missing binding diagnostic", async () => {
     setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
 
     await expect(requireRateLimit(Object.assign(requestEvent("192.0.2.5"), { env: {} }), "missing-binding", {
       key: "user",
       limit: 1,
       window: "1m",
-    })).rejects.toThrow("is not on the request")
+    })).rejects.toMatchObject({
+      data: { code: "RATE_LIMIT_UNAVAILABLE" },
+      message: expect.stringContaining("is not on the request"),
+      status: 503,
+    })
   })
 })
 

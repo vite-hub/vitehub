@@ -104,10 +104,17 @@ export function createClientRateLimit(options: ClientRateLimitOptions): (request
       // SAFETY: clientRateLimitIssue() accepts only windows such as `30s` or `1m`, and Rate Limit checks the window again.
       const window = policy.window as `${number}m`
       const [error, decision] = await shared(request, name, { key, limit: policy.limit, window })
-      const cause = decision && "cause" in decision ? decision.cause : undefined
-      if (decision && cause === undefined) return { allowed: true }
       const limited = limitedDecision(error)
       if (limited) return limited
+      const cause = decision && "cause" in decision ? decision.cause : undefined
+      const unavailable = decision && "reason" in decision && decision.reason === "unavailable"
+      if (error === undefined && decision && !unavailable) {
+        if ("allowed" in decision && decision.allowed === false) {
+          const retryAfter = "retryAfter" in decision ? decision.retryAfter : undefined
+          return typeof retryAfter === "number" ? { allowed: false, retryAfter } : { allowed: false }
+        }
+        if (cause === undefined) return { allowed: true }
+      }
       console.error(`[vitehub] ${options.unavailable}, so it counts it in the memory of this process.`, isObject(error) && "cause" in error ? error.cause : error ?? cause)
     }
     return memory(key, policy)

@@ -45,11 +45,13 @@ it("memoryClientRateLimit opens a new window after the old one ends", () => {
 })
 
 describe("createClientRateLimit", () => {
-  it("counts in the shared Rate Limit under its name", async () => {
+  it.each(["result", "legacy"])("honors shared %s refusals", async (shape) => {
     const calls: unknown[] = []
     const shared: SharedRateLimit = async (_, name, options) => {
       calls.push([name, options])
-      return calls.length <= options.limit ? [undefined, { limit: options.limit }] : [{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined]
+      if (calls.length <= options.limit) return [undefined, { limit: options.limit }]
+      if (shape === "legacy") return [undefined, { allowed: false, retryAfter: 30 }]
+      return [{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined]
     }
     const limit = createClientRateLimit({ name: "comments", shared, unavailable: "Comments could not count this comment in Rate Limit" })
     const policy = { limit: 1, window: "1m" }

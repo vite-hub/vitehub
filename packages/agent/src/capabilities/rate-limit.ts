@@ -1,4 +1,3 @@
-import * as v from "valibot"
 import { defineCapability } from "../capability-runtime.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
@@ -192,8 +191,10 @@ async function resolveScope(
   return stableKeyPart(id)
 }
 
-function hasInspectionMethods(limiter: RateLimitCapabilityLimiter): limiter is RateLimiter {
-  return v.is(v.object({ peek: v.function(), reset: v.function() }), limiter)
+function isCompleteLimiter(limiter: RateLimitCapabilityLimiter): limiter is RateLimiter {
+  return typeof limiter.peek === "function" && typeof limiter.reset === "function"
+    && typeof limiter.capabilities.peek === "boolean" && typeof limiter.capabilities.refund === "boolean"
+    && typeof limiter.capabilities.reset === "boolean"
 }
 
 async function resolveLimiter(
@@ -204,9 +205,14 @@ async function resolveLimiter(
   if (!resolved || typeof resolved.consume !== "function") {
     throw agentDiagnostics.AGENT_R0162({ message: "[vitehub] rateLimit({ limiter }) must be a RateLimiter." })
   }
-  if (hasInspectionMethods(resolved)) return resolved
+  if (isCompleteLimiter(resolved)) return resolved
   return {
-    capabilities: { peek: Boolean(resolved.peek), refund: false, reset: Boolean(resolved.reset), ...resolved.capabilities },
+    capabilities: {
+      ...resolved.capabilities,
+      peek: resolved.capabilities.peek ?? Boolean(resolved.peek),
+      refund: resolved.capabilities.refund ?? false,
+      reset: resolved.capabilities.reset ?? Boolean(resolved.reset),
+    },
     consume: resolved.consume.bind(resolved),
     policy: resolved.policy,
     peek: resolved.peek?.bind(resolved) ?? (async () => [unsupportedOperation("RATE_LIMIT", { peek: false }, "peek", "This Capability limiter does not support peek()."), undefined]),
