@@ -31,7 +31,7 @@ describe("Workspace files inspection", () => {
   })
 
   it("shows mounted files when the Store exposes history methods but retains no history", async () => {
-    mocks.refs.mockRejectedValue(Object.assign(new Error("No retained history"), { code: "WORKSPACE_R0069" }))
+    mocks.refs.mockRejectedValue(Object.assign(new Error("No retained history"), { code: "WORKSPACE_OPERATION_UNSUPPORTED" }))
     mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await filesHandler(filesRequest())).toEqual({ paths: ["AGENTS.md"], repository: "bot", revision: "current" })
     expect(mocks.glob).toHaveBeenCalledOnce()
@@ -50,7 +50,7 @@ describe("Workspace files inspection", () => {
   })
 
   it("reads a mounted file using the current revision returned by the browser descriptor", async () => {
-    mocks.refs.mockRejectedValue(Object.assign(new Error("No retained history"), { code: "WORKSPACE_R0069" }))
+    mocks.refs.mockRejectedValue(Object.assign(new Error("No retained history"), { code: "WORKSPACE_OPERATION_UNSUPPORTED" }))
     mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await filesHandler(filesRequest({ path: "AGENTS.md", revision: "current" }))).toEqual({
       path: "AGENTS.md", content: "test", revision: "current", size: 4,
