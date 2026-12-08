@@ -15,23 +15,36 @@ import { workspaceRenames } from "./workspace.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
 
-export type { ContextField, NumberDuration, NumberUnit, RemovedExport, RemovedMethod, RemovedOption, RenamedErrorCode, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
+export type {
+  ContextField,
+  NumberDuration,
+  NumberUnit,
+  RemovedExport,
+  RemovedMethod,
+  RemovedOption,
+  RenamedErrorCode,
+  RenamedMethod,
+  RenamedOption,
+  RenamedResultField,
+  RenameRow,
+  TupleResult,
+} from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
-  ...kvRenames,
-  ...queueRenames,
-  ...workflowRenames,
   ...blobRenames,
-  ...sandboxRenames,
-  ...sandboxTaskRenames,
-  ...shellRenames,
-  ...databaseRenames,
-  ...workspaceRenames,
-  ...scheduleRenames,
-  ...rateLimitRenames,
   ...browserRenames,
   ...channelsRenames,
+  ...databaseRenames,
   ...emailRenames,
+  ...kvRenames,
+  ...queueRenames,
+  ...rateLimitRenames,
+  ...sandboxRenames,
+  ...sandboxTaskRenames,
+  ...scheduleRenames,
+  ...shellRenames,
+  ...workflowRenames,
+  ...workspaceRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

@@ -18,6 +18,7 @@ describe("Cloudflare Rate Limit driver", () => {
     expect(limit).toHaveBeenCalledWith({ delta: 1, key: "user-1" })
     expect(limiter.capabilities).toMatchObject({
       enforcement: "best-effort",
+      exactCost: false,
       rejectedAttempts: "unknown",
       scope: "location",
       windows: [10_000, 60_000],

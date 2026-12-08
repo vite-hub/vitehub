@@ -19,7 +19,6 @@ defineRateLimitConformanceSuite({
   capabilities: memoryRateLimitCapabilities,
   counts: true,
   create: options => createRateLimiter({ ...options, driver: memoryRateLimitDriver({ now: () => clock }), name: "conformance" }),
-  exactCost: true,
   name: "memory",
   slidingExact: true,
   windowReset: true,

@@ -2,7 +2,8 @@ import { toResultError } from "@vite-hub/runtime"
 
 import type { Duration, Result } from "@vite-hub/runtime"
 import type { RateLimitDriver, RateLimitDriverInput, RateLimitDriverPeekResult } from "../types.ts"
-import { kvRateLimitCapabilities, rateLimitAlgorithmsOf } from "../capabilities.ts"
+import { kvRateLimitCapabilities } from "../capabilities.ts"
+import { rateLimitAlgorithmsOf } from "../internal/algorithms.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 type KVOperationResult<T> = Result<T>

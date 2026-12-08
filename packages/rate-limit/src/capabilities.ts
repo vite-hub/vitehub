@@ -1,6 +1,6 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
-import type { RateLimitAlgorithm } from "./types.ts"
+export { rateLimitAlgorithmsOf } from "./internal/algorithms.ts"
 
 /**
  * What the driver of a Rate Limit can do. `limiter.capabilities` lists the algorithms of its driver, and a policy with
@@ -9,6 +9,8 @@ import type { RateLimitAlgorithm } from "./types.ts"
 export type RateLimitCapabilities = {
   /** `consume({ cost })` counts a request of that size as one call. */
   readonly cost: boolean
+  /** A call with a `cost` never passes `limit`. When it is `false`, a call can pass the limit by up to its cost. */
+  readonly exactCost: boolean
   /** `algorithm: "fixed-window"` counts requests in windows that start at fixed times. */
   readonly "fixed-window": boolean
   /** `peek()` reads the counter of a key without consuming a token. */
@@ -23,16 +25,10 @@ export type RateLimitCapabilities = {
   readonly "token-bucket": boolean
 }
 
-const algorithmNames: readonly RateLimitAlgorithm[] = ["fixed-window", "sliding-window", "token-bucket"]
-
-/** The algorithms that a driver counts with, from its capabilities. */
-export function rateLimitAlgorithmsOf(capabilities: RateLimitCapabilities): readonly RateLimitAlgorithm[] {
-  return algorithmNames.filter(name => capabilities[name])
-}
-
 /** The memory driver counts in this process. */
 export const memoryRateLimitCapabilities: RateLimitCapabilities = defineDriverCapabilities("memory", {
   cost: true,
+  exactCost: true,
   "fixed-window": true,
   peek: true,
   refund: true,
@@ -44,6 +40,7 @@ export const memoryRateLimitCapabilities: RateLimitCapabilities = defineDriverCa
 /** The `kv` driver counts in the KV store of the app. */
 export const kvRateLimitCapabilities: RateLimitCapabilities = defineDriverCapabilities("kv", {
   cost: true,
+  exactCost: true,
   "fixed-window": true,
   peek: true,
   refund: true,
@@ -57,6 +54,7 @@ export const kvRateLimitCapabilities: RateLimitCapabilities = defineDriverCapabi
 /** The `durable-object` driver counts in one Durable Object for each key. */
 export const durableObjectRateLimitCapabilities: RateLimitCapabilities = defineDriverCapabilities("durable-object", {
   cost: true,
+  exactCost: true,
   "fixed-window": true,
   peek: true,
   refund: true,
@@ -71,6 +69,7 @@ export const durableObjectRateLimitCapabilities: RateLimitCapabilities = defineD
 /** The `cloudflare` driver counts in the Workers Rate Limiting binding, which has only `limit()`. */
 export const cloudflareRateLimitCapabilities: RateLimitCapabilities = defineDriverCapabilities("cloudflare", {
   cost: true,
+  exactCost: false,
   "fixed-window": true,
   peek: false,
   refund: false,
@@ -78,6 +77,7 @@ export const cloudflareRateLimitCapabilities: RateLimitCapabilities = defineDriv
   "sliding-window": false,
   "token-bucket": false,
 }, {
+  exactCost: "The Workers Rate Limiting binding adds the cost as the `delta` of `limit()`. A call can pass the limit by up to its cost.",
   peek: `The "cloudflare" Rate Limit driver cannot read a counter without consuming a token.`,
   refund: `The "cloudflare" Rate Limit driver cannot give back a request.`,
   reset: `The "cloudflare" Rate Limit driver cannot reset a counter.`,
