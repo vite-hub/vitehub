@@ -47,6 +47,8 @@ The check uses installed Playwright Chromium, the real Console components, and i
 CONSOLE_TEST_URL=http://127.0.0.1:3087 node --test packages/vite-hub/test/console-icon.browser.mjs
 ```
 
+`packages/vite-hub/test/console-account-shots.browser.mjs <out-dir> [name]` draws the account screens (team settings, members, API keys, account settings) with synthetic data, at 1280px and 390px, light and dark. The playground has no account mode, so the script serves the account page and the account API from the browser, over the same Console components. Run it against the server above: `CONSOLE_TEST_URL=http://127.0.0.1:3087 node packages/vite-hub/test/console-account-shots.browser.mjs .cache/ui-shots/run`.
+
 To prove that a change does not move pixels, such as a token rename, capture every Console route on the base and on your branch, and compare the captures:
 
 ```bash

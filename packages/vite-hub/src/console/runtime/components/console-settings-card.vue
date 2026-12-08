@@ -15,7 +15,11 @@ const id = props.headingId ?? generated;
 <template>
   <section class="vitehub-settings-card" :data-danger="danger ? '' : undefined" :aria-labelledby="id">
     <div class="vitehub-settings-card__body">
-      <h2 :id="id" tabindex="-1" class="text-base font-semibold text-highlighted outline-none">{{ title }}</h2>
+      <div v-if="$slots.headerAction" class="flex items-center justify-between gap-3">
+        <h2 :id="id" tabindex="-1" class="text-base font-semibold text-highlighted outline-none">{{ title }}</h2>
+        <slot name="headerAction" />
+      </div>
+      <h2 v-else :id="id" tabindex="-1" class="text-base font-semibold text-highlighted outline-none">{{ title }}</h2>
       <p v-if="description" class="mt-1.5 max-w-150 text-sm text-pretty text-muted">{{ description }}</p>
       <div v-if="$slots.default" class="mt-3.5">
         <slot />
