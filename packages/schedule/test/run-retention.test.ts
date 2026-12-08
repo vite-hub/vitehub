@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
-import { createKVStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
 import { useSchedule } from "../src/schedule.ts"
+import { installInlineStartedSchedules } from "./started-runtime.ts"
 
 import type { ScheduleKVStorage } from "../src/runtime/kv-storage.ts"
 import type { ScheduleRunRecord } from "../src/types.ts"
@@ -114,14 +114,13 @@ it("expires a completed one-shot with its attempt and without leaving a newest m
   const store = createKVScheduleRunStore({ kvStore, retention: "1 minute" })
   setScheduleRunStore(store)
   const handler = vi.fn()
-  const startedStore = createKVStartedScheduleStore({ kvStore })
-  installStartedSchedules({ registry: { reminder: async () => ({ run: handler }) }, store: startedStore })
+  installInlineStartedSchedules({ reminder: async () => ({ run: handler }) })
   const at = new Date("2026-01-01T00:00:00Z")
   const [error, schedule] = await useSchedule("reminder").start({ at })
   expect(error).toBeUndefined()
-  await runStartedSchedules({ scheduledAt: at, waitUntil: () => {} })
+  await vi.waitFor(async () => expect((await store.listRuns({ scheduleId: schedule!.id }))[0]?.status).toBe("completed"))
   expect(handler).toHaveBeenCalledOnce()
-  expect(await startedStore.get(schedule!.id)).toBeUndefined()
+  expect((await useSchedule("reminder").get(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
   const [run] = await store.listRuns({ scheduleId: schedule!.id })
   const [attempt] = await store.listAttempts(run!.id)
   expect(run?.status).toBe("completed")

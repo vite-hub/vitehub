@@ -1,7 +1,6 @@
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { dirname, isAbsolute, relative, resolve } from "node:path"
 
-import { startedSchedulesTickName } from "./runtime/started-name.ts"
 
 import type { DiscoveredScheduleDefinition } from "./types.ts"
 
@@ -11,7 +10,7 @@ function registryEntries(file: string, definitions: DiscoveredScheduleDefinition
   const byName = new Map(definitions.map(definition => [definition.name, definition.handler]))
   return [...byName.keys()].sort().map((name) => {
     const handler = byName.get(name)!
-    if (!isAbsolute(handler) || name === startedSchedulesTickName) return `    ${JSON.stringify(name)}: true`
+    if (!isAbsolute(handler)) return `    ${JSON.stringify(name)}: true`
     const path = relative(dirname(file), handler).replaceAll("\\", "/")
     return `    ${JSON.stringify(name)}: typeof import(${JSON.stringify(path.startsWith(".") ? path : `./${path}`)}).default`
   })

@@ -680,7 +680,7 @@ describe("vitehub inspect capabilities", () => {
     const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
     expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "deno", "netlify", "process", "vercel"])
     const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
-    expect(byDriver.process.flags).toEqual({ catchUp: true, history: true, start: true })
+    expect(byDriver.process.flags).toEqual({ catchUp: true, details: true, history: true, list: true, start: true })
     expect(byDriver.deno.reasons.start).toContain("Deno.cron")
     for (const report of reports) {
       for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
@@ -760,7 +760,7 @@ describe("vitehub inspect capabilities", () => {
     const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
     expect(reports.map(report => report.driver).sort()).toEqual(["cdp", "cloudflare", "local"])
     const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
-    expect(byDriver.cdp.flags).toMatchObject({ actions: ["content"], liveHandoff: false })
+    expect(byDriver.cdp.flags).toMatchObject({ actions: ["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"], liveHandoff: false })
     expect(byDriver.cdp.reasons.liveHandoff).toContain("Browser Context")
     expect(byDriver.local.reasons.actions).toContain("Browser Run")
     for (const report of reports) {

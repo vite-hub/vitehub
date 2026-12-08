@@ -14,7 +14,6 @@ import { createOccurrenceClaims } from "./claims.ts"
 import { isScheduleDue } from "./due.ts"
 import { executeStaticSchedule, toRunId } from "./execute.ts"
 import { markLoggedScheduleError } from "./static.ts"
-import { runStartedSchedules } from "./started.ts"
 import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeRegistry, registerProcessScheduleDefinitions, setProcessScheduleRuntimeInstallation, setScheduleOccurrenceClaims, setScheduleRunStore, setScheduleRuntimeRegistry } from "./state.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
@@ -221,10 +220,6 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
           throw createScheduleError("SCHEDULE_NOT_DUE")
         }
         const definition = await entry.definition()
-        if (definition.run === runStartedSchedules) {
-          await runStartedSchedules({ scheduledAt: input.scheduledAt, waitUntil })
-          return
-        }
         const runId = toRunId("static", entry.name, input.scheduledAt)
         let logged = false
         try {
