@@ -241,10 +241,9 @@ export function resultFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisito
 }
 
 function reportMethod(ctx: RuleContext, row: RenamedMethod, node: unknown): void {
-  const receiver = row.receiverTo ?? row.receiver
   ctx.report(diagnostics.VHUB0033({
-    why: `\`${row.receiver}.${row.from}()\` of \`vite-hub/${row.module}\` is now \`${receiver}.${row.to}()\`. ViteHub no longer calls \`${row.from}\`.`,
-    fix: `Rename \`${row.receiver}.${row.from}\` to \`${receiver}.${row.to}\`.`,
+    why: `\`${row.receiver}.${row.from}()\` of \`vite-hub/${row.module}\` is now \`${row.receiver}.${row.to}()\`. ViteHub no longer calls \`${row.from}\`.`,
+    fix: `Rename \`${row.receiver}.${row.from}\` to \`${row.receiver}.${row.to}\`.`,
   }), { range: ctx.range(node) })
 }
 

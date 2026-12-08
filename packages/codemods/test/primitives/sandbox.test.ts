@@ -35,8 +35,8 @@ describe("primitives: sandbox", () => {
     ].join("\n")
     expect(planRenames("a.ts", code, renames)?.after).toBe([
       "import type { SandboxRuntime } from \"vite-hub/sandbox\"",
-      "const session = { fs: { async readFile(path) { return null }, writeFile: async () => {}, rm: remove, exists: async () => true } }",
-      "await open.fs.rename(\"a\", \"b\")",
+      "const session = { files: { async readFile(path) { return null }, writeFile: async () => {}, rm: remove, exists: async () => true } }",
+      "await open.files.rename(\"a\", \"b\")",
       "await open.other.read(\"a\")",
       "",
     ].join("\n"))
@@ -53,6 +53,8 @@ describe("primitives: sandbox", () => {
       "await session.files.list(\".\")",
       "const other = { files: [] }",
       "other.files.push(1)",
+      "const inbox = { files: { read() {}, list() {} } }",
+      "inbox.files.list()",
       "",
     ].join("\n")
     expect(planRenames("a.ts", code, renames)?.after).toBe([
@@ -66,6 +68,8 @@ describe("primitives: sandbox", () => {
       "await session.fs.list(\".\")",
       "const other = { files: [] }",
       "other.files.push(1)",
+      "const inbox = { files: { readFile() {}, list() {} } }",
+      "inbox.files.list()",
       "",
     ].join("\n"))
   })

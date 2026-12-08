@@ -248,7 +248,6 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       const row = present.find(entry => entry.kind === "renamed-method" && entry.receiver === receiver && entry.from === propertyKey(node))
       if (row?.kind === "renamed-method" && node.key.type === "Identifier" && !node.computed) {
         output.overwrite(start(node.key), end(node.key), node.type === "ObjectProperty" && node.shorthand ? `${row.to}: ${row.from}` : row.to)
-        if (row.receiverTo && owner?.type === "ObjectProperty" && owner.key.type === "Identifier" && !owner.computed) output.overwrite(start(owner.key), end(owner.key), row.receiverTo)
         changed = true
       }
       return
@@ -276,7 +275,6 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       const row = present.find(entry => entry.kind === "renamed-method" && entry.receiver === receiver && entry.from === method.name)
       if (row?.kind === "renamed-method") {
         output.overwrite(start(method), end(method), row.to)
-        if (row.receiverTo && !handleFieldRow(path, callee.object.object, receiver, present)) output.overwrite(start(callee.object.property), end(callee.object.property), row.receiverTo)
         changed = true
       }
     }

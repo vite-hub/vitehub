@@ -45,7 +45,7 @@ describe("vitehub/no-removed-apis: sandbox", () => {
     expect(messages.filter(message => message.includes("server/utils/runtime.ts"))).toHaveLength(4)
     expect(messages.some(message => message.includes("unrelated.ts"))).toBe(false)
     const text = JSON.stringify(result.diagnostics)
-    for (const [from, to] of [["read", "readFile"], ["remove", "rm"], ["move", "rename"]]) expect(text).toContain(`Rename \`files.${from}\` to \`fs.${to}\``)
+    for (const [from, to] of [["read", "readFile"], ["remove", "rm"], ["move", "rename"]]) expect(text).toContain(`Rename \`files.${from}\` to \`files.${to}\``)
   })
   it("reports the files namespace of a Sandbox handle and its session", async () => {
     const files = {

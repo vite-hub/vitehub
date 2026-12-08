@@ -58,7 +58,6 @@ export interface RenamedMethod {
   receiver: string
   from: string
   to: string
-  receiverTo?: string
 }
 
 export interface RenamedHandleField {
