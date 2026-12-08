@@ -76,11 +76,18 @@ function dialectOf(target: SessionDatabase): Dialect {
       now: sql`(extract(epoch from statement_timestamp()) * 1000)::bigint`,
       greatest: (left, right) => sql`greatest(${left}, ${right})`,
       least: (left, right) => sql`least(${left}, ${right})`,
-      atomic: async (lock, statements, select) => await database.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`)
-        for (const statement of statements) await tx.execute(statement)
-        return rowsOf(await tx.execute(select))
-      }),
+      atomic: async (lock, statements, select) => {
+        const locked = [sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`, ...statements]
+        const batch: unknown = Reflect.get(database, "batch")
+        if (typeof batch === "function") {
+          const results: unknown = await Reflect.apply(batch, database, [[...locked, select].map(statement => database.execute(statement))])
+          return rowsOf(Array.isArray(results) ? results.at(-1) : undefined)
+        }
+        return await database.transaction(async (tx) => {
+          for (const statement of locked) await tx.execute(statement)
+          return rowsOf(await tx.execute(select))
+        })
+      },
       all: async query => rowsOf(await database.execute(query)),
     }
   }
@@ -97,8 +104,6 @@ function dialectOf(target: SessionDatabase): Dialect {
   }
 }
 
-const kinds = new Set<unknown>(["view", "edit", "live"])
-
 function text(value: unknown): string {
   return String(value)
 }
@@ -114,7 +119,6 @@ function optionalNumber(value: unknown): number | null {
 function sessionRow(value: unknown): SessionRow {
   const row = Object(value)
   const kind: unknown = Reflect.get(row, "kind")
-  if (!kinds.has(kind)) throw new TypeError(`Content sessions read an unknown session kind ${JSON.stringify(kind)}.`)
   return {
     collection: text(Reflect.get(row, "collection")),
     document: text(Reflect.get(row, "document")),

@@ -374,4 +374,32 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     await expect(content.sessions.list()).resolves.toEqual([])
     expect(queries).toEqual([expect.stringContaining("statement_timestamp()")])
   })
+
+  it("writes sessions in one batch on a Postgres driver without interactive transactions, such as Neon HTTP", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-"))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const workspace = `sessions-${++workspaces}`
+    const queries: string[] = []
+    const batches: number[] = []
+    const proxy = drizzlePostgresProxy(async (query) => {
+      queries.push(query)
+      return { rows: [] }
+    })
+    const database = Object.assign(proxy, {
+      batch: async (items: readonly PromiseLike<unknown>[]) => {
+        batches.push(items.length)
+        const results: unknown[] = []
+        for (const item of items) results.push(await item)
+        return results
+      },
+      transaction: () => Promise.reject(new Error("No transactions support in neon-http driver")),
+    })
+    registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace }) })
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+
+    await expect(content.sessions.report("posts", "hello", { session: "tab-neon-a", user: { id: "ana", name: "Ana" }, kind: "view" })).resolves.toMatchObject({ collection: "posts" })
+    expect(batches).toHaveLength(1)
+    expect(queries[0]).toContain("pg_advisory_xact_lock")
+  })
 })
