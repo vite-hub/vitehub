@@ -17,6 +17,7 @@ vi.mock("nitro/cache", () => {
   return { defineCachedFunction }
 })
 
+const { files, useSource } = await import("../src/index.ts")
 const { cachedSource } = await import("../src/server.ts")
 
 describe("cached Source readers", () => {
@@ -63,12 +64,14 @@ describe("cached Source readers", () => {
   })
 
   it("rebuilds the success tuple of a Source reader after cache serialization", async () => {
-    cache.set('tuples:["news"]', [null, "news"])
-    cache.set('generic:["news"]', [null, "news"])
-    const tuples = cachedSource({ capabilities: async () => [undefined, { files: true, meta: false, revision: false }], get: async (key: string) => [undefined, key] as const }, { name: "tuples" })
-    const generic = cachedSource({ get: async (key: string) => [null, key] as const }, { name: "generic" })
+    const tuples = cachedSource(useSource(files({ "news.md": "News" })), { name: "tuples" })
+    const generic = cachedSource({ capabilities: () => ({}), get: async (key: string) => [null, key] as const }, { name: "generic" })
 
-    await expect(tuples.get("news")).resolves.toEqual([undefined, "news"])
+    const miss = await tuples.get("news.md")
+    expect(miss).toEqual([undefined, expect.objectContaining({ content: "News" })])
+    const cacheKey = 'tuples:["news.md"]'
+    cache.set(cacheKey, JSON.parse(JSON.stringify(cache.get(cacheKey))))
+    await expect(tuples.get("news.md")).resolves.toEqual(miss)
     await expect(generic.get("news")).resolves.toEqual([null, "news"])
   })
 

@@ -1,3 +1,5 @@
+import { sourceReaderBrand } from "./core/reader-brand.ts"
+
 import type { CacheOptions } from "ocache"
 
 interface KeyedSourceReader {
@@ -38,7 +40,7 @@ export function cachedSource<const TReader extends KeyedSourceReader>(
   // SAFETY: The key and value types come from this reader's get method.
   const get = reader.get as (key: Key) => Promise<Value>
 
-  const resultReader = typeof Reflect.get(reader, "capabilities") === "function"
+  const resultReader = sourceReaderBrand in reader
 
   async function readCached(key: Key) {
     cachedGet ??= import("nitro/cache").then(({ defineCachedFunction }) => defineCachedFunction(
