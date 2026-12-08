@@ -10,4 +10,8 @@ export const workspaceRenames: readonly RenameRow[] = [
   { kind: "renamed-option", module: "workspace", call: "session.diff", from: "abortSignal", to: "signal" },
   { kind: "renamed-option", module: "workspace", call: "session.commit", from: "abortSignal", to: "signal" },
   { kind: "renamed-option", module: "workspace", call: "session.close", from: "abortSignal", to: "signal" },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "", methods: ["capabilities", "diff", "getMeta", "materializeSources", "setMeta", "snapshot", "startSession", "sync"] },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "fs", methods: ["appendFile", "copyFile", "copyPath", "exists", "glob", "list", "materializeSources", "mkdir", "movePath", "readFile", "rename", "rm", "search", "stat", "writeFile"] },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "history", methods: ["checkpoint", "commit", "deleteRef", "diff", "digest", "forksFrom", "head", "list", "merge", "open", "openPullRequest", "pullRequests", "rebase", "refs", "usage"] },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "history.open()", methods: ["lastChanged", "list", "preload", "readFile", "stat"] },
 ]

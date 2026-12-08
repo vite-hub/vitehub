@@ -7,4 +7,5 @@ export const rateLimitRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "rate-limit", name: "RateLimitRefundResult", fix: "`decision.refund()` returns `[error, undefined]`. `error.code` is `RATE_LIMIT_OPERATION_UNSUPPORTED` or `RATE_LIMIT_UNAVAILABLE`." },
   { kind: "renamed-error-code", module: "rate-limit", from: "RATE_LIMIT_R0009", to: ["RATE_LIMIT_UNAVAILABLE"] },
   { kind: "renamed-error-code", module: "rate-limit", from: "RATE_LIMIT_R0013", to: ["RATE_LIMIT_UNAVAILABLE"] },
+  { kind: "tuple-result", module: "rate-limit", use: "checkRateLimit" },
 ]
