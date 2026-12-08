@@ -15,6 +15,7 @@ The same Browser Definition and the same `useBrowser()` calls run on every host.
 | Capability | Cloudflare | Local | CDP |
 | --- | --- | --- | --- |
 | `actions` | accessibilityTree, content, json, links, markdown, pdf, scrape, screenshot, snapshot | accessibilityTree, content, links, markdown, pdf, scrape, screenshot, snapshot. `json` needs the model of Browser Run. | accessibilityTree, content, links, markdown, pdf, scrape, screenshot, snapshot. `json` needs the model of Browser Run. |
+| `extensions` | No. The browser runs outside the server and cannot read extension folders. | Yes. The headless shell cannot load them, so set `BROWSER_EXECUTABLE_PATH` to a full Chromium. | No. The browser runs outside the server and cannot read extension folders. |
 | `fullChromium` | Yes. Browser Run uses Kitesurf by default, and Chromium for `require: ['fullChromium']`. | Yes | Yes |
 | `idleTimeout` | Yes | No. A local Chromium runs until `session.close()`. | No. The remote browser service sets its own idle timeout. |
 | `liveHandoff` | Yes. Browser Run uses Chromium for `require: ['liveHandoff']`. | Yes | No. The session ends when it disconnects. |
@@ -78,8 +79,10 @@ An app that deploys to several hosts can import Browser on all of them. When the
 import { defineBrowser } from 'vite-hub/browser'
 
 export default defineBrowser({
-  handler: async (_input, { browser }) => {
-    const { page } = await browser.open()
+  run: async (_input, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    const { page } = session
     await page.goto('https://example.com')
     return { found: (await page.locator('h1', { hasText: 'Example Domain' }).count()) > 0 }
   },
@@ -88,11 +91,11 @@ export default defineBrowser({
 
 ```ts [server/api/check-example-domain.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { isBrowserAvailable, runBrowser } from 'vite-hub/browser'
+import { isBrowserAvailable, useBrowser } from 'vite-hub/browser'
 
 export default defineEventHandler(async () => {
   if (!isBrowserAvailable()) return { found: null }
-  const [error, result] = await runBrowser('check-example-domain')
+  const [error, result] = await useBrowser('check-example-domain').run()
   if (error) throw error
   return result
 })
