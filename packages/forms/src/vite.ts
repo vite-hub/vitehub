@@ -12,6 +12,7 @@ import { installStandaloneOperationRpc, publishStandaloneOperationServer } from 
 import { formsDiagnostics } from "./errors.ts"
 import { formsTableNames } from "./table-names.ts"
 
+import type { DatabaseContributionContext } from "@vite-hub/database/vite"
 import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { Plugin, UserConfig } from "vite"
 
@@ -155,6 +156,7 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
 }
 
 interface FormsDatabaseContext {
+  database?: DatabaseContributionContext["database"]
   plugins?: readonly unknown[]
   projectRoot?: string
   root?: string
@@ -168,7 +170,7 @@ async function readDefaultDialect(context: FormsDatabaseContext, root: string, s
   const rootDir = context.rootDir ?? root
   const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
   const dirs = (context.serverDirs ?? serverDirs)?.slice()
-  const definitions = discoverDatabaseDefinitions(rootDir, { contributions, serverDirs: dirs })
+  const definitions = discoverDatabaseDefinitions(rootDir, { contributions, options: context.database, serverDirs: dirs })
   const resolution = resolveDefaultDatabase(definitions.map(definition => definition.name))
   const target = resolution.status === "resolved" ? definitions.find(definition => definition.name === resolution.name) : undefined
   return target ? readDatabaseDefinitionDialect(target.handler) : "sqlite"

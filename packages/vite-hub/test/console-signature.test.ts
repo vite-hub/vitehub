@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { forwardProjectRequest } from "../../console/src/forward.ts"
 import { consoleCallerOf, consoleCallerUser } from "../../console/src/caller.ts"
 import { connectionsOperations } from "../../connections/src/operations.ts"
-import { setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { setConnectionsRuntimeConfig } from "../../connections/src/runtime/state.ts"
 import { createStore, mailConnection } from "../../connections/test/helpers.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
@@ -360,7 +360,7 @@ describe("calls of the ViteHub MCP in the Console", () => {
     install()
     installConsoleOperations([{ operations: connectionsOperations, plugin: "connections" }])
     const store = createStore()
-    setConnectionsRuntime({ definitions: { mail: mailConnection() }, store })
+    setConnectionsRuntimeConfig({ definitions: { mail: mailConnection() }, store })
     const input = { name: "mail" }
     const reader: ConsoleCaller = { ...person, readOnly: true, surface: "mcp" }
     try {
@@ -372,7 +372,7 @@ describe("calls of the ViteHub MCP in the Console", () => {
       await expect(callAsMcp("connections.pending-sign-in", input, { ...reader, user: { id: "user-2" } })).resolves.toMatchObject({ ok: true, value: null })
     }
     finally {
-      setConnectionsRuntime(undefined)
+      setConnectionsRuntimeConfig(undefined)
     }
   })
 

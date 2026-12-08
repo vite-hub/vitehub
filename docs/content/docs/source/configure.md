@@ -26,6 +26,8 @@ A loader reads one kind of origin, such as a GitHub repository. Use a built-in o
 
 In `include` and `ignore`, `glob()` treats `/` and `\` as separators, also before wildcards: `"docs\\*.md"` means `"docs/*.md"`. Backslashes never escape. To match a literal character, use brackets: `[*]`, `[?]`, or `[[]`. For example, `"docs/file[[]1].md"` matches `docs/file[1].md`. The same patterns find and filter files.
 
+A server build bundles a `glob()` with literal patterns as `files()`. The bundled Source has no metadata, so `reader.capabilities` reports `meta: false` and `meta()` returns `SOURCE_OPERATION_UNSUPPORTED`.
+
 `glob()` caches its key list per reader. A new reader gets a new list without changing other readers. Content and metadata always come from the current disk. With `keyCache: false`, each listing refreshes the keys, and item reads refresh the list when the key is missing.
 
 ### Hosts without a file system
@@ -77,7 +79,8 @@ const articles = defineSource({
 })
 
 const reader = useSource(articles)
-const article = await reader.get('article_123')
+const [error, article] = await reader.get('article_123')
+if (error) throw error
 article.data.title
 article.metadata.version
 ```
@@ -110,5 +113,5 @@ article.metadata.version
 | `sourceRootDir` | `string` | None | Optional root for this Source. Built-in file loaders use `rootDir` when it is unset. |
 | `source` | `string` | Definition name, or registered name for `useSource()` | Names the active Source. |
 | `workspace` | `string` | None | Names the Workspace that uses the Source. |
-| `abortSignal` | `AbortSignal` | None | Cancels running work. Your loaders must pass it to fetches and other operations that can stop. |
+| `signal` | `AbortSignal` | None | Cancels running work. Your loaders must pass it to fetches and other operations that can stop. |
 | `revision` | `SourceRevision` | None | The revision that `resolveRevision()` pinned for later operations of this reader or Workspace. |

@@ -63,10 +63,10 @@ it("registers each server/sources file by its name and loads it on the first rea
   await import(pathToFileURL(registry).href)
   expect(evaluated()).toEqual([])
 
-  await expect(reader.get("intro.md")).resolves.toEqual({ key: "intro.md", content: "# Intro" })
-  await expect(useSource("custom").keys()).resolves.toEqual(["intro.md"])
+  await expect(reader.get("intro.md")).resolves.toEqual([undefined, { key: "intro.md", content: "# Intro" }])
+  await expect(useSource("custom").keys()).resolves.toEqual([undefined, ["intro.md"]])
   expect(evaluated()).toEqual(["custom"])
-  await expect(useSource("__proto__").keys()).resolves.toEqual(["proto.md"])
+  await expect(useSource("__proto__").keys()).resolves.toEqual([undefined, ["proto.md"]])
 })
 
 it("removes the registry when server/sources is empty", async () => {

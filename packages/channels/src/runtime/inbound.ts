@@ -1,4 +1,4 @@
-import { checkInboundWebhook, inboundWebhookHeader, resolveInboundWebhookSecrets } from "@vite-hub/webhooks/verify"
+import { checkInboundWebhook, inboundWebhookHeader } from "@vite-hub/webhooks/verify"
 
 import { agentHostOptions, channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 import { loadChannelDefinition, useChannel } from "./state.ts"
@@ -46,7 +46,7 @@ export async function handleChannelWebhook(name: string, request: Request, optio
     if (check.reason === "secret-unset") return errorResponse(channelErrors.CHANNEL_WEBHOOK_SECRET_UNSET({ channel: name }), 500)
     return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: check.header ?? inboundWebhookHeader(webhook) ?? "signature" }), 401)
   }
-  if (options.requireSignature && await resolveInboundWebhookSecrets(webhook.secret, undefined) === false) {
+  if (options.requireSignature && check.unsigned) {
     return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: inboundWebhookHeader(webhook) ?? "signature" }), 401)
   }
   const agentOptions = agentHostOptions.filter(option => webhook[option] !== undefined)
