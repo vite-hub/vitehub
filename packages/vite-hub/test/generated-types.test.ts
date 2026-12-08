@@ -62,7 +62,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { hubAuth } from "@vite-hub/auth/vite"
-import { hubSource, mergeGeneratedSourceNitroConfig, prepareSourceGeneration, toRuntimeModuleSpecifier, toTypeModuleSpecifier } from "@vite-hub/source/vite"
+import { hubSource, mergeGeneratedSourceNitroConfig, prepareSourceGeneration, toRuntimeModuleSpecifier } from "@vite-hub/source/vite"
 
 import { viteHubTypesPlugin } from "../src/internal/types.ts"
 
@@ -294,9 +294,6 @@ describe("framework generated types", () => {
     )
     expect(toRuntimeModuleSpecifier(String.raw`C:\repo\server\collections\meals.ts`)).toBe(
       "file:///C:/repo/server/collections/meals.ts",
-    )
-    expect(toTypeModuleSpecifier(String.raw`C:\repo\server\collections\meals.ts`)).toBe(
-      "C:/repo/server/collections/meals.ts",
     )
   })
 
