@@ -849,6 +849,6 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: blob, browser, channels, database, email, kv, queue, rate-limit, realtime, sandbox, sandbox-task, schedule, shell, workflow, workspace")
+    expect(result.stderr).toContain("Available primitives: blob, browser, channels, database, email, kv, queue, rate-limit, realtime, sandbox, sandbox-task, schedule, shell, source, workflow, workspace")
   })
 })

@@ -20,7 +20,7 @@ let runtime: ConnectionsRuntime | undefined
 let defaultRuntime: ConnectionsRuntime | undefined
 
 /** Replace the Connections runtime, for example with a custom store in tests. Pass `undefined` to reset it. */
-export function setConnectionsRuntime(options: ConnectionsRuntimeOptions | undefined): void {
+export function setConnectionsRuntimeConfig(options: ConnectionsRuntimeOptions | undefined): void {
   runtime = options ? createConnectionsRuntime(options) : undefined
   defaultRuntime = undefined
 }

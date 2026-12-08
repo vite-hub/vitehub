@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm"
 import * as v from "valibot"
-import type { EnvDatabase } from "@vite-hub/env/database"
+import { envSqlRunner } from "@vite-hub/env/database"
+import type { EnvStoreDatabase } from "@vite-hub/env/database"
 
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import type { AuthAccessAuthorize } from "./types.ts"
@@ -116,20 +117,20 @@ export const defaultAuthEventRetention: Required<AuthEventRetention> = {
   maxRecords: 100_000,
 }
 
-/** One SQLite store contract for Node SQLite, libSQL, and Cloudflare D1 Drizzle databases. */
-export function createDatabaseAuthEventStore(options: { db: EnvDatabase, retention?: AuthEventRetention | false }): AuthEventStore {
-  const { db } = options
+/** One store contract for Node SQLite, libSQL, Cloudflare D1, and Postgres Drizzle databases. */
+export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, retention?: AuthEventRetention | false }): AuthEventStore {
+  const db = envSqlRunner(options.db)
   const retention = options.retention === false ? false : { ...defaultAuthEventRetention, ...options.retention }
   if (retention && Object.values(retention).some(value => !Number.isSafeInteger(value) || value < 1)) {
     throw authErrorDiagnostics.AUTH_EVENT_RETENTION_INVALID()
   }
   let ready: Promise<void> | undefined
   const initialize = () => ready ??= (async () => {
-    await db.run(sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, user_id TEXT, method TEXT, payload TEXT NOT NULL)`)
-    await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_time ON vitehub_auth_events (time, id)`)
-    await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_type ON vitehub_auth_events (type, time, id)`)
-    await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_user ON vitehub_auth_events (user_id, time, id)`)
-    await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_actor ON vitehub_auth_events (actor, time, id)`)
+    await db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, user_id TEXT, method TEXT, payload TEXT NOT NULL)`)
+    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_time ON vitehub_auth_events (time, id)`)
+    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_type ON vitehub_auth_events (type, time, id)`)
+    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_user ON vitehub_auth_events (user_id, time, id)`)
+    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_actor ON vitehub_auth_events (actor, time, id)`)
   })().catch((error: unknown) => { ready = undefined; throw error })
   const cutoff = () => new Date(Math.max(0, Date.now() - (retention ? retention.maxAgeMs : Date.now()))).toISOString()
   const visible = () => retention ? sql`time >= ${cutoff()}` : sql`1 = 1`
@@ -164,10 +165,11 @@ export function createDatabaseAuthEventStore(options: { db: EnvDatabase, retenti
       const { from, to } = parseAuthEventWindow(window)
       await initialize()
       const where = sql`${visible()} AND time >= ${from} AND time < ${to} AND type IN ('user.signed_up', 'user.signed_in')`
-      const counts = sql`SUM(CASE WHEN type = 'user.signed_up' THEN 1 ELSE 0 END) AS signUps, SUM(CASE WHEN type = 'user.signed_in' THEN 1 ELSE 0 END) AS signIns, COUNT(DISTINCT CASE WHEN type = 'user.signed_in' THEN user_id END) AS activeUsers`
-      const rows = await db.all(sql`SELECT substr(time, 1, 10) AS day, ${counts}, NULL AS method, NULL AS count FROM vitehub_auth_events WHERE ${where} GROUP BY day
-        UNION ALL SELECT NULL AS day, ${counts}, NULL AS method, NULL AS count FROM vitehub_auth_events WHERE ${where}
-        UNION ALL SELECT substr(time, 1, 10) AS day, NULL AS signUps, NULL AS signIns, NULL AS activeUsers, method, COUNT(*) AS count FROM vitehub_auth_events WHERE ${where} AND type = 'user.signed_in' GROUP BY day, method`)
+      const counts = sql`CAST(SUM(CASE WHEN type = 'user.signed_up' THEN 1 ELSE 0 END) AS INTEGER) AS "signUps", CAST(SUM(CASE WHEN type = 'user.signed_in' THEN 1 ELSE 0 END) AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT CASE WHEN type = 'user.signed_in' THEN user_id END) AS INTEGER) AS "activeUsers"`
+      const none = sql`CAST(NULL AS TEXT) AS method, CAST(NULL AS INTEGER) AS count`
+      const rows = await db.all(sql`SELECT substr(time, 1, 10) AS day, ${counts}, ${none} FROM vitehub_auth_events WHERE ${where} GROUP BY substr(time, 1, 10)
+        UNION ALL SELECT CAST(NULL AS TEXT) AS day, ${counts}, ${none} FROM vitehub_auth_events WHERE ${where}
+        UNION ALL SELECT substr(time, 1, 10) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(NULL AS INTEGER) AS "activeUsers", method, CAST(COUNT(*) AS INTEGER) AS count FROM vitehub_auth_events WHERE ${where} AND type = 'user.signed_in' GROUP BY substr(time, 1, 10), method`)
       const methods = rows.filter(row => (row as { count: unknown }).count !== null)
       const empty = (): AuthEventCounts => ({ signUps: 0, signIns: 0, activeUsers: 0, methods: {} })
       const days = new Map<string, AuthEventCounts>()

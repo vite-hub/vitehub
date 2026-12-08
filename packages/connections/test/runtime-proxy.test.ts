@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest"
 
 vi.mock("#vitehub/connections/registry", () => ({ default: {}, activityRetention: undefined, database: undefined, docs: undefined }))
 
-import { setConnectionsRuntime, useConnection } from "../src/runtime/state.ts"
+import { setConnectionsRuntimeConfig, useConnection } from "../src/runtime/state.ts"
 import { apiKey } from "../src/api-key.ts"
 import { defineConnection } from "../src/definition.ts"
 import { connectionsErrorDiagnostics } from "../src/error-diagnostics.ts"
@@ -18,7 +18,7 @@ declare global {
   }
 }
 
-afterEach(() => setConnectionsRuntime(undefined))
+afterEach(() => setConnectionsRuntimeConfig(undefined))
 
 it("exports the same useConnection from both entry points", () => {
   expect(connections.useConnection).toBe(useConnection)
@@ -30,7 +30,7 @@ it("resolves nested API methods lazily and dispatches their input", async () => 
   await connect(test)
   const list = useConnection("mail").mail.labels.list
   const before = test.provider.calls.length
-  setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
   expect(await list({ userId: "a/b" })).toEqual([undefined, { labels: [{ id: "INBOX" }] }])
   expect(test.provider.calls.slice(before)).toMatchObject([
     { method: "GET", url: "https://mail.example.com/mail/v1/users/a%2Fb/labels" },
@@ -41,7 +41,7 @@ it("keeps public fetch separate from nested API methods", async () => {
   const test = createTestRuntime()
   await connect(test)
   const fetch = useConnection("mail").fetch
-  setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
   const [error, response] = await fetch(new URL("https://mail.example.com/mail/v1/users/me/labels"), { headers: { Accept: "application/json" } })
   expect(error).toBeUndefined()
   expect(response?.status).toBe(200)
@@ -52,7 +52,7 @@ it("keeps public fetch separate from nested API methods", async () => {
 it("serializes nested API proxies without dispatching provider calls", async () => {
   const test = createTestRuntime()
   await connect(test)
-  setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
   const connection = useConnection("mail")
   const before = test.provider.calls.length
   expect(JSON.stringify({ api: connection.mail, labels: connection.mail.labels })).toBe("{}")
@@ -63,7 +63,7 @@ it("serializes nested API proxies without dispatching provider calls", async () 
 it("rejects surrounding whitespace in Connection names", async () => {
   const test = createTestRuntime()
   await connect(test)
-  setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
   expect(() => useConnection(" mail " as string)).toThrow("Connection name")
   const connection = useConnection("mail")
   expect(connection.name).toBe("mail")
@@ -71,14 +71,14 @@ it("rejects surrounding whitespace in Connection names", async () => {
 
 it("resolves the Connection status, and rejects failures other than a missing Connection or store config", async () => {
   const test = createTestRuntime()
-  setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
   await expect(useConnection("mail").status()).resolves.toEqual([undefined, "disconnected"])
   await connect(test)
   await expect(useConnection("mail").status()).resolves.toEqual([undefined, "connected"])
-  setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
+  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
   await expect(useConnection("mail").status()).resolves.toEqual([undefined, "disconnected"])
   await expect(useConnection("missing" as string).status()).resolves.toEqual([undefined, "disconnected"])
-  setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(new Error("no store")) })
+  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(new Error("no store")) })
   await expect(useConnection("mail").status()).rejects.toThrow("no store")
 })
 
@@ -88,13 +88,13 @@ it("reports a store outage unless the fallback supplies a key", async () => {
   const definitions = {
     executor: defineConnection({ provider: apiKey({ fallback: () => fallbackKey, origins: ["https://api.example.com"] }) }),
   }
-  setConnectionsRuntime({ definitions, store: () => Promise.reject(storeError) })
+  setConnectionsRuntimeConfig({ definitions, store: () => Promise.reject(storeError) })
   const connection = useConnection("executor" as string)
   await expect(connection.status()).rejects.toBe(storeError)
   fallbackKey = "fallback-key"
   await expect(connection.status()).resolves.toEqual([undefined, "connected"])
   fallbackKey = undefined
-  setConnectionsRuntime({ definitions, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
+  setConnectionsRuntimeConfig({ definitions, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
   await expect(connection.status()).resolves.toEqual([undefined, "disconnected"])
 })
 

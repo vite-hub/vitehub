@@ -632,12 +632,12 @@
   {
     "key": "docs/content/docs/guides/sandbox-providers.md#1",
     "file": "vite.config.ts",
-    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'vercel', sandboxTask: true }),\n  ],\n})\n"
+    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'vercel', sandbox: { tasks: true } }),\n  ],\n})\n"
   },
   {
     "key": "docs/content/docs/guides/sandbox-providers.md#2",
     "file": "vite.config.ts",
-    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'cloudflare', sandboxTask: true }),\n  ],\n})\n"
+    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'cloudflare', sandbox: { tasks: true } }),\n  ],\n})\n"
   },
   {
     "key": "docs/content/docs/guides/turso.md#1",
@@ -802,7 +802,7 @@
   {
     "key": "docs/content/docs/sandbox/index.md#1",
     "file": "vite.config.ts",
-    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\n// The Vercel host uses Vercel Sandbox.\n// Use host 'cloudflare' for Cloudflare Sandbox.\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'vercel', sandboxTask: true }),\n  ],\n})\n"
+    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\n// The Vercel host uses Vercel Sandbox.\n// Use host 'cloudflare' for Cloudflare Sandbox.\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'vercel', sandbox: { tasks: true } }),\n  ],\n})\n"
   },
   {
     "key": "docs/content/docs/schedule/configure.md#1",

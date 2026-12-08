@@ -25,7 +25,7 @@ export function markdown(): ContentMarkdownField {
     "~standard": {
       version: 1,
       vendor: "vitehub",
-      validate: value => String(value) === value ? { value } : { issues: [{ message: "Expected Markdown text." }] },
+      validate: value => typeof value === "string" ? { value } : { issues: [{ message: "Expected Markdown text." }] },
       jsonSchema: { input: jsonSchema, output: jsonSchema },
     },
   }

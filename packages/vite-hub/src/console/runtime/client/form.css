@@ -411,9 +411,17 @@
     @apply ms-2 w-full;
   }
 
-  /* The segmented radio group fits the 32px row of the schema form. */
+  [data-console="radio-segmented"],
+  [data-console="radio-segmented"] [data-slot="segmented-control"] {
+    @apply min-w-0 max-w-full;
+  }
+
   [data-console="radio-segmented"] [data-slot="segmented-control-item"] {
-    @apply h-6.5 px-2.5 text-[13px] pointer-coarse:text-base;
+    @apply h-auto min-h-6.5 min-w-0 flex-auto px-2.5 text-[13px] whitespace-normal pointer-coarse:text-base;
+  }
+
+  [data-console="radio-segmented"] [data-slot="segmented-control-item"] > span {
+    @apply min-w-0 wrap-anywhere;
   }
 
   [data-console="radio-segmented"][data-invalid] [data-slot="segmented-control"] {

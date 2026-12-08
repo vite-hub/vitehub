@@ -78,9 +78,9 @@ it("names the hosts that provide a service when the host cannot provide it", () 
     code: "INTERNAL_R0002",
     fix: "Build for \"cloudflare\", \"node\", or \"vercel\", or set `realtime: false`.",
   }))
-  expect(() => assertDeploymentService(resolveDeploymentPlan("netlify"), "sandbox", { driverFix: "Set `sandboxTask: { driver: \"vercel\" }`." })).toThrow(expect.objectContaining({
+  expect(() => assertDeploymentService(resolveDeploymentPlan("netlify"), "sandbox", { driverFix: "Set `sandbox: { tasks: { driver: \"vercel\" } }`." })).toThrow(expect.objectContaining({
     code: "INTERNAL_R0002",
-    fix: "Set `sandboxTask: { driver: \"vercel\" }`. Or: Build for \"cloudflare\", \"node\", or \"vercel\", or set `sandboxTask: false`.",
+    fix: "Set `sandbox: { tasks: { driver: \"vercel\" } }`. Or: Build for \"cloudflare\", \"node\", or \"vercel\", or set `sandbox: { tasks: false }`.",
   }))
 })
 

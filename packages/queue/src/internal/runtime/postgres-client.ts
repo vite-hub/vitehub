@@ -1,9 +1,9 @@
 import { postgresQueueUrlVariable, queueWorkersVariable } from "../../config.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine } from "../../providers/postgres.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine } from "../../drivers/postgres.ts"
 import { isPostgresQueueClient } from "../postgres-driver.ts"
 import { listQueueDefinitionNames, loadQueueDefinition, missingQueueDefinitionError, setQueueRuntimeJobStore } from "./state.ts"
 
-import type { PostgresQueueConnection, PostgresQueueEngine } from "../../providers/postgres.ts"
+import type { PostgresQueueConnection, PostgresQueueEngine } from "../../drivers/postgres.ts"
 import type { QueueClient } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
