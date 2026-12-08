@@ -14,7 +14,7 @@ const namedCalls: readonly NamedCall[] = [
   { modules: ["workflow"], names: ["useWorkflow"], kind: "workflow", label: "Workflow" },
   { modules: ["database"], names: ["useDatabase"], kind: "database", label: "Database" },
   { modules: ["channels", "channels/server"], names: ["useChannel"], kind: "channel", label: "Channel" },
-  { modules: ["browser"], names: ["runBrowser"], kind: "browser", label: "Browser" },
+  { modules: ["browser"], names: ["useBrowser"], kind: "browser", label: "Browser" },
   { modules: ["sandbox/task"], names: ["useSandboxTask"], kind: "sandboxTask", label: "Sandbox Task" },
   { modules: ["schedule"], names: ["useSchedule"], kind: "schedule", label: "Schedule" },
   { modules: ["connections", "connections/server"], names: ["useConnection"], kind: "connection", label: "Connection" },
@@ -195,10 +195,6 @@ const workflowDispatchMethods = new Set(["defer", "start", "startBatch"])
 
 const queueDispatchMethods: ReadonlySet<string> = new Set(["defer", "send", "sendBatch"])
 
-const dispatchCalls: readonly { modules: readonly string[], names: readonly string[] }[] = [
-  { modules: ["browser"], names: ["runBrowser"] },
-]
-
 export const noModuleScopeDispatch: DoctorRule = createRule({
   meta: {
     id: "vitehub/no-module-scope-dispatch",
@@ -217,8 +213,6 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
     return {
       CallExpression(node) {
         if (enclosingFunction(node)) return
-        const reference = r.callee(node)
-        if (reference && dispatchCalls.some(entry => isExport(reference, entry.modules, entry.names))) return report(node, reference.name)
         const queueMethod = queueHandleMethod(r, node, queueDispatchMethods)
         if (queueMethod) return report(node, `useQueue().${queueMethod}`)
         const callee = unwrap(node.callee)
@@ -227,6 +221,7 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
         if (!isNodeType(client, "CallExpression")) return
         if (workflowDispatchMethods.has(callee.property.name) && isExport(r.callee(client), ["workflow"], "useWorkflow")) report(node, `useWorkflow().${callee.property.name}`)
         if (callee.property.name === "run" && isExport(r.callee(client), ["sandbox/task"], "useSandboxTask")) report(node, "useSandboxTask().run")
+        if (callee.property.name === "run" && isExport(r.callee(client), ["browser"], "useBrowser")) report(node, "useBrowser().run")
       },
     }
   },
@@ -245,6 +240,12 @@ function nonTupleResult(r: Resolver, call: unknown): { why: string, fix: string 
     return {
       why: "`useSandboxTask()` returns a Sandbox Task handle, not an `[error, value]` tuple, so this destructuring throws.",
       fix: "Assign the handle: `const task = useSandboxTask(...)`. Then destructure the result of `task.run()`.",
+    }
+  }
+  if (isExport(reference, ["browser"], "useBrowser")) {
+    return {
+      why: "`useBrowser()` returns a Browser handle, not an `[error, value]` tuple, so this destructuring throws.",
+      fix: "Assign the handle: `const browser = useBrowser(...)`. Then destructure the result of `browser.run()`.",
     }
   }
   if (isExport(reference, ["queue"], "useQueue")) {

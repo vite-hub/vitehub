@@ -5,7 +5,7 @@ import type { ConnectionClient } from "@vite-hub/connections"
 
 import { blueskyCapabilities, type ChannelCapabilities } from "./capabilities.ts"
 import type { ChannelEvent, ChannelPullOptions, ChannelPullPage, ChannelSendReceipt } from "./types.ts"
-import { detectFacets, graphemeLength } from "./bluesky-facets.ts"
+import { detectFacets, detectLinks, graphemeLength } from "./bluesky-facets.ts"
 import { blueskyErrors } from "./error-diagnostics.ts"
 
 type MaybePromise<T> = T | Promise<T>
@@ -75,7 +75,7 @@ export interface BlueskyMention {
   cid: string
   author: { did: string, handle?: string }
   text: string
-  /** The `https://` links in the post facets. */
+  /** The links of the post: the URIs of its link facets, then the `http://` and `https://` links in `text` that no link facet covers. */
   links: string[]
   createdAt?: string
   /** Pass it to `send({ reply })` to answer in the same thread. */
@@ -174,13 +174,23 @@ function didOfPostUri(uri: string): string | undefined {
   return /^at:\/\/(did:[^/]+)\//.exec(uri)?.[1]
 }
 
+function linksOf(text: string, facets: unknown): string[] {
+  const linked = (Array.isArray(facets) ? facets : []).flatMap((facet) => {
+    if (!isRecord(facet) || !Array.isArray(facet.features)) return []
+    const index = isRecord(facet.index) ? facet.index : {}
+    const start = typeof index.byteStart === "number" ? index.byteStart : 0
+    const end = typeof index.byteEnd === "number" ? index.byteEnd : 0
+    return facet.features.flatMap(feature => isRecord(feature) && feature.$type === "app.bsky.richtext.facet#link" && typeof feature.uri === "string" ? [{ uri: feature.uri, start, end }] : [])
+  })
+  const plain = detectLinks(text).filter(link => !linked.some(({ start, end }) => link.index.byteStart >= start && link.index.byteStart < end))
+  return [...new Set([...linked, ...plain].map(link => link.uri))]
+}
+
 function mentionFrom(uri: string, cid: string, did: string, handle: string | undefined, record: unknown): BlueskyMention | undefined {
   if (!isRecord(record) || typeof record.text !== "string") return
   const self = { uri, cid }
   const reply = isRecord(record.reply) && isStrongRef(record.reply.root) ? { root: { uri: record.reply.root.uri, cid: record.reply.root.cid }, parent: self } : { root: self, parent: self }
-  const links = Array.isArray(record.facets)
-    ? record.facets.flatMap(facet => isRecord(facet) && Array.isArray(facet.features) ? facet.features : []).flatMap(feature => isRecord(feature) && feature.$type === "app.bsky.richtext.facet#link" && typeof feature.uri === "string" ? [feature.uri] : [])
-    : []
+  const links = linksOf(record.text, record.facets)
   return { uri, cid, author: { did, ...(handle ? { handle } : {}) }, text: record.text, links, ...(typeof record.createdAt === "string" ? { createdAt: record.createdAt } : {}), reply }
 }
 

@@ -20,15 +20,17 @@ const consoleRouteGuardName = "vite-hub/console-route-guard"
 
 interface ConsoleRouteGuardNitro {
   hooks: { hook: (name: "build:before", callback: () => void) => unknown }
+  options: { handlers: ReadonlyArray<NitroHandler> }
   scannedHandlers: ReadonlyArray<{ handler: string, middleware?: boolean, route?: string }>
 }
 
-function consoleRouteGuard(routes: readonly string[]): { name: string, setup: (nitro: ConsoleRouteGuardNitro) => void } {
+function consoleRouteGuard(handler: string): { name: string, setup: (nitro: ConsoleRouteGuardNitro) => void } {
   return {
     name: consoleRouteGuardName,
     setup(nitro) {
       nitro.hooks.hook("build:before", () => {
-        const conflict = nitro.scannedHandlers.find(candidate => !candidate.middleware && candidate.route !== undefined && routes.includes(withoutTrailingSlashes(candidate.route)))
+        const routes = new Set(nitro.options.handlers.filter(candidate => candidate.handler === handler).map(candidate => candidate.route))
+        const conflict = nitro.scannedHandlers.find(candidate => !candidate.middleware && candidate.route !== undefined && routes.has(withoutTrailingSlashes(candidate.route)))
         if (!conflict) return
         throw viteHubErrorDiagnostics.VITE_HUB_R0040({ message: `Cannot mount the ViteHub Console handler at "${conflict.route}" because the app route "${conflict.handler}" uses that path. Move the app route to another path.` })
       })
@@ -90,5 +92,5 @@ export function addConsoleRpcHandler(
 
   // SAFETY: The kit preserves the caller's Nitro handler array while adding the Console routes.
   nitro.handlers = kit.config.handlers as Array<{ handler: string; route?: string }>
-  nitro.modules = [...(nitro.modules ?? []).filter(module => !isConsoleRouteGuard(module)), consoleRouteGuard(routes)]
+  nitro.modules = [...(nitro.modules ?? []).filter(module => !isConsoleRouteGuard(module)), consoleRouteGuard(handler)]
 }
