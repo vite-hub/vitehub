@@ -275,6 +275,8 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         message = applyUnsubscribe(message, "resend");
         validateAttachments("resend", message);
         idempotencyKey = validateIdempotencyKey(message.idempotencyKey);
+        if (idempotencyKey !== undefined && message.delay !== undefined)
+          throw emailProviderError("resend", "INVALID_OPTIONS", "Resend rejects a reused idempotencyKey when the send time changes, and delay sets a new send time on each call. Send with idempotencyKey or with delay, not both.");
         body = JSON.stringify(payload(message));
       } catch (cause) {
         if (isEmailProviderError(cause)) return [cause, undefined];
@@ -417,7 +419,7 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
     for (const [index, original] of messages.entries()) {
       try {
         const message = applyUnsubscribe(original, "resend");
-        if (message.attachments?.length || message.delay !== undefined) {
+        if (message.attachments?.length || message.delay !== undefined || message.idempotencyKey !== undefined) {
           const [error, sent] = await send(message, context);
           if (error) result.errors.push({ error, index });
           else result.created.push({ index, result: sent });
@@ -456,5 +458,5 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
     return result;
   }
 
-  return { capabilities: resendCapabilities, name: "resend", send, sendBatch };
+  return { batchSize: BATCH_SIZE, capabilities: resendCapabilities, name: "resend", send, sendBatch };
 }

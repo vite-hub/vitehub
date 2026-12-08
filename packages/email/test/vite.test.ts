@@ -265,7 +265,7 @@ describe("hubEmail", () => {
     await resolvePlugin(plugin, root)
 
     const source = await loadConfiguredDefinition(plugin)
-    expect(source).toContain("idempotency:")
+    expect(source).toContain("get idempotency()")
     expect(source).toContain("withIdempotency")
   })
 

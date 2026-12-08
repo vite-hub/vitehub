@@ -153,3 +153,16 @@ it("leaves `_` files out of the templates that `send()` can name", async () => {
     code: "EMAIL_TEMPLATE_NOT_FOUND",
   })
 })
+it("keeps a missing template as an error of its item and sends the other messages of a batch", async () => {
+  const { email, emailOutboxRuntimeId } = await loadDevEmail()
+
+  const result = await email.sendBatch([
+    { ...envelope, text: "Plain" },
+    // @ts-expect-error An untyped caller can pass any name.
+    { ...envelope, template: "missing" },
+  ])
+
+  expect(result.created).toMatchObject([{ index: 0 }])
+  expect(result.errors).toMatchObject([{ index: 1, error: { code: "EMAIL_INVALID_MESSAGE" } }])
+  expect(listEmailOutbox(emailOutboxRuntimeId).messages).toHaveLength(1)
+})

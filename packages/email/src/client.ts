@@ -117,10 +117,9 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
   if (!options || typeof options !== "object" || !Object.hasOwn(options, "driver")) throw emailErrorDiagnostics.EMAIL_INVALID_DRIVER({ problem: "definition" })
   const resolveDriver = createEmailDriverResolver(options.driver)
   const declared = options.capabilities ?? (typeof options.driver === "function" ? undefined : options.driver.capabilities ?? customEmailCapabilities)
-  const store = options.idempotency
   const derived = new WeakMap<EmailCapabilities, EmailCapabilities>()
   const withStore = (capabilities: EmailCapabilities): EmailCapabilities => {
-    if (!store || capabilities === unresolvedEmailCapabilities) return capabilities
+    if (!options.idempotency || capabilities === unresolvedEmailCapabilities) return capabilities
     const stored = derived.get(capabilities) ?? withStoredIdempotency(capabilities)
     derived.set(capabilities, stored)
     return stored
@@ -147,6 +146,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
 
   async function deliver(driver: EmailDriver, native: EmailCapabilities, message: EmailMessage, signal: AbortSignal | undefined): Promise<EmailDriverResult> {
     const key = message.idempotencyKey
+    const store = options.idempotency
     const stored = key !== undefined && !native.idempotencyKey && store !== undefined
     const outgoing = { ...message }
     if (stored) delete outgoing.idempotencyKey
@@ -208,7 +208,9 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
       const created: EmailBatchResult["created"] = []
       const errors: EmailBatchResult["errors"] = []
       const settled = new Set<number>()
+      let closed = false
       const settle = (index: number, outcome: EmailResult<EmailSendResult>) => {
+        if (closed || settled.has(index)) return
         settled.add(index)
         const [error, data] = outcome
         if (error) errors.push({ error, index })
@@ -240,10 +242,15 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
               settle(index, [sendError(error, driver.name), undefined])
             }
           }
-          if (prepared.length > 0 && driver.sendBatch) {
-            const result = await driver.sendBatch(prepared.map(item => item.message), { attempt: 1, driver: driver.name, meta: {}, signal })
-            for (const item of result.created) settle(prepared[item.index]!.index, toOutcome(driver.name, [undefined, item.result]))
-            for (const item of result.errors) settle(prepared[item.index]!.index, [sendError(item.error, driver.name), undefined])
+          if (driver.sendBatch) {
+            const size = driver.batchSize ?? Math.max(1, prepared.length)
+            for (let start = 0; start < prepared.length; start += size) {
+              signal?.throwIfAborted()
+              const chunk = prepared.slice(start, start + size)
+              const result = await driver.sendBatch(chunk.map(item => item.message), { attempt: 1, driver: driver.name, meta: {}, signal })
+              for (const item of result.created) settle(chunk[item.index]!.index, toOutcome(driver.name, [undefined, item.result]))
+              for (const item of result.errors) settle(chunk[item.index]!.index, [sendError(item.error, driver.name), undefined])
+            }
           }
           for (const index of single) {
             signal?.throwIfAborted()
@@ -259,10 +266,9 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
       }
       catch (error) {
         const failure = sendError(error, driverName)
-        messages.forEach((_message, index) => {
-          if (!settled.has(index)) settle(index, [failure, undefined])
-        })
+        messages.forEach((_message, index) => settle(index, [failure, undefined]))
       }
+      closed = true
       return { created: created.sort((a, b) => a.index - b.index), errors: errors.sort((a, b) => a.index - b.index) }
     },
   }

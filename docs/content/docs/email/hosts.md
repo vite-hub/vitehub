@@ -20,9 +20,9 @@ Read `email.capabilities` in server code to see what the driver accepts. A send 
 
 With a [Database](/docs/database), `idempotencyKey` works on every driver. ViteHub runs the send through `withIdempotency()` and keeps the key for one day, so a repeat returns the first result and sends nothing. A failed send frees the key. Without a Database, `email.capabilities.idempotencyKey` is `false` for SMTP and Cloudflare.
 
-The Cloudflare driver sends with the structured builder of the `EMAIL` binding. It sends `to`, `cc`, and `bcc` in one call, and returns the message ID of Cloudflare. A driver that you build with your own `EmailMessage` option sends raw MIME to one recipient, and `multipleRecipients` is `false` for it.
+The Cloudflare driver sends with the structured builder of the `EMAIL` binding. It sends `to`, `cc`, and `bcc` in one call, and returns the message ID of Cloudflare. The binding takes one `replyTo` address, sets the `Message-ID` header itself, and accepts only `mailto:` addresses in `List-Unsubscribe`. ViteHub returns `EMAIL_INVALID_MESSAGE` for these instead of sending. A driver that you build with your own `EmailMessage` option sends raw MIME to one recipient, and `multipleRecipients` is `false` for it.
 
-`email.sendBatch()` sends up to 100 messages in one request on Resend. SMTP, Cloudflare, and Log send them one by one. A message with an attachment, a `delay`, or an `idempotencyKey` goes on its own on Resend.
+`email.sendBatch()` sends up to 100 messages in one request on Resend. SMTP, Cloudflare, and Log send them one by one. A message with an attachment, a `delay`, or an `idempotencyKey` goes on its own on Resend. Resend rejects a message that has both `delay` and `idempotencyKey`, because each call sets a new send time.
 
 ## Provider behavior for Resend
 

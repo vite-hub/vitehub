@@ -89,18 +89,29 @@ export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean 
   async sendBatch(inputs, options) {
     const client = configuredClient()
     if (!client) throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({})
+    const timeout = readTimeout(options)
+    const started = performance.now()
+    const remaining = (): EmailSendOptions | undefined => timeout === undefined || timeout >= Number.MAX_SAFE_INTEGER
+      ? options
+      : { ...options, timeout: `${Math.max(0, Math.ceil(timeout - (performance.now() - started)))}ms` }
     const errors: EmailBatchResult["errors"] = []
     const messages: EmailMessage[] = []
     const indexes: number[] = []
     for (const [index, input] of inputs.entries()) {
-      const prepared = await prepare(input, options)
-      if ("error" in prepared) errors.push({ error: prepared.error, index })
-      else {
-        messages.push(prepared.message)
-        indexes.push(index)
+      try {
+        const prepared = await prepare(input, remaining())
+        if ("error" in prepared) errors.push({ error: prepared.error, index })
+        else {
+          messages.push(prepared.message)
+          indexes.push(index)
+        }
+      }
+      catch (error) {
+        if (!emailErrorDiagnostics.EMAIL_TEMPLATE_NOT_FOUND.is(error) && !emailErrorDiagnostics.EMAIL_TEMPLATE_SUBJECT_REQUIRED.is(error)) throw error
+        errors.push({ error: markRetryable(emailErrorDiagnostics.EMAIL_INVALID_MESSAGE({ cause: error, driver: "email" }), false), index })
       }
     }
-    const result = await client.sendBatch(messages, options)
+    const result = await client.sendBatch(messages, remaining())
     return {
       created: result.created.map(item => ({ ...item, index: indexes[item.index]! })),
       errors: [...errors, ...result.errors.map(item => ({ ...item, index: indexes[item.index]! }))].sort((a, b) => a.index - b.index),

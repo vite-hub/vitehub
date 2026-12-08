@@ -43,6 +43,27 @@ function fixtureDriver(
 }
 
 describe("createEmail", () => {
+  it("keeps the results of finished batch chunks when the send times out", async () => {
+    const message: EmailMessage = { from: "hello@example.com", subject: "Hi", text: "Hello", to: "maxi@example.com" }
+    let calls = 0
+    const driver: EmailDriver = {
+      batchSize: 2,
+      name: "chunked",
+      send: async () => [undefined, { at: new Date(), driver: "chunked", id: "single" }],
+      sendBatch: async (messages) => {
+        calls++
+        if (calls === 2) return await new Promise(() => undefined)
+        return { created: messages.map((_item, index) => ({ index, result: { at: new Date(), driver: "chunked", id: `id-${index}` } })), errors: [] }
+      },
+    }
+    const client = createEmail({ driver })
+
+    const result = await client.sendBatch([message, message, message], { timeout: "50ms" })
+
+    expect(result.created.map(item => item.index)).toEqual([0, 1])
+    expect(result.errors).toMatchObject([{ index: 2, error: { code: "EMAIL_TIMEOUT" } }])
+  })
+
   it("rejects an invalid eager driver", () => {
     expect(() => createEmail({ driver: {} as EmailDriver })).toThrow("name")
   })

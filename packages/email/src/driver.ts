@@ -13,6 +13,7 @@ function assertEmailDriver(value: unknown): asserts value is EmailDriver {
 function withInitialization(driver: EmailDriver): EmailDriver {
   let initialization: Promise<void> | undefined
   return {
+    ...(driver.batchSize === undefined ? {} : { batchSize: driver.batchSize }),
     capabilities: driver.capabilities,
     name: driver.name,
     initialize() {

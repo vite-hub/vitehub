@@ -53,6 +53,22 @@ const ambiguousOneClickMessages: Pick<EmailMessage, "headers" | "unsubscribe">[]
 ];
 
 describe("Resend Email driver", () => {
+  it("rejects idempotencyKey together with delay", async () => {
+    const request = vi.fn<NonNullable<ResendEmailDriverOptions["fetch"]>>();
+    const driver = resend({ apiKey: "re_secret", fetch: request });
+    await expect(driver.send({ ...message, delay: "1h", idempotencyKey: "send-1" }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS" }, undefined]);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("sends a keyed message of a batch on its own with its key", async () => {
+    const request = vi.fn<NonNullable<ResendEmailDriverOptions["fetch"]>>(async () => new Response(JSON.stringify({ id: "email-1" }), { status: 200 }));
+    const driver = resend({ apiKey: "re_secret", fetch: request });
+    await driver.sendBatch!([{ ...message, idempotencyKey: "send-1" }], context);
+    const [url, init = {}] = request.mock.calls[0]!;
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(init.headers).toMatchObject({ "Idempotency-Key": "send-1" });
+  });
+
   it("classifies AbortErrors from another realm as cancellations", async () => {
     const abortError = runInNewContext(
       "Object.assign(new Error('aborted'), { name: 'AbortError' })",
@@ -176,7 +192,6 @@ describe("Resend Email driver", () => {
       driver.send(
         {
           ...message,
-          idempotencyKey: "send-1",
           delay: "1h",
           tags: [{ name: "kind", value: "welcome" }],
         },
@@ -187,7 +202,6 @@ describe("Resend Email driver", () => {
     expect(url).toBe("https://api.resend.com/emails");
     expect(init.headers).toMatchObject({
       authorization: "Bearer re_secret",
-      "Idempotency-Key": "send-1",
     });
     expect(JSON.parse(init.body as string)).toMatchObject({
       attachments: [{ content: "AQID", filename: "report.bin" }],

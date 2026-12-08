@@ -347,7 +347,7 @@ function renderConfiguredEmailDefinitionModule(
     `export { emailPreview, renderEmailTemplate } from ${JSON.stringify(previewImport)}`,
     ...(outbox ? [`import { createEmailDevOutboxDriver } from ${JSON.stringify(outbox.import)}`] : []),
     ...(cloudflare ? ["import { env as vitehubEmailEnv } from \"cloudflare:workers\""] : []),
-    ...(databaseImport ? [`import { withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
+    ...(databaseImport ? [`import { useDatabase, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
     "",
     `const registry = JSON.parse(${JSON.stringify(JSON.stringify(definition.options))})`,
     `const resolveOptions = () => ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"}`,
@@ -364,7 +364,7 @@ function renderConfiguredEmailDefinitionModule(
     `export const outboxRuntimeId = ${JSON.stringify(outbox?.runtimeId ?? "disabled")}`,
     "export const definition = {",
     "  capabilities: Reflect.get(driverModule, \"capabilities\"),",
-    ...(databaseImport ? ["  idempotency: withIdempotency,"] : []),
+    ...(databaseImport ? ["  get idempotency() { try { useDatabase(); return withIdempotency } catch { return undefined } },"] : []),
     outbox
       ? `  driver: () => createEmailDevOutboxDriver({ deliver: ${remote}, driver: ${devDriver}, limit: ${outbox.limit}, provider: ${JSON.stringify(definition.driver)}, runtimeId: ${JSON.stringify(outbox.runtimeId)} }),`
       : `  driver: ${devDriver},`,
