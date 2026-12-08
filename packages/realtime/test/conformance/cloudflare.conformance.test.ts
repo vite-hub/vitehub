@@ -26,7 +26,8 @@ defineRealtimeConformance({
     return {
       servers: [server],
       call: task => runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, task),
-      close: async () => {},
+      detach: () => {},
+    close: async () => {},
     }
   },
 })

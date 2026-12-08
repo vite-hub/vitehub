@@ -6,6 +6,7 @@ export type ConformanceServer = ReturnType<typeof createTestServer>
 export interface RealtimeConformanceSession {
   servers: ConformanceServer[]
   call: <T>(task: () => Promise<T>) => Promise<T>
+  detach: (index: number) => void
   close: () => Promise<void>
 }
 

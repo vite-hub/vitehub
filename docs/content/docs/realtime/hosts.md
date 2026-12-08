@@ -23,7 +23,7 @@ Cloudflare keeps every room in one Durable Object. Memory keeps rooms in one pro
 ## What to do when a flag is false
 
 - `crossInstanceNotices`: set `REDIS_URL`, or use a Postgres Default Database, to share rooms. The default `auto` driver picks one of them.
-- `crossInstanceRequests`: `room.request()` returns `REALTIME_ROOM_ELSEWHERE` when no browser of this instance is in the room. Send the browser and the caller to the same instance, such as with sticky sessions, or deploy to Cloudflare. See [REALTIME_ROOM_ELSEWHERE](/docs/realtime/diagnostics/realtime_room_elsewhere).
+- `crossInstanceRequests`: with Redis or Postgres, `room.request()` returns `REALTIME_ROOM_ELSEWHERE` when no browser of this instance is in the room. Send the browser and the caller to the same instance, such as with sticky sessions, or deploy to Cloudflare. See [REALTIME_ROOM_ELSEWHERE](/docs/realtime/diagnostics/realtime_room_elsewhere). With Memory, one process holds every room, and a request to a room with no browser returns `REALTIME_ROOM_EMPTY`.
 - `noticeReplay`: a browser that joins later does not get earlier notices. Load the current data when a page joins.
 
 ## Notices and `delivered`

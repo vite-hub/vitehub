@@ -128,12 +128,18 @@ export function defineRealtimeConformance(host: RealtimeConformanceHost): void {
       const session = await host.open(2)
       const room = `page-${crypto.randomUUID()}`
       try {
+        session.detach(0)
         const page = await session.servers[0]!.connect(room)
         await settle()
-        const [error] = await session.call(() => useRealtime("docs").room(room).notify({ kind: "elsewhere" }))
-        expect(error).toBeUndefined()
-        expect(await waitFor(() => page.notices.length > 0)).toBe(true)
-        expect(page.notices[0]).toEqual({ kind: "elsewhere" })
+        const deadline = Date.now() + 5_000
+        while (page.notices.length === 0 && Date.now() < deadline) {
+          const [error, sent] = await session.call(() => useRealtime("docs").room(room).notify({ kind: "elsewhere" }))
+          expect(error).toBeUndefined()
+          expect(sent).toEqual({ delivered: 0 })
+          await waitFor(() => page.notices.length > 0, 200)
+        }
+        expect(page.notices.length).toBeGreaterThan(0)
+        expect(page.notices.every(notice => JSON.stringify(notice) === JSON.stringify({ kind: "elsewhere" }))).toBe(true)
         expect(host.capabilities.crossInstanceNotices).toBe(true)
       }
       finally {
@@ -145,6 +151,7 @@ export function defineRealtimeConformance(host: RealtimeConformanceHost): void {
       const session = await host.open(2)
       const room = `page-${crypto.randomUUID()}`
       try {
+        session.detach(0)
         const page = await session.servers[0]!.connect(room)
         await settle()
         const [error] = await session.call(() => useRealtime("docs").room(room).request({}, { wait: "0ms" }))

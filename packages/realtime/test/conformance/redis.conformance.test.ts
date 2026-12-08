@@ -13,5 +13,5 @@ defineRealtimeConformance({
   capabilities: redisCapabilities,
   emptyCode: "REALTIME_ROOM_ELSEWHERE",
   maxServers: 2,
-  open: openBusSession("redis"),
+  open: openBusSession("redis", process.env.VITEHUB_TEST_REDIS_URL),
 })

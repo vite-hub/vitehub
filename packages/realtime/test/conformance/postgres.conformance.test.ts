@@ -13,5 +13,5 @@ defineRealtimeConformance({
   capabilities: postgresCapabilities,
   emptyCode: "REALTIME_ROOM_ELSEWHERE",
   maxServers: 2,
-  open: openBusSession("postgres"),
+  open: openBusSession("postgres", process.env.VITEHUB_TEST_POSTGRES_URL),
 })

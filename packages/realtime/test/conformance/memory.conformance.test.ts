@@ -12,6 +12,7 @@ defineRealtimeConformance({
   open: async () => ({
     servers: [createTestServer(conformanceDefinition)],
     call: task => task(),
+    detach: () => {},
     close: async () => {},
   }),
 })
