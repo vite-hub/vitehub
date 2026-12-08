@@ -30,10 +30,10 @@ export default defineConfig({
       "src/blob-database/postgres.ts",
       "src/capabilities.ts",
       "src/checkout.ts",
-      "src/cloudflare.ts",
       "src/durability.ts",
       "src/internal/files.ts",
       "src/hosted.ts",
+      "src/hosted-database.ts",
       "src/hosted-vercel-blob.ts",
       "src/index.ts",
       "src/lineage.ts",
@@ -58,6 +58,7 @@ export default defineConfig({
     exports: {
       exclude: [
         "hosted",
+        "hosted-database",
         "hosted-vercel-blob",
         "operations",
         "runtime/assets",
@@ -72,6 +73,7 @@ export default defineConfig({
       customExports(exports) {
         exports["./internal/runtime/assets"] = "./dist/runtime/assets.js";
         exports["./internal/runtime/hosted"] = "./dist/hosted.js";
+        exports["./internal/runtime/hosted-database"] = "./dist/hosted-database.js";
         exports["./internal/runtime/hosted-vercel-blob"] = "./dist/hosted-vercel-blob.js";
         exports["./internal/runtime/workspace"] = "./dist/runtime/workspace.js";
         exports["./internal/stores/github"] = "./dist/providers/github/store.js";

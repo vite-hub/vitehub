@@ -145,7 +145,8 @@ it("fails a Container that does not start with its code, and fails the next call
 
   await expect(object.exec("echo hi")).rejects.toMatchObject({
     code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED",
-    data: { detail: "Container failed to start", retryable: false },
+    data: { detail: "Container failed to start" },
+    retryable: false,
     fix: expect.stringContaining("rootful Docker"),
   });
   const started = Date.now();
@@ -183,7 +184,7 @@ it("reports a stopped Container when Cloudflare has no failure detail", async ()
 
   const result = expect(object.exec("echo hi")).rejects.toMatchObject({
     code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED",
-    data: { detail: "The Sandbox Container stopped before it ran a command.", retryable: false },
+    data: { detail: "The Sandbox Container stopped before it ran a command." }, retryable: false,
   });
   await vi.advanceTimersByTimeAsync(1_000);
   await result;
@@ -258,9 +259,9 @@ it("keeps the Container code through the init AggregateError and Sandbox Task no
 
   const failed = Object.assign(new Error("[vitehub] The Sandbox Container failed to start: Container failed to start"), {
     code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED",
-    data: { detail: "Container failed to start", retryable: false },
+    data: { detail: "Container failed to start" }, retryable: false,
   });
-  expect(toSandboxTaskError(sandboxErrorDiagnostics.SANDBOX_R0088({ message: "wrapped", cause: failed, retryable: undefined }))).toMatchObject({
+  expect(toSandboxTaskError(sandboxErrorDiagnostics.SANDBOX_R0088({ message: "wrapped", cause: failed }))).toMatchObject({
     code: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED",
     message: expect.stringContaining("Container failed to start"),
     cause: { data: { detail: "Container failed to start" }, fix: expect.stringContaining("rootful Docker") },

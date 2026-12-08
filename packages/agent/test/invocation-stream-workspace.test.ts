@@ -467,7 +467,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     })
     expect(workspaceStartSession).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.any(AbortSignal), host: expect.objectContaining({
       exec: expect.any(Function),
-      files: expect.any(Object),
+      fs: expect.any(Object),
     }), paths: undefined }))
     expect(workspaceSessionExec).toHaveBeenCalledWith("pnpm", ["test", "--filter", "api"], {
       signal: expect.any(AbortSignal),
