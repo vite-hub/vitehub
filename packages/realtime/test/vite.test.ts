@@ -84,7 +84,7 @@ describe("hubRealtime", () => {
       plugins: [plugin, nitro(source === "inline" ? { baseURL: "/api/" } : {}), assertRoute],
     }, "build")
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe('export default { available: true, driver: "memory", routeBase: "/api" }\n')
+    expect(hookHandler(plugin.load)(id)).toBe('import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject, routeBase: "/api" }\n')
   })
 
   it("clears generated types when the last definition is deleted", async () => {
