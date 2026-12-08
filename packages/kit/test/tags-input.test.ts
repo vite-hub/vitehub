@@ -202,15 +202,34 @@ describe("TagsInput", () => {
     expect(tags.value).toEqual([]);
   });
 
-  it("adds pasted text as tags with addOnPaste", async () => {
-    const tags = ref<string[]>([]);
-    const { input } = render(tags, { addOnPaste: true });
+  const paste = (input: HTMLInputElement, text: string) => {
     const data = new DataTransfer();
-    data.setData("text", "a, b ,c");
-    const paste = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
-    input.dispatchEvent(paste);
-    expect(paste.defaultPrevented).toBe(true);
-    expect(tags.value).toEqual(["a", "b", "c"]);
+    data.setData("text", text);
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    return event;
+  };
+
+  it("splits pasted text at commas, new lines, and the delimiter", async () => {
+    const tags = ref<string[]>([]);
+    const { input } = render(tags, { delimiter: ";" });
+    expect(paste(input, "a, b ,c\r\nd;e\n\n vue ").defaultPrevented).toBe(true);
+    expect(tags.value).toEqual(["a", "b", "c", "d", "e", "vue"]);
+    expect(input.value).toBe("");
+  });
+
+  it("keeps a paste without a separator as plain text", async () => {
+    const tags = ref<string[]>([]);
+    const { input } = render(tags);
+    expect(paste(input, "vue").defaultPrevented).toBe(false);
+    expect(tags.value).toEqual([]);
+  });
+
+  it("leaves a paste alone with addOnPaste off", async () => {
+    const tags = ref<string[]>([]);
+    const { input } = render(tags, { addOnPaste: false });
+    expect(paste(input, "a,b").defaultPrevented).toBe(false);
+    expect(tags.value).toEqual([]);
   });
 
   it("submits each tag under its name", async () => {
