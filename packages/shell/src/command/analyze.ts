@@ -1,3 +1,4 @@
+import { parseDuration } from "@vite-hub/runtime/duration"
 import { BinCmdOperator, LangVariant, RedirOperator, createSourceIndex, walk, type File } from "sh-syntax"
 
 import { wordText } from "./parse.ts"
@@ -7,7 +8,7 @@ import type { ShellAnalyzeOptions, ShellAnalyzeResult } from "../runtime/types.t
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
 
 const defaultMaxInputBytes = 64 * 1024
-const defaultTimeoutMs = 100
+const defaultTimeout = 100
 
 export async function analyzeShellCommand(
   command: string,
@@ -23,8 +24,9 @@ export async function analyzeShellCommand(
   }
 
   try {
+    const timeout = options.timeout === undefined ? defaultTimeout : parseDuration(options.timeout, "timeout")
     const parse = await shellParser()
-    const file = await withTimeout(parse(command, { keepComments: true, variant: LangVariant.LangBash }), options.timeoutMs ?? defaultTimeoutMs)
+    const file = await withTimeout(parse(command, { keepComments: true, variant: LangVariant.LangBash }), timeout)
     const metadata = analyzeAst(file, command)
     return {
       ...metadata,

@@ -1,7 +1,7 @@
 import { posix } from "node:path"
 
 import { createJustBashDriver } from "../providers/just-bash.ts"
-import { createShellRuntime } from "../runtime/session.ts"
+import { ShellSessionCore } from "../runtime/session.ts"
 import { analyzeWorkspaceInspectionCommand } from "./command-analysis.ts"
 import { devNullPath, workspaceMountPoint } from "./filesystem.ts"
 import { cleanWorkspaceShellPath } from "./path.ts"
@@ -57,20 +57,15 @@ export async function runWorkspaceInspectionCommand(
   if (pipedBroadSearch) { chargeRejected(); return limitInspectionObservation(pipedBroadSearch, maxOutputLength) }
   const unsupported = preflightUnsupportedWorkspaceCommand(command, segments, options.commands, Boolean(driver))
   if (unsupported) { chargeRejected(); return limitInspectionObservation(unsupported, maxOutputLength) }
-  const runtime = createShellRuntime({
-    policy: {
-      maxOutputLength,
-      timeout,
-    },
-    driver: driver ?? createJustBashDriver({
-      commands: options.commands,
-      cwd: options.cwd || workspaceMountPoint,
-      fs: options.fs,
-      networkGrants: options.networkGrants,
-    }),
+  const shellDriver = driver ?? createJustBashDriver({
+    commands: options.commands,
+    cwd: options.cwd || workspaceMountPoint,
+    fs: options.fs,
+    networkGrants: options.networkGrants,
   })
+  const session = new ShellSessionCore(shellDriver, { maxOutputLength, timeout })
   const cwd = options.cwd || workspaceMountPoint
-  const result = await runtime.exec(command, {
+  const result = await session.exec(command, {
     budget: options.budget,
     budgetCharged: options.budgetCharged,
     cwd,

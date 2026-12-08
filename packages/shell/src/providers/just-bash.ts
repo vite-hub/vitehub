@@ -2,12 +2,13 @@ import type { BashOptions, CommandName, ExecResult } from "just-bash/browser"
 import type { IFileSystem } from "just-bash"
 
 import { analyzeShellCommand } from "../command/analyze.ts"
+import { justBashCapabilities } from "../capabilities.ts"
 
 import type {
   ShellBoundary,
   ShellDriver,
   ShellObservation,
-  ShellRuntimeExecOptions,
+  ShellDriverExecOptions,
 } from "../runtime/types.ts"
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -84,7 +85,8 @@ export function createJustBashDriver(options: JustBashDriverOptions): ShellDrive
   return {
     analyze: analyzeShellCommand,
     boundary,
-    async exec(command: string, execOptions: ShellRuntimeExecOptions = {}) {
+    capabilities: justBashCapabilities(options.fs.writeFs),
+    async exec(command: string, execOptions: ShellDriverExecOptions = {}) {
       const cwd = execOptions.cwd ?? options.cwd ?? "/workspace"
       const result = await withDriverTimeout(command, { ...execOptions, cwd }, async (runOptions) => {
         const { Bash, defineCommand } = await import("just-bash/browser")
@@ -332,8 +334,8 @@ function policyDeniedCurl(message: string): ControlledCurlResult {
 
 async function withDriverTimeout(
   command: string,
-  options: ShellRuntimeExecOptions,
-  run: (options: ShellRuntimeExecOptions) => Promise<ShellObservation>,
+  options: ShellDriverExecOptions,
+  run: (options: ShellDriverExecOptions) => Promise<ShellObservation>,
 ): Promise<ShellObservation> {
   options.signal?.throwIfAborted()
   const controller = new AbortController()
