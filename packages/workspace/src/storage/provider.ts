@@ -199,14 +199,14 @@ export function resolveWorkspaceDefinitionStore(
   })
 }
 
-const workspaceDriverCapabilities: Record<string, WorkspaceCapabilities> = {
-  cloudflare: cloudflareStoreCapabilities,
-  database: blobDatabaseStoreCapabilities,
-  github: githubStoreCapabilities,
-  local: localStoreCapabilities,
-  memory: memoryStoreCapabilities,
-  vercel: vercelStoreCapabilities,
-}
+const workspaceDriverCapabilities = new Map<string, WorkspaceCapabilities>([
+  ["cloudflare", cloudflareStoreCapabilities],
+  ["database", blobDatabaseStoreCapabilities],
+  ["github", githubStoreCapabilities],
+  ["local", localStoreCapabilities],
+  ["memory", memoryStoreCapabilities],
+  ["vercel", vercelStoreCapabilities],
+])
 
 /** The capabilities of the Store that a Definition configures, read without creating the Store. */
 export function workspaceDefinitionStoreCapabilities(definition: WorkspaceDefinition): WorkspaceCapabilities {
@@ -218,7 +218,7 @@ export function workspaceDefinitionStoreCapabilities(definition: WorkspaceDefini
     return pendingStoreCapabilities
   }
   if (isWorkspaceStore(store)) return workspaceStoreCapabilities(store)
-  return workspaceDriverCapabilities[store?.driver ?? "local"] ?? pendingStoreCapabilities
+  return workspaceDriverCapabilities.get(store?.driver ?? "local") ?? pendingStoreCapabilities
 }
 
 export function createWorkspaceStoreFromProvider(definition: WorkspaceDefinition): WorkspaceStore {
