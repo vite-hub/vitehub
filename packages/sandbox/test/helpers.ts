@@ -102,10 +102,10 @@ async function adaptSession(session: SandboxSession): Promise<TestSession> {
       );
     },
     async readBinaryFile(options) {
-      return await session.files.readFile(options.path, { signal: options.abortSignal });
+      return await session.fs.readFile(options.path, { signal: options.abortSignal });
     },
     async readTextFile(options) {
-      const contents = await session.files.readFile(options.path, { signal: options.abortSignal });
+      const contents = await session.fs.readFile(options.path, { signal: options.abortSignal });
       return contents ? new TextDecoder().decode(contents) : null;
     },
     async run(options) {
@@ -128,10 +128,10 @@ async function adaptSession(session: SandboxSession): Promise<TestSession> {
       await session.close();
     },
     async writeBinaryFile(options) {
-      await session.files.writeFile(options.path, options.content, { signal: options.abortSignal });
+      await session.fs.writeFile(options.path, options.content, { signal: options.abortSignal });
     },
     async writeTextFile(options) {
-      await session.files.writeFile(
+      await session.fs.writeFile(
         options.path,
         new TextEncoder().encode(options.content),
         { signal: options.abortSignal },

@@ -10,7 +10,7 @@ export type SandboxTaskExecutionProvider = 'cloudflare' | 'container' | 'vercel'
 export interface TaskSandbox {
   readonly executionAuthority: ExecutionAuthority
   readonly id: string
-  readonly files: SandboxFiles
+  readonly fs: SandboxFiles
   readonly provider: SandboxTaskExecutionProvider
   /** The directory for the files of a run. Commands and file operations must see the same path. */
   readonly tempDir: string
@@ -36,7 +36,7 @@ export function createTaskSandbox(
   return {
     executionAuthority: session.executionAuthority,
     id: session.id,
-    files: session.files,
+    fs: session.fs,
     provider,
     tempDir: provider === 'local' ? `${session.cwd}/tmp` : '/tmp',
     reused,
@@ -62,19 +62,19 @@ export function createTaskSandbox(
       return await execWithOutput(await session.spawn(command, args, execOptions), onOutput, options.signal)
     },
     async exists(path, options) {
-      return await session.files.exists(path, options)
+      return await session.fs.exists(path, options)
     },
     async mkdir(path, options) {
-      await session.files.mkdir(path, options)
+      await session.fs.mkdir(path, options)
     },
     async readFile(path, options) {
-      const contents = await session.files.readFile(path, options)
+      const contents = await session.fs.readFile(path, options)
       if (!contents)
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0066({ message: `[vitehub] Sandbox file does not exist: ${path}` })
       return new TextDecoder().decode(contents)
     },
     async writeFile(path, contents, options) {
-      await session.files.writeFile(path, new TextEncoder().encode(contents), options)
+      await session.fs.writeFile(path, new TextEncoder().encode(contents), options)
     },
   }
 }

@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { addViteHubPageToolRoutes, viteHubPageToolsBase, viteHubPageToolsIndexHtml } from "@vite-hub/internal/build/page-tools"
+import { addViteHubPageToolRoutes, addViteHubRouteBaseModule, viteHubPageToolsBase, viteHubPageToolsIndexHtml } from "@vite-hub/internal/build/page-tools"
 import { argumentExpression, objectProperties, scanModule, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, workerdDependencyConfig } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
@@ -692,6 +692,7 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
         kit.addPlugin(ownModule(import.meta.url, "runtime/client-request-plugin"), "start")
         kit.addPlugin(plugin)
         addViteHubPageToolRoutes(kit, { handler: pageToolsRoute, loader: builtDirectory("page"), mount })
+        addViteHubRouteBaseModule(kit, config)
         const nitro = kit.config
         if (integration.nitro) {
           const modules = Array.isArray(nitro.modules) ? [...nitro.modules] : []
