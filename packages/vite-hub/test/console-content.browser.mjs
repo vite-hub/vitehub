@@ -548,3 +548,24 @@ test("A schema date field opens a compact calendar that takes the focus", { time
     await browser.close();
   }
 });
+
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("My first post");
+    assert.equal(await hint.innerText(), "content/en/my-first-post.md");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    await page.locator("#field-id").fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
