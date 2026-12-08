@@ -12,8 +12,8 @@ import { getHostingProvider, resolveHostPreset } from "@vite-hub/internal/hostin
 
 import { createWorkspaceDefinitionLoader, loadDiscoveredWorkspaceDefinition, resolveWorkspaceDefinitionModule } from "../../build/assets.ts"
 import { collectWorkspaceContributions } from "../../build/contributions.ts"
-import { contributedWorkspaceSource, createWorkspaceRegistryContents, discoverViteWorkspaceDefinitions } from "../../build/discovery.ts"
-import { initializeWorkspaceAssetRegistry, refreshWorkspaceBuildState, syncWorkspaceBuildAssets } from "../../build/integration.ts"
+import { contributedWorkspaceSource, createWorkspaceRegistryContents, createWorkspaceVirtualRegistryContents, discoverViteWorkspaceDefinitions } from "../../build/discovery.ts"
+import { initializeWorkspaceAssetRegistry, refreshWorkspaceManifest, syncWorkspaceBuildAssets } from "../../build/integration.ts"
 import { workspaceSuffixPattern } from "../../build/workspace-config.ts"
 import { createWorkspaceCliContributor } from "../../cli.ts"
 import { normalizeWorkspaceOptions } from "../../config.ts"
@@ -32,7 +32,6 @@ import type { CloudflareProviderDeploymentOutputStateReader, ProviderDeploymentO
 import type { CollectedWorkspaceContribution } from "../../build/contributions.ts"
 import type { DiscoveredWorkspaceDefinition, StaticWorkspaceStores } from "../../build/discovery.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import type { WorkspaceBuildState } from "../../build/integration.ts"
 import type { ResolvedWorkspaceModuleOptions, WorkspaceDefinitionInput, WorkspaceOptions } from "../../core/types.ts"
 import type { WorkspaceDevTokenOptions } from "../../server.ts"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
@@ -904,8 +903,8 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
   let projectRoot: string | undefined
   let viteRoot: string | undefined
   let assetsRegistryFile: string | undefined
-  let manifest: WorkspaceBuildState["manifest"] = { workspaces: [] }
-  let registryContents = "export default {}\n"
+  let manifest: Awaited<ReturnType<typeof refreshWorkspaceManifest>> = { workspaces: [] }
+  let loadRegistry = async () => "export default {}\n"
   let server: ViteDevServer | undefined
   let serverDirs: string[] | undefined
   let contributions: CollectedWorkspaceContribution[] = []
@@ -915,9 +914,8 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
 
   async function refreshManifest(roots: WorkspacePluginRoots) {
     const definitions = discoverDefinitions(roots, serverDirs, contributions)
-    const state = await refreshWorkspaceBuildState(roots.projectRoot, definitions, await readStaticWorkspaceStores(definitions, roots.projectRoot))
-    manifest = state.manifest
-    registryContents = state.registryContents
+    manifest = await refreshWorkspaceManifest(roots.projectRoot, definitions)
+    loadRegistry = async () => createWorkspaceVirtualRegistryContents(definitions, await readStaticWorkspaceStores(definitions, roots.projectRoot))
   }
 
   function invalidateVirtualWorkspaceModules() {
@@ -1232,7 +1230,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
     load: {
       filter: { id: new RegExp(`${WORKSPACE_LOAD_ID_PATTERN.source}|/vitehub-grants(?:-[\\w-]+)?\\.js$`) },
       handler(id) {
-        if (id === RESOLVED_WORKSPACE_REGISTRY_ID) return registryContents
+        if (id === RESOLVED_WORKSPACE_REGISTRY_ID) return loadRegistry()
         if (id === RESOLVED_WORKSPACES_ID) {
           return `export const workspaces = ${JSON.stringify(manifest.workspaces)};\nexport default { workspaces };\n`
         }
