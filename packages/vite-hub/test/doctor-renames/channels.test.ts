@@ -1,0 +1,34 @@
+import { describe, expect, it, vi } from "vitest"
+import { runRuleFixture } from "vite-doctor/testkit"
+
+import { noRemovedApis } from "../../src/doctor/rules/integrations.ts"
+import { doctorTestTimeout, lines } from "../doctor-helpers.ts"
+
+vi.setConfig({ testTimeout: doctorTestTimeout })
+
+describe("vitehub/no-removed-apis: channels", () => {
+  it("reports the adapters that left the Agent channels entry", async () => {
+    const files = {
+      "server/channels/payments.ts": lines(
+        "import { stripe, type StripeEvent } from \"@vite-hub/agent/channels\"",
+        "import { slack } from \"@vite-hub/agent/channels\"",
+        "export default [stripe, slack]",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`stripe()` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("`StripeEvent` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("vite-hub/channels/adapters")
+    expect(text).not.toContain("slack()")
+  })
+
+  it("ignores an app function that shares a name with a removed adapter export", async () => {
+    const files = {
+      "server/utils/webhook.ts": "export const webhook = () => 1",
+      "server/api/hook.ts": "export default () => webhook()",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "nuxt", files })
+    expect(JSON.stringify(result.diagnostics)).not.toContain("webhook()")
+  })
+})
