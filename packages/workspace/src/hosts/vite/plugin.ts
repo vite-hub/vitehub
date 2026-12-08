@@ -12,7 +12,7 @@ import { getHostingProvider, resolveHostPreset } from "@vite-hub/internal/hostin
 
 import { createWorkspaceDefinitionLoader, loadDiscoveredWorkspaceDefinition, resolveWorkspaceDefinitionModule } from "../../build/assets.ts"
 import { collectWorkspaceContributions } from "../../build/contributions.ts"
-import { createWorkspaceRegistryContents, discoverViteWorkspaceDefinitions } from "../../build/discovery.ts"
+import { contributedWorkspaceSource, createWorkspaceRegistryContents, discoverViteWorkspaceDefinitions } from "../../build/discovery.ts"
 import { initializeWorkspaceAssetRegistry, refreshWorkspaceBuildState, syncWorkspaceBuildAssets } from "../../build/integration.ts"
 import { workspaceSuffixPattern } from "../../build/workspace-config.ts"
 import { createWorkspaceCliContributor } from "../../cli.ts"
@@ -200,7 +200,7 @@ async function readStaticWorkspaceStores(
     if (store?.usage === "default") stores.set(definition.name, null)
     else if (store?.usage === "implicit") stores.set(definition.name, {})
     else if (store?.driver) stores.set(definition.name, { driver: store.driver })
-    else if (!store && dev) {
+    else if (!store && dev && definition.source !== contributedWorkspaceSource) {
       const loaded = await loadDiscoveredWorkspaceDefinition(loader, definition, rootDir).catch(() => undefined)
       const configured = loaded?.store
       if (configured && !isWorkspaceStore(configured) && configured.driver === "database") stores.set(definition.name, { driver: "database" })
