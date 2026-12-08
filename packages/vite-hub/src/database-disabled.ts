@@ -29,7 +29,7 @@ interface DatabasePlugin {
  * plugin, the Drizzle runtime resolves to an empty registry, so a build succeeds and the first query fails at runtime.
  * `runtimeImports` maps each import that Vite can resolve to its public specifier.
  */
-export function databaseDisabledPlugin(runtimeImports: ReadonlyMap<string, string>, explicitlyDisabled = false, workspaceStoreEntry?: string): Plugin & { vitehub: { cli: () => ViteHubCliContributor | undefined } } {
+export function databaseDisabledPlugin(runtimeImports: ReadonlyMap<string, string>, explicitlyDisabled = false, isWorkspaceStoreModule: (importer: string | undefined) => boolean = () => false): Plugin & { vitehub: { cli: () => ViteHubCliContributor | undefined } } {
   const enableDatabase = explicitlyDisabled
     ? "Set `database: true`, or remove `database: false` and use a Database Definition in `server/databases/`, to enable Database."
     : "Add a Database Definition in `server/databases/`, or set `database: true` in vitehub(), to enable Database."
@@ -60,7 +60,7 @@ export function databaseDisabledPlugin(runtimeImports: ReadonlyMap<string, strin
       handler(source, importer) {
         const specifier = runtimeImports.get(source)
         if (!specifier || !state || hasDatabasePlugin(state)) return
-        if (importer && importer === workspaceStoreEntry && source === "@vite-hub/database/runtime/registry") return disabledWorkspaceDatabaseId
+        if (isWorkspaceStoreModule(importer) && source === "@vite-hub/database/runtime/registry") return disabledWorkspaceDatabaseId
         throw viteHubErrorDiagnostics.VITE_HUB_B0013({
           message: `[vitehub] Database is disabled but ${importer ? JSON.stringify(importer) : "the application"} imports ${JSON.stringify(specifier)}. ${enableDatabase}`,
         })

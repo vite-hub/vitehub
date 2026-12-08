@@ -132,7 +132,7 @@ room.setLocal("cursor", { x: 120, y: 80 })
 room.onUpdate(() => console.log(room.people(), room.states()))
 ```
 
-A client that sends a document update is disconnected. `save()`, `refresh()`, and `history.checkpoint()` requests get HTTP 404, and `refreshRealtimeDocument()` returns `false`.
+A client that sends a document update is disconnected. `save()`, `refresh()`, and `history.checkpoint()` requests get HTTP 404, and `room.refresh()` returns `{ reseeded: false }`.
 
 ## Ask one browser from the server
 
@@ -151,16 +151,16 @@ const room = connectRealtimeRoom("tabs", tabId)
 room.onRequest(body => ({ title: document.title }))
 
 // On the server
-import { requestRealtimeRoom } from "@vite-hub/realtime/server"
+import { useRealtime } from "@vite-hub/realtime/server"
 
-const [error, answer] = await requestRealtimeRoom("tabs", tabId, { want: "title" })
+const [error, answer] = await useRealtime("tabs").room(tabId).request({ want: "title" })
 ```
 
-`scope: "user"` keeps a room per person: the same room id for two signed-in people is two rooms, and `requestRealtimeRoom(..., { user })` asks only that person's room (`user: null` for everyone without a session). One browser answers: a room with two browsers returns `REALTIME_ROOM_CROWDED`. A room without one waits 5 seconds (`wait`) for it to join, then returns `REALTIME_ROOM_EMPTY`. The answer must come within 30 seconds (`timeout`), from the browser that was asked, and be under 1 MiB. On Cloudflare the request goes through the Durable Object. With Redis or Postgres it reaches only browsers on the same instance (`REALTIME_ROOM_ELSEWHERE`).
+`scope: "user"` keeps a room per person: the same room id for two signed-in people is two rooms, and `room(id, { user })` asks only that person's room (`user: null` for everyone without a session). One browser answers: a room with two browsers returns `REALTIME_ROOM_CROWDED`. A room without one waits `"5s"` (`wait`) for it to join, then returns `REALTIME_ROOM_EMPTY`. The answer must come within `"30s"` (`timeout`), from the browser that was asked, and be under 1 MiB. On Cloudflare the request goes through the Durable Object. With Redis or Postgres it reaches only browsers on the same instance (`REALTIME_ROOM_ELSEWHERE`), and `capabilities.crossInstanceRequests` is `false`.
 
-`notifyRealtimeRoom(definition, room, body)` sends `body` to every browser in a room of a presence Definition and does not wait for an answer. Browsers read it with `room.onNotice()`. Use it when the server changes data that open pages show. It needs no `requests: true`, reaches the other instances through Redis or Postgres, and never throws.
+`useRealtime(definition).room(id).notify(body)` sends `body` to every browser in a room of a presence Definition and does not wait for an answer. Browsers read it with `room.onNotice()`. Use it when the server changes data that open pages show. It needs no `requests: true`, reaches the other instances through Redis or Postgres, and never throws. It returns `[error, { delivered }]`. `room.people()` returns `[error, people]`, and `useRealtime(name).capabilities` tells what the room driver supports.
 
-For `scope: "user"`, pass `{ user: "user-id" }` or `{ user: ["first-id", "second-id"] }` to send only to those user rooms. The list uses one call to the Durable Object on Cloudflare. A list does not send to a shared room.
+For `scope: "user"`, use `room(id, { user: "user-id" })`, or `notify(body, { users: ["first-id", "second-id"] })` to send only to those user rooms. The list uses one call to the Durable Object on Cloudflare. A list does not send to a shared room.
 
 ## Deployment and security boundaries
 
@@ -173,7 +173,7 @@ For `scope: "user"`, pass `{ user: "user-id" }` or `{ user: ["first-id", "second
 - Requests with an `Origin` other than the app's get 403 on each definition, unless `origins()` accepts the origin.
 - Other packages, such as Content live editing, can contribute definitions. Realtime adds them only when the build has a Realtime driver and leaves them out without an error otherwise. A file in `server/realtime` with the same name wins.
 - Realtime routes follow the app base, including a Nuxt `app.baseURL`. With Vite `base: "/portal/"`, connections use `/portal/_vitehub/realtime/**`; Nitro's own `baseURL` is counted once.
-- `refreshRealtimeDocument(definition, id)` tells an open room that its stored copy changed outside it. Document adapters may implement `hold()` and `release()` to keep a lease while writers are in a room.
+- `useRealtime(definition).room(id).refresh()` tells an open room that its stored copy changed outside it. Document adapters may implement `hold()` and `release()` to keep a lease while writers are in a room.
 - One WebSocket message is limited to 1 MiB. Document state and awareness state are each limited to 8 MiB per room, and one peer can own at most 1,024 awareness clients.
 - Changing or disabling the document, or disposing its Vue scope, destroys the document provider. `save()`, `history.checkpoint()`, and `refresh()` return `[error, data]` with a `RealtimeRequestErrorCode`. A `REALTIME_REQUEST_FAILED` error has the HTTP status in `error.data.status`. A refused request returns the code that the server names, such as `REALTIME_SOURCE_CHANGED` when the stored document changed, or `REALTIME_SYNC_PENDING` after 20 retries. A checkpoint returns `REALTIME_DISCONNECTED` during a document switch until the Vue watcher creates the new document, and when its original document is disconnected or replaced during a retry. The application still owns editor disposal, checkpoint error handling, and reconnect UX.
 
@@ -187,12 +187,13 @@ With the evlog Nitro module registered, a refused connection, save, checkpoint, 
 | --- | --- |
 | `@vite-hub/realtime` | `defineRealtime()` and portable Realtime types. |
 | `@vite-hub/realtime/vite` | `hubRealtime()`, the plugin that `vitehub({ realtime })` adds. It discovers definitions and generates the server wiring. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
+| `@vite-hub/realtime/editor` | `defineRealtimeEditor()`, `realtimeMarkdownEditor`, `createRealtimeEditorExtensions()`, `readRealtimeStatus()`, and `realtimeDocumentLayout`, for a custom editor codec or a server that reads a room document. |
 | `@vite-hub/realtime/vue` | `useRealtimeTiptap()` for Vue, TipTap, presence, status, and checkpoints. |
 | `@vite-hub/realtime/agent` | `agentRealtime`, the handle that ViteHub passes to the Agent `page()` Capability. Apps do not import it. |
 | `@vite-hub/realtime/client` | `connectRealtimeRoom()` to share presence without an editor, in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module with no imports, for a script that another site loads from your app without a bundler. |
-| `@vite-hub/realtime/server` | `refreshRealtimeDocument()`, `isRealtimeAvailable()`, `requestRealtimeRoom()`, `notifyRealtimeRoom()`, `workspaceDocument()`, `blobDocument()`, and `createRealtimeHandler()` for a manual H3 server integration. Normal ViteHub apps use the generated route. |
-| `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler passes to `createRealtimeHandler({ bus })`. |
+| `@vite-hub/realtime/server` | `useRealtime()`, `isRealtimeAvailable()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
+| `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler uses, and the `RealtimeBus` types. |
 
 Generated files under `.vitehub/nitro/realtime` are inspectable build output, not application imports.
 

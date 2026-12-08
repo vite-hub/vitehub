@@ -15,7 +15,7 @@ afterEach(() => {
 
 it.each(["response", "network"])("preserves long retry backoff after a %s failure", async (failure) => {
   const scheduler = createRequestScheduler()
-  const policy = scheduler.resolve("items", { retry: { attempts: 2, delayMs } })
+  const policy = scheduler.resolve("items", { retry: { attempts: 2, delay: `${delayMs}ms` } })
   const starts: number[] = []
   const sent = scheduler.send(policy, {}, async () => {
     starts.push(Date.now())
@@ -33,7 +33,7 @@ it.each(["response", "network"])("preserves long retry backoff after a %s failur
 
 it("preserves a rate interval longer than one timer", async () => {
   const scheduler = createRequestScheduler()
-  const policy = scheduler.resolve("items", { rate: { intervalMs: delayMs } })
+  const policy = scheduler.resolve("items", { rate: { interval: `${delayMs}ms` } })
   const starts: number[] = []
   const dispatch = async () => {
     starts.push(Date.now())
@@ -57,8 +57,8 @@ it.each([
   const scheduler = createRequestScheduler()
   const waitMs = delayMs * 2
   const policy = scheduler.resolve("items", wait === "retry"
-    ? { retry: { attempts: 2, delayMs: waitMs } }
-    : { rate: { intervalMs: waitMs } })
+    ? { retry: { attempts: 2, delay: `${waitMs}ms` } }
+    : { rate: { interval: `${waitMs}ms` } })
   const starts: number[] = []
   const dispatch = async () => {
     starts.push(performance.now())
@@ -80,7 +80,7 @@ it.each([
 
 it("cancels a long retry wait without sending another request", async () => {
   const scheduler = createRequestScheduler()
-  const policy = scheduler.resolve("items", { retry: { attempts: 2, delayMs } })
+  const policy = scheduler.resolve("items", { retry: { attempts: 2, delay: `${delayMs}ms` } })
   const caller = new AbortController()
   const dispatch = vi.fn(async () => new Response("retry", { status: 503 }))
   const sent = scheduler.send(policy, { signal: caller.signal }, dispatch)

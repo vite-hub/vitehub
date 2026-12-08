@@ -72,12 +72,12 @@ it("rejects surrounding whitespace in Connection names", async () => {
 it("resolves the Connection status, and rejects failures other than a missing Connection or store config", async () => {
   const test = createTestRuntime()
   setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
-  await expect(useConnection("mail").status()).resolves.toBe("disconnected")
+  await expect(useConnection("mail").status()).resolves.toEqual([undefined, "disconnected"])
   await connect(test)
-  await expect(useConnection("mail").status()).resolves.toBe("connected")
+  await expect(useConnection("mail").status()).resolves.toEqual([undefined, "connected"])
   setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
-  await expect(useConnection("mail").status()).resolves.toBe("disconnected")
-  await expect(useConnection("missing" as string).status()).resolves.toBe("disconnected")
+  await expect(useConnection("mail").status()).resolves.toEqual([undefined, "disconnected"])
+  await expect(useConnection("missing" as string).status()).resolves.toEqual([undefined, "disconnected"])
   setConnectionsRuntime({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(new Error("no store")) })
   await expect(useConnection("mail").status()).rejects.toThrow("no store")
 })
@@ -92,10 +92,10 @@ it("reports a store outage unless the fallback supplies a key", async () => {
   const connection = useConnection("executor" as string)
   await expect(connection.status()).rejects.toBe(storeError)
   fallbackKey = "fallback-key"
-  await expect(connection.status()).resolves.toBe("connected")
+  await expect(connection.status()).resolves.toEqual([undefined, "connected"])
   fallbackKey = undefined
   setConnectionsRuntime({ definitions, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
-  await expect(connection.status()).resolves.toBe("disconnected")
+  await expect(connection.status()).resolves.toEqual([undefined, "disconnected"])
 })
 
 it("uses the registry that the vite dev Nitro plugin installs", async () => {

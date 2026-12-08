@@ -737,6 +737,11 @@
       "import": "./dist/realtime/client.js",
       "default": "./dist/realtime/client.js"
     },
+    "./realtime/editor": {
+      "types": "./dist/realtime/editor.d.ts",
+      "import": "./dist/realtime/editor.js",
+      "default": "./dist/realtime/editor.js"
+    },
     "./realtime/server": {
       "types": "./dist/realtime/server.d.ts",
       "import": "./dist/realtime/server.js",
@@ -991,11 +996,6 @@
       "types": "./dist/workspace/checkout.d.ts",
       "import": "./dist/workspace/checkout.js",
       "default": "./dist/workspace/checkout.js"
-    },
-    "./workspace/cloudflare": {
-      "types": "./dist/workspace/cloudflare.d.ts",
-      "import": "./dist/workspace/cloudflare.js",
-      "default": "./dist/workspace/cloudflare.js"
     },
     "./workspace/lineage": {
       "types": "./dist/workspace/lineage.d.ts",

@@ -270,9 +270,9 @@ export default defineConnection({
     origins: ['https://api.airtable.com'],
     requests: {
       bucket: 'airtable-base',
-      rate: { limit: 5, perMs: 1000 },
-      retry: { attempts: 4, methods: ['GET'], on429: { minDelayMs: 30_000 } },
-      timeoutMs: 15_000,
+      rate: { limit: 5, per: '1s' },
+      retry: { attempts: 4, methods: ['GET'], on429: { minDelay: '30s' } },
+      timeout: '15s',
     },
   }),
 })
@@ -281,12 +281,14 @@ export default defineConnection({
 | Option | Default | Description |
 | --- | --- | --- |
 | `bucket` | The Connection name | Connections in one bucket share a request schedule and a 429 pause. |
-| `rate` | None | `{ intervalMs }` or `{ limit, perMs }`. Starts are spaced evenly: `{ limit: 5, perMs: 1000 }` starts one request every 200 ms. |
+| `rate` | None | `{ interval }` or `{ limit, per }`. Starts are spaced evenly: `{ limit: 5, per: '1s' }` starts one request every 200 ms. |
 | `retry.attempts` | `3` | Total attempts, with the first. Omit `retry` to send each request once. |
 | `retry.methods` | `['GET', 'HEAD', 'OPTIONS']` | Methods retried after a network error or a `5xx`. Other methods may have reached the provider, so they are sent once. |
-| `retry.delayMs` | `250` | First wait after a network error or a `5xx`. It doubles each attempt. |
-| `retry.on429.minDelayMs` | `0` | Shortest pause after a `429`. |
-| `timeoutMs` | None | Aborts each attempt after this time, also while you read the body. |
+| `retry.delay` | `'250ms'` | First wait after a network error or a `5xx`. It doubles each attempt. |
+| `retry.on429.minDelay` | `'0ms'` | Shortest pause after a `429`. |
+| `timeout` | None | Aborts each attempt after this time, also while you read the body. |
+
+Each time is a Duration string, such as `'30s'`. A number fails with `RUNTIME_DURATION_INVALID`.
 
 A `429` pauses the bucket until its `Retry-After` time (seconds or an HTTP date), then retries for any method. The last attempt returns its response as is. If your `signal` aborts, the request stops with no retry.
 
@@ -320,7 +322,7 @@ The preset allows every method on the `mcp` endpoint without approval, because M
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `activityRetention` | `{ maxAgeMs: 1209600000, maxRecords: 10000 }` | How long activity is kept. See [Activity retention](#activity-retention). |
+| `activityRetention` | `{ maxAge: '14d', maxRecords: 10000 }` | How long activity is kept. See [Activity retention](#activity-retention). |
 | `database` | `'default'` | Database for grants and activity. An app with only named Databases picks one, such as `'users'`. |
 | `encryptionKey` | `env({ secret: true, optional: true, source: env.source('VITEHUB_CONNECTIONS_KEY') })` | Secret Env declaration for the key. No `env.provider()` and no default. |
 | `projectRoot` | Vite root | Where ViteHub discovers `server/connections/`. |
@@ -338,7 +340,7 @@ export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: {
     database: true,
-    connections: { activityRetention: { maxAgeMs: 30 * 24 * 60 * 60 * 1000, maxRecords: 50_000 } },
+    connections: { activityRetention: { maxAge: '30d', maxRecords: 50_000 } },
   },
 })
 ```
@@ -353,7 +355,7 @@ export default defineConfig({
   plugins: [
     vitehub({
       database: true,
-      connections: { activityRetention: { maxAgeMs: 30 * 24 * 60 * 60 * 1000, maxRecords: 50_000 } },
+      connections: { activityRetention: { maxAge: '30d', maxRecords: 50_000 } },
     }),
   ],
 })
@@ -361,4 +363,4 @@ export default defineConfig({
 :::
 ::
 
-Limits are positive integers; a missing one uses its default. ViteHub prunes after each event, so limits hold across processes. A failed prune logs a warning and does not fail the request. It deletes only Connections activity, not other Env activity.
+`maxAge` is a Duration and `maxRecords` is a positive integer; a missing one uses its default. A number `maxAge` fails with `RUNTIME_DURATION_INVALID`. ViteHub prunes after each event, so limits hold across processes. A failed prune logs a warning and does not fail the request. It deletes only Connections activity, not other Env activity.
