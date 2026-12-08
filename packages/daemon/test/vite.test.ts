@@ -138,6 +138,22 @@ describe("hubDaemon", () => {
     expect(existsSync(join(root, ".vitehub/nitro/daemon"))).toBe(false)
   })
 
+  it("runs the Daemons that other ViteHub plugins contribute", async () => {
+    await file("server/daemons/reader.ts")
+    await file("generated/gateway.mjs", "export default { run() {} }\n")
+    const contributor = (name: string, module = join(root, "generated/gateway.mjs")) => ({
+      name: "contributor",
+      vitehub: { daemons: () => [{ name, definition: { module }, reason: "A Channel needs it." }] },
+    })
+    const plugin = await configure({ root, plugins: [contributor("gateway/support")] } as UserConfig)
+    expect(readFileSync(join(root, ".vitehub/nitro/daemon/plugin.mjs"), "utf8")).toContain(JSON.stringify(join(root, "generated/gateway.mjs")))
+    const [daemons] = plugin.vitehub.inspect()?.definitions ?? []
+    expect((await daemons?.list())?.map(daemon => [daemon.name, daemon.source])).toEqual([["gateway/support", "vite-plugin-contribution"], ["reader", "server-daemons"]])
+
+    await expect(configure({ root, plugins: [contributor("reader")] } as UserConfig)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, plugins: [contributor("gateway", "generated/gateway.mjs")] } as UserConfig)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+  })
+
   it.each([
     ["netlify", "DAEMON_HOST_UNSUPPORTED"],
     ["deno-server", "DAEMON_HOST_UNSUPPORTED"],

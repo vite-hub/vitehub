@@ -7,7 +7,6 @@ const contentRoot = resolve(import.meta.dirname, "../content/docs")
 const frameworks = ["Nuxt", "Vite"]
 
 const pagesAllowingNitroPlugin: Record<string, string> = {
-  "getting-started/installation.md": "The existing Nitro app section keeps nitro() and puts vitehub() before it.",
   "codemods/nuxt-modules.md": "The codemod writes nitro() into the vite.config.ts of a Nitro app.",
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
   "frameworks/nitro.md": "The Nitro guide adds vitehub() to an app that already has nitro().",
@@ -20,7 +19,7 @@ const pagesAllowingH3Imports: Record<string, string> = {
   "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",
   "frameworks/nitro.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
   "frameworks/vite.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
-  "getting-started/installation.md": "The existing Nitro app section keeps the Nitro import of the health route.",
+  "getting-started/installation.md": "The health route matches the tutorial fixtures, which import from nitro/h3.",
   "reference/doctor-rules.md": "The import rule shows the h3 import that it reports.",
 }
 
@@ -49,7 +48,6 @@ const singleFramework: Record<string, string> = {
   "reference/doctor-rules.md nuxt.config.ts": "Each example shows the config that one Doctor rule reports.",
   "auth/protect-pages.md nuxt.config.ts": "The page guard reads the meta of Nuxt pages, so the page is about Nuxt apps only.",
   "reference/doctor-rules.md vite.config.ts": "Each example shows the config that one Doctor rule reports.",
-  "getting-started/installation.md vite.config.ts": "The existing Nitro app section shows an app that already has nitro().",
   "ui/installation.md nuxt/nuxt.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
   "ui/installation.md nuxt/defaults/nuxt.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
   "ui/installation.md vite/vite.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
