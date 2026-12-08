@@ -54,13 +54,14 @@ function readStringField(value: unknown, key: string): string | undefined {
  * The app base of a Vite configuration. ViteHub's application-base config field or `__VITEHUB_APP_BASE_URL__` constant
  * takes precedence over the Vite `base`; the Nuxt module sets both from `app.baseURL`. Only a root-relative Vite `base`
  * supplies an application path; absolute and protocol-relative URLs are asset CDN bases. The Nitro base is
- * `nitro.baseURL`, else `NITRO_APP_BASE_URL`.
+ * `nitro.baseURL`, else `NITRO_APP_BASE_URL`, else the root-relative Vite `base`, as the Nitro Vite plugin sets it.
  */
 export function viteHubPageToolsBase(config: unknown, env: Record<string, string | undefined> = process.env): ViteHubPageToolsBase {
   const define: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "define") : undefined
   const defined = readStringField(define, "__VITEHUB_APP_BASE_URL__")
   const viteBase = readStringField(config, "base")
-  let appBase = viteBase?.startsWith("/") && !viteBase.startsWith("//") ? viteBase : undefined
+  const pathBase = viteBase?.startsWith("/") && !viteBase.startsWith("//") ? viteBase : undefined
+  let appBase = pathBase
   if (defined) {
     try {
       const value: unknown = JSON.parse(defined)
@@ -70,7 +71,7 @@ export function viteHubPageToolsBase(config: unknown, env: Record<string, string
   }
   const base = viteHubBasePath(readStringField(config, VITEHUB_APP_BASE_URL) ?? appBase)
   const nitro: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "nitro") : undefined
-  const nitroBase = viteHubBasePath(readStringField(nitro, "baseURL") ?? env.NITRO_APP_BASE_URL)
+  const nitroBase = viteHubBasePath(readStringField(nitro, "baseURL") ?? (env.NITRO_APP_BASE_URL || pathBase))
   return { base, mount: nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base }
 }
 

@@ -216,7 +216,7 @@ describe("browser error reporter", () => {
     const plugin = browserErrorsVitePlugin()
     const config: Record<string, unknown> = { base: "/shop/" }
     plugin.config(config)
-    expect(config.nitro).toMatchObject({ handlers: [expect.objectContaining({ method: "POST", route: "/shop/_vitehub/browser-errors" })] })
+    expect(config.nitro).toMatchObject({ handlers: [expect.objectContaining({ method: "POST", route: "/_vitehub/browser-errors" })] })
     const [tag] = plugin.transformIndexHtml()
     expect(tag!.children).toContain(`const endpoint = "/shop/_vitehub/browser-errors"`)
   })

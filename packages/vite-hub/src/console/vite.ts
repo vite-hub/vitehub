@@ -192,11 +192,10 @@ export interface ConsoleInvocationRootState {
 
 function configureConsoleNitroRoutes(
   nitro: ConsoleNitroConfig,
-  baseURL: string,
+  mount: string,
   pill: { siteAccess: boolean, hostedComments: boolean },
   app: string | undefined,
 ): ReturnType<typeof createNitroServerKit> {
-  const mount = viteHubPageToolsBase({ base: baseURL, nitro }).mount
   const kit = createNitroServerKit({ ...nitro, handlers: Array.isArray(nitro.handlers) ? [...nitro.handlers] : [] })
   addConsoleRpcHandler(kit.config, consoleRuntimeRoot, mount, pill)
   if (app) kit.config.alias = { ...kit.config.alias instanceof Object ? kit.config.alias : {}, [consoleAppModuleId]: app }
@@ -421,7 +420,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       const nitro: ConsoleNitroConfig = consoleConfig.nitro
         ? { ...consoleConfig.nitro }
         : {}
-      const nitroConfig = { ...configureConsoleNitroRoutes(nitro, applicationBase, pill(), generatedApp).config }
+      const nitroConfig = { ...configureConsoleNitroRoutes(nitro, viteHubPageToolsBase(config).mount, pill(), generatedApp).config }
       consoleConfig.nitro = nitroConfig
       const consoleUrl = resolveConsoleUrl(configured)
       const define = { __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBase), ...consoleUrl ? { __VITEHUB_CONSOLE_URL__: JSON.stringify(consoleUrl) } : {} }
@@ -470,7 +469,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       generatedApp = resolveGeneratedConsoleApp(projectRoot, development)
       // SAFETY: VITEHUB_SERVER_DIRS is ViteHub-owned config state populated with string paths.
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
-      viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, viteHubPageToolsBase(config).base, pill(), generatedApp).config }
+      viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, viteHubPageToolsBase(config).mount, pill(), generatedApp).config }
       if (!cliDiscovery) await refreshConsoleCatalog()
     },
     async buildStart() {

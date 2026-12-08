@@ -21,7 +21,7 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-async function fetchBuiltServer(root: string, path: string): Promise<Response> {
+async function fetchBuiltServer(root: string, path: string, init?: RequestInit): Promise<Response> {
   const port = await freePort();
   const server = spawn(process.execPath, [join(root, ".output/server/index.mjs")], {
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
@@ -31,7 +31,7 @@ async function fetchBuiltServer(root: string, path: string): Promise<Response> {
     const deadline = Date.now() + 15_000;
     while (true) {
       try {
-        return await fetch(`http://127.0.0.1:${port}${path}`);
+        return await fetch(`http://127.0.0.1:${port}${path}`, init);
       } catch (error) {
         if (Date.now() > deadline) throw error;
         await new Promise((done) => setTimeout(done, 100));
@@ -41,6 +41,29 @@ async function fetchBuiltServer(root: string, path: string): Promise<Response> {
     server.kill();
   }
 }
+
+it("serves the page tool routes once below a Vite base that Nitro takes as its base URL", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-nitro-base-build-"));
+  try {
+    await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
+    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
+    await writeFile(join(root, "index.html"), "<main>ok</main>\n");
+    const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown };
+    const builder = await createBuilder({
+      base: "/portal/",
+      configFile: false,
+      logLevel: "silent",
+      plugins: [nitro() as never, vitehub({ host: "node", observability: { browserErrors: true } })],
+      root,
+    });
+    await builder.buildApp();
+    const response = await fetchBuiltServer(root, "/portal/_vitehub/browser-errors", { body: "{}", method: "POST" });
+
+    expect(response.status).toBe(403);
+  } finally {
+    await rm(root, { force: true, recursive: true, maxRetries: 3 });
+  }
+}, 120_000);
 
 describe("Source Collections through the Nitro Vite plugin", () => {
   it("uses the final client base supplied by a later config hook", async () => {

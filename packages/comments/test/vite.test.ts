@@ -134,8 +134,8 @@ describe("hubComments", () => {
   it("serves the API, the overlay, and the page tools below the Vite base, and passes the base to the runtime", async () => {
     const root = await project({ "server/comments.ts": "export const comments = defineComments()" })
     const nitro = await configure(hubComments(), root, "build", { base: "/portal/" })
-    expect(nitro?.handlers?.map(handler => handler.route)).toEqual(["/portal/_vitehub/comments/**", "/portal/_vitehub/page/tools"])
-    expect(nitro?.publicAssets?.map(asset => asset.baseURL)).toEqual(["/portal/_vitehub/page/assets", "/portal/_vitehub/comments/assets"])
+    expect(nitro?.handlers?.map(handler => handler.route)).toEqual(["/_vitehub/comments/**", "/_vitehub/page/tools"])
+    expect(nitro?.publicAssets?.map(asset => asset.baseURL)).toEqual(["/_vitehub/page/assets", "/_vitehub/comments/assets"])
     const plugin = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
     expect(plugin).toContain("overlay: \"/_vitehub/comments/assets/overlay.js?v=4\", base: \"/portal\"")
     const nested = await configure(hubComments(), root, "build", { base: "/portal/", nitro: { baseURL: "/portal/" } })
@@ -316,14 +316,14 @@ export async function commentsAuthSession() { calls.push(true); throw new Error(
   })
 
   it.each([
-    { base: "/portal/" },
-    { base: "/_nuxt/", __vitehubAppBaseURL: "/portal/" },
-  ])("mounts Comments below the application base: %j", async (config) => {
+    { config: { base: "/portal/" }, mount: "" },
+    { config: { base: "/_nuxt/", __vitehubAppBaseURL: "/portal/" }, mount: "/portal" },
+  ])("mounts Comments below the application base: %j", async ({ config, mount }) => {
     const root = await project({ "server/comments.ts": "export const comments = defineComments()" })
     const plugin = hubComments()
     const nitro = await configure(plugin, root, "build", config)
-    expect(nitro?.handlers?.[0]?.route).toBe("/portal/_vitehub/comments/**")
-    expect(nitro?.publicAssets).toEqual(expect.arrayContaining([expect.objectContaining({ baseURL: "/portal/_vitehub/comments/assets" })]))
+    expect(nitro?.handlers?.[0]?.route).toBe(`${mount}/_vitehub/comments/**`)
+    expect(nitro?.publicAssets).toEqual(expect.arrayContaining([expect.objectContaining({ baseURL: `${mount}/_vitehub/comments/assets` })]))
     const mcpPlugin = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
     expect(mcpPlugin).toContain('overlay: "/_vitehub/comments/assets/overlay.js?v=4", base: "/portal"')
     expect(mcpPlugin).toContain('"basePath":"/portal/_vitehub/comments/auth"')
@@ -454,9 +454,9 @@ describe("comments() without vite-hub", () => {
     const root = await project({ "package.json": "{}" })
     const plugin = standalone()
     const nitro = await configure(plugin, root, command, { base: "/portal/", nitro: { preset, compatibilityDate: "2026-10-27" } })
-    expect(nitro?.handlers?.[0]?.route).toBe("/portal/_vitehub/comments/**")
-    expect(nitro?.handlers).toContainEqual({ route: "/portal/_vitehub/page/tools", handler: join(root, ".vitehub/nitro/comments/page-tools-route.mjs"), meta: { vitehubOwnAccess: true } })
-    expect(nitro?.publicAssets).toContainEqual(expect.objectContaining({ baseURL: "/portal/_vitehub/page/assets" }))
+    expect(nitro?.handlers?.[0]?.route).toBe("/_vitehub/comments/**")
+    expect(nitro?.handlers).toContainEqual({ route: "/_vitehub/page/tools", handler: join(root, ".vitehub/nitro/comments/page-tools-route.mjs"), meta: { vitehubOwnAccess: true } })
+    expect(nitro?.publicAssets).toContainEqual(expect.objectContaining({ baseURL: "/_vitehub/page/assets" }))
     const generated = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
     expect(generated).toContain('overlay: "/_vitehub/comments/assets/overlay.js?v=4", base: "/portal"')
     expect(generated).toContain(`development: ${command === "serve"}`)

@@ -31,7 +31,8 @@ describe("hubRealtime", () => {
 
   it.each([
     { base: "/", nitro: {}, route: "/_vitehub/realtime/**" },
-    { base: "/portal/", nitro: {}, route: "/portal/_vitehub/realtime/**" },
+    { base: "/portal/", nitro: {}, route: "/_vitehub/realtime/**" },
+    { base: "/portal/", nitro: { baseURL: "/" }, route: "/portal/_vitehub/realtime/**" },
     { base: "/portal/", nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
     { base: "/nested/portal/", nitro: { baseURL: "/nested/" }, route: "/portal/_vitehub/realtime/**" },
     { base: "/assets/", define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") }, nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
@@ -126,7 +127,7 @@ describe("hubRealtime", () => {
 
     expect(config.nitro).toMatchObject({
       preset: "cloudflare-module",
-      handlers: [expect.objectContaining({ lazy: true, route: nuxt ? "/_vitehub/realtime/**" : "/wiki/_vitehub/realtime/**" })],
+      handlers: [expect.objectContaining({ lazy: true, route: "/_vitehub/realtime/**" })],
       cloudflare: {
         wrangler: {
           durable_objects: {
