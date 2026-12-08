@@ -1,6 +1,6 @@
 import { getStandardContext, installRequestStandardContext } from "@vite-hub/runtime/internal/h3"
 
-export interface AgentWebhookRequestInput {
+export interface WebhookRequestInput {
   body?: RequestInit["body"]
   /** The Request that this one copies. The copy keeps its Standard Context. */
   from?: Request
@@ -10,7 +10,7 @@ export interface AgentWebhookRequestInput {
   url: string | URL
 }
 
-export function createAgentWebhookRequest(input: AgentWebhookRequestInput): Request {
+export function createWebhookRequest(input: WebhookRequestInput): Request {
   const init: RequestInit & { duplex?: "half" } = {
     body: input.body,
     headers: input.headers,
