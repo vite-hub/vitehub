@@ -81,7 +81,7 @@ Behind a proxy that ends TLS, the server can see `http://` while the browser sen
 | --- | --- |
 | `<api>.<method>(input, { signal })` | `[error, data]`. Each method that `api` lists in the definition, such as `gmail.users.labels.list({ userId: 'me' })`. `data` is the provider response body. A provider error status is an `error` with `CONNECTIONS_PROVIDER_FAILED`. |
 | `fetch(url, init)` | `[error, response]`. Sends an authenticated request to the provider API. An HTTP error from that API is in `response.status`, not in `error`. Token refresh failures are handled separately. `GET`, `HEAD`, and `OPTIONS` are reads. Other methods are writes. The Operation ID is `fetch` for all methods. |
-| `status()` | The status, such as `'connected'`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
+| `status()` | `[error, status]`, such as `[undefined, 'connected']`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
 | `name` | The Connection name. |
 
 Methods and `fetch()` return errors in the first item of the tuple only for these codes: `CONNECTIONS_APPROVAL_REQUIRED`, `CONNECTIONS_DENIED`, `CONNECTIONS_INVALID_INPUT`, `CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_ORIGIN_NOT_ALLOWED`, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. Other failures can reject the call, such as cancellation, network errors, or configuration errors like a missing `VITEHUB_CONNECTIONS_KEY`. `isConnectionError(error, codes)` from `vite-hub/connections/server` checks the code.

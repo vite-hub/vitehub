@@ -2,6 +2,7 @@ import { authRenames } from "./auth.ts"
 import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { channelsRenames } from "./channels.ts"
+import { connectionsRenames } from "./connections.ts"
 import { databaseRenames } from "./database.ts"
 import { emailRenames } from "./email.ts"
 import { kvRenames } from "./kv.ts"
@@ -37,6 +38,7 @@ export const renames: readonly RenameRow[] = [
   ...blobRenames,
   ...browserRenames,
   ...channelsRenames,
+  ...connectionsRenames,
   ...databaseRenames,
   ...emailRenames,
   ...kvRenames,
