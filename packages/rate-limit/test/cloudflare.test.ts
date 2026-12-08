@@ -14,7 +14,7 @@ describe("Cloudflare Rate Limit driver", () => {
       window: "1m",
     })
 
-    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject({ allowed: false, reason: "limited" })
+    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
     expect(limit).toHaveBeenCalledWith({ key: "user-1" })
     expect(limiter.capabilities).toMatchObject({
       enforcement: "best-effort",
@@ -39,11 +39,7 @@ describe("Cloudflare Rate Limit driver", () => {
       window: "10s",
     })
 
-    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject({
-      allowed: false,
-      cause,
-      reason: "unavailable",
-    })
+    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject([{ cause, code: "RATE_LIMIT_UNAVAILABLE" }, undefined])
   })
 
   it("does not classify malformed provider responses as unavailability", async () => {

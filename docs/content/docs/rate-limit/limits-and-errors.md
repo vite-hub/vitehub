@@ -29,7 +29,7 @@ The memory driver keeps at most 100,000 counters in one process. It removes coun
 
 ## Errors
 
-A request over the limit is not an error code. `requireRateLimit()` answers `429`, and an Agent Invocation fails with `RATE_LIMIT_REJECTED`. The codes below are defects in a policy, a call, or a driver. Each one is a Nostics diagnostic with a fix.
+A request over the limit returns `RATE_LIMIT_LIMITED` from `checkRateLimit()`, and a check that cannot run returns `RATE_LIMIT_UNAVAILABLE`. `requireRateLimit()` answers `429` or `503`, and an Agent Invocation fails with `RATE_LIMIT_REJECTED`. The numbered codes below are defects in a policy, a call, or a driver. Each one is a Nostics diagnostic with a fix.
 
 ### Policies
 
@@ -48,10 +48,8 @@ The build reads the policy of each `checkRateLimit()` and `requireRateLimit()` c
 
 | Code | Cause |
 | --- | --- |
-| `RATE_LIMIT_R0009` | The `VITEHUB_RATE_LIMIT` Durable Object binding, or the Cloudflare Rate Limiting binding of the policy, is not on the request. Deploy the generated Wrangler configuration. |
 | `RATE_LIMIT_R0010` | `checkRateLimit()` or `requireRateLimit()` has an empty ID. |
 | `RATE_LIMIT_R0011`, `RATE_LIMIT_R0012` | The call has an unknown option, or `key` is an empty string. |
-| `RATE_LIMIT_R0013` | The request has no client address and the call has no `key`. Pass a user or tenant key. |
 | `RATE_LIMIT_R0030`, `RATE_LIMIT_R0038` | A direct Rate Limiter call has an empty key. |
 
 ### Drivers
