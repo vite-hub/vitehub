@@ -104,7 +104,7 @@ describe("Console schema form model", () => {
         },
       },
       rows: { type: "array", items: { type: "array", items: { type: "string" } } },
-      menus: { type: "array", items: { type: "string", enum: ["product", "company"] } },
+      menus: { type: "array", uniqueItems: true, items: { type: "string", enum: ["product", "company"] } },
       video: { type: "object", properties: { src: { type: "string" } } },
     },
   }
