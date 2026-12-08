@@ -25,8 +25,8 @@ describe("Agent package in vite dev", () => {
   it("lets Node load the package in the Nitro environment of vite dev", () => {
     const configEnvironment = hubAgent().configEnvironment as ConfigEnvironmentHook
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "serve" }).resolve).toBeUndefined()
-    expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
-    expect(configEnvironment("ssr", { consumer: "server" }, { command: "serve" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
+    expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])
+    expect(configEnvironment("ssr", { consumer: "server" }, { command: "serve" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])
   })
 
   it("reads the registry that the vite dev Nitro plugin installs when Node loads the package", async () => {

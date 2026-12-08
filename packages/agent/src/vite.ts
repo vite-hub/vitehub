@@ -184,7 +184,7 @@ export function agentRuntimeModule(entry: AgentRuntimeModule): string {
 const providerAgentWorkerStub = /\/runtime\/provider-agent-worker\.[jt]s$/
 const agentProcessHostDrainRoute = "/_vitehub/host/drain"
 const agentProcessHostHealthRoute = "/_vitehub/host/health"
-const mergeNoExternal = createNoExternalAddition(agentPackageName, "@t3tools/provider-runtime")
+const mergeNoExternal = createNoExternalAddition(agentPackageName, "@vite-hub/channels", "@t3tools/provider-runtime")
 const generatedAgentDenoServer = "agent/deno-server.ts"
 const generatedAgentDiscordGatewayRouteHandler = "agent/discord-gateway-route.ts"
 const generatedAgentDiscordGatewayPlugin = "agent/discord-gateway-plugin.ts"
