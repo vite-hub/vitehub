@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
 
 Replace `fetch(url, { redirect: 'follow' })` with `publicFetch(url)`. Keep `fetch()` for URLs that your code controls, such as your own API or a provider endpoint.
 
-Pass a URL string, a `URL`, or a `Request`. The supported options are `body`, `cache`, `headers`, `method`, `redirect`, and `signal`. Cache modes depend on the host. `only-if-cached` is not supported because it requires the `mode` option. Non-empty `integrity` metadata throws a `TypeError` before the request is sent.
+Pass a URL string, a `URL`, or a `Request`. The supported options are `body`, `cache`, `headers`, `method`, `redirect`, and `signal`. Cache modes depend on the host. `only-if-cached` is not supported because it requires the `mode` option. Non-empty `integrity` metadata throws [`RUNTIME_FETCH_INTEGRITY_UNSUPPORTED`](/docs/runtime/diagnostics/runtime_fetch_integrity_unsupported) before the request is sent.
 
 ## What it refuses
 

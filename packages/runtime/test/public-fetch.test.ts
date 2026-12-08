@@ -141,8 +141,8 @@ describe("publicFetch() without DNS access", () => {
     const hostFetch = vi.fn(async () => new Response("unchecked"))
     vi.stubGlobal("fetch", hostFetch)
 
-    await expect(webPublicFetch(new Request(url, init))).rejects.toThrow("does not support integrity")
-    await expect(webPublicFetch(url, init)).rejects.toThrow("does not support integrity")
+    await expect(webPublicFetch(new Request(url, init))).rejects.toMatchObject({ code: "RUNTIME_FETCH_INTEGRITY_UNSUPPORTED" })
+    await expect(webPublicFetch(url, init)).rejects.toMatchObject({ code: "RUNTIME_FETCH_INTEGRITY_UNSUPPORTED" })
     expect(hostFetch).not.toHaveBeenCalled()
   })
 

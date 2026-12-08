@@ -53,7 +53,7 @@ function finalResponse(response: Response, url: URL, redirects: number): Respons
 export function createPublicFetch(transport: PublicFetchTransport): PublicFetch {
   return async (input, init?: RequestInit) => {
     const request = new Request(input, init)
-    if (init?.integrity || request.integrity) throw new TypeError("publicFetch() does not support integrity.")
+    if (init?.integrity || request.integrity) throw runtimeErrorDiagnostics.RUNTIME_FETCH_INTEGRITY_UNSUPPORTED()
     const cache = init?.cache ?? request.cache
     const headers = new Headers(request.headers)
     let body = request.body ? await request.arrayBuffer() : undefined
