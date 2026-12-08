@@ -73,6 +73,39 @@ describe("cdpBrowser", () => {
     ])
   })
 
+  it("connects by IP address when Chromium refuses the host name of the URL", async () => {
+    stubSocket()
+    const lookup = vi.fn(async () => ({ address: "10.0.0.7", family: 4 }))
+    vi.doMock("node:dns/promises", () => ({ lookup }))
+    const fetch = vi.fn(async (url: URL) => url.hostname === "browser"
+      ? new Response("Host header is specified and is not an IP address or localhost.", { status: 500 })
+      : Response.json({ webSocketDebuggerUrl: "ws://localhost:9222/devtools/browser/abc" }))
+    vi.stubGlobal("fetch", fetch)
+    try {
+      const session = await cdpBrowser({ url: "http://browser:9222" }).open()
+      expect(lookup).toHaveBeenCalledExactlyOnceWith("browser")
+      expect(fetch.mock.calls.map(([url]) => url.href)).toEqual(["http://browser:9222/json/version", "http://10.0.0.7:9222/json/version"])
+      expect(session.connection.endpoint).toBe("ws://10.0.0.7:9222/devtools/browser/abc")
+      await session.close()
+    }
+    finally {
+      vi.doUnmock("node:dns/promises")
+    }
+  })
+
+  it("keeps the host name when an endpoint fails for another reason", async () => {
+    const lookup = vi.fn()
+    vi.doMock("node:dns/promises", () => ({ lookup }))
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Internal error", { status: 500 })))
+    try {
+      await expect(cdpBrowser({ url: "http://browser:9222" }).open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      expect(lookup).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.doUnmock("node:dns/promises")
+    }
+  })
+
   it("bounds discovery through response parsing", async () => {
     vi.useFakeTimers()
     vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream())))
