@@ -604,6 +604,7 @@ describe("Rate Limit core", () => {
     expect(limiter.capabilities).toEqual({
       algorithms: ["fixed-window", "sliding-window", "token-bucket"],
       enforcement: "strict",
+      exactCost: true,
       peek: true,
       refund: true,
       rejectedAttempts: "not-counted",

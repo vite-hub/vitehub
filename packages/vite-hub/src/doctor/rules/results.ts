@@ -87,7 +87,7 @@ function enclosingFunctionOf(node: AstNode): AstNode | undefined {
 
 type Misuse = "value" | "response" | "dropped"
 
-function readsAsTuple(r: Resolver, target: unknown): boolean {
+export function readsAsTuple(r: Resolver, target: unknown): boolean {
   if (!isIdentifier(target)) return false
   const own = r.binding(target)
   if (!own) return false

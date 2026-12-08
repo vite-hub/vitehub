@@ -58,9 +58,14 @@ describe("vitehub/no-removed-apis: workspace", () => {
         "  const snapshot = await useWorkspace(\"docs\", { mode: \"write\" }).snapshot()",
         "  return !(await revision.stat(\"a.md\")) ? snapshot : null",
         "}",
+        "export const guarded = async (path: string, enabled: boolean) => {",
+        "  const ws = useWorkspace(\"docs\")",
+        "  if (enabled && await ws.fs.exists(path)) return 1",
+        "  while (!enabled || await ws.fs.exists(path)) break",
+        "}",
       ),
     }
-    expect(await codes(noRemovedApis, files)).toEqual(Array(6).fill("VHUB0033"))
+    expect(await codes(noRemovedApis, files)).toEqual(Array(8).fill("VHUB0033"))
     const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
     expect(text).toContain("`ws.fs.exists()` of `vite-hub/workspace` returns `[error, data]`")
     expect(text).toContain("const [error, data] = await ws.fs.exists(...)")
@@ -77,6 +82,13 @@ describe("vitehub/no-removed-apis: workspace", () => {
         "  const [, exists] = await ws.fs.exists(path)",
         "  if (error || !exists) return null",
         "  return data",
+        "}",
+        "export const later = async (path: string) => {",
+        "  const result = await useWorkspace(\"docs\").fs.readFile(path)",
+        "  const [error, data] = result",
+        "  let other",
+        "  other = await useWorkspace(\"docs\").fs.exists(path)",
+        "  return error ? other[0] : data",
         "}",
         "export const pass = (path: string) => useWorkspace(\"docs\").fs.readFile(path)",
         "export const forward = (path: string) => {",

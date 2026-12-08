@@ -326,7 +326,7 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
   }
 
   return {
-    capabilities: { ...capabilities, ...operations },
+    capabilities: { ...capabilities, ...operations, exactCost: inspectCapabilities(Reflect.get(driver, "flags"))?.flags.exactCost !== false },
     async consume(input) {
       if (!input || !v.is(v.string(), input.key) || input.key.length === 0) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0030({ message: "[vitehub] Rate Limiter consume() requires a non-empty key." })

@@ -209,6 +209,7 @@ export interface RateLimitCounter {
 /** What a Rate Limiter can do. `peek`, `reset`, and `refund` are `false` when the driver cannot run them. */
 export interface RateLimiterCapabilities extends RateLimitDriverCapabilities {
   readonly algorithms: readonly RateLimitAlgorithm[]
+  readonly exactCost: boolean
   readonly peek: boolean
   readonly refund: boolean
   readonly reset: boolean
