@@ -25,7 +25,7 @@ export function browserUnavailableError(): ViteHubError<"BROWSER_UNAVAILABLE"> {
 
 export function browserActionsUnavailableError(): ViteHubError<"BROWSER_UNAVAILABLE"> {
   const host = runtimeConfig.host
-  const reason = `Browser actions, such as \`runBrowserContent()\` and \`useBrowser().screenshot()\`, need Cloudflare Browser Run, a local Chromium, or a remote Chromium, and the ${host ?? "current"} host has no Browser driver.`
+  const reason = `Browser actions, such as \`useBrowser().content()\` and \`useBrowser().screenshot()\`, need Cloudflare Browser Run, a local Chromium, or a remote Chromium, and the ${host ?? "current"} host has no Browser driver.`
   const fix = "Set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` on this host, or build with `host: \"cloudflare\"` to use Browser Run."
   return new ViteHubError(
     "BROWSER_UNAVAILABLE",

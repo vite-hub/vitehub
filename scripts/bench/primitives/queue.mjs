@@ -11,7 +11,7 @@ import { countFsCalls, measure, parseBenchArgs, report } from "./harness.mjs"
 const args = parseBenchArgs({ postgres: { type: "string" }, providers: { default: "local,postgres", type: "string" } })
 const providers = args.providers.split(",")
 const fsCount = countFsCalls()
-const source = name => import(pathToFileURL(join(repoRoot, "packages/queue/src/providers", name)).href)
+const source = name => import(pathToFileURL(join(repoRoot, "packages/queue/src/drivers", name)).href)
 
 function ok(label) {
   return (value) => {

@@ -62,7 +62,7 @@ describe("Comments activation from the Console", () => {
 
   it.each([
     { base: "/", mount: "" },
-    { base: "/portal/", mount: "/portal" },
+    { base: "/portal/", nitro: { baseURL: "/", handlers: [], plugins: [] }, mount: "/portal" },
     { base: "https://cdn.example/portal/", mount: "" },
     { base: "/_nuxt/", __vitehubAppBaseURL: "/portal/", mount: "/portal" },
   ])("registers Comments routes and opens no page session from the Console: %j", async ({ mount, ...bases }) => {

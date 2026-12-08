@@ -1647,7 +1647,7 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
       processes: "arbitrary",
     }),
     materializationConcurrency: 8,
-    files: {
+    fs: {
       async exists(path, options) {
         options?.signal?.throwIfAborted()
         const exists = await lstat(path).then(() => true, error => (error as NodeJS.ErrnoException).code === "ENOENT" ? false : Promise.reject(error))

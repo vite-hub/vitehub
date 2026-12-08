@@ -1,4 +1,4 @@
-import { createVercelQueueClient } from "../../providers/vercel.ts"
+import { createVercelQueueClient } from "../../drivers/vercel.ts"
 
 import type { QueueClient, QueueDriverOptions } from "../../types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"

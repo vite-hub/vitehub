@@ -78,7 +78,7 @@ Browser Run has two engines. Kitesurf is light and opens through the binding for
 
 A Chromium session needs the `@cloudflare/playwright` and `playwright-core` packages. Actions such as `useBrowser().content()` work without them.
 
-On a driver that cannot give the session what it needs, `open()` throws `BROWSER_OPERATION_UNSUPPORTED` with the reason. For example, the `cdp` driver has no live handoff.
+On a driver that cannot give the session what it needs, `open()` returns `BROWSER_OPERATION_UNSUPPORTED` with the reason. For example, the `cdp` driver has no live handoff.
 
 ## Read what each driver can do
 
@@ -103,7 +103,7 @@ An action that `capabilities.actions` lacks returns `BROWSER_OPERATION_UNSUPPORT
 
 With Browser on, the Cloudflare build adds a `browser` binding to the generated Wrangler configuration, turns on `nodeCompat`, and keeps `cloudflare:workers` external. A `browser` binding that you set in `nitro.cloudflare.wrangler` is replaced by the one from these options.
 
-ViteHub finds Browser Definitions in `server/browsers/` and in files that end in `.browser.ts`. It writes their names to `.vitehub/types/browser.d.ts`, so `runBrowser()` checks the name and the input type of each Definition.
+ViteHub finds Browser Definitions in `server/browsers/` and in files that end in `.browser.ts`. It writes their names to `.vitehub/types/browser.d.ts`, so `useBrowser(name).run()` checks the name and the input type of each Definition.
 
 ## Develop locally
 

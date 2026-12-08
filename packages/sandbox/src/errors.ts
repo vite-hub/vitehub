@@ -1,4 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
+import type { ResultError } from "@vite-hub/runtime"
 
 import type { InferDiagnosticCodes } from "nostics"
 
@@ -55,3 +56,15 @@ export const sandboxErrors = /*#__PURE__*/ defineErrors({
 })
 
 export type SandboxErrorCode = InferDiagnosticCodes<typeof sandboxErrors> | "SANDBOX_OPERATION_UNSUPPORTED"
+
+function causeRetryable(cause: unknown, depth = 0): boolean | undefined {
+  if (typeof cause !== "object" || cause === null || depth > 8) return
+  const retryable: unknown = Reflect.get(cause, "retryable")
+  return typeof retryable === "boolean" ? retryable : causeRetryable(Reflect.get(cause, "cause"), depth + 1)
+}
+
+export function failed<TError extends ResultError<SandboxErrorCode>>(error: TError): TError {
+  const retryable = causeRetryable(error.cause)
+  if (retryable !== undefined) Object.defineProperty(error, "retryable", { configurable: true, enumerable: false, value: retryable })
+  return error
+}
