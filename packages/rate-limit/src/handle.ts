@@ -29,7 +29,7 @@ export function ambientRateLimitScope(): RateLimitRequestScope {
 }
 
 function isCloudflareBinding(value: unknown): value is CloudflareRateLimitBinding {
-  return Boolean(value) && typeof value === "object" && typeof (value as CloudflareRateLimitBinding).limit === "function"
+  return typeof value === "object" && value !== null && typeof Reflect.get(value, "limit") === "function"
 }
 
 export function setupError(policy: ResolvedRateLimitPolicy, why: string, fix: string): RateLimitUnavailableError {
