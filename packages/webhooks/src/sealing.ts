@@ -1,5 +1,6 @@
 import { importSealKey, sealWithKey, unsealWithKey } from "@vite-hub/env/seal"
 import { decodeViteHubBase64Key } from "@vite-hub/internal/secret"
+import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { webhooksErrors } from "./errors.ts"
 import { readTrimmedString, serverEnv } from "./server-env.ts"
@@ -8,7 +9,6 @@ import type { SealKey } from "@vite-hub/env/seal"
 
 /** The server variable with the key that seals the URL and secret of each member endpoint. */
 export const webhooksKeyVariable = "VITEHUB_WEBHOOKS_KEY"
-
 
 /** The URL and secret of a member endpoint, as the sealed text holds them. */
 export interface EndpointTarget {

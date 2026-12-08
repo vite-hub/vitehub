@@ -8,8 +8,8 @@ import type { ChannelWebhookRequest, ChannelWebhookSecret, WebhookChannelAdapter
 
 type WebhookOptions = WebhookChannelAdapter["webhook"]
 
-function receivesWebhooks(adapter: object | undefined): adapter is WebhookChannelAdapter {
-  return adapter !== undefined && "webhook" in adapter
+function receivesWebhooks<TAdapter>(adapter: TAdapter | undefined): adapter is TAdapter & WebhookChannelAdapter {
+  return typeof adapter === "object" && adapter !== null && "webhook" in adapter
 }
 
 function errorResponse(error: ResultError<string>, status: number): Response {
