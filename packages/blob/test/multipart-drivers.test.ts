@@ -63,14 +63,14 @@ describe("Cloudflare R2 multipart uploads", () => {
     Reflect.set(globalThis, "TEST_R2", bucket)
     const storage = createBlobStorage(createR2Driver({ binding: "TEST_R2", driver: "cloudflare" }), "default")
 
-    const created = ok(await storage.createMultipartUpload("notes/a.txt", { customMetadata: { owner: "u1" } }))
+    const created = ok(await storage.createMultipartUpload("notes/a.txt", { metadata: { owner: "u1" } }))
     expect(bucket.createMultipartUpload).toHaveBeenCalledWith("notes/a.txt", { customMetadata: { owner: "u1" }, httpMetadata: { contentType: "text/plain; charset=utf-8" } })
     const resumed = ok(await storage.resumeMultipartUpload("notes/a.txt", created.uploadId))
     expect(bucket.resumeMultipartUpload).toHaveBeenCalledWith("notes/a.txt", "r2-upload")
 
     const part = ok(await resumed.uploadPart(1, "data"))
     expect(part).toEqual({ etag: "\"r2-1\"", partNumber: 1 })
-    expect(ok(await resumed.complete([part]))).toMatchObject({ contentType: "text/plain", httpEtag: "\"final\"", pathname: "notes/a.txt", size: 4 })
+    expect(ok(await resumed.complete([part]))).toMatchObject({ contentType: "text/plain", etag: "\"final\"", pathname: "notes/a.txt", size: 4 })
     ok(await resumed.abort())
     expect(upload.abort).toHaveBeenCalled()
   })
@@ -87,7 +87,7 @@ describe("Cloudflare R2 multipart uploads", () => {
     const driver = createR2Driver({ binding: "TEST_R2", driver: "cloudflare" })
 
     await expect(driver.list()).rejects.toMatchObject({
-      code: "BLOB_R0033",
+      code: "BLOB_R2_LIST_PAGE_INVALID",
     })
   })
 })

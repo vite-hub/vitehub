@@ -21,8 +21,8 @@ describe("cross realm Blob bodies", () => {
       async put(_pathname: string, _body: unknown, options: { contentType?: string }) {
         return {
           contentType: options.contentType,
-          customMetadata: {},
-          httpEtag: undefined,
+          metadata: {},
+          etag: undefined,
           httpMetadata: options.contentType ? { contentType: options.contentType } : {},
           pathname: "file.bin",
           uploadedAt: new Date(),

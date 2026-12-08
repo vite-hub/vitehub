@@ -44,7 +44,7 @@ describe("diagnostic catalogs", () => {
   })
 
   it("reads the messages that call sites pass to a numbered code", () => {
-    const { sites, why } = code("BLOB_R0001")
+    const { sites, why } = code("BLOB_R2_BINDING_MISSING")
     expect(why).toBeNull()
     expect(sites).toEqual(expect.arrayContaining([
       expect.objectContaining({ file: "packages/blob/src/drivers/cloudflare-native.ts", message: "R2 binding \"<binding>\" not found in the dev runner. Add a local R2 binding or use the Node dev runner for the filesystem fallback." }),

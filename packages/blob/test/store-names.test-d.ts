@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest"
 
-import { blob, file, type BlobStorage, type BlobStoreName, type BlobStoreRegistry } from "../src/index.ts"
+import { blob, file } from "../src/index.ts"
+import type { BlobStorage, BlobStoreName, BlobStoreRegistry } from "../src/types.ts"
 
 describe("Blob store names without generated types", () => {
   it("has an empty registry", () => {
