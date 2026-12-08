@@ -292,6 +292,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 
   async function loadClaims() {
     const stored: unknown = await readFile(claimsFile, "utf8").then(JSON.parse, () => ({}))
+    // SAFETY: persistClaims() is the only writer of this file, and the loop checks the fields that it reads.
     for (const [key, claim] of Object.entries(stored as Record<string, { id: string, until: number }>)) if (typeof claim.id === "string" && claim.until > Date.now()) claims.set(key, claim)
   }
 

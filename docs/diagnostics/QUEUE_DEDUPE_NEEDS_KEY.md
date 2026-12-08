@@ -13,7 +13,7 @@ seo.title: "QUEUE_DEDUPE_NEEDS_KEY"
 
 Add an `idempotencyKey` that names the work, such as `capture:example.com`. Or remove `dedupeFor`.
 
-```ts
+```ts [server/utils/capture.ts] fragment
 await useQueue('capture').send({ host }, { idempotencyKey: `capture:${host}`, dedupeFor: '24h' })
 ```
 

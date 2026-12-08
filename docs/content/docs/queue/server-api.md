@@ -298,6 +298,16 @@ Cloudflare, Vercel, the local driver (including `vite dev`), and the Queue test 
 
 `idempotencyKey` on its own holds the key only for as long as the driver does by default. Add `dedupeFor` to choose the window, so one job runs for a key even after it has finished:
 
+```ts [server/queues/capture.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ host: string }>({
+  run: async ({ payload }) => {
+    console.log(`Capturing ${payload.host}`)
+  },
+})
+```
+
 ```ts [server/utils/capture.ts]
 import { useQueue } from 'vite-hub/queue'
 
