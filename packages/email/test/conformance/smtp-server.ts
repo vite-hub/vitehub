@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net"
 export interface FakeSmtpServer {
   readonly accepted: () => number
   readonly close: () => Promise<void>
+  readonly dropReplyNext: () => void
   readonly failNext: () => void
   readonly port: number
 }
@@ -12,6 +13,7 @@ export interface FakeSmtpServer {
 export async function startFakeSmtpServer(): Promise<FakeSmtpServer> {
   let accepted = 0
   let failing = false
+  let dropping = false
   const server = createServer((socket) => {
     let data = false
     let buffer = ""
@@ -25,6 +27,11 @@ export async function startFakeSmtpServer(): Promise<FakeSmtpServer> {
           if (line === ".") {
             data = false
             accepted++
+            if (dropping) {
+              dropping = false
+              socket.destroy()
+              continue
+            }
             socket.write("250 2.0.0 queued\r\n")
           }
           continue
@@ -50,6 +57,7 @@ export async function startFakeSmtpServer(): Promise<FakeSmtpServer> {
   return {
     accepted: () => accepted,
     close: () => new Promise<void>(resolve => server.close(() => resolve())),
+    dropReplyNext: () => { dropping = true },
     failNext: () => { failing = true },
     port: (server.address() as AddressInfo).port,
   }

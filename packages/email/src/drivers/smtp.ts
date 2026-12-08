@@ -90,7 +90,7 @@ function sendFailure(cause: unknown): EmailProviderError {
   const status = typeof details.responseCode === "number" ? details.responseCode : undefined
   return emailProviderError("smtp", code, "The SMTP server did not accept the message.", {
     cause,
-    retryable: code === "NETWORK" || code === "TIMEOUT" || code === "RATE_LIMIT" || (status !== undefined && status >= 400 && status < 500),
+    retryable: code === "RATE_LIMIT" || (status !== undefined && status >= 400 && status < 500),
     status,
   })
 }

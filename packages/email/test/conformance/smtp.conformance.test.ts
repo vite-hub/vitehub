@@ -1,4 +1,4 @@
-import { afterAll } from "vitest"
+import { afterAll, expect, it } from "vitest"
 
 import { createEmail } from "../../src/client.ts"
 import { smtpCapabilities } from "../../src/capabilities.ts"
@@ -16,4 +16,13 @@ defineEmailConformanceSuite({
   delivered: server.accepted,
   failure: { arm: server.failNext, code: "EMAIL_RATE_LIMITED", retryable: true },
   name: "smtp",
+})
+
+it("does not mark a lost reply after DATA as retryable", async () => {
+  const before = server.accepted()
+  server.dropReplyNext()
+  const [error] = await createEmail({ driver: smtp({ host: "127.0.0.1", port: server.port }) }).send({ from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.com" })
+
+  expect(server.accepted()).toBe(before + 1)
+  expect(error?.retryable).toBe(false)
 })

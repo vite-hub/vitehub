@@ -187,9 +187,10 @@ export type EmailErrorCode =
   | "EMAIL_TIMEOUT"
 
 /**
- * The error of `send()`. `retryable` is `true` when the same send can work later without a duplicate: a rate limit, or a
- * failure of a provider that takes an `idempotencyKey`. It is `false` for an invalid message, an unsupported option, and a
- * failure after which the provider can have accepted the message.
+ * The error of `send()`. `retryable` is `true` when the same send can work later without a duplicate: a rate limit, a
+ * failure before the driver started to send, or a failure of a driver whose capabilities declare `idempotencyKey` when the
+ * message has a key. A key lasts for a limited time, 24 hours for Resend. It is `false` for an invalid message, an
+ * unsupported option, and a failure after which the provider can have accepted the message.
  */
 export type EmailError = ResultError<EmailErrorCode> & { readonly retryable: boolean }
 

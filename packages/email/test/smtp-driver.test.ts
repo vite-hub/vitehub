@@ -98,8 +98,8 @@ describe("SMTP Email driver", () => {
 
   it.each([
     [{ code: "EAUTH", responseCode: 535 }, "AUTH", false],
-    [{ code: "ECONNECTION" }, "NETWORK", true],
-    [{ code: "ETIMEDOUT" }, "TIMEOUT", true],
+    [{ code: "ECONNECTION" }, "NETWORK", false],
+    [{ code: "ETIMEDOUT" }, "TIMEOUT", false],
     [{ code: "EENVELOPE", responseCode: 550 }, "INVALID_OPTIONS", false],
     [{ code: "ECONNECTION", responseCode: 421 }, "RATE_LIMIT", true],
     [{ code: "EENVELOPE", responseCode: 450 }, "RATE_LIMIT", true],

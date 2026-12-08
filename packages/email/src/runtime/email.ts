@@ -1,9 +1,11 @@
 import definition, { emailPreview, renderEmailTemplate } from "#vitehub/email/definition"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
-import { createEmail, markRetryable } from "../client.ts"
+import { createEmail, markRetryable, sendError } from "../client.ts"
 import { customEmailCapabilities } from "../driver-capabilities.ts"
 import { emailErrorDiagnostics } from "../error-diagnostics.ts"
+import { isEmailProviderError } from "../provider.ts"
+import { readTimeout, runWithSendOptions } from "../send-options.ts"
 import { createTestEmail } from "../test.ts"
 
 import type { EmailClient, EmailEnvelope, EmailMessage, EmailResult, EmailSendMessage, EmailTemplateMessage } from "../types.ts"
@@ -58,14 +60,26 @@ export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean 
     client ??= generated ? createEmail(generated) : undefined
     if (!client) throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({})
     let message: EmailMessage
+    let sendOptions = options
     if (isTemplateMessage(input)) {
-      const [error, rendered] = await renderTemplate(input)
+      const timeout = readTimeout(options)
+      const started = Date.now()
+      let rendered: EmailResult<EmailMessage>
+      try {
+        rendered = await runWithSendOptions(options, timeout, () => "email", () => true, () => renderTemplate(input))
+      }
+      catch (error) {
+        if (!isEmailProviderError(error)) throw error
+        return [sendError(error, "email"), undefined]
+      }
+      const [error, renderedMessage] = rendered
       if (error) return [error, undefined]
-      message = rendered
+      message = renderedMessage
+      if (timeout !== undefined) sendOptions = { ...options, timeout: `${Math.max(1, timeout - (Date.now() - started))}ms` }
     }
     else message = input
     const test = getViteHubTestMode()
-    if (test) return await test.backend("email", createTestEmail).send(message, options)
-    return await client.send(message, options)
+    if (test) return await test.backend("email", () => createTestEmail(email.capabilities)).send(message, sendOptions)
+    return await client.send(message, sendOptions)
   },
 }

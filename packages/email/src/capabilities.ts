@@ -5,7 +5,7 @@ import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
  * A send with an option whose flag is `false` returns `EMAIL_OPERATION_UNSUPPORTED` with the reason. `to`, `cc`, `bcc`,
  * `replyTo`, `headers`, `attachments`, and `unsubscribe` work on every driver.
  *
- * - `idempotencyKey`: `send({ idempotencyKey })` sends one message for each key.
+ * - `idempotencyKey`: `send({ idempotencyKey })` sends one message for each key. Resend keeps a key for 24 hours.
  * - `metadata`: `send({ metadata })` keeps key and value pairs with the message.
  * - `multipleRecipients`: one message can have more than one recipient in `to`, `cc`, and `bcc` together.
  * - `scheduledAt`: `send({ scheduledAt })` sends the message at a later time.

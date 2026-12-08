@@ -287,3 +287,12 @@ describe("Email development outbox", () => {
     expect(getEmailOutbox()?.list().map(entry => entry.id)).toEqual(["outbox-2"])
   })
 })
+
+describe("outbox capabilities", () => {
+  it("keeps the capabilities of the wrapped driver", async () => {
+    const capabilities = { idempotencyKey: false, metadata: false, multipleRecipients: false, scheduledAt: false, tags: false }
+    const driver = await createEmailDevOutboxDriver({ deliver: true, driver: () => ({ capabilities, name: "custom", send: () => [undefined, { at: new Date(), driver: "custom", id: "1" }] }), provider: "custom" })
+
+    expect(driver.capabilities).toBe(capabilities)
+  })
+})

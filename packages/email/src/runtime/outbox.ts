@@ -284,6 +284,7 @@ export async function createEmailDevOutboxDriver(options: EmailDevOutboxDriverOp
     }
   }
   return {
+    capabilities: driver.capabilities,
     name: driver.name,
     async send(message, context): Promise<EmailDriverResult> {
       const captured = record(message, { status: "pending" })
