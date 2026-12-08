@@ -46,4 +46,5 @@ export const queueRenames: readonly RenameRow[] = [
   { kind: "note", module: "queue", was: "`LocalQueueJob.availableAt` on a Queue job is an ISO string", now: "`LocalQueueJob.availableAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
   { kind: "note", module: "queue", was: "`LocalQueueJob.expiresAt` on a Queue job is an ISO string", now: "`LocalQueueJob.expiresAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
   { kind: "note", module: "queue", was: "`LocalQueueJob.failedAt` on a Queue job is an ISO string", now: "`LocalQueueJob.failedAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
+  { kind: "renamed-error-code", module: "queue", from: "QUEUE_UNSUPPORTED_OPTION", to: ["QUEUE_OPERATION_UNSUPPORTED"] },
 ]

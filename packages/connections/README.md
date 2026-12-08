@@ -143,12 +143,12 @@ The `fallback` key applies only when no key was ever set for the Connection, or 
 
 ## Use a custom store
 
-`useConnection()` uses the ViteHub Database and `VITEHUB_CONNECTIONS_KEY` by default. Call `setConnectionsRuntime()` to use another database or key:
+`useConnection()` uses the ViteHub Database and `VITEHUB_CONNECTIONS_KEY` by default. Call `setConnectionsRuntimeConfig()` to use another database or key:
 
 ```ts fragment
-import { createDatabaseConnectionStore, setConnectionsRuntime } from "@vite-hub/connections/server";
+import { createDatabaseConnectionStore, setConnectionsRuntimeConfig } from "@vite-hub/connections/server";
 
-setConnectionsRuntime({
+setConnectionsRuntimeConfig({
   definitions: { google: () => import("./server/connections/google.ts") },
   store: createDatabaseConnectionStore({ db, encryptionKeys: [currentKey, previousKey] }),
 });

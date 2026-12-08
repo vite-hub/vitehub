@@ -440,21 +440,20 @@ export type QueueErrorCode =
   | "QUEUE_PROVIDER_FAILED"
   | "QUEUE_PROVIDER_INVALID_RESPONSE"
   | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
-  | "QUEUE_UNSUPPORTED_OPTION"
   | "RUNTIME_DELAY_INVALID"
   | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a Cloudflare QueueClient return. */
-export type CloudflareQueueErrorCode = "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
+export type CloudflareQueueErrorCode = "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a local QueueClient return. */
 export type LocalQueueErrorCode = CloudflareQueueErrorCode
 
 /** Codes that `send()` and `sendBatch()` of a Netlify QueueClient return. */
-export type NetlifyQueueErrorCode = "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
+export type NetlifyQueueErrorCode = "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
-export type PostgresQueueErrorCode = "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
+export type PostgresQueueErrorCode = "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
 
 /** One job in `sendBatch()` of a local or postgres QueueClient. */
 export interface LocalQueueSendBatchMessage<T = unknown> {
@@ -470,7 +469,7 @@ export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
-  readonly provider: P
+  readonly driver: P
 }
 
 /**
@@ -757,7 +756,7 @@ export interface QueueJobStore {
    * across pages. `cursor` is missing on the last page.
    */
   jobsPage: (filter?: QueueJobsFilter) => Promise<QueueJobsPage>
-  readonly provider: "local" | "postgres"
+  readonly driver: "local" | "postgres"
   /**
    * Runs the newest stored job with this message ID now. A dead job gets a new set of attempts. A pending job keeps
    * its attempts and does not wait for its delay or retry delay. A running job is not changed. `duplicate`: a newer

@@ -150,7 +150,7 @@ it.each([{ driver: "cloudflare" }, { driver: "local", rules: "cloudflare" }] as 
 
 it("rejects only the batch item with an explicitly undefined legacy timing key", async () => {
   const queue = namedQueueHandle("welcome")
-  expect(await queue.sendBatch([{ payload: {} }, { payload: {}, delaySeconds: undefined } as never])).toMatchObject([undefined, { errors: [{ code: "QUEUE_UNSUPPORTED_OPTION", index: 1 }], sent: [{ index: 0 }] }])
+  expect(await queue.sendBatch([{ payload: {} }, { payload: {}, delaySeconds: undefined } as never])).toMatchObject([undefined, { errors: [{ code: "QUEUE_OPERATION_UNSUPPORTED", index: 1 }], sent: [{ index: 0 }] }])
   expect(mode.peek("queue")).toHaveLength(1)
 })
 

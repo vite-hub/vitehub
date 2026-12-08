@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { useBrowser } from "../src/actions.ts"
 import { isBrowserAvailable } from "../src/availability.ts"
-import { defineBrowser, executeBrowserDefinition, runBrowser } from "../src/runtime.ts"
+import { defineBrowser, executeBrowserDefinition, useBrowser } from "../src/runtime.ts"
 
 import type { BrowserController } from "../src/types.ts"
 import type { CDPClient } from "../src/controllers/cdp.ts"
@@ -61,8 +60,9 @@ function connectionOf(): { controller: BrowserController<CDPClient, PlaywrightBr
   }
 }
 
-const openPage = defineBrowser({ handler: async (_input, { browser }) => {
-  await browser.open()
+const openPage = defineBrowser({ run: async (_input, { browser }) => {
+  const [error] = await browser.open()
+  if (error) throw error
 } })
 
 describe("Browser providers per host", () => {
@@ -72,7 +72,7 @@ describe("Browser providers per host", () => {
     expect(isBrowserAvailable()).toBe(false)
     browserRegistry.page = openPage
     const name: string = "page"
-    const [error] = await runBrowser(name)
+    const [error] = await useBrowser(name).run()
     expect(error).toMatchObject({
       code: "BROWSER_UNAVAILABLE",
       status: 503,
@@ -85,11 +85,11 @@ describe("Browser providers per host", () => {
     runtimeConfig.host = "vercel"
     runtimeConfig.driver = "cdp"
     process.env.BROWSER_CDP_URL = "ws://127.0.0.1:1"
-    browserRegistry.page = defineBrowser({ handler: async () => {
+    browserRegistry.page = defineBrowser({ run: async () => {
       throw new Error("connect failed")
     } })
     const name: string = "page"
-    const [error] = await runBrowser(name)
+    const [error] = await useBrowser(name).run()
     expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED" })
   })
 
@@ -126,7 +126,7 @@ describe("Browser providers per host", () => {
       process.env.BROWSER_CDP_URL = `wss://${host}.browser.example/devtools`
       expect(isBrowserAvailable(), host).toBe(true)
       const { controller, seen } = connectionOf()
-      await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toThrow("attached")
+      await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toMatchObject({ code: "BROWSER_SESSION_FAILED", cause: expect.objectContaining({ message: "attached" }) })
       expect(seen, host).toEqual([{ endpoint: `wss://${host}.browser.example/devtools`, kind: "cdp" }])
     }
   })
@@ -135,7 +135,7 @@ describe("Browser providers per host", () => {
     process.env.BROWSER_EXECUTABLE_PATH = "/usr/bin/chromium"
     expect(isBrowserAvailable()).toBe(true)
     const { controller, seen } = connectionOf()
-    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toThrow("attached")
+    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toMatchObject({ code: "BROWSER_SESSION_FAILED", cause: expect.objectContaining({ message: "attached" }) })
     expect(localBrowser).toHaveBeenCalledWith({ executablePath: "/usr/bin/chromium", sandbox: true })
     expect(seen).toEqual([{ endpoint: "ws://local//usr/bin/chromium", kind: "cdp" }])
   })
@@ -144,7 +144,7 @@ describe("Browser providers per host", () => {
     process.env.BROWSER_EXECUTABLE_PATH = "/usr/bin/chromium"
     process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
     const { controller, seen } = connectionOf()
-    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toThrow("attached")
+    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toMatchObject({ code: "BROWSER_SESSION_FAILED", cause: expect.objectContaining({ message: "attached" }) })
     expect(seen).toEqual([{ endpoint: "wss://browser.example/devtools", kind: "cdp" }])
     expect(localBrowser).not.toHaveBeenCalled()
   })

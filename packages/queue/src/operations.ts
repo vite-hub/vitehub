@@ -47,7 +47,7 @@ function nextTime(job: LocalQueueJob): string {
 }
 
 function formatJobs(result: QueueJobsListResult): string {
-  const header = `Jobs in ${result.base} (${result.rules} rules)\n`
+  const header = `Jobs in ${result.base} (${result.rules} rules)\n  driver: ${result.driver}\n`
   if (result.jobs.length === 0) return `${header}No jobs.\n`
   return `${header}${table([
     ["JOB", "QUEUE", "STATE", "ATTEMPTS", "NEXT OR FAILED AT", "ERROR"],

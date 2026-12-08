@@ -32,6 +32,38 @@ describe("owner-plugins", () => {
     await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, "output", "report.txt"))
   })
 
+  it("moves hubSandboxTask() into sandbox.tasks", async () => {
+    const { config } = await migrateConfig([
+      `import { hubSandboxTask } from "@vite-hub/sandbox/task/vite"`,
+      ``,
+      `export default { plugins: [hubSandboxTask({ driver: "vercel" })] }`,
+      ``,
+    ].join("\n"))
+    expect(config).toBe(`import { vitehub } from "vite-hub"\n\nexport default { plugins: [vitehub({ sandbox: { tasks: { driver: "vercel" } } })] }\n`)
+  })
+
+  it("enables sandbox.tasks for hubSandboxTask() without options", async () => {
+    const { config } = await migrateConfig([
+      `import { hubSandboxTask } from "@vite-hub/sandbox/task/vite"`,
+      ``,
+      `export default { plugins: [hubSandboxTask()] }`,
+      ``,
+    ].join("\n"))
+    expect(config).toContain("vitehub({ sandbox: { tasks: true } })")
+  })
+
+  it("leaves hubSandboxTask() when vitehub() already sets sandbox", async () => {
+    const { config } = await migrateConfig([
+      `import { hubSandboxTask } from "@vite-hub/sandbox/task/vite"`,
+      `import { vitehub } from "vite-hub"`,
+      ``,
+      `export default { plugins: [vitehub({ sandbox: { driver: "container" } }), hubSandboxTask()] }`,
+      ``,
+    ].join("\n"))
+    expect(config).toContain(`sandbox: { driver: "container" }`)
+    expect(config).toContain("hubSandboxTask()")
+  })
+
   it("adds options to an existing vitehub() call", async () => {
     const { config } = await migrateConfig([
       `import { hubDatabase } from "@vite-hub/database/vite"`,

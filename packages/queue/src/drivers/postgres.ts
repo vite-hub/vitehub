@@ -67,7 +67,7 @@ export interface PostgresQueueEngineOptions {
 }
 
 export interface PostgresQueueEngine extends QueueJobStore {
-  readonly provider: "postgres"
+  readonly driver: "postgres"
   /** Stops taking jobs, waits up to `drainTimeoutMs` for the running jobs, and closes the connections it opened. */
   close: () => Promise<void>
   /**
@@ -550,7 +550,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         jobs: page.map(toJobSummary),
       }
     },
-    provider: "postgres",
+    driver: "postgres",
     async retry(id) {
       const row = await findJob(id, false)
       if (!row) return "missing"
@@ -646,7 +646,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
     return await current.enqueue(queue, entries, transaction)
   }
   return {
-    provider: "postgres",
+    driver: "postgres",
     get native() { return activeEngine },
     queue,
     async send(payload, options) {

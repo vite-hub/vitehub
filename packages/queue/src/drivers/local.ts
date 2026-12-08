@@ -56,7 +56,7 @@ export interface LocalQueueEntry {
 }
 
 export interface LocalQueueEngine extends QueueJobStore {
-  readonly provider: "local"
+  readonly driver: "local"
   close: () => void
   /**
    * Stores the jobs and returns their message IDs. A pending or running job with the same `idempotencyKey` returns
@@ -659,7 +659,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         return result
       })
     },
-    provider: "local",
+    driver: "local",
     rules,
     start() {
       started ??= recover()
@@ -687,7 +687,7 @@ function unsupportedOptions(options: QueueEnqueueOptions, rules: LocalQueueDeliv
 export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, defaultDatabase = false): LocalQueueClient {
   const round = engine.rules.rules === "vercel" || engine.rules.rules === "cloudflare" ? "ceil" : undefined
   return {
-    provider: "local",
+    driver: "local",
     native: engine,
     queue,
     async send(payload, options) {

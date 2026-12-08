@@ -13,7 +13,7 @@ icon: i-lucide-code-2
 | `defineConnection`, `apiKey` from `vite-hub/connections` | Define a Connection or a [keyed Connection](/docs/connections/configure#keyed-connections), with an [OAuth provider object](/docs/connections/configure#oauth-provider-objects) or an API key. |
 | `google` from `vite-hub/connections/google` | Google OAuth preset with typed Gmail methods for messages, attachments, drafts, labels, threads, history, the profile, and filters. `fetch()` reaches the other Gmail endpoints. |
 | `useConnection` from `vite-hub/connections` | Call a Connection from server code. |
-| `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntime` from `vite-hub/connections/server` | Runtime access for hosts and tests. |
+| `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntimeConfig` from `vite-hub/connections/server` | Runtime access for hosts and tests. |
 | `createConnectionsHandler` from `vite-hub/connections` | Management, connect, and callback routes. `connections.management` mounts them. It requires an `actor` access policy. |
 | `hubConnections` from `@vite-hub/connections/vite` | The plugin that `vitehub({ connections })` adds, for `vitehub()` and library authors. |
 

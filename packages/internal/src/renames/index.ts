@@ -5,6 +5,7 @@ import { channelsRenames } from "./channels.ts"
 import { connectionsRenames } from "./connections.ts"
 import { databaseRenames } from "./database.ts"
 import { emailRenames } from "./email.ts"
+import { envRenames } from "./env.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { rateLimitRenames } from "./rate-limit.ts"
@@ -13,6 +14,7 @@ import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
 import { shellRenames } from "./shell.ts"
+import { sourceRenames } from "./source.ts"
 import { workflowRenames } from "./workflow.ts"
 import { workspaceRenames } from "./workspace.ts"
 
@@ -26,6 +28,7 @@ export type {
   RemovedMethod,
   RemovedOption,
   RenamedErrorCode,
+  RenamedHandleField,
   RenamedMethod,
   RenamedOption,
   RenamedResultField,
@@ -41,6 +44,7 @@ export const renames: readonly RenameRow[] = [
   ...connectionsRenames,
   ...databaseRenames,
   ...emailRenames,
+  ...envRenames,
   ...kvRenames,
   ...queueRenames,
   ...rateLimitRenames,
@@ -49,6 +53,7 @@ export const renames: readonly RenameRow[] = [
   ...sandboxTaskRenames,
   ...scheduleRenames,
   ...shellRenames,
+  ...sourceRenames,
   ...workflowRenames,
   ...workspaceRenames,
 ]

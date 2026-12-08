@@ -318,7 +318,7 @@ describe("trusted-host toolchain", () => {
     const runtime: SandboxRuntime = {
       name: "custom",
       async open() {
-        return { close, cwd: "/", executionAuthority: undefined as never, exec: async () => ({ code: 0, ok: true, stderr: "", stdout: "" }), files: {} as never, id: "custom" };
+        return { close, cwd: "/", executionAuthority: undefined as never, exec: async () => ({ code: 0, ok: true, stderr: "", stdout: "" }), fs: {} as never, id: "custom" };
       },
       async prepare(input) {
         return {

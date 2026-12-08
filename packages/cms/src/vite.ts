@@ -221,7 +221,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
         const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = await import("@vite-hub/database/config")
         const target = discoverDatabaseDefinitions(context.rootDir ?? root, {
           contributions: contributed,
-          options: context.databaseOptions,
+          options: context.database,
           serverDirs: absoluteDirs(root, dirs),
         }).find(definition => definition.name === plan.database)
         const postgres = target && readDatabaseDefinitionDialect(target.handler) === "postgresql"

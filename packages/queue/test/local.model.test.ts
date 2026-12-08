@@ -8,9 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { createLocalQueueEngine } from "../src/providers/local.ts"
+import { createLocalQueueEngine } from "../src/drivers/local.ts"
 
-import type { LocalQueueEngine } from "../src/providers/local.ts"
+import type { LocalQueueEngine } from "../src/drivers/local.ts"
 import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 const queue = "jobs"

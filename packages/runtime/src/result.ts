@@ -16,10 +16,12 @@ const resultErrorBrand = Symbol.for("vitehub.runtime.resultError")
  * - `cause` keeps the lower-level error, for example the provider error.
  * - `data` keeps catalog metadata in memory. Its type is inferred by `defineErrors()`.
  * - `status` is the HTTP status that `toResponse(error)` answers, when the catalog code sets one. Without it, 500.
+ * - `retryable` is `true` when the same call can work later, and `false` when a retry cannot help. It is missing when the driver does not say.
  */
 export interface ResultError<TCode extends string = string, TData = unknown> extends Diagnostic<TData, TCode> {
   /** HTTP status of the code, for example 409 for a conflict. `toResponse(error)` answers 500 without it. */
   readonly status?: number
+  readonly retryable?: boolean
   /** Retains the Nostics serializer type for compatibility; runtime JSON is redacted. */
   toJSON(): DiagnosticJSON<TData> & {
     code: TCode
@@ -112,6 +114,8 @@ export function toResultError<TCode extends string, TData>(
     result.stack = error.stack
     const status: unknown = Reflect.get(error, "status")
     if (typeof status === "number") Object.defineProperty(result, "status", { configurable: true, value: status })
+    const retryable: unknown = Reflect.get(error, "retryable")
+    if (typeof retryable === "boolean") Object.defineProperty(result, "retryable", { configurable: true, value: retryable })
   }
   Object.defineProperty(result, "name", { configurable: true, value: result.code, writable: true })
   Object.defineProperty(result, resultErrorBrand, { value: true })

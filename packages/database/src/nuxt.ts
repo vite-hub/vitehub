@@ -287,7 +287,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
       })
       hook("nitro:config", async (config) => {
         contributions = await collectDatabaseContributions(nuxtOptions.vite?.plugins, {
-          databaseOptions: runtimeOptions,
+          database: resolvedOptions,
           projectRoot: root,
           root: resolve(nuxtOptions.srcDir || nuxtOptions.rootDir || root),
           rootDir: root,

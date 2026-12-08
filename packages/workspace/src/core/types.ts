@@ -213,7 +213,7 @@ export interface WorkspaceSessionHostFiles {
 }
 
 export interface WorkspaceSessionHost {
-  /** Maximum compressed archive bytes accepted by `files.writeFile`, after allowing for transport overhead. Omit to copy files individually. */
+  /** Maximum compressed archive bytes accepted by `fs.writeFile`, after allowing for transport overhead. Omit to copy files individually. */
   readonly archiveMaxBytes?: number
   readonly executionAuthority: ExecutionAuthority
   readonly inspectionConcurrency?: number
@@ -222,7 +222,7 @@ export interface WorkspaceSessionHost {
   /** Maximum independent workspace files copied into this host concurrently. Defaults to 1. */
   readonly materializationConcurrency?: number
   detachAbortSignal?(): void
-  files: WorkspaceSessionHostFiles
+  fs: WorkspaceSessionHostFiles
   exec(
     command: string,
     args?: readonly string[],
@@ -975,6 +975,20 @@ export interface VercelBlobWorkspaceStoreOptions {
   access?: "private" | "public"
 }
 
+/**
+ * Keeps files in a Blob store and history in a Database, with retained history on every host. Add
+ * `workspaceHistorySchema` from `@vite-hub/workspace/blob-database` to the Database.
+ */
+export interface DatabaseWorkspaceStoreOptions {
+  driver: "database"
+  /** The Blob store name. Defaults to `"default"`. */
+  blob?: string
+  /** The Database name. Defaults to `"default"`. */
+  database?: string
+  /** A namespace under `_vitehub/workspace-history/`. */
+  prefix?: string
+}
+
 export type GitHubWorkspaceOption = string | (() => string | undefined)
 
 /**
@@ -1008,6 +1022,7 @@ export type WorkspaceStoreOptions =
   | CloudflareArtifactsWorkspaceStoreOptions
   | VercelBlobWorkspaceStoreOptions
   | GitHubWorkspaceStoreOptions
+  | DatabaseWorkspaceStoreOptions
   | WorkspaceStore
 
 export interface WorkspaceDefinition {
