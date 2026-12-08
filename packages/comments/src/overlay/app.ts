@@ -21,7 +21,7 @@ import { usePillClearance } from "./island-top.ts"
 import { captureMarked, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
 import { overlayStyles, panelStyles } from "./styles.ts"
 
-import type { ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
+import type { ViteHubPageAction, ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { RealtimeRoom } from "@vite-hub/realtime/client"
 import type { CommentStatusSlotScope } from "@vite-hub/ui/comments"
 import type { CommentCan, CommentVisibility } from "@vite-hub/ui/headless"
@@ -201,6 +201,9 @@ const eyePath = "M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 
 const eyeOffPath = "M10.73 5.08A10.43 10.43 0 0 1 12 5c4.97 0 8.9 3.06 9.94 6.65a1 1 0 0 1 0 .7 10.8 10.8 0 0 1-1.44 2.49M14.08 14.16a3 3 0 0 1-4.24-4.24M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14M2 2l20 20"
 const listPath = "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"
 const signOutPath = "m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"
+const commentPath = "M7.9 20A9 9 0 1 0 4 16.1L2 22Z"
+const copyPath = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"
+const checkPath = "M20 6 9 17l-5-5"
 
 const commentIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M7.9 20A9 9 0 1 0 4 16.1L2 22Z" }))
 
@@ -843,7 +846,8 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }, { immediate: true })
       watch(() => state.counts.value.open, () => tick.value++)
       const menuItems = computed(collectMenuItems)
-      if (context?.menu) watch(menuItems, items => context.menu(items), { immediate: true })
+      if (context?.actions) watch(computed(collectActions), actions => context.actions(actions), { immediate: true })
+      else if (context?.menu) watch(menuItems, items => context.menu(items), { immediate: true })
       const LegacyMenu = defineComponent({
         setup() {
           const bar = ref<HTMLElement>()
@@ -940,7 +944,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
             }, { status: delivery, actions: threadActions, "list-actions": listActions })))
           }
         }
-        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar(context?.menu ? null : h(LegacyMenu))))
+        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar(context?.actions || context?.menu ? null : h(LegacyMenu))))
         if (naming.value) nodes.push(h(NameCard))
         const current = toast.value
         nodes.push(h("section", { role: "region", "aria-label": "Comments notifications" }, h("ol", { class: "toasts" }, current
@@ -1003,6 +1007,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const open = state.counts.value.open
     const commenting = commentOn.value
     const badge = (shown: boolean) => shown && open > 0 ? h(OpenCount, { value: open }) : null
+    if (context?.actions) return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, avatars.length > 0 ? [h("span", { "aria-label": peopleLabel, class: "people" }, avatars)] : [])
     return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, [
       canComment.value
         ? h("button", {
@@ -1040,6 +1045,34 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       avatars.length > 0 ? h("span", { "aria-label": peopleLabel, class: "people" }, avatars) : null,
       legacyMenu,
     ])
+  }
+
+  /**
+   * The actions of Comments in the pill. Comments and Copy prompt are one group in the bar. The others are in the menu,
+   * and Edit text and Hide comments show in the bar while they are on. While the person highlights, the marker toolbar
+   * takes the place of the actions.
+   */
+  function collectActions(): ViteHubPageAction[] {
+    if (!pageCan.value?.read || marking.value) return []
+    const open = state.counts.value.open
+    const commenting = commentOn.value
+    const hidden = visibility.value === "hidden"
+    const editingText = mode.value === "edit"
+    const signOutUrl = session?.signOut
+    const github = signOutUrl ? session?.github : undefined
+    const hasComments = state.threads.value.length > 0
+    const comments: ViteHubPageAction = canComment.value
+      ? { id: "comments", label: "Comments", icon: commentPath, keys: "C", group: "Comments", bar: true, named: true, pressed: commenting, count: open, title: commenting ? "Stop commenting (C)" : "Comment on the page (C)", press: () => setMode(commenting ? "view" : "comment") }
+      : { id: "comments", label: "Comments", icon: commentPath, group: "Comments", bar: true, named: true, pressed: panelOpen.value, count: open, title: "Show comments", press: () => (panelOpen.value ? pageWindow?.hide() : showPanel()) }
+    return [
+      comments,
+      canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", bar: true, named: true, title: copyPromptTitle(), press: () => void copyPagePrompt() } : undefined,
+      canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
+      session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
+      canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
+      canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
+      signOutUrl && github ? { id: "sign-out", label: `Sign out @${github.login}`, icon: signOutPath, press: () => void signOut(signOutUrl) } : undefined,
+    ].filter(action => action !== undefined)
   }
 
   function collectMenuItems() {

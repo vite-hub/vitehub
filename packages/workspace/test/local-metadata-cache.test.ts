@@ -29,6 +29,5 @@ it("does not reparse unchanged Workspace metadata", async () => {
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })

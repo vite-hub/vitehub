@@ -1,16 +1,18 @@
 declare module 'vitehub-sandbox-task-provider-loader' {
   import type { Sandbox } from '@vite-hub/sandbox'
-  import type { SandboxTaskDefinitionOptions, SandboxTaskDefinitionDriverOptions, SandboxTaskDriver } from '../module-types'
+  import type { SandboxTaskCapabilities } from '../capabilities'
+  import type { ResolvedSandboxTaskOptions, SandboxTaskDefinitionDriverOptions, SandboxTaskDriver } from '../module-types'
 
   export function loadSandboxTaskRuntimeProvider(selectedProvider: string): Promise<{
     resolveTaskSandbox: (
       provider: {
-        local: SandboxTaskDefinitionOptions
+        local: ResolvedSandboxTaskOptions
         provider: SandboxTaskDefinitionDriverOptions & { driver: SandboxTaskDriver }
       },
     ) => Promise<{
+      capabilities: SandboxTaskCapabilities
       provider: SandboxTaskDriver
-      resolveSandbox: (requirements: readonly string[]) => Promise<Sandbox>
+      resolveSandbox: (requirements: readonly string[], snapshot?: string) => Promise<Sandbox>
       sandboxId?: string
     }>
   }>

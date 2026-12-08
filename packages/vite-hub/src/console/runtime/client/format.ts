@@ -76,7 +76,7 @@ function timeParts(value: string): ConsoleValuePart[] {
 }
 
 /**
- * Splits a value that owner packages send as text, such as a Schedule's `succeeded at 2026-10-15T11:00:00.000Z`, into
+ * Splits a value that owner packages send as text, such as a Schedule's `completed at 2026-10-15T11:00:00.000Z`, into
  * text, code, and timestamps. Text in backticks is code. Components show each timestamp as a relative time with the
  * exact time in a tooltip.
  */
@@ -107,6 +107,7 @@ const statusWords: Record<string, Omit<ConsoleStatusValue, "label">> = {
   error: { tone: "error" },
   failed: { tone: "error" },
   open: { tone: "neutral" },
+  paused: { tone: "warning" },
   pending: { pending: true, tone: "neutral" },
   queued: { pending: true, tone: "neutral" },
   resolved: { tone: "success" },
@@ -117,6 +118,7 @@ const statusWords: Record<string, Omit<ConsoleStatusValue, "label">> = {
   succeeded: { tone: "success" },
   timeout: { tone: "error" },
   unavailable: { tone: "error" },
+  waiting: { pending: true, tone: "neutral" },
 }
 
 /**

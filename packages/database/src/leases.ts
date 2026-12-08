@@ -18,7 +18,7 @@ export interface UseLeasesOptions {
  * none is `default`.
  *
  * @example
- * const [error, lease] = await useLeases().acquire('search:reindex', { ttl: 30 })
+ * const [error, lease] = await useLeases().acquire('search:reindex', { ttl: '30s' })
  * if (lease) {
  *   try { await reindex() }
  *   finally { await lease.release() }

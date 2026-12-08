@@ -3,7 +3,7 @@ import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
 import { createDrizzleFormsStore } from "./database.ts"
 import { isFormDefinition } from "./define.ts"
-import { formsDiagnostics } from "./errors.ts"
+import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
 import { handleFormRequest } from "./handler.ts"
 import { createFormsInbox } from "./inbox.ts"
 import { createMemoryFormsStore } from "./memory.ts"
@@ -39,9 +39,10 @@ export interface FormsRuntimeOptions {
   /** The Standard Context of a request, from `getStandardContext()`: the client address in `runtime`, and `waitUntil`. */
   context?: (request: Request) => { runtime?: { clientAddress?: string, cloudflare?: object }, waitUntil?: (promise: Promise<unknown>) => void }
   /**
-   * `checkRateLimit` of ViteHub Rate Limit. The generated handler passes it when Rate Limit counts in a KV store that
-   * every server process shares. Forms then counts each form and address under the Rate Limit name `forms`. Without
-   * it, or when the store does not answer, Forms counts in the memory of this process.
+   * `checkRateLimit` of ViteHub Rate Limit, or `useDatabaseRateLimit()` of the Database. The generated handler passes
+   * the first when Rate Limit counts in a KV store that every server process shares, else the second when the app has a
+   * Database. Forms then counts each form and address under the name `forms`. Without it, or when the store does not
+   * answer, Forms counts in the memory of this process.
    */
   rateLimit?: FormsSharedRateLimit
 }
@@ -59,6 +60,26 @@ const emptyFormsStore: FormsStore = {
   get: async () => undefined,
   setStatus: async () => undefined,
   deleteUser: async () => undefined,
+}
+
+function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
+  async function withStore<T>(run: (store: FormsStore) => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await run(createDrizzleFormsStore(database))
+    }
+    catch (error) {
+      if (isFormsDiagnostic(error) && error.code === "FORMS_TABLES_MISSING") return fallback
+      throw error
+    }
+  }
+
+  return {
+    ...emptyFormsStore,
+    list: options => withStore(store => store.list(options), []),
+    get: id => withStore(store => store.get(id), undefined),
+    setStatus: (id, status, now) => withStore(store => store.setStatus(id, status, now), undefined),
+    deleteUser: id => withStore(store => store.deleteUser(id), undefined),
+  }
 }
 
 /** The forms and inbox of the running app, for the Console and MCP tools. */
@@ -95,8 +116,9 @@ export function createFormsHandler(options: FormsRuntimeOptions): { fetch: (requ
     forms.set(name, form)
   }
   const { useDatabase } = options
+  const storesSubmissions = [...forms.values()].some(form => form.options.store !== false)
   const store: FormsStore | undefined = useDatabase
-    ? createDrizzleFormsStore(() => {
+    ? (storesSubmissions ? createDrizzleFormsStore : createHistoricalFormsStore)(() => {
         try {
           return useDatabase(options.database).db
         }

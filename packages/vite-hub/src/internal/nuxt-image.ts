@@ -1,4 +1,4 @@
-import type { BlobOptions } from "@vite-hub/blob"
+import type { BlobOptions } from "@vite-hub/blob/types"
 import type { BlobImageProviderOptions } from "@vite-hub/blob/nuxt-image"
 
 interface NuxtImageProviderDependency {
@@ -15,7 +15,7 @@ function usesNuxtImage(modules: unknown[] | undefined): boolean {
 /**
  * Registers the `vitehub` Nuxt Image provider when the app enables `@nuxt/image` and serves a Blob Store. Nuxt reads
  * dependency defaults before any module setup, so the order of `modules` does not matter, and an
- * `image.providers.vitehub` entry in the app config wins. Reads `vitehub.blob` from `nuxt.config.ts` only.
+ * `image.providers.vitehub` entry in the app config wins.
  */
 export function nuxtImageProviderDependency(options: { app?: { baseURL?: string }, modules?: unknown[], vitehub?: { blob?: boolean | BlobOptions } }): NuxtImageProviderDependency | undefined {
   const blob = options.vitehub?.blob

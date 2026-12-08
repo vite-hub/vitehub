@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/blob",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Vite-first blob storage primitives and deployment integration for ViteHub.",
   "keywords": [
     "blob",
@@ -35,6 +35,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
     },
     "./cli": {
       "types": "./dist/cli.d.ts",
@@ -116,6 +121,11 @@
       "import": "./dist/served.js",
       "default": "./dist/served.js"
     },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js",
+      "default": "./dist/types.js"
+    },
     "./virtual": {
       "types": "./dist/virtual.d.ts",
       "import": "./dist/virtual.js",
@@ -162,6 +172,7 @@
     "@vite-hub/netlify-blobs-runtime": "npm:@netlify/blobs@11.1.9",
     "esbuild": "catalog:tooling",
     "files-sdk": "catalog:storage",
+    "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "ofetch": "catalog:unjs",
     "publint": "catalog:tooling",

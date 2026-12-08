@@ -6,7 +6,7 @@ import { useMultipartUpload, useUpload } from "../src/vue.ts"
 
 type FetchInput = Parameters<typeof fetch>[0]
 
-const object = { contentType: "text/plain", customMetadata: {}, httpEtag: "\"e\"", httpMetadata: {}, pathname: "a.txt", size: 1, uploadedAt: "2026-01-01T00:00:00.000Z" }
+const object = { contentType: "text/plain", metadata: {}, etag: "\"e\"", pathname: "a.txt", size: 1, uploadedAt: "2026-01-01T00:00:00.000Z" }
 
 function json(body: unknown) {
   return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })

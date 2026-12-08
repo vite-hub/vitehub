@@ -29,7 +29,7 @@ describe("Schedule runtime error fixes", () => {
   it("points a second createRun() with the same id at getRun()", async () => {
     const store = createMemoryScheduleRunStore()
     const now = new Date()
-    const run = { attemptCount: 0, createdAt: now, id: "srun_1", scheduleId: "daily", scheduledAt: now, status: "pending" as const, target: "daily", updatedAt: now }
+    const run = { attemptCount: 0, createdAt: now, id: "srun_1", scheduleId: "daily", scheduledAt: now, status: "queued" as const, target: "daily", updatedAt: now }
     await store.createRun(run)
     await expect(async () => await store.createRun(run)).rejects.toMatchObject({
       code: "SCHEDULE_R0031",

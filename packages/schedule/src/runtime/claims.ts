@@ -74,8 +74,8 @@ function keepAlive(lease: Lease, ttlMs: number, reportError: (error: unknown) =>
 }
 
 export function createOccurrenceClaims(options: OccurrenceClaimsOptions): OccurrenceClaims {
-  const ttl = options.ttlMs / 1000
-  const doneTtl = options.doneTtlMs / 1000
+  const ttl = `${options.ttlMs}ms` as const
+  const doneTtl = `${options.doneTtlMs}ms` as const
   const owner = options.owner === undefined ? {} : { owner: options.owner }
   return {
     async run(runId, run, runOptions) {

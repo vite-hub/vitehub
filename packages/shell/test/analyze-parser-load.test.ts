@@ -50,7 +50,7 @@ describe("shell analysis on a cold server", () => {
 
   it("still times out when the parse does not finish", async () => {
     vi.mocked(parse).mockReturnValueOnce(new Promise<Awaited<ReturnType<typeof parse>>>(() => {}))
-    await expect(analyzeShellCommand("echo ok", { timeoutMs: 10 })).resolves.toEqual({
+    await expect(analyzeShellCommand("echo ok", { timeout: "10ms" })).resolves.toEqual({
       error: "Shell analysis timed out after 10ms.",
       ok: false,
       parser: "sh-syntax",

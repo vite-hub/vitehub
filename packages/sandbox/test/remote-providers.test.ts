@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
 import { createCloudflareRuntime, type CloudflareSandboxStub } from "../src/cloudflare.ts";
-import { resolveSandbox } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createVercelRuntime, type VercelSandboxCommand, type VercelSandboxCreateOptions, type VercelSandboxNetworkPolicy, type VercelSandboxInstance } from "../src/vercel.ts";
 
 afterEach(() => vi.useRealTimers());
@@ -650,7 +650,7 @@ describe("remote Sandbox providers", () => {
       return { success: true };
     };
 
-    const result = session.files.write("/workspace/output", new TextEncoder().encode("data"));
+    const result = session.files.writeFile("/workspace/output", new TextEncoder().encode("data"));
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(result).resolves.toBeUndefined();
     expect(writes).toBe(2);
@@ -671,7 +671,7 @@ describe("remote Sandbox providers", () => {
       throw hostError("Network connection lost.", flags);
     };
 
-    const result = session.files.write("/workspace/output", new TextEncoder().encode("data"));
+    const result = session.files.writeFile("/workspace/output", new TextEncoder().encode("data"));
     const rejection = expect(result).rejects.toThrow("writeFile failed: Network connection lost.");
     await vi.runAllTimersAsync();
     await rejection;
@@ -690,7 +690,7 @@ describe("remote Sandbox providers", () => {
 
     const result = operation === "exec"
       ? session.exec("probe")
-      : session.files.write("/workspace/output", new TextEncoder().encode("data"));
+      : session.files.writeFile("/workspace/output", new TextEncoder().encode("data"));
     const rejection = expect(result).rejects.toMatchObject({ cause: failure, data: { retryable: false } });
     await vi.runAllTimersAsync();
     await rejection;
@@ -838,11 +838,11 @@ describe("remote Sandbox providers", () => {
     const controller = new AbortController();
     const reason = new Error("cancel read");
 
-    const result = session.files.read("/workspace/output", { signal: controller.signal });
+    const result = session.files.readFile("/workspace/output", { signal: controller.signal });
     controller.abort(reason);
 
     await expect(result).rejects.toBe(reason);
-    await expect(session.files.read("/workspace/output")).resolves.toEqual(new TextEncoder().encode("still open"));
+    await expect(session.files.readFile("/workspace/output")).resolves.toEqual(new TextEncoder().encode("still open"));
     expect(destroy).not.toHaveBeenCalled();
     await session.close();
   });
@@ -1038,7 +1038,7 @@ describe("remote Sandbox providers", () => {
     const session = await sandbox.open();
 
     await expect(session.files.exists("/workspace/missing.txt")).resolves.toBe(false);
-    await expect(session.files.read("/workspace/missing.txt")).resolves.toBeNull();
+    await expect(session.files.readFile("/workspace/missing.txt")).resolves.toBeNull();
 
     const deniedAccess = Object.assign(new Error("permission denied"), { code: "EACCES" });
     accessFailure = deniedAccess;
@@ -1047,7 +1047,7 @@ describe("remote Sandbox providers", () => {
     const deniedRead = Object.assign(new Error("read denied"), { code: "EACCES" });
     readFailure = deniedRead;
     const accessCalls = access.mock.calls.length;
-    await expect(session.files.read("/workspace/private.txt")).rejects.toBe(deniedRead);
+    await expect(session.files.readFile("/workspace/private.txt")).rejects.toBe(deniedRead);
     expect(access).toHaveBeenCalledTimes(accessCalls);
     await session.close();
   });
@@ -1069,7 +1069,7 @@ describe("remote Sandbox providers", () => {
     const session = await sandbox.open();
 
     await expect(session.files.exists("/workspace/missing.txt")).resolves.toBe(false);
-    await expect(session.files.read("/workspace/missing.txt")).resolves.toBeNull();
+    await expect(session.files.readFile("/workspace/missing.txt")).resolves.toBeNull();
     await session.close();
   });
 });

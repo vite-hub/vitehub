@@ -6,7 +6,6 @@ import { documents } from "@vite-hub/content/collections"
 
 import { cmsAccess, cmsCan, cmsCommentsAuthorize, cmsConsoleAuthorize, cmsContentAuthorize, cmsRoles } from "../src/access.ts"
 import { runCmsRoles } from "../src/cli.ts"
-import cms from "../src/index.ts"
 
 import type { CmsRoleName } from "../src/access.ts"
 
@@ -88,19 +87,11 @@ describe("CMS roles", () => {
   })
 })
 
-describe("the default policy of defineContent({ extends: cms })", () => {
+describe("the CMS role policy of defineContent({ authorize })", () => {
   const collections = { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }
 
-  it("rejects a roles value other than true, and the renamed access option", () => {
-    expect(() => defineContent({ extends: [cms, { roles: false as never }], collections, logger: false })).toThrow('option "roles" must be true')
-    expect(() => defineContent({ extends: [cms, { access: "roles" as never }], collections, logger: false })).toThrow(expect.objectContaining({
-      code: "CONTENT_CMS_OPTION_INVALID",
-      message: expect.stringContaining("Replace `access: \"roles\"` with `roles: true`."),
-    }))
-  })
-
-  it("does not grant access from an unrelated application role", async () => {
-    const content = defineContent({ extends: cms, collections, logger: false })
+  it("does not grant access from an unrelated application role without an authorize", async () => {
+    const content = defineContent({ collections, logger: false })
     try {
       expect(content.hasPolicy).toBe(false)
       for (const role of ["editor", "publisher", "admin"]) {
@@ -112,8 +103,8 @@ describe("the default policy of defineContent({ extends: cms })", () => {
     }
   })
 
-  it("applies the CMS roles only when the preset opts in", async () => {
-    const content = defineContent({ extends: [cms, { roles: true }], collections, logger: false })
+  it("applies the CMS roles when the app passes cmsContentAuthorize", async () => {
+    const content = defineContent({ authorize: cmsContentAuthorize, collections, logger: false })
     try {
       expect(content.hasPolicy).toBe(true)
       expect(await content.can({ user: { id: "u1", role: "editor" }, collection: "posts", action: "write" })).toBe(true)
@@ -129,7 +120,7 @@ describe("the default policy of defineContent({ extends: cms })", () => {
   })
 
   it("keeps the roles for writes when visitors read publicly", async () => {
-    const content = defineContent({ extends: [cms, { roles: true }], access: "public", collections, logger: false })
+    const content = defineContent({ authorize: cmsContentAuthorize, access: "public", collections, logger: false })
     try {
       expect(content.access).toBe("public")
       expect(await content.can({ collection: "posts", action: "write" })).toBe(false)
@@ -141,21 +132,10 @@ describe("the default policy of defineContent({ extends: cms })", () => {
     }
   })
 
-  it("uses the app's authorize instead", async () => {
-    const content = defineContent({ extends: [cms, { workspace: "site", roles: true }], collections, logger: false, authorize: ({ user }) => user?.id === "owner" })
+  it("uses the app's own authorize instead", async () => {
+    const content = defineContent({ store: { workspace: "site" }, collections, logger: false, authorize: ({ user }) => user?.id === "owner" })
     try {
       expect(await content.can({ user: { id: "owner" }, collection: "posts", action: "publish" })).toBe(true)
-      expect(await content.can({ user: { id: "u1", role: "admin" }, collection: "posts", action: "read-draft" })).toBe(false)
-    }
-    finally {
-      content.dispose()
-    }
-  })
-
-  it("is not set without the preset", async () => {
-    const content = defineContent({ workspace: "site", collections, logger: false })
-    try {
-      expect(content.hasPolicy).toBe(false)
       expect(await content.can({ user: { id: "u1", role: "admin" }, collection: "posts", action: "read-draft" })).toBe(false)
     }
     finally {

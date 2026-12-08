@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { resolveSandbox, type SandboxRuntime } from "../src/index.ts"
+import { resolveSandbox } from "../src/internal/resolve.ts"
+import { type SandboxRuntime } from "../src/index.ts"
 
 const runtime: SandboxRuntime = {
   name: "probe",

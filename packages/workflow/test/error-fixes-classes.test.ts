@@ -8,7 +8,6 @@ const codes = {
   WORKFLOW_DEFINITION_NOT_FOUND: workflowErrorDiagnostics.WORKFLOW_DEFINITION_NOT_FOUND({}),
   WORKFLOW_DISABLED: workflowErrorDiagnostics.WORKFLOW_DISABLED(),
   WORKFLOW_OPERATION_FAILED: workflowErrorDiagnostics.WORKFLOW_OPERATION_FAILED(),
-  WORKFLOW_OPERATION_UNSUPPORTED: workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ operation: "cancel", provider: "vercel" }),
   WORKFLOW_REGISTRY_MISSING: workflowErrorDiagnostics.WORKFLOW_REGISTRY_MISSING({ workflow: "welcome" }),
   WORKFLOW_RUN_AMBIGUOUS: workflowErrorDiagnostics.WORKFLOW_RUN_AMBIGUOUS({ id: "r1", workflows: "a, b" }),
   WORKFLOW_RUN_UNKNOWN: workflowErrorDiagnostics.WORKFLOW_RUN_UNKNOWN({ operation: "get", runId: "r1", stored: false }),

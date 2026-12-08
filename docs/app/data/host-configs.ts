@@ -63,6 +63,7 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
   },
   queue: {
     cloudflare: { options: { queue: { comment: "On Cloudflare, jobs go to Cloudflare Queues", value: "true" } } },
+    netlify: { options: { queue: { comment: "On Netlify, jobs go to Async Workloads", value: "true" } } },
     node: { options: { queue: { comment: "On Node, jobs run in the server process", value: "true" } } },
     vercel: { options: { queue: { comment: "On Vercel, jobs go to Vercel Queues", value: "true" } } },
   },

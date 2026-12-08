@@ -28,6 +28,14 @@ describe("feature catalog", () => {
     expect(featurePackages(feature, { driver }, "vercel")).not.toContain(sdk)
   })
 
+  it("selects the Async Workloads SDK for Queue on Netlify unless another driver is explicit", () => {
+    expect(featurePackages("queue", true, "netlify")).toContain("@netlify/async-workloads")
+    expect(featurePackages("queue", { driver: "netlify" }, "netlify")).toContain("@netlify/async-workloads")
+    expect(featurePackages("queue", { driver: "postgres" }, "netlify")).not.toContain("@netlify/async-workloads")
+    expect(featurePackages("queue", true, "vercel")).not.toContain("@netlify/async-workloads")
+    expect(isOwnerCheckedPackage("queue", "@netlify/async-workloads")).toBe(true)
+  })
+
   it("adds nodemailer only for the SMTP Email driver off Cloudflare, and leaves its check to Email", () => {
     expect(featurePackages("email", { driver: "smtp" }, "node")).toEqual(["@vite-hub/email", "nodemailer"])
     expect(featurePackages("email", { driver: "smtp" }, "cloudflare")).toEqual(["@vite-hub/email"])
@@ -152,7 +160,7 @@ describe("feature catalog", () => {
       level: "native",
     })
     expect(featureSupport("rateLimit", "cloudflare")).toMatchObject({
-      driver: "cloudflare",
+      driver: "durable-object",
       guarantee: "native",
       level: "native",
     })

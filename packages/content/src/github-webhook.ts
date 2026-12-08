@@ -69,7 +69,7 @@ function readPush(text: string, contentType: string | null): PushPayload | undef
 
 export interface ContentGitHubWebhookOptions {
   /**
-   * Send one prewarm job to a Queue, such as `job => dynamicQueue.send(contentPrewarmQueueName, job)`. The Queue handler
+   * Send one prewarm job to a Queue, such as `job => useQueue(contentPrewarmQueueName).send(job)`. The Queue handler
    * calls `prewarmContentPage(content, job)`. Without it, the webhook loads the changed pages itself, after the
    * response when the host has `waitUntil`. A returned Queue error tuple or a rejected promise is logged.
    */

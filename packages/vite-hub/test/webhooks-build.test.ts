@@ -108,14 +108,14 @@ describe("Webhooks in a built Nitro 3 app", () => {
       })
     })
     await new Promise<void>(done => receiver.listen(0, "127.0.0.1", done))
+    onTestFinished(() => new Promise<void>(done => receiver.close(() => done())))
     const address = receiver.address()
     if (!address || typeof address === "string") throw new TypeError("Expected a TCP address.")
 
     const root = await createProject(memberFiles)
     process.chdir(root)
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
-    const port = await freePort()
-    const options: ViteHubOptions = { console: true, database: true, host: "node", publicUrl: `http://127.0.0.1:${port}` }
+    const options: ViteHubOptions = { console: true, database: true, host: "node" }
     const ci = await consoleTestKey("CI")
     const generate = await runCli(root, [vitehub(options), sendPlugin], ["database", "generate"])
     expect(generate.stderr).toBe("")
@@ -130,9 +130,9 @@ describe("Webhooks in a built Nitro 3 app", () => {
     await build(root, options, [sendPlugin])
     const registry = await readFile(join(root, ".vitehub/nitro/webhooks/registry.mjs"), "utf8")
     expect(registry).toContain("createDrizzleWebhookEndpointStore")
-    expect(registry).not.toContain("dynamicQueue")
+    expect(registry).not.toContain("useQueue")
     const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")
-    const server = await startBuiltServer(root, { ...ci.env, RECEIVER_ORIGIN: `http://127.0.0.1:${address.port}`, VITEHUB_WEBHOOKS_KEY: key }, { port })
+    const server = await startBuiltServer(root, { ...ci.env, RECEIVER_ORIGIN: `http://127.0.0.1:${address.port}`, VITEHUB_WEBHOOKS_KEY: key }, { port: 0 })
     try {
       const post = (route: string, body: unknown) => server.fetch(route, { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" })
       const secret = "whsec_member_build"
@@ -161,7 +161,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       onTestFinished(() => {
         vi.unstubAllEnvs()
       })
-      const cli = (...args: string[]) => runCli(root, [vitehub(options), sendPlugin], ["webhooks", ...args, "--url", `http://127.0.0.1:${port}`])
+      const cli = (...args: string[]) => runCli(root, [vitehub(options), sendPlugin], ["webhooks", ...args, "--url", `http://127.0.0.1:${server.port}`])
       const listed = await cli("endpoints")
       expect(listed.stderr).toBe("")
       expect(listed.exitCode).toBe(0)
@@ -178,8 +178,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(received).toHaveLength(1)
     }
     finally {
-      server.close()
-      await new Promise(done => receiver.close(done))
+      await server.close()
     }
   }, 300_000)
 
@@ -292,7 +291,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(await cli("pending")).toEqual([])
     }
     finally {
-      server.close()
+      await server.close()
       await new Promise(done => receiver.close(done))
     }
   }, 300_000)
@@ -342,7 +341,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(await (await server.fetch("/inbox")).json()).toEqual([expect.objectContaining({ data: { message: "Hi" } })])
     }
     finally {
-      server.close()
+      await server.close()
       await new Promise(done => receiver.close(done))
     }
   }, 300_000)
@@ -392,7 +391,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(await (await server.fetch("/inbox")).json()).toEqual([expect.objectContaining({ data: { message: "Hi" } })])
     }
     finally {
-      server.close()
+      await server.close()
       await new Promise(done => receiver.close(done))
     }
   }, 300_000)

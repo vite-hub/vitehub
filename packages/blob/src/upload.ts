@@ -325,9 +325,9 @@ async function signDirectUpload(
     throw badRequest("The `sign` step needs the file `name`, its `contentType`, and its `size` in bytes.")
   }
   const uploadPut = options.put ?? {}
-  const { contentLength, customMetadata, ...put } = uploadPut
-  if (("access" in uploadPut && uploadPut.access !== undefined) || contentLength !== undefined || (customMetadata && Object.keys(customMetadata).length)) {
-    throw blobErrorDiagnostics.BLOB_R0046({ message: "A direct upload cannot set `put.access`, `put.contentLength`, or `put.customMetadata`." })
+  const { cacheControl, contentLength, metadata, ...put } = uploadPut
+  if (("access" in uploadPut && uploadPut.access !== undefined) || cacheControl !== undefined || contentLength !== undefined || (metadata && Object.keys(metadata).length)) {
+    throw blobErrorDiagnostics.BLOB_DIRECT_UPLOAD_OPTION_INVALID({ message: "A direct upload cannot set `put.access`, `put.cacheControl`, `put.contentLength`, or `put.metadata`." })
   }
   if (options.ensure) {
     ensureBlobType(declaredType, options.ensure)
@@ -352,8 +352,8 @@ async function signDirectUpload(
   return [undefined, { action: "sign", pathname, request: signedRequest, ticket }]
 }
 
-function cannotSign(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "BLOB_R0025"
+function cannotSign(result: Result<BlobSignedRequest, BlobErrorCode>): boolean {
+  return result[0]?.code === "BLOB_OPERATION_UNSUPPORTED"
 }
 
 async function signDirectPut(
@@ -368,15 +368,9 @@ async function signDirectPut(
     method: "PUT",
     ...(bindSize && maxSize ? { maxSize } : {}),
   })
-  try {
-    let result = await sign(true)
-    if (maxSize && result[0] && cannotSign(result[0].cause)) result = await sign(false)
-    return result[0] && cannotSign(result[0].cause) ? undefined : result
-  }
-  catch (error) {
-    if (cannotSign(error)) return undefined
-    throw error
-  }
+  let result = await sign(true)
+  if (maxSize && cannotSign(result)) result = await sign(false)
+  return cannotSign(result) ? undefined : result
 }
 
 async function completeDirectUpload(

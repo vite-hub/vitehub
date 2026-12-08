@@ -9,14 +9,16 @@
 
 `@vite-hub/auth` defines one server-owned Auth Definition and turns it into a Better Auth server for ViteHub apps.
 
-Apps install `vite-hub`, `@vite-hub/auth`, and `better-auth`, and turn Auth on with `vitehub({ auth: true })`. Better Auth still owns providers, client plugins, adapters, and sign-in UI. `@vite-hub/auth/vite` exports `hubAuth()`, the plugin that `vitehub({ auth })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
+Apps turn Auth on with `vitehub({ auth: true })`. Better Auth still owns providers, client plugins, adapters, and sign-in UI. `@vite-hub/auth/vite` exports `hubAuth()`, the plugin that `vitehub({ auth })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ## Install
 
 ```sh
-pnpm add vite-hub @vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6 nitro
+pnpm add vite-hub @vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6 nitro
 pnpm add -D vite
 ```
+
+`authDatabase()` uses the Relations v2 adapter from the app's `@better-auth/drizzle-adapter` peer. Install it at the same version as `better-auth` and upgrade them together. This does not guarantee that the app's adapter and Better Auth's internal dependency resolve to the same instance.
 
 ## First local session
 
@@ -725,7 +727,7 @@ Apps that install `vite-hub` call `hub.signIn()` from `setupViteHubTest()`. In a
 
 ## Auth outcomes in request logs
 
-With the evlog Nitro module registered, each request's wide event gets an `auth` field: `{ outcome, path?, provider?, status?, code?, userId? }`. `outcome` is `success` for a completed sign-in or sign-up, `failure` for a Better Auth error, such as a failed OAuth callback that the browser only sees as a redirect with `?error=`, and `refused` for a refusal of an Auth guard. `code` is Better Auth's error code, the OAuth `error`, or `SIGNED_OUT` / `FORBIDDEN`. When a guard resolves a session, the event also gets `user: { id, role? }` and `session: { impersonatedBy? }` from the session it already read. Better Auth's warnings and errors also go on the event; the app's own `logger` option still gets every message. The event never holds an email address, a token, or a URL query. Without evlog, nothing is set. See [Server API](https://vitehub.dev/docs/auth/server-api#see-auth-outcomes-on-each-request).
+With the evlog Nitro module registered, each request's wide event gets an `auth` field: `{ outcome, path?, provider?, status?, code?, userId? }`. `outcome` is `success` for a completed sign-in or sign-up, `failure` for a Better Auth error, such as a failed OAuth callback that the browser only sees as a redirect with `?error=`, and `refused` for a refusal of an Auth guard. `code` is Better Auth's error code, the OAuth `error`, or `SIGNED_OUT` / `FORBIDDEN`. When a guard finds a signed-in user, the event also gets `user: { id, role? }` and `session: { impersonatedBy? }` from the session it already read. These guards set them: `requireAuth()`, `withAuth()`, `requireAuthorization()`, `withAuthorization()`, `withAnonymousAuthorization()`, `requireAbility()`, `can()`, `requireCaller()` (also for an Agent with an MCP access token), and the `access.routes` checks. These fields identify people: redact them with Evlog's `redact: { paths: ['user.id', 'session.impersonatedBy'] }`. For Evlog's PostHog drain, set `createPostHogDrain({ distinctIdField: 'user.id' })`, because the drain reads `userId` by default. Better Auth's warnings and errors also go on the event; the app's own `logger` option still gets every message. The event never holds an email address, a token, or a URL query. Without evlog, nothing is set. See [Server API](https://vitehub.dev/docs/auth/server-api#see-auth-outcomes-on-each-request).
 
 ## Passwords in a WebContainer
 

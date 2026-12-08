@@ -8,7 +8,7 @@ import { resolveSandboxTaskProject } from "../../src/task/project.ts"
 import { bundleSandboxTaskDefinition } from "../../src/task/bundle.ts"
 import { executeSandboxTaskDefinition } from "../../src/task/runtime/execute.ts"
 import { createTaskSandbox } from "../../src/task/runtime/task-sandbox.ts"
-import { resolveSandbox } from "@vite-hub/sandbox"
+import { resolveSandbox } from "../../src/internal/resolve.ts"
 
 const roots: string[] = []
 
@@ -192,13 +192,13 @@ describe("resolveSandboxTaskProject", () => {
     const entry = join(root, "index.ts")
     await writeFile(join(root, "package.json"), JSON.stringify({
       private: true,
-      vitehub: { sandboxTask: { timeout: 60_000 } },
+      vitehub: { sandboxTask: { timeout: "60.0005s" } },
     }))
     await writeFile(entry, "export default null")
 
     const project = await resolveSandboxTaskProject(entry, root, { readSandboxTaskOptions: true })
 
-    expect(project.options).toEqual({ timeout: 60_000 })
+    expect(project.options).toEqual({ timeout: "60.0005s" })
   })
 
   it("requires canonical package entrypoints to declare ESM semantics", async () => {
@@ -982,9 +982,10 @@ describe("resolveSandboxTaskProject", () => {
   })
 
   it.each([
-    [{ timeout: 0 }, "positive integer"],
-    [{ timeout: 1.5 }, "positive integer"],
-    [{ timeout: 2_147_483_648 }, "positive integer"],
+    [{ timeout: 0 }, "`vitehub.sandboxTask.timeout` is 0"],
+    [{ timeout: 1_000 }, "`vitehub.sandboxTask.timeout` is 1000"],
+    [{ timeout: "0s" }, "longer than 0"],
+    [{ timeout: "25d" }, "no longer than 2147483647"],
     [{ env: { MODE: "test" } }, "unsupported keys: env"],
     [{ transfer: { maxSidecars: 0 } }, "whole number"],
   ])("rejects invalid package Sandbox metadata", async (sandboxTaskOptions, message) => {
@@ -1107,7 +1108,7 @@ describe("resolveSandboxTaskProject", () => {
     const sandbox = await resolveSandbox({ runtime: "trusted-host" }, {}, { requires: ["node", "pnpm"] })
     const session = await sandbox.open()
     try {
-      const execution = createTaskSandbox(session, "cloudflare", false)
+      const execution = createTaskSandbox(session, "cloudflare", true)
       const root = dirname(session.cwd)
       const physical = (path: string) => path.startsWith('/') ? join(root, path) : path
       const exec = execution.exec

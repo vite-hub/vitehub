@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto"
 import { fileURLToPath } from "node:url"
 
 import { passkey } from "@better-auth/passkey"
@@ -13,7 +14,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
-import { adoptGitHubEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
+import { adoptGitHubEmail, bindGitHubInvitations, githubInvitationEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
 
 import signInMethods from "../server/api/sign-in-methods.get.ts"
 
@@ -58,7 +59,16 @@ async function createConsoleAuth() {
     socialProviders: { github: { clientId: "client", clientSecret: "secret" } },
     account: { accountLinking: { allowDifferentEmails: true } },
     databaseHooks: {
-      account: { create: { async after(account: Parameters<typeof adoptGitHubEmail>[0], context: GenericEndpointContext | null) { await adoptGitHubEmail(account, context) } } },
+      account: {
+        create: { async after(account: Parameters<typeof adoptGitHubEmail>[0], context: GenericEndpointContext | null) {
+          await adoptGitHubEmail(account, context)
+          await bindGitHubInvitations(account, context)
+        } },
+        update: { async after(account: Parameters<typeof adoptGitHubEmail>[0], context: GenericEndpointContext | null) {
+          await adoptGitHubEmail(account, context)
+          await bindGitHubInvitations(account, context)
+        } },
+      },
       session: { create: { async before(session: { userId: string }, context: GenericEndpointContext | null) {
         return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, context) ?? null } }
       } } },
@@ -197,5 +207,72 @@ describe("Console sign-in without VITEHUB_MEMBERS", () => {
     expect((await passkeyOptions(auth())).status).toBe(200)
     useAuth.mockImplementation(auth)
     expect(await (await signInMethods.fetch(new Request(`${origin}/api/sign-in-methods`))).json()).toEqual({ github: true, passkeySignUp: true })
+  })
+})
+
+describe("an invitation to a GitHub login that had not signed in", () => {
+  async function waitingInvitation(auth: ConsoleAuth, githubId: number) {
+    const { adapter, internalAdapter } = await auth.$context
+    const now = new Date()
+    const inviter = await internalAdapter.createUser({ email: "owner@example.com", emailVerified: true, name: "Owner" }, { method: "passkey" })
+    await adapter.create({ model: "organization", data: { createdAt: now, name: "Acme", slug: "acme" } })
+    const [team] = await adapter.findMany<{ id: string }>({ model: "organization" })
+    const row = { createdAt: now, email: githubInvitationEmail(githubId), expiresAt: new Date(Date.now() + 3_600_000), id: "gh.octocat.waiting", inviterId: inviter.id, organizationId: team!.id, role: "member", status: "pending" }
+    await adapter.create({ model: "invitation", data: row, forceAllowId: true })
+    const stored = () => adapter.findOne<{ email: string }>({ model: "invitation", where: [{ field: "id", value: row.id }] })
+    return { id: row.id, stored }
+  }
+
+  const accept = (auth: ConsoleAuth, cookie: string, invitationId: string) => auth.handler(new Request(`${origin}/api/auth/organization/accept-invitation`, {
+    body: JSON.stringify({ invitationId }),
+    headers: { "content-type": "application/json", cookie, origin },
+    method: "POST",
+  }))
+
+  it("takes the email of the account that signs in with that GitHub id, and Better Auth accepts it", async () => {
+    stubGitHub({ id: 201, email: "Octo@Example.com", membership: 200 })
+    const { auth } = await createConsoleAuth()
+    const { id, stored } = await waitingInvitation(auth(), 201)
+
+    const signIn = await githubSignIn(auth())
+
+    expect(signIn.error).toBeNull()
+    expect((await stored())?.email).toBe("octo@example.com")
+    expect((await accept(auth(), signIn.cookie, id)).status).toBe(200)
+  })
+
+  it("does not give it to a GitHub account with another id, even with the same login", async () => {
+    stubGitHub({ id: 202, email: "impostor@example.com", membership: 200 })
+    const { auth } = await createConsoleAuth()
+    const { id, stored } = await waitingInvitation(auth(), 201)
+
+    const signIn = await githubSignIn(auth())
+
+    expect((await stored())?.email).toBe("201@github.invalid")
+    expect((await accept(auth(), signIn.cookie, id)).status).not.toBe(200)
+  })
+
+  it("binds when a passkey account links GitHub", async () => {
+    stubGitHub({ id: 203, email: "octo@example.com", membership: 200 })
+    const { auth } = await createConsoleAuth()
+    const { id, stored } = await waitingInvitation(auth(), 203)
+    const { internalAdapter } = await auth().$context
+    const passkeyUser = await internalAdapter.createUser({ email: "p1@passkey.invalid", emailVerified: false, name: "Passkey person" }, { method: "passkey" })
+    const session = await internalAdapter.createSession(passkeyUser.id)
+    const secret = "console-members-gate-tests-secret-1234567890"
+    const signature = createHmac("sha256", secret).update(session.token).digest("base64")
+    const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}`
+    const start = await auth().handler(new Request(`${origin}/api/auth/link-social`, {
+      body: JSON.stringify({ provider: "github", callbackURL: "/" }),
+      headers: { "content-type": "application/json", cookie, origin },
+      method: "POST",
+    }))
+    expect(start.status).toBe(200)
+    const { url } = await start.json() as { url: string }
+    const callback = await auth().handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${new URL(url).searchParams.get("state")}`, { headers: { cookie: cookieHeader(start) } }))
+    expect(callback.status).toBe(302)
+
+    expect((await stored())?.email).toBe("octo@example.com")
+    expect((await accept(auth(), cookie, id)).status).toBe(200)
   })
 })

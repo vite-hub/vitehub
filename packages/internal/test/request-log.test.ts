@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { emitLogEvent, errorCode, logFailure, requestLog, setEvlogBridge } from "../src/runtime/request-log.ts"
+import { emitLogEvent, errorCode, logFailure, logStartedWork, requestLog, setEvlogBridge } from "../src/runtime/request-log.ts"
 
 function evlogLogger() {
   return { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -21,6 +21,30 @@ describe("requestLog", () => {
     expect(requestLog({ req: { context: { log: { set: vi.fn() } } } })).toBeUndefined()
     expect(requestLog(undefined)).toBeUndefined()
     expect(requestLog(null)).toBeUndefined()
+  })
+})
+
+describe("logStartedWork", () => {
+  const keys = { count: "enqueued", ids: "jobIds" }
+
+  it("counts each id once, counts work without an id, and lists the first 20 ids", () => {
+    const log = evlogLogger()
+    const request = Object.assign(new Request("https://shop.example/orders"), { context: { log } })
+    const ids = Array.from({ length: 25 }, (_, index) => `job-${index}`)
+
+    logStartedWork(request, "queue", keys, ids.slice(0, 2))
+    logStartedWork(request, "queue", keys, ["job-1"])
+    logStartedWork(request, "queue", keys, [undefined, ...ids.slice(2)])
+
+    expect(log.set.mock.calls).toEqual([
+      [{ queue: { enqueued: 2, jobIds: ["job-0", "job-1"] } }],
+      [{ queue: { enqueued: 26, jobIds: ids.slice(2, 20) } }],
+    ])
+  })
+
+  it("does nothing without evlog", () => {
+    expect(() => logStartedWork(new Request("https://shop.example/orders"), "queue", keys, ["job-0"])).not.toThrow()
+    expect(() => logStartedWork(undefined, "queue", keys, ["job-0"])).not.toThrow()
   })
 })
 

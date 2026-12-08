@@ -4,7 +4,7 @@ description: The ViteHub MCP tools and `vitehub` CLI commands for the apps of a 
 navigation: false
 ---
 
-The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for the apps of a team: list, link, check, unlink, rename, and move between teams, with the same permission rules. The CLI namespaces are `apps`.
+You can list, link, check, unlink, and rename team apps in the Console, the ViteHub MCP, and the `vitehub` CLI. Moving apps between teams is available through the CLI and MCP only, not the browser Console.
 
 | Operation | MCP tool | CLI command | Role | OAuth scope |
 | --- | --- | --- | --- | --- |
@@ -15,11 +15,11 @@ The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for 
 | `apps.move` | `move_app` | `vitehub apps move <id> --to <team>` | Owner or admin of both teams | `teams:write` |
 | `apps.unlink` | `unlink_app` | `vitehub apps unlink <id>` | Owner or admin | None |
 
-Each command takes `--team <id or slug>` for the team that owns the app, as `list_teams` shows. See [ViteHub MCP](/docs/console/mcp#one-list-of-account-operations) for how the operations work.
+Put `--team <id or slug>` before `apps` in a CLI command to select the source team, as shown by `vitehub teams list`. See [ViteHub MCP](/docs/console/mcp#one-list-of-account-operations) for how the operations work.
 
 ## Rename an app
 
-`rename_app` and `vitehub apps rename <id> <label>` change the name that the Console shows for an app or a site. An empty label removes the name, and the Console shows the URL.
+`rename_app` and `vitehub apps rename <id> <label>` change the name that the Console shows for an app or a site. An empty label removes the custom name. The Console shows the name reported by the app when available, or the URL's host otherwise.
 
 ## Move an app to another team
 

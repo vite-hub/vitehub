@@ -58,18 +58,18 @@ async function setup() {
   return { client, db: db as ConsoleDatabase }
 }
 
-const asUser = (role: (typeof roles)[number] | "outside") => ({ "x-test-team": "t1", "x-test-user": `u-${role}` })
+const asUser = (role: (typeof roles)[number] | "outside") => ({ origin: "https://console.test", "x-test-team": "t1", "x-test-user": `u-${role}` })
 const asKey = (key: string) => ({ authorization: `Bearer ${key}` })
 
 async function send(name: string, body: unknown, headers: Record<string, string>) {
-  const response = await runOperation.fetch(new Request(`https://console.test/api/operations/${name}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin: "https://console.test", ...headers }, method: "POST" }))
+  const response = await runOperation.fetch(new Request(`https://console.test/api/operations/${name}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" }))
   return { json: await response.json() as { code?: string, ok: boolean, value?: Record<string, unknown> }, status: response.status }
 }
 
 async function expectSessionOn(client: ReturnType<typeof createClient>, id: string, user: string, team: string) {
   const [persisted] = (await client.execute({ sql: "select active_organization_id from session where id = ?", args: [id] })).rows
   expect(persisted?.active_organization_id).toBe(team)
-  const headers = { "x-test-team": String(persisted?.active_organization_id), "x-test-user": user }
+  const headers = { origin: "https://console.test", "x-test-team": String(persisted?.active_organization_id), "x-test-user": user }
   const account = await readAccount.fetch(new Request("https://console.test/api/account", { headers }))
   expect(await account.json()).toMatchObject({ teamId: team })
   expect(await send("apps.list", {}, headers)).toMatchObject({ status: 200, json: { value: { team: { id: team } } } })
@@ -240,7 +240,7 @@ describe("teams.delete", () => {
     const now = Date.now()
     await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('tp', 'Personal', 'personal-u-owner', ?)", args: [now] })
     await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m6', 'tp', 'u-owner', 'owner', ?)", args: [now] })
-    const owner = { "x-test-team": "tp", "x-test-user": "u-owner" }
+    const owner = { origin: "https://console.test", "x-test-team": "tp", "x-test-user": "u-owner" }
     expect(await send("teams.delete", { confirm: true, team: "tp" }, owner)).toMatchObject({ json: { code: "CONSOLE_TEAM_PERSONAL" }, status: 409 })
     expect(await send("teams.update", { slug: "mine", team: "tp" }, owner)).toMatchObject({ json: { code: "CONSOLE_TEAM_PERSONAL" }, status: 409 })
     expect((await send("teams.update", { name: "Home", team: "tp" }, owner)).status).toBe(200)

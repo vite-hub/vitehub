@@ -149,7 +149,7 @@ const windowSchema = v.custom<Duration>((value) => {
   }
 })
 const finiteNumber = v.pipe(v.number(), v.finite())
-const targetFields = { key: v.string(), name: v.string(), provider: v.picklist(["memory", "kv", "cloudflare"]) }
+const targetFields = { key: v.string(), name: v.string(), provider: v.picklist(["memory", "kv", "cloudflare-binding", "durable-object"]) }
 const scopeSchema = v.picklist(["global", "location", "process"])
 const counterSchema = v.object({
   limit: finiteNumber, remaining: finiteNumber, resetAt: v.optional(v.pipe(finiteNumber, v.minValue(-8.64e15), v.maxValue(8.64e15))),

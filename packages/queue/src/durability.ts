@@ -11,6 +11,7 @@ export interface QueueDurabilityInput {
 
 const hostedDrivers: Record<string, string> = {
   cloudflare: "Cloudflare Queues deliver each job once.",
+  netlify: "Netlify Async Workloads keep each job until it runs.",
   vercel: "Vercel Queues deliver each job once.",
 }
 

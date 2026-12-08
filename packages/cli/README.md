@@ -47,15 +47,16 @@ The CLI owns the `inspect` namespace. Plugin command contributions with that nam
 Usage: vitehub <namespace> <feature> [args...]
 
 Available namespaces:
-  inspect      Inspect discovered Definitions, host resources, server routes, and generated Provider Output.
+  inspect      Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
   provision    Idempotently create missing provider resources.
 ```
 
 ## Inspect the project
 
-`inspect definitions` lists the Definitions that each active package discovered. The Console reads the same package-owned summaries. `inspect output` lists generated Provider Output files and shows which exist. `inspect resources` lists the D1, KV, R2, Queue, and Vercel Blob resources that Definitions map to, with each id and its source: config, env, Provision State, generated provider output, or bound by name. It never calls a provider API. `inspect routes` lists the server routes and middleware that ViteHub and other Vite plugins add to the build, with each method, path, owner, and handler file. Routes in `server/routes` and `server/api` are not listed. These three commands resolve Vite configuration for build with production mode and load Nuxt with development disabled, so production-only contributors are included. `provision run` and `provision status` load the config of a build for their `--host` the same way as `vitehub deploy --host`: with `VITEHUB_HOST=<host>` and `VITEHUB_HOST_SOURCE=cli`, so a config that picks its stores with `detectHost()` plans the resources of that host. Other commands use development configuration.
+`inspect config` prints the final ViteHub options and the source of each top-level option: `file` (`vitehub.config.ts`), `nuxt.config`, `inline`, or `default`. `inspect definitions` lists the Definitions that each active package discovered. The Console reads the same package-owned summaries. `inspect output` lists generated Provider Output files and shows which exist. `inspect resources` lists the D1, KV, R2, Queue, and Vercel Blob resources that Definitions map to, with each id and its source: config, env, Provision State, generated provider output, or bound by name. It never calls a provider API. `inspect routes` lists the server routes and middleware that ViteHub and other Vite plugins add to the build, with each method, path, owner, and handler file. Routes in `server/routes` and `server/api` are not listed. These three commands resolve Vite configuration for build with production mode and load Nuxt with development disabled, so production-only contributors are included. `provision run` and `provision status` load the config of a build for their `--host` the same way as `vitehub deploy --host`: with `VITEHUB_HOST=<host>` and `VITEHUB_HOST_SOURCE=cli`, so a config that picks its stores with `detectHost()` plans the resources of that host. Other commands use development configuration.
 
 ```sh
+pnpm vitehub inspect config --json
 pnpm vitehub inspect definitions --kind queue
 pnpm vitehub inspect definitions --json
 pnpm vitehub inspect output --json
@@ -73,6 +74,8 @@ pnpm vitehub agent invocations --help
 ```
 
 The Agent integration contributes `get`, `dev`, and `invocations`, plus `channels history` and `channels sync`. It adds `eval` only when the project contains an Agent Eval file. Database contributes `generate` and `migrate`, and Workspace contributes `dev`. The Agent and Database integrations can disable their commands through their integration options.
+
+`--url <origin>` points a command at a running or deployed app. It works in any position: `vitehub schedule --url https://app.example.com runs list` is the same as `vitehub schedule runs list --url https://app.example.com`. After `--`, the CLI leaves the arguments as they are.
 
 See the [complete command index](https://vitehub.dev/docs/cli#commands) for command availability and the task each command performs.
 

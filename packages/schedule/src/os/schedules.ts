@@ -99,7 +99,7 @@ function checkScope(scope: unknown): Result<OsScheduleScope, OsScheduleErrorCode
 }
 
 function readSpec(platform: OsSchedulePlatform, name: string, schedule: unknown, options: unknown): Result<OsTimerSpec & { scope: OsScheduleScope }, OsScheduleErrorCode> {
-  if (!isPlainObject(schedule) || schedule.cron === undefined) return invalid("pass a Schedule with `cron`, such as `defineSchedule({ cron: \"0 * * * *\", handler })`.")
+  if (!isPlainObject(schedule) || schedule.cron === undefined) return invalid("pass a Schedule with `cron`, such as `defineSchedule({ cron: \"0 * * * *\", run })`.")
   const { cron, timeZone = "UTC" } = schedule
   const fields = isString(cron) ? parseCronFields(cron) : undefined
   if (!isString(cron) || !fields) return invalid("`cron` must be a five-field cron expression, such as \"0 9 * * 1-5\".")

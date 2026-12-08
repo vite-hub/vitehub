@@ -1,17 +1,31 @@
-import { getCloudflareEnv, resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
+import { isRecord } from "@vite-hub/internal/object"
+import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
+import { standardIssuePath } from "@vite-hub/internal/standard-schema"
+import { defer } from "@vite-hub/runtime/defer"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
+import { defineDriverCapabilities, inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
+import { queueCapabilities } from "../internal/capabilities.ts"
 import { normalizeQueueOptions } from "../config.ts"
-import { formatQueueOptionNames, isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
+import { readQueueTimes } from "../duration.ts"
+import { isQueueError, normalizePublicQueueIdentifier, queueBatchEntryOptionsError, queueUnsupportedOptionsError, unsupportedQueueOperation } from "../errors.ts"
+import { queueDelayError } from "../internal/delay-limit.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
+import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 
+import { namedQueueJobs, namedQueueStats } from "./jobs.ts"
 import { createTestQueueClient } from "./test-client.ts"
-import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeConfig, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
+import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeIdempotency, getQueueRuntimeConfig, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
+import { toResultError } from "@vite-hub/runtime"
+
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
-import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NamedQueueClient, PostgresQueueDriverOptions, QueueClient, QueueEnqueueOptions, QueueErrorCode, QueueName, QueuePayload, QueueDriver, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
+import type { QueueCapabilities } from "../internal/capabilities.ts"
+import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -39,6 +53,8 @@ function toDriverOptions(name: string, config: QueueRuntimeOptions): QueueRuntim
     return {
       ...config,
       binding: resolveCloudflareBinding(config.binding, name),
+      idempotency: getQueueRuntimeIdempotency(),
+      queue: name,
     } satisfies CloudflareQueueDriverOptions
   }
 
@@ -48,6 +64,10 @@ function toDriverOptions(name: string, config: QueueRuntimeOptions): QueueRuntim
 
   if (config.driver === "postgres") {
     return { ...config, queue: name } satisfies PostgresQueueDriverOptions
+  }
+
+  if (config.driver === "netlify") {
+    return { ...config, event: getNetlifyQueueEventName(name) } satisfies NetlifyQueueDriverOptions
   }
 
   return {
@@ -63,6 +83,11 @@ function getActiveQueueConfig(): false | QueueRuntimeOptions {
   }
 
   return config || normalizeQueueOptions(undefined, { hosting: "vercel" })!
+}
+
+function hasDefaultQueueDatabase(config: QueueRuntimeOptions, test: boolean): boolean {
+  if (test) return config.defaultDatabase ?? !!getQueueRuntimeIdempotency()
+  return config.driver === "local" ? !!config.defaultDatabase : !!getQueueRuntimeIdempotency()
 }
 
 async function createNamedQueueClient(name: string): Promise<QueueClient> {
@@ -98,7 +123,7 @@ export async function loadQueueClient(name: string): Promise<QueueClient> {
   }
 
   const test = getViteHubTestMode()
-  if (test) return createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver)
+  if (test) return createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver, hasDefaultQueueDatabase(config, true))
 
   const bypassCache = definition.cache === false || config.cache === false || config.driver === "cloudflare" || (config.driver === "vercel" && resolveVercelQueueRegion(config.region).requestScoped)
   if (bypassCache) {
@@ -118,108 +143,173 @@ async function loadQueueClientForSend(name: string): Promise<Result<QueueClient,
   }
 }
 
-async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
-  const [error, queue] = await loadQueueClientForSend(name)
-  if (error) return [error, undefined]
-  return await queue.send(payload, options)
+async function validateQueuePayload(name: string, schema: StandardSchemaV1 | undefined, payload: unknown): Promise<Result<unknown, "QUEUE_PAYLOAD_INVALID">> {
+  if (!schema) return [undefined, payload]
+  const result = await schema["~standard"].validate(payload)
+  if (!result.issues) return [undefined, result.value]
+  const paths = result.issues.map(issue => ({ message: issue.message, path: standardIssuePath(issue).join(".") }))
+  const issues = paths.map(({ message, path }) => path ? `${path}: ${message}` : message).join("; ")
+  return [toResultError(queueErrorDiagnostics.QUEUE_PAYLOAD_INVALID({ issues, paths, queue: name })), undefined]
 }
 
-type SendBatch = (items: unknown[], options?: unknown) => Promise<Result<QueueSendResult[], QueueErrorCode>>
-
-async function sendDynamicQueueBatch(name: string, items: unknown[], options?: unknown): Promise<Result<QueueSendResult[], QueueErrorCode>> {
-  const [error, queue] = await loadQueueClientForSend(name)
-  if (error) return [error, undefined]
-  // SAFETY: each provider checks its own batch items and options, and the NamedQueueClient type picks the provider's batch signature.
-  const sendBatch = queue.sendBatch as SendBatch
-  return await sendBatch(items, options)
+/**
+ * Sends one job to the Queue of `name`, for code that holds a name that is not typed, such as the CLI. The `schema`
+ * of the Queue Definition checks the payload first.
+ */
+export async function sendToNamedQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  const result = await sendQueueJob(name, payload, options)
+  if (result[1]) logEnqueuedJobs([result[1].messageId])
+  return result
 }
 
-function namedQueueProvider(): QueueDriver {
+async function sendQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  const [error, queue] = await loadQueueClientForSend(name)
+  if (error) return [error, undefined]
+  const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
+  if (invalid) return [invalid, undefined]
+  const { rules } = activeQueueRules()
+  const delayError = queueDelayError({ delay: options?.delay }, activeQueueCapabilities(), name, rules)
+  if (delayError) return [delayError, undefined]
+  return await queue.send(value, options)
+}
+
+function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
+  if (ids.length > 0) logStartedWork(getQueueRuntimeEvent(), "queue", { count: "enqueued", ids: "jobIds" }, ids)
+}
+
+interface VercelBatchEntry {
+  error?: string
+  messageId?: string | null
+  status?: string
+}
+
+function vercelBatchEntries(cause: unknown): VercelBatchEntry[] | undefined {
+  if (!isRecord(cause) || !isQueueError(cause, ["QUEUE_VERCEL_BATCH_REJECTED"]) || !Array.isArray(cause.results)) return
+  return cause.results.map((entry: unknown) => isRecord(entry) ? entry : {})
+}
+
+type BatchError = QueueSendBatchResult["errors"][number]
+
+function batchError(index: number, error: { code: QueueErrorCode, why: string }): BatchError {
+  return { code: error.code, index, message: error.why }
+}
+
+async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendBatchResult, QueueErrorCode>> {
+  const [error, queue] = await loadQueueClientForSend(name)
+  if (error) return [error, undefined]
+  const { rules } = activeQueueRules()
+  const capabilities = activeQueueCapabilities()
+  const optionError = (entry: QueueSendBatchItem | QueueSendBatchOptions | undefined, scope: "call" | "item") =>
+    queueBatchEntryOptionsError(rules, capabilities, entry, scope)
+    ?? queueDelayError({ delay: entry?.delay }, capabilities, name, rules)
+    ?? queueUnsupportedOptionsError({ ...entry }, rules, capabilities)
+    ?? readQueueTimes({ retention: entry?.retention })[0]
+  const callError = optionError(options, "call")
+  if (callError) return [callError, undefined]
+  const schema = (await loadNamedQueueDefinition(name))?.schema
+  const errors: BatchError[] = []
+  const accepted: Array<{ index: number, item: QueueSendBatchItem }> = []
+  for (const [index, item] of items.entries()) {
+    const [invalid, payload] = await validateQueuePayload(name, schema, item.payload)
+    const itemError = invalid ?? optionError(item, "item")
+    if (itemError) errors.push(batchError(index, itemError))
+    else accepted.push({ index, item: { ...item, payload } })
+  }
+  if (accepted.length === 0 && items.length > 0) return [undefined, { errors, sent: [] }]
+  const [sendError, results] = await queue.sendBatch(accepted.map(entry => entry.item), options)
+  const sent: QueueSendBatchResult["sent"] = []
+  if (results) {
+    for (const [position, result] of results.entries()) sent.push({ ...result, index: accepted[position]!.index })
+  }
+  else {
+    const entries = queue.provider === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
+    if (!entries) return [sendError, undefined]
+    for (const [position, entry] of entries.entries()) {
+      const index = accepted[position]?.index
+      if (index === undefined) continue
+      if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status: "queued" })
+      else if (entry.status === "deferred") sent.push({ index, status: "queued" })
+      else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why })
+    }
+  }
+  logEnqueuedJobs(sent.map(job => job.messageId))
+  return [undefined, { errors: errors.toSorted((first, second) => first.index - second.index), sent }]
+}
+
+interface ActiveQueueRules {
+  defaultDatabase: boolean
+  driver: QueueDriver
+  local: boolean
+  rules: QueueDriver
+  test: boolean
+}
+
+function activeQueueRules(): ActiveQueueRules {
   const config = getQueueRuntimeConfig()
-  if (config === false) {
-    throw queueErrorDiagnostics.QUEUE_DISABLED()
-  }
-  if (getViteHubTestMode()) {
-    return "local"
-  }
-  if (!config) {
-    throw queueErrorDiagnostics.QUEUE_RUNTIME_NOT_INSTALLED()
-  }
-  return config.driver
+  if (config === false) throw queueErrorDiagnostics.QUEUE_DISABLED()
+  const test = Boolean(getViteHubTestMode())
+  if (!config && !test) throw queueErrorDiagnostics.QUEUE_RUNTIME_NOT_INSTALLED()
+  const active = config || normalizeQueueOptions(undefined, { hosting: "vercel" })!
+  const rules = active.driver === "local" ? active.rules ?? "local" : active.driver
+  return { defaultDatabase: hasDefaultQueueDatabase(active, test), driver: test ? "local" : active.driver, local: test || active.driver === "local", rules, test }
 }
 
-function useDynamicQueue(name: string): NamedQueueClient {
-  const client = {
-    get provider() {
-      return namedQueueProvider()
-    },
-    send: (payload: unknown, options?: QueueEnqueueOptions) => sendDynamicQueue(name, payload, options),
-    sendBatch: (items: unknown[], options?: unknown) => sendDynamicQueueBatch(name, items, options),
-  }
-  // SAFETY: `provider` reads the same runtime config that selects the provider client of `send()` and `sendBatch()`.
-  return client as NamedQueueClient
+function activeQueueCapabilities(): QueueCapabilities {
+  const { defaultDatabase, driver, local, rules, test } = activeQueueRules()
+  const flags = queueCapabilities(rules, local)
+  const needsDatabase = rules === "cloudflare" && !defaultDatabase
+  if (!needsDatabase && !test) return flags
+  const testReason = "Test mode records sends but does not keep a job store."
+  // SAFETY: The host provides a reason for each false flag, and the overrides cover each flag disabled here.
+  const reasons = {
+    ...inspectCapabilities(flags)?.reasons,
+    ...(needsDatabase ? { idempotency: "Cloudflare idempotency requires a Default Database." } : {}),
+    ...(test ? { jobs: testReason, stats: testReason } : {}),
+  } as Record<Exclude<keyof QueueCapabilities, "delay">, string>
+  return defineDriverCapabilities(driver, {
+    ...flags,
+    idempotency: flags.idempotency && !needsDatabase,
+    jobs: flags.jobs && !test,
+    stats: flags.stats && !test,
+  }, reasons)
 }
 
-/** Options of `deferQueue()`. A deferred send runs after the response, when a Database transaction has ended. */
-export type QueueDeferOptions = Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }
-
-function deferDynamicQueue(name: string, payload: unknown, options?: QueueDeferOptions): void {
+function deferToNamedQueue(name: string, payload: unknown, options?: QueueDeferOptions): void {
   const request = getQueueRuntimeEvent()
   const task = async () => {
     if (options && "transaction" in options && options.transaction !== undefined) {
-      throw queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(["transaction"]), provider: namedQueueProvider() })
+      throw unsupportedQueueOperation(activeQueueCapabilities(), "transaction", "`defer()` sends after the response, when the transaction has ended. Call `send()` inside the transaction.")
     }
-    const [error] = await runWithQueueRuntimeEvent(request, () => sendDynamicQueue(name, payload, options))
+    const [error] = await runWithQueueRuntimeEvent(request, () => sendQueueJob(name, payload, options))
     if (error) throw error
   }
-  const handleError = async (error: unknown) => {
-    console.error(`[vitehub] Deferred queue dispatch failed for "${name}"`, error)
-    try {
-      await (await loadNamedQueueDefinition(name))?.onDispatchError?.(error, { name })
-    } catch (hookError) {
-      console.error(`[vitehub] onDispatchError hook failed for "${name}"`, hookError)
-    }
+  void defer(request, task, {
+    label: `queue "${name}" send`,
+    onError: async error => await (await loadNamedQueueDefinition(name))?.onDispatchError?.(error, { name }),
+  })
+}
+
+export function namedQueueHandle(name: string): QueueHandle<unknown> {
+  return {
+    get capabilities() {
+      return activeQueueCapabilities()
+    },
+    defer: (payload, options) => deferToNamedQueue(name, payload, options),
+    get driver() {
+      return activeQueueRules().driver
+    },
+    jobs: namedQueueJobs(name, activeQueueCapabilities),
+    name,
+    send: (payload, options) => sendToNamedQueue(name, payload, options),
+    sendBatch: (items, options) => sendBatchToNamedQueue(name, items, options),
+    stats: namedQueueStats(name, activeQueueCapabilities),
   }
-
-  const promise = task().catch(handleError)
-  const waitUntil = resolveWaitUntil(request)
-  if (typeof waitUntil === "function") {
-    waitUntil(promise)
-  }
-}
-
-/** Dispatch externally supplied names and payloads after application validation. */
-export const dynamicQueue: {
-  defer: typeof deferDynamicQueue
-  send: typeof sendDynamicQueue
-  use: typeof useDynamicQueue
-} = {
-  defer: deferDynamicQueue,
-  send: sendDynamicQueue,
-  use: useDynamicQueue,
 }
 
 /**
- * Returns the client of a discovered Queue Definition, for `send()` and `sendBatch()`. It loads the provider on the
- * first call. Config errors, for example an unknown name, reject that call.
+ * Returns the handle of a discovered Queue Definition: `send()`, `sendBatch()`, `defer()`, `jobs`, and `capabilities`. It
+ * loads the driver on the first send. Config errors, for example an unknown name, reject that call.
  */
-export function useQueue<TName extends QueueName>(name: TName): NamedQueueClient<QueueDriver, QueuePayload<TName>> {
-  // SAFETY: the generated registry ties `TName` to its payload type, and the runtime client accepts any payload.
-  return useDynamicQueue(name) as NamedQueueClient<QueueDriver, QueuePayload<TName>>
-}
-
-/**
- * Sends one job to the Queue and returns `[error, result]`. `error.code` is a `QueueErrorCode`.
- * Config errors, for example an unknown Queue name, throw.
- */
-export function sendQueue<TName extends QueueName>(name: TName, payload: NoInfer<QueuePayload<TName>>, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
-  return sendDynamicQueue(name, payload, options)
-}
-
-/**
- * Sends one job after the response, through `waitUntil`. It returns nothing: a failure goes to the log and to the
- * `onDispatchError` option of the Queue Definition. Call `sendQueue()` when the caller needs the message ID.
- */
-export function deferQueue<TName extends QueueName>(name: TName, payload: NoInfer<QueuePayload<TName>>, options?: QueueDeferOptions): void {
-  deferDynamicQueue(name, payload, options)
+export function useQueue<TName extends QueueName>(name: TName): QueueHandle<QueuePayload<TName>> {
+  return namedQueueHandle(name)
 }

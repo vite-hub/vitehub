@@ -23,8 +23,8 @@ const appFiles = {
   "server/databases/default.ts": definition("appNotes"),
   "layers/extra/nuxt.config.ts": "export default {}\n",
   "layers/extra/server/databases/default.ts": definition("layerItems"),
-  "layers/extra/server/schedules/daily-report.ts": `import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n`,
-  "layers/extra/server/queues/welcome-email.ts": `import { defineQueue } from "vite-hub/queue"\nexport default defineQueue<{ email: string }>({ handler: async () => {} })\n`,
+  "layers/extra/server/schedules/daily-report.ts": `import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run: async () => {} })\n`,
+  "layers/extra/server/queues/welcome-email.ts": `import { defineQueue } from "vite-hub/queue"\nexport default defineQueue<{ email: string }>({ run: async () => {} })\n`,
 }
 
 async function createApp(files: Record<string, string>) {

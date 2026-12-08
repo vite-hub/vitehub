@@ -32,7 +32,7 @@ describe("Console Schedule result selection", () => {
     const sectionsBase = `/sections/${name}`
     mocks.request.mockReset().mockImplementation(async (url: string) => {
       if (url === sectionsBase) return { sections: ["schedules"], operations: ["schedule.run"] }
-      if (url === "/_vitehub/api/schedule-run") return { run: { id: "run-1", status: "succeeded" } }
+      if (url === "/_vitehub/api/schedule-run") return { run: { id: "run-1", status: "completed" } }
       return {
         section: "schedules", kind: "definition-catalog",
         definitions: [name, "other"].map(name => ({ name, file: `${name}.ts`, source: "static", fields: [], runnable: true })),
@@ -58,13 +58,13 @@ describe("Console Schedule result selection", () => {
       expect(state.selectedRun).toBeUndefined()
       await state.runSelectedSchedule()
       expect(mocks.request).toHaveBeenCalledWith("/_vitehub/api/schedule-run", { body: { name }, method: "POST" })
-      expect(state.selectedRun).toEqual({ id: "run-1", status: "succeeded" })
+      expect(state.selectedRun).toEqual({ id: "run-1", status: "completed" })
       state.selectDefinition("other")
       await vi.waitFor(() => expect(state.selectedName).toBe("other"))
       expect(state.selectedRun).toBeUndefined()
       state.selectDefinition(name)
       await vi.waitFor(() => expect(state.selectedName).toBe(name))
-      expect(state.selectedRun).toEqual({ id: "run-1", status: "succeeded" })
+      expect(state.selectedRun).toEqual({ id: "run-1", status: "completed" })
     }
     finally {
       app.unmount()

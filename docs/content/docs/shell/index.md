@@ -7,32 +7,22 @@ navigation.order: 1
 icon: i-lucide-terminal
 ---
 
-::product-hero{headline="Run bounded shell commands on chosen files." tagline="Call `createShellRuntime()` with `just-bash` to run commands like `rg` in JavaScript, with no OS processes." hosts="Node, Docker, Cloudflare"}
+::product-hero{headline="Run bounded shell commands on chosen files." tagline="Call `useShell()` with a Workspace to run commands like `rg` in JavaScript, with no OS processes." hosts="Node, Docker, Cloudflare"}
   :landing-demo{name="shell"}
 ::
 
 ::code-tree
 ```ts [server/utils/docs-shell.ts]
-import { createShellRuntime } from 'vite-hub/shell'
-import {
-  createJustBashDriver,
-} from 'vite-hub/shell/providers/just-bash'
-import {
-  createReadonlyWorkspaceFs,
-} from 'vite-hub/shell/workspace'
+import { useShell } from 'vite-hub/shell'
 import { useWorkspace } from 'vite-hub/workspace'
 
 // A shell that can only read the docs Workspace
-export function docsShell() {
-  const docs = useWorkspace('docs')
-  return createShellRuntime({
-    policy: { timeout: 10_000, maxOutputLength: 5_000 },
-    // Bash in JavaScript: no real processes
-    driver: createJustBashDriver({
-      // The only commands it can run
-      commands: ['ls', 'cat', 'rg'],
-      fs: createReadonlyWorkspaceFs(docs.fs),
-    }),
+export function docsShell(policy = {}) {
+  return useShell({
+    workspace: useWorkspace('docs'),
+    // The only commands it can run
+    commands: ['ls', 'cat', 'rg'],
+    policy: { timeout: '10s', maxOutputLength: 5_000, ...policy },
   })
 }
 ```
@@ -43,7 +33,8 @@ import { docsShell } from '../utils/docs-shell'
 
 // Find every line that mentions "auth"
 export default defineEventHandler(async () => {
-  const result = await docsShell().exec('rg auth .')
+  const [error, result] = await docsShell().exec('rg auth .')
+  if (error) throw error
 
   // Exit code 0 means the command worked
   return {
@@ -57,18 +48,16 @@ export default defineEventHandler(async () => {
 import { defineEventHandler } from 'vite-hub/server'
 import { docsShell } from '../utils/docs-shell'
 
-// A session shares one limit across commands
+// One Shell shares one limit across commands
 export default defineEventHandler(async () => {
-  const session = docsShell().createSession({
-    policy: { maxShellCalls: 2 },
-  })
+  const shell = docsShell({ maxShellCalls: 2 })
   try {
-    const files = await session.exec('ls')
-    const intro = await session.exec('cat intro.md')
-    return [files.stdout, intro.stdout]
+    const [, files] = await shell.exec('ls')
+    const [, intro] = await shell.exec('cat intro.md')
+    return [files?.stdout, intro?.stdout]
   }
   finally {
-    await session.dispose()
+    await shell.close()
   }
 })
 ```
@@ -105,8 +94,8 @@ Pick Shell for allowlisted Bash commands on Workspace files in JavaScript. Pick 
   Mount a Workspace at `/workspace`, read-only or writable. `just-bash` runs in-process, not an OS isolate.
   :::
 
-  :::product-feature-item{title="Cap calls, time, and output" icon="i-lucide-gauge" to="/docs/shell/server-api#use-shell-sessions"}
-  Sessions cap calls. Commands get `timeout` and `maxOutputLength`. Pass `AbortSignal` to cancel. `just-bash` truncates after buffering.
+  :::product-feature-item{title="Cap calls, time, and output" icon="i-lucide-gauge" to="/docs/shell/server-api#share-limits-across-commands"}
+  A Shell caps calls. Commands get `timeout` and `maxOutputLength`. Pass `AbortSignal` to cancel. `just-bash` truncates after buffering.
   :::
 
   :::product-feature-item{title="Inspect commands before running" icon="i-lucide-search" to="/docs/shell/server-api#analyze-commands"}

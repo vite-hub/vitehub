@@ -153,7 +153,7 @@ export const storage: PrimitiveRow[] = [
           const [error, file] = await blob.get(pathname)
           if (error) throw error
           return {
-            listed: listed.blobs.map(object => object.pathname),
+            listed: listed.items.map(object => object.pathname),
             text: file ? await file.text() : null,
             type: file ? file.type.split(";")[0] : null,
           }
@@ -263,6 +263,7 @@ export const storage: PrimitiveRow[] = [
   {
     id: "rate-limit",
     packages: ["@vite-hub/rate-limit"],
+    workerLocal: true,
     vitehub: () => ({ rateLimit: true }),
     files: {
       "server/api/primitives/rate-limit.ts": `
