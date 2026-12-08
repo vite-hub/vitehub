@@ -13,6 +13,6 @@ export const workspaceRenames: readonly RenameRow[] = [
   { kind: "renamed-method", module: "workspace", receiver: "fs", from: "movePath", to: "rename" },
   { kind: "renamed-method", module: "workspace", receiver: "fs", from: "copyPath", to: "copyFile" },
   { kind: "renamed-error-code", module: "workspace", from: "WORKSPACE_R0069", to: ["WORKSPACE_OPERATION_UNSUPPORTED"] },
-  { kind: "renamed-option", module: "workspace", call: "tools.write", from: "movePath", to: "rename" },
-  { kind: "renamed-option", module: "workspace", call: "tools.write", from: "copyPath", to: "copyFile" },
+  { kind: "renamed-option", module: "workspace", call: "workspace.tools.write", from: "movePath", to: "rename" },
+  { kind: "renamed-option", module: "workspace", call: "workspace.tools.write", from: "copyPath", to: "copyFile" },
 ]

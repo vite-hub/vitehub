@@ -83,6 +83,8 @@ function isWorkspaceHandle(resolver: Resolver, node: unknown): boolean {
 export function workspaceOptionCall(resolver: Resolver, callee: unknown): string | undefined {
   if (!isNodeType(callee, "MemberExpression") || callee.computed || !isIdentifier(callee.property)) return
   if (isWorkspaceHandle(resolver, callee.object)) return `workspace.${callee.property.name}`
+  if (isNodeType(callee.object, "MemberExpression") && !callee.object.computed && isIdentifier(callee.object.property)
+    && callee.object.property.name === "tools" && isWorkspaceHandle(resolver, callee.object.object)) return `workspace.tools.${callee.property.name}`
   const receiver = unwrap(callee.object)
   const declaration = resolver.binding(receiver)?.declaration
   if (!isIdentifier(receiver) || !isNodeType(declaration, "VariableDeclarator") || parentOf(declaration)?.kind !== "const") return

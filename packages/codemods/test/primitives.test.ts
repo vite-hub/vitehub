@@ -236,6 +236,21 @@ describe("primitives", () => {
     ].join("\n"))
   })
 
+  it("renames the movePath and copyPath tool opt-outs", () => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const tools = workspace.tools.write({ writeFile: true, copyPath: false, movePath: false })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const tools = workspace.tools.write({ writeFile: true, copyFile: false, rename: false })",
+      "",
+    ].join("\n"))
+  })
+
   it("applies the Schedule table", async () => {
     const cwd = await createApp({
       "server/api/report.ts": [

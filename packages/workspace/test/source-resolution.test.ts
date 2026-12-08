@@ -1377,6 +1377,19 @@ describe("Workspace Source Resolution", () => {
     await expect(history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
   })
 
+  it("reports no ref deletion or revision stats on a partial scope", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const facade = writableFacade(base)
+    facade.capabilities = async () => ({ ...(await base.capabilities()), retainedHistory: true, deleteRef: true, revisionStats: true })
+    const partial = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { ...scope("support", ["notes"]), overlay: true })
+    const history = (partial.workspace as WritableWorkspaceFacade).history
+    await expect((partial.workspace as WritableWorkspaceFacade).capabilities()).resolves.toMatchObject({ retainedHistory: false, deleteRef: false, revisionStats: false })
+    await expect(history.deleteRef({ ref: "main" })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", data: { operation: "deleteRef" } })
+    await expect(history.usage()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", data: { operation: "revisionStats" } })
+    const complete = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { invocation, overlay: true })
+    await expect((complete.workspace as WritableWorkspaceFacade).capabilities()).resolves.toMatchObject({ deleteRef: true, revisionStats: true })
+  })
+
   it.each([false, true])("keeps parent Source guards during nested sync and ordinary writes (wrapped: %s)", async (wrapped) => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), {

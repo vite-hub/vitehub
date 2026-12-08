@@ -4,7 +4,6 @@ import { workspaceError } from "../core/errors.ts"
 import { workspaceOperationUnsupported } from "../core/capabilities.ts"
 import { normalizeWorkspacePath, readStoredFile } from "../core/path.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
-import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
@@ -440,9 +439,9 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     backingMetadataTarget,
   )
   const sourceView = createWorkspaceSourceView(sourceViewDefinition, overlayStore, { reuseStartupSnapshots: true })
-  function requireCompleteHistory() {
+  function requireCompleteHistory(operation: "retainedHistory" | "deleteRef" = "retainedHistory") {
     if (selectedWorkspaceScope && !selectedWorkspaceScope.all) {
-      throw workspaceOperationUnsupported(undefined, "retainedHistory", "Retained folder history requires access to the complete Workspace. A selected path or Source scope cannot inspect or replace its full history.")
+      throw workspaceOperationUnsupported(undefined, operation, "Retained folder history requires access to the complete Workspace. A selected path or Source scope cannot inspect or replace its full history.")
     }
     return workspace.history
   }
@@ -767,7 +766,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       } } : {}),
       ...(baseHistory.openPullRequest ? { openPullRequest: async (options: WorkspaceOpenPullRequestOptions) => { requireCompleteHistory(); return await baseHistory.openPullRequest!(options) } } : {}),
       deleteRef: async (options: WorkspaceHistoryDeleteRefOptions) => {
-        requireCompleteHistory()
+        requireCompleteHistory("deleteRef")
         return await baseHistory.deleteRef(options)
       },
       commit: commitHistory,
@@ -778,7 +777,8 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       ...workspace,
       async capabilities() {
         const capabilities = await workspace.capabilities()
-        return { ...capabilities, retainedHistory: capabilities.retainedHistory && (!selectedWorkspaceScope || selectedWorkspaceScope.all) }
+        const complete = !selectedWorkspaceScope || selectedWorkspaceScope.all
+        return { ...capabilities, retainedHistory: capabilities.retainedHistory && complete, deleteRef: capabilities.deleteRef && complete, revisionStats: capabilities.revisionStats && complete }
       },
       diff: writeWorkspace.diff,
       fs: writeFs,

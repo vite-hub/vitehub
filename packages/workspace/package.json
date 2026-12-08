@@ -55,6 +55,11 @@
       "import": "./dist/blob-database/postgres.js",
       "default": "./dist/blob-database/postgres.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./checkout": {
       "types": "./dist/checkout.d.ts",
       "import": "./dist/checkout.js",

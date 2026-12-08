@@ -140,6 +140,8 @@ function isWorkspaceHandle(path: NodePath, node: Node): boolean {
 function workspaceOptionCall(path: NodePath, callee: Node): string | undefined {
   if (callee.type !== "MemberExpression" || callee.computed || callee.property.type !== "Identifier") return
   if (isWorkspaceHandle(path, callee.object)) return `workspace.${callee.property.name}`
+  if (callee.object.type === "MemberExpression" && !callee.object.computed && callee.object.property.type === "Identifier"
+    && callee.object.property.name === "tools" && isWorkspaceHandle(path, callee.object.object)) return `workspace.tools.${callee.property.name}`
   if (callee.object.type !== "Identifier") return
   const binding = path.scope.getBinding(callee.object.name)
   if (!binding?.constant || !binding.path.isVariableDeclarator()) return

@@ -768,6 +768,21 @@ describe("vitehub inspect capabilities", () => {
     }
   })
 
+  it("prints the flags and reasons of every Workspace Store as JSON", async () => {
+    const rootDir = await createPrimitiveProject("workspace")
+    const result = await run(rootDir, ["inspect", "capabilities", "workspace", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["blob-database", "cloudflare", "github", "local", "memory", "vercel"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.vercel.flags).toMatchObject({ conditionalWrites: false })
+    expect(byDriver.local.flags).toMatchObject({ retainedHistory: false })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("prints reuse and warmStart of every Sandbox Task driver as JSON", async () => {
     const rootDir = await createTempDir()
     await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })

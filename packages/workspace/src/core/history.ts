@@ -54,9 +54,9 @@ function historyUnavailable(capabilities: WorkspaceCapabilities | undefined, ope
 
 /** Forward history only when the caller can inspect the complete folder. */
 export function createWorkspaceHistoryReader(history: WorkspaceHistoryReader | undefined, complete: boolean, capabilities?: WorkspaceCapabilities): WorkspaceHistoryReader & Pick<WorkspaceRetainedHistory, "diff"> {
-  function requireHistory() {
-    if (!complete) throw workspaceOperationUnsupported(capabilities, "retainedHistory", "Retained folder history requires access to the complete Workspace. Open the Workspace with a scope that grants all paths.")
-    if (!history) throw historyUnavailable(capabilities)
+  function requireHistory(operation: "retainedHistory" | "revisionStats" = "retainedHistory") {
+    if (!complete) throw workspaceOperationUnsupported(capabilities, operation, "Retained folder history requires access to the complete Workspace. Open the Workspace with a scope that grants all paths.")
+    if (!history) throw historyUnavailable(capabilities, operation)
     return history
   }
   return {
@@ -67,7 +67,7 @@ export function createWorkspaceHistoryReader(history: WorkspaceHistoryReader | u
     list: async options => await requireHistory().list(options),
     refs: async () => await requireHistory().refs(),
     open: async id => await requireHistory().open(id),
-    usage: async () => await requireHistory().usage(),
+    usage: async () => await requireHistory("revisionStats").usage(),
     diff: async options => await diffWorkspaceRevisions(requireHistory(), options),
   }
 }

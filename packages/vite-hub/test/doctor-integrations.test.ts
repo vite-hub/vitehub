@@ -814,6 +814,20 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).not.toContain("`session.close()` no longer reads `abortSignal`")
   })
 
+  it("reports the movePath and copyPath tool opt-outs", async () => {
+    const files = {
+      "server/api/tools.ts": lines(
+        "import { useWorkspace } from \"vite-hub/workspace\"",
+        "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+        "export const tools = workspace.tools.write({ copyPath: false, movePath: false })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("copyPath")
+    expect(text).toContain("movePath")
+  })
+
   it("reports the Shell rename table", async () => {
     const files = {
       "server/api/search.ts": lines(
