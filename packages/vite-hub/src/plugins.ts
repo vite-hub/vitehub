@@ -1873,6 +1873,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     const emailOptions = options.email === true ? { driver: defaultEmailDriver(plan.host) } : options.email
     plugins.push(requireOptionalOwner(emailVite, "email").hubEmail({
       ...emailOptions,
+      ...options.database ? { databaseImport: "vite-hub/database" } : {},
       hosting: plan.nitroPreset,
       importBase: "vite-hub/email",
       runtimeEnvImport: envServerRuntimeImport,

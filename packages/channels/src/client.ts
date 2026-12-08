@@ -1,10 +1,12 @@
 import { createMemoryLeaseStore, parseDuration, type Duration, type Lease, type Result } from "@vite-hub/runtime"
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { isRecord } from "@vite-hub/internal/object"
 
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
-import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelInboundEvent, ChannelMessage, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelCapabilities } from "./capabilities.ts"
+import type { ChannelAdapter, ChannelClient, ChannelClientFor, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
 import { isReceiveData } from "./receive-data.ts"
 
@@ -81,7 +83,7 @@ function logDelivery(event: string, deliveryId: string, channel: string, kind: s
 function normalizeSendReceipt(result: object): ChannelSendReceipt {
   const entries: Array<[PropertyKey, unknown]> = []
   for (const key of unlessItThrows(() => Reflect.ownKeys(result)) ?? []) {
-    if (key === "id") continue
+    if (key === "id" || key === "recipient") continue
     unlessItThrows(() => {
       if (Object.prototype.propertyIsEnumerable.call(result, key)) entries.push([key, Reflect.get(result, key)])
     })
@@ -89,16 +91,19 @@ function normalizeSendReceipt(result: object): ChannelSendReceipt {
   const normalized: ChannelSendReceipt = Object.fromEntries(entries)
   const id = unlessItThrows(() => Reflect.get(result, "id"))
   if (typeof id === "string") normalized.id = id
+  const recipient = unlessItThrows(() => Reflect.get(result, "recipient"))
+  if (typeof recipient === "string") normalized.recipient = recipient
   return normalized
 }
 
-function replayReceipt({ channel, deliveryId, id, raw }: ChannelSendResult): ChannelSendResult {
+function replayReceipt({ channel, deliveryId, id, recipient, raw }: ChannelSendResult): ChannelSendResult {
   const json = unlessItThrows(() => JSON.stringify(raw))
   const replayRaw: unknown = json === undefined ? undefined : JSON.parse(json)
   return {
     channel,
     deliveryId,
     ...(id === undefined ? {} : { id }),
+    ...(recipient === undefined ? {} : { recipient }),
     ...(replayRaw === undefined ? {} : { raw: replayRaw }),
   }
 }
@@ -163,6 +168,65 @@ function readEvent(value: unknown): ChannelEvent | string {
   return { name, id, data }
 }
 
+function adapterCapabilities(adapter: ChannelAdapter<never, never, never>): ChannelCapabilities {
+  if (adapter.channelCapabilities) return adapter.channelCapabilities
+  const missing = (method: string) => `The "${adapter.kind}" adapter has no \`${method}()\`.`
+  return defineDriverCapabilities(adapter.kind, {
+    send: typeof adapter.send === "function",
+    pull: typeof adapter.pull === "function",
+    thread: true,
+    update: typeof adapter.update === "function",
+    delete: typeof adapter.delete === "function",
+    react: typeof adapter.react === "function",
+  }, {
+    send: missing("send"),
+    pull: missing("pull"),
+    thread: "Channels passes `thread` to the adapter as is.",
+    update: missing("update"),
+    delete: missing("delete"),
+    react: missing("react"),
+  })
+}
+
+type MessageOperation = "update" | "delete" | "react"
+
+function messageHandle(name: string, adapter: ChannelAdapter<never, never, never>, capabilities: ChannelCapabilities, id: string, options: unknown): ChannelMessageHandle<unknown> {
+  const { kind } = adapter
+  const invalid = (detail: string): ChannelMessageOutcome => [channelErrors.CHANNEL_INVALID_MESSAGE({ detail }), undefined]
+  const run = async (operation: MessageOperation, call: (() => unknown) | undefined, input?: () => string | undefined): Promise<ChannelMessageOutcome> => {
+    if (typeof id !== "string" || !id) return invalid(`Channel "${name}" \`message(id)\` needs a non-empty message ID.`)
+    if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
+      return invalid(`Channel "${name}" \`message(id, options)\` options must be an object.`)
+    }
+    if (!capabilities[operation]) return [unsupportedOperation("CHANNEL", capabilities, operation), undefined]
+    if (!call) return [unsupportedOperation("CHANNEL", capabilities, operation, `The "${kind}" adapter has no \`${operation}()\`.`), undefined]
+    const problem = input?.()
+    if (problem) return invalid(problem)
+    try {
+      const result = await call()
+      const returned = result && typeof result === "object" ? normalizeSendReceipt(result) : {}
+      return [undefined, { ...(returned.raw === undefined ? {} : { raw: returned.raw }), channel: name, id: returned.id ?? id }]
+    }
+    catch (thrown) {
+      return [channelErrors.CHANNEL_MESSAGE_FAILED({ cause: toError(thrown), channel: name, kind, operation }), undefined]
+    }
+  }
+  const { delete: remove, react, update } = adapter
+  // SAFETY: ChannelClient types the message and the options as the arguments of the adapter's methods.
+  const adapterOptions = (options ?? {}) as never
+  // SAFETY: ChannelClient types the update message as the message of the adapter's `update()`.
+  return {
+    id,
+    update: async message => await run("update", update && (() => update.call(adapter, id, message as never, adapterOptions)), () =>
+      (typeof message === "string" ? message.trim().length === 0 : (!message || typeof message !== "object" || Array.isArray(message)))
+        ? `Channel "${name}" \`message(id).update()\` needs non-empty text or an object that the adapter accepts.`
+        : undefined),
+    delete: async () => await run("delete", remove && (() => remove.call(adapter, id, adapterOptions))),
+    react: async emoji => await run("react", react && (() => react.call(adapter, id, emoji, adapterOptions)), () =>
+      typeof emoji === "string" && emoji.trim() ? undefined : `Channel "${name}" \`message(id).react()\` needs a non-empty emoji.`),
+  }
+}
+
 /** Options of `createChannel()`. */
 export interface CreateChannelOptions {
   /** Where the send keys, the received event IDs, and the interval leases live. Defaults to process memory. */
@@ -178,15 +242,29 @@ export interface CreateChannelOptions {
 export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   name: string,
   definition: ChannelDefinitionOptions<TAdapter>,
+  options?: CreateChannelOptions,
+): ChannelClientFor<TAdapter>
+export function createChannel(
+  name: string,
+  definition: ChannelDefinitionOptions<ChannelAdapter<never, never>>,
   options: CreateChannelOptions = {},
-): ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>, ChannelInboundEvent<TAdapter>> {
+): ChannelClient<unknown, unknown, unknown, unknown> {
   const channel = isChannelDefinition(definition) ? definition : defineChannel(definition)
-  const { adapter } = channel
+  const adapter: ChannelAdapter<never, never, never> = channel.adapter
+  const capabilities = adapterCapabilities(adapter)
   const store = options.store ?? memoryStore
   const enqueue = options.enqueue
 
   const client = {
     name,
+    capabilities,
+    capabilitiesLoaded: true,
+    async loadCapabilities(): ReturnType<ChannelClient["loadCapabilities"]> {
+      return [undefined, capabilities]
+    },
+    message(id: string, messageOptions?: unknown): ChannelMessageHandle<unknown> {
+      return messageHandle(name, adapter, capabilities, id, messageOptions)
+    },
     async receive(raw: unknown): Promise<ChannelReceiveOutcome> {
       const invalid = (detail: string, cause?: unknown): ChannelReceiveOutcome => [channelErrors.CHANNEL_INVALID_RECEIVE({ cause, detail }), undefined]
       let value: unknown
@@ -240,9 +318,8 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
     },
     async pull(options: ChannelPullOptions = {}): Promise<ChannelPullOutcome> {
       const { pull } = adapter
-      if (typeof pull !== "function") {
-        return [channelErrors.CHANNEL_INVALID_RECEIVE({ detail: `Channel "${name}" cannot pull: its "${adapter.kind}" adapter has no \`pull()\`.` }), undefined]
-      }
+      if (!capabilities.pull) return [unsupportedOperation("CHANNEL", capabilities, "pull"), undefined]
+      if (typeof pull !== "function") return [unsupportedOperation("CHANNEL", capabilities, "pull", `The "${adapter.kind}" adapter has no \`pull()\`.`), undefined]
       let page: ChannelPullPage
       try {
         page = await pull.call(adapter, options)
@@ -267,9 +344,10 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
         return invalid(`Channel "${name}" send options must be an object.`)
       }
       const send = adapter.send
-      if (typeof send !== "function") {
-        return invalid(`Channel "${name}" cannot send: its "${adapter.kind}" adapter only receives messages.`)
-      }
+      if (!capabilities.send) return [unsupportedOperation("CHANNEL", capabilities, "send"), undefined]
+      if (typeof send !== "function") return [unsupportedOperation("CHANNEL", capabilities, "send", `The "${adapter.kind}" adapter has no \`send()\`.`), undefined]
+      const thread: unknown = options === undefined ? undefined : Reflect.get(options, "thread")
+      if (thread !== undefined && !capabilities.thread) return [unsupportedOperation("CHANNEL", capabilities, "thread"), undefined]
       const idempotencyKey: unknown = options === undefined ? undefined : Reflect.get(options, "idempotencyKey")
       if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !idempotencyKey)) {
         return invalid(`Channel "${name}" send option \`idempotencyKey\` must be a non-empty string.`)

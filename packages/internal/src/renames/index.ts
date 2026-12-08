@@ -1,3 +1,4 @@
+import { authRenames } from "./auth.ts"
 import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { channelsRenames } from "./channels.ts"
@@ -32,6 +33,7 @@ export type {
 } from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
+  ...authRenames,
   ...blobRenames,
   ...browserRenames,
   ...channelsRenames,

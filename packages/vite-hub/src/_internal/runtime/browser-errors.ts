@@ -1,11 +1,12 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { clientAddressKey, memoryClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { getStandardContext } from "@vite-hub/runtime"
 
 import { browserErrorMaxBytes } from "../browser-error-limits.ts"
 
-const perMinute = 20
+const policy = { limit: 20, window: "1m" }
 
 const kinds = new Set(["error", "unhandledrejection", "chunk", "vue", "nuxt", "handled"])
 
@@ -96,26 +97,6 @@ function sameOrigin(request: Request): boolean {
   return request.headers.get("origin") === applicationRequestOrigin(request)
 }
 
-function clientAddress(request: Request): string {
-  const runtime = getStandardContext(request).runtime
-  return runtime?.clientAddress ?? (runtime?.cloudflare ? request.headers.get("cf-connecting-ip") : null) ?? "unknown"
-}
-
-function minuteLimit(now: () => number): (key: string) => number | undefined {
-  const windows = new Map<string, { count: number, resetAt: number }>()
-  return (key) => {
-    const time = now()
-    if (windows.size > 10_000) {
-      for (const [stale, entry] of windows) if (entry.resetAt <= time) windows.delete(stale)
-    }
-    const current = windows.get(key)
-    const entry = current && current.resetAt > time ? current : { count: 0, resetAt: time + 60_000 }
-    entry.count += 1
-    windows.set(key, entry)
-    return entry.count > perMinute ? Math.ceil((entry.resetAt - time) / 1000) : undefined
-  }
-}
-
 function logReport(request: Request, report: BrowserErrorReport): void {
   const { kind, path, level, action, fields, droppedFields, name, message, stack } = report
   const log = requestLog(request)
@@ -164,12 +145,12 @@ function reply(status: number, headers: Record<string, string> = {}): Response {
 
 /** The `{ fetch }` handler of `POST <base>/_vitehub/browser-errors`. `now` is for tests. */
 export function createBrowserErrorsHandler(now: () => number = Date.now): { fetch: (request: Request) => Promise<Response> } {
-  const limit = minuteLimit(now)
+  const limit = memoryClientRateLimit(now)
   return {
     async fetch(request) {
       if (!sameOrigin(request)) return reply(403)
-      const retryAfter = limit(clientAddress(request))
-      if (retryAfter !== undefined) return reply(429, { "retry-after": String(retryAfter) })
+      const decision = limit(clientAddressKey(request, getStandardContext(request)), policy)
+      if (!decision.allowed) return reply(429, { "retry-after": String(Math.ceil(decision.retryAfter ?? 60)) })
       if (Number(request.headers.get("content-length")) > browserErrorMaxBytes) return reply(413)
       const body = await readBoundedText(request)
       if (body === undefined) return reply(413)
