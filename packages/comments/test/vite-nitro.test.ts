@@ -29,7 +29,7 @@ describe("Comments storage in Nitro's Vite configuration lifecycle", () => {
       const config: UserConfig & { nitro: NitroConfig } = {
         root,
         base: "/portal/",
-        nitro: { preset, compatibilityDate: "2026-10-27", modules: [{ setup: existingSetup }] },
+        nitro: { baseURL: "/portal/", preset, compatibilityDate: "2026-10-27", modules: [{ setup: existingSetup }] },
       }
       const plugin = comments({ database: "d1:COMMENTS" })[0] as Plugin
       const hook = plugin.config as { handler: (config: UserConfig, env: ConfigEnv) => Promise<void> }

@@ -42,18 +42,23 @@ async function fetchBuiltServer(root: string, path: string, init?: RequestInit):
   }
 }
 
-it("serves the page tool routes once below a Vite base that Nitro takes as its base URL", async () => {
+it.each([
+  { name: "the Vite base", nitroOptions: {}, nitroConfig: undefined },
+  { name: "a root base URL in the Nitro plugin options", nitroOptions: { baseURL: "/" }, nitroConfig: undefined },
+  { name: "a root base URL in nitro.config.ts", nitroOptions: {}, nitroConfig: 'export default { baseURL: "/" }\n' },
+])("serves the page tool routes below a Vite base when Nitro takes $name as its base URL", async ({ nitroOptions, nitroConfig }) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-nitro-base-build-"));
   try {
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
     await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
     await writeFile(join(root, "index.html"), "<main>ok</main>\n");
-    const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown };
+    if (nitroConfig) await writeFile(join(root, "nitro.config.ts"), nitroConfig);
+    const { nitro } = (await import("nitro/vite" as string)) as { nitro: (options: object) => unknown };
     const builder = await createBuilder({
       base: "/portal/",
       configFile: false,
       logLevel: "silent",
-      plugins: [nitro() as never, vitehub({ host: "node", observability: { browserErrors: true } })],
+      plugins: [nitro(nitroOptions) as never, vitehub({ host: "node", observability: { browserErrors: true } })],
       root,
     });
     await builder.buildApp();

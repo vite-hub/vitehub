@@ -69,8 +69,46 @@ export function viteHubPageToolsBase(config: unknown, env: Record<string, string
     catch {}
   }
   const base = viteHubBasePath(readStringField(config, VITEHUB_APP_BASE_URL) ?? appBase)
-  const nitroBase = viteHubNitroBase(config, env)
-  return { base, mount: nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base }
+  return { base, mount: mountBelow(base, viteHubNitroBase(config, env)) }
+}
+
+function mountBelow(base: string, nitroBase: string): string {
+  return nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base
+}
+
+interface NitroRouteBaseTarget {
+  options: {
+    baseURL: string
+    handlers: Array<{ route?: string }>
+    publicAssets: Array<{ baseURL?: string }>
+  }
+}
+
+const routeBaseModuleKey = Symbol.for("vitehub.route-base-module")
+
+/**
+ * Adds a Nitro module that moves the `/_vitehub` routes and assets of the Nitro configuration to the final Nitro
+ * `baseURL`. A Vite `config` hook reads `viteHubPageToolsBase(config).mount` before Nitro resolves a `baseURL` from the
+ * Nitro plugin options or `nitro.config.ts`, so the mount can be wrong. The module runs after Nitro resolves its options
+ * and keeps the routes at the app base. Each owner of a ViteHub route calls it; the first call adds the module.
+ */
+export function addViteHubRouteBaseModule(kit: NitroServerKit, config: unknown): void {
+  const modules = Array.isArray(kit.config.modules) ? [...kit.config.modules] : []
+  if (modules.some(module => typeof module === "function" && Reflect.has(module, routeBaseModuleKey))) return
+  const { base, mount } = viteHubPageToolsBase(config)
+  const from = `${mount}/_vitehub`
+  const module = Object.assign((nitro: NitroRouteBaseTarget) => {
+    const target = mountBelow(base, viteHubBasePath(nitro.options.baseURL))
+    if (target === mount) return
+    const move = (path: string): string => path === from || path.startsWith(`${from}/`) ? `${target}${path.slice(mount.length)}` : path
+    for (const handler of nitro.options.handlers) {
+      if (handler.route) handler.route = move(handler.route)
+    }
+    for (const asset of nitro.options.publicAssets) {
+      if (asset.baseURL) asset.baseURL = move(asset.baseURL)
+    }
+  }, { [routeBaseModuleKey]: true })
+  kit.config.modules = [...modules, module]
 }
 
 /**

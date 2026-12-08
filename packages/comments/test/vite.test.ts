@@ -453,7 +453,7 @@ describe("comments() without vite-hub", () => {
   ] as const)("mounts standalone Comments, its overlay and GitHub sign-in below the app base for $command ($preset)", async ({ command, preset }) => {
     const root = await project({ "package.json": "{}" })
     const plugin = standalone()
-    const nitro = await configure(plugin, root, command, { base: "/portal/", nitro: { preset, compatibilityDate: "2026-10-27" } })
+    const nitro = await configure(plugin, root, command, { base: "/portal/", nitro: { baseURL: "/portal/", preset, compatibilityDate: "2026-10-27" } })
     expect(nitro?.handlers?.[0]?.route).toBe("/_vitehub/comments/**")
     expect(nitro?.handlers).toContainEqual({ route: "/_vitehub/page/tools", handler: join(root, ".vitehub/nitro/comments/page-tools-route.mjs"), meta: { vitehubOwnAccess: true } })
     expect(nitro?.publicAssets).toContainEqual(expect.objectContaining({ baseURL: "/_vitehub/page/assets" }))
