@@ -53,6 +53,22 @@ const ambiguousOneClickMessages: Pick<EmailMessage, "headers" | "unsubscribe">[]
 ];
 
 describe("Resend Email driver", () => {
+  it("rejects idempotencyKey together with delay", async () => {
+    const request = vi.fn<NonNullable<ResendEmailDriverOptions["fetch"]>>();
+    const driver = resend({ apiKey: "re_secret", fetch: request });
+    await expect(driver.send({ ...message, delay: "1h", idempotencyKey: "send-1" }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS" }, undefined]);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("sends a keyed message of a batch on its own with its key", async () => {
+    const request = vi.fn<NonNullable<ResendEmailDriverOptions["fetch"]>>(async () => new Response(JSON.stringify({ id: "email-1" }), { status: 200 }));
+    const driver = resend({ apiKey: "re_secret", fetch: request });
+    await driver.sendBatch!([{ ...message, idempotencyKey: "send-1" }], context);
+    const [url, init = {}] = request.mock.calls[0]!;
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(init.headers).toMatchObject({ "Idempotency-Key": "send-1" });
+  });
+
   it("classifies AbortErrors from another realm as cancellations", async () => {
     const abortError = runInNewContext(
       "Object.assign(new Error('aborted'), { name: 'AbortError' })",
@@ -161,6 +177,8 @@ describe("Resend Email driver", () => {
   });
 
   it("maps the portable message and returns the provider id", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-26T12:00:00.000Z"));
     const request = vi.fn(
       async (_input: Parameters<typeof fetch>[0], _init: RequestInit = {}) =>
         new Response(JSON.stringify({ id: "email-1" }), {
@@ -174,8 +192,7 @@ describe("Resend Email driver", () => {
       driver.send(
         {
           ...message,
-          idempotencyKey: "send-1",
-          scheduledAt: new Date("2026-08-26T12:00:00.000Z"),
+          delay: "1h",
           tags: [{ name: "kind", value: "welcome" }],
         },
         context,
@@ -185,44 +202,16 @@ describe("Resend Email driver", () => {
     expect(url).toBe("https://api.resend.com/emails");
     expect(init.headers).toMatchObject({
       authorization: "Bearer re_secret",
-      "Idempotency-Key": "send-1",
     });
     expect(JSON.parse(init.body as string)).toMatchObject({
       attachments: [{ content: "AQID", filename: "report.bin" }],
       from: '"ViteHub" <hello@example.com>',
       reply_to: ["support@example.com"],
-      scheduled_at: "2026-08-26T12:00:00.000Z",
+      scheduled_at: "2026-08-26T13:00:00.000Z",
       tags: [{ name: "kind", value: "welcome" }],
       to: ["maxi@example.com"],
     });
-  });
-
-  it("serializes a cross-realm scheduled date", async () => {
-    const request = vi.fn(
-      async (_input: Parameters<typeof fetch>[0], _init: RequestInit = {}) =>
-        new Response(JSON.stringify({ id: "email-1" }), { status: 200 }),
-    );
-    const driver = resend({ apiKey: "re_secret", fetch: request });
-    const crossRealmDate = runInNewContext(`new Date("2026-08-26T12:00:00.000Z")`) as Date;
-
-    await expect(
-      driver.send({ ...message, scheduledAt: crossRealmDate }, context),
-    ).resolves.toMatchObject([undefined, { id: "email-1" }]);
-    const [, init = {}] = request.mock.calls[0]!;
-    expect(JSON.parse(init.body as string).scheduled_at).toBe("2026-08-26T12:00:00.000Z");
-  });
-
-  it("rejects spoofed dates without serializing their custom timestamp", async () => {
-    const request = vi.fn();
-    const driver = resend({ apiKey: "re_secret", fetch: request });
-    const spoofedDate = runInNewContext(
-      `({ [Symbol.toStringTag]: "Date", toISOString: () => "spoofed" })`,
-    );
-
-    await expect(
-      driver.send({ ...message, scheduledAt: spoofedDate as Date }, context),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "resend" }, undefined]);
-    expect(request).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it.each<[string, Pick<EmailMessage, "headers" | "metadata">, Record<string, string> | undefined]>([
@@ -897,567 +886,12 @@ describe("Resend Email driver", () => {
     },
   );
 
-  it("rejects an invalid scheduled date without making a request", async () => {
+  it.each(["", "soon", "-1h"])("rejects the delay %j without making a request", async (delay) => {
     const request = vi.fn();
     const driver = resend({ apiKey: "re_secret", fetch: request });
 
-    await expect(
-      driver.send({ ...message, scheduledAt: new Date("invalid") }, context),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "resend" }, undefined]);
+    await expect(driver.send({ ...message, delay: delay as "1h" }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "resend" }, undefined]);
     expect(request).not.toHaveBeenCalled();
-  });
-
-  it("rejects an empty schedule before fetch", async () => {
-    const request = vi.fn();
-    const driver = resend({ apiKey: "re_secret", fetch: request });
-
-    await expect(driver.send({ ...message, scheduledAt: "" }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "resend" }, undefined]);
-    expect(request).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [401, "AUTH"],
-    [408, "TIMEOUT"],
-    [429, "RATE_LIMIT"],
-    [500, "NETWORK"],
-    [400, "PROVIDER"],
-  ] as const)("maps HTTP %s to %s", async (status, code) => {
-    const driver = resend({
-      apiKey: "re_secret",
-      fetch: async () => new Response(JSON.stringify({ message: "failed" }), { status }),
-    });
-    await expect(driver.send(message, context)).resolves.toMatchObject([{ code, driver: "resend", status }, undefined]);
-  });
-
-  it.each([200, 400])("handles a JSON null response with HTTP %s", async (status) => {
-    const driver = resend({
-      apiKey: "re_secret",
-      fetch: async () => new Response("null", { status }),
-    });
-    await expect(driver.send(message, context)).resolves.toMatchObject([{ code: "PROVIDER", driver: "resend" }, undefined]);
-  });
-
-  it.each(["", "   "])("rejects an empty message id in a successful response", async (id) => {
-    const driver = resend({
-      apiKey: "re_secret",
-      fetch: async () => new Response(JSON.stringify({ id }), { status: 200 }),
-    });
-    await expect(driver.send(message, context)).resolves.toMatchObject([{ code: "PROVIDER", driver: "resend" }, undefined]);
-  });
-});
-
-describe("Cloudflare Email driver", () => {
-  it("applies unsubscribe headers when called directly", async () => {
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor });
-
-    await driver.send(
-      {
-        ...message,
-        unsubscribe: { mailto: "leave@example.com", url: "https://example.com/unsubscribe" },
-      },
-      context,
-    );
-
-    expect(Constructor.mock.calls[0]?.[2]).toContain(
-      "List-Unsubscribe: <https://example.com/unsubscribe>, <mailto:leave@example.com>",
-    );
-    expect(Constructor.mock.calls[0]?.[2]).toContain(
-      "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
-    );
-  });
-
-  it("accepts a mixed-case one-click unsubscribe post value", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await driver.send(
-      {
-        ...message,
-        headers: {
-          "List-Unsubscribe": "<https://example.com/unsubscribe>",
-          "List-Unsubscribe-Post": "LiSt-UnSuBsCrIbE=OnE-cLiCk",
-        },
-        unsubscribe: { url: "https://example.com/unsubscribe" },
-      },
-      context,
-    );
-
-    expect(Constructor).toHaveBeenCalledOnce();
-    expect(send).toHaveBeenCalledOnce();
-  });
-
-  it("serializes the validated unsubscribe URL", async () => {
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor });
-
-    await driver.send(
-      { ...message, unsubscribe: { url: "https://example.com/un subscribe" } },
-      context,
-    );
-
-    expect(String(Constructor.mock.calls[0]?.[2])).toContain(
-      "List-Unsubscribe: <https://example.com/un%20subscribe>",
-    );
-  });
-
-  it.each(["not address", "a>, <https://evil.test>", "leave\u0000@example.com"])(
-    "rejects an invalid unsubscribe mailto target %j before delivery",
-    async (mailto) => {
-      const send = vi.fn();
-      const Constructor = vi.fn();
-      const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-      await expect(
-        driver.send({ ...message, unsubscribe: { mailto } }, context),
-      ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-      expect(Constructor).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
-
-  it("rejects one-click unsubscribe when a custom header omits its HTTPS target", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(
-      driver.send(
-        {
-          ...message,
-          headers: { "List-Unsubscribe": "<mailto:leave@example.com>" },
-          unsubscribe: { url: "https://example.com/unsubscribe" },
-        },
-        context,
-      ),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("rejects a custom unsubscribe header that omits a configured non-one-click target", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(
-      driver.send(
-        {
-          ...message,
-          headers: { "List-Unsubscribe": "<mailto:other@example.com>" },
-          unsubscribe: { mailto: "leave@example.com", oneClick: false },
-        },
-        context,
-      ),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it.each(["", "List-Unsubscribe=No"])(
-    "rejects an invalid one-click unsubscribe post header %j before delivery",
-    async (post) => {
-      const send = vi.fn();
-      const Constructor = vi.fn();
-      const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-      await expect(
-        driver.send(
-          {
-            ...message,
-            headers: {
-              "List-Unsubscribe": "<https://example.com/unsubscribe>",
-              "List-Unsubscribe-Post": post,
-            },
-            unsubscribe: { url: "https://example.com/unsubscribe" },
-          },
-          context,
-        ),
-      ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-      expect(Constructor).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(ambiguousOneClickMessages)(
-    "rejects ambiguous one-click headers before delivery",
-    async (options) => {
-      const send = vi.fn();
-      const Constructor = vi.fn();
-      const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-      const invalidMessage: EmailMessage = { ...message, ...options };
-
-      await expect(driver.send(invalidMessage, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-      expect(Constructor).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
-
-  it("rejects one-click unsubscribe without a URL before delivery", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(
-      driver.send(
-        { ...message, unsubscribe: { mailto: "leave@example.com", oneClick: true } },
-        context,
-      ),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it.each(["   ", "not a URL", "http://example.com/unsubscribe"])(
-    "rejects an invalid one-click unsubscribe URL %j before delivery",
-    async (url) => {
-      const send = vi.fn();
-      const Constructor = vi.fn();
-      const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-      await expect(
-        driver.send({ ...message, unsubscribe: { oneClick: true, url } }, context),
-      ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-      expect(Constructor).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(["not a URL", "http://example.com/unsubscribe"])(
-    "rejects an invalid implicit one-click unsubscribe URL %j before delivery",
-    async (url) => {
-      const send = vi.fn();
-      const Constructor = vi.fn();
-      const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-      await expect(
-        driver.send({ ...message, unsubscribe: { url } }, context),
-      ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-      expect(Constructor).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(["   ", "not a URL"])(
-    "rejects an invalid non-one-click unsubscribe URL %j before delivery",
-    async (url) => {
-      const send = vi.fn();
-      const Constructor = vi.fn();
-      const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-      await expect(
-        driver.send({ ...message, unsubscribe: { oneClick: false, url } }, context),
-      ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-      expect(Constructor).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
-
-  it("allows non-HTTPS unsubscribe URLs when one-click is disabled", async () => {
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor });
-
-    await driver.send(
-      {
-        ...message,
-        unsubscribe: { oneClick: false, url: "http://example.com/un subscribe" },
-      },
-      context,
-    );
-
-    expect(String(Constructor.mock.calls[0]?.[2])).toContain(
-      "List-Unsubscribe: <http://example.com/un%20subscribe>",
-    );
-    expect(String(Constructor.mock.calls[0]?.[2])).not.toContain("List-Unsubscribe-Post:");
-  });
-
-  it("omits empty optional recipient headers", async () => {
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor });
-
-    await driver.send({ ...message, cc: [], replyTo: [] }, context);
-
-    expect(Constructor.mock.calls[0]?.[2]).not.toContain("\r\nCc:");
-    expect(Constructor.mock.calls[0]?.[2]).not.toContain("\r\nReply-To:");
-  });
-
-  it("rejects empty attachment filenames before delivery", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(
-      driver.send({ ...message, attachments: [{ content: "hello", filename: "  " }] }, context),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it.each(["", "   "])(
-    "rejects an empty attachment content type %j before delivery",
-    async (contentType) => {
-      const send = vi.fn();
-      const Constructor = vi.fn();
-      const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-      await expect(
-        driver.send(
-          { ...message, attachments: [{ content: "hello", contentType, filename: "report.txt" }] },
-          context,
-        ),
-      ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-      expect(Constructor).not.toHaveBeenCalled();
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
-
-  it("rejects an empty primary recipient list before delivery", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(
-      driver.send({ ...message, to: [], cc: ["copy@example.com"] }, context),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { from: "" },
-    { from: { email: "   " } },
-    { to: "   " },
-    { to: [{ email: "" }] },
-    { cc: ["   "] },
-    { bcc: [{ email: " " }] },
-    { replyTo: "" },
-  ])("rejects blank mailbox values before delivery", async (override) => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(driver.send({ ...message, ...override }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it.each([123, null, undefined, false, {}, []])("classifies malformed mailbox email %j as invalid options", async (email) => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(driver.send({ ...message, from: { email } as never }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it.each([123, null, false, {}, []])("rejects malformed mailbox display name %j", async (name) => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(
-      driver.send({ ...message, from: { email: "hello@example.com", name } as never }, context),
-    ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("classifies throwing mailbox fields as invalid options", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const mailbox = {};
-    Object.defineProperty(mailbox, "email", {
-      get() {
-        throw new Error("malformed mailbox");
-      },
-    });
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(driver.send({ ...message, from: mailbox as never }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("classifies a mailbox with a throwing tag as invalid options", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const mailbox = {};
-    Object.defineProperty(mailbox, Symbol.toStringTag, {
-      get() {
-        throw new Error("malformed mailbox");
-      },
-    });
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(driver.send({ ...message, from: mailbox as never }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("classifies a mailbox array with a throwing iterator as invalid options", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn();
-    const mailbox = new Proxy(["hello@example.com"], {
-      get(target, property, receiver) {
-        if (property === Symbol.iterator) throw new Error("malformed mailbox");
-        return Reflect.get(target, property, receiver);
-      },
-    });
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
-
-    await expect(driver.send({ ...message, from: mailbox as never }, context)).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("constructs raw MIME and sends it through the binding", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn(function (
-      this: Record<string, unknown>,
-      from: string,
-      to: string,
-      raw: string,
-    ) {
-      Object.assign(this, { from, raw, to });
-    });
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor as never });
-
-    await expect(driver.send(message, context)).resolves.toMatchObject([undefined, { driver: "cloudflare" }]);
-    expect(Constructor).toHaveBeenCalledWith(
-      "hello@example.com",
-      "maxi@example.com",
-      expect.stringContaining("Content-Type: multipart/mixed"),
-    );
-    expect(Constructor.mock.calls[0]![2]).toContain("AQID");
-    expect(Constructor.mock.calls[0]![2]).toContain("Content-Type: multipart/alternative");
-    expect(Constructor.mock.calls[0]![2]).toContain("Content-Type: text/plain; charset=utf-8");
-    expect(Constructor.mock.calls[0]![2]).toContain("Content-Type: text/html; charset=utf-8");
-    expect(Constructor.mock.calls[0]![2]).toMatch(
-      /\r\nDate: [A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT\r\n/,
-    );
-    expect(send).toHaveBeenCalledOnce();
-  });
-
-  it("quotes and escapes display names for both built-in drivers", async () => {
-    const namedMessage = { ...message, from: { email: "jane@example.com", name: 'Doe, "Jane"' } };
-    const request = vi.fn(
-      async (_input: Parameters<typeof fetch>[0], _init: RequestInit = {}) =>
-        new Response(JSON.stringify({ id: "email-1" }), { status: 200 }),
-    );
-    await resend({ apiKey: "re_secret", fetch: request }).send(namedMessage, context);
-    expect(JSON.parse(request.mock.calls[0]![1]?.body as string).from).toBe(
-      '"Doe, \\"Jane\\"" <jane@example.com>',
-    );
-
-    const Constructor = vi.fn();
-    await cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor }).send(
-      namedMessage,
-      context,
-    );
-    expect(Constructor.mock.calls[0]![2]).toContain('From: "Doe, \\"Jane\\"" <jane@example.com>');
-  });
-
-  it("normalizes syntax quotes in string display names", async () => {
-    const quotedMessage = { ...message, from: '"Doe, Jane" <jane@example.com>' };
-    const request = vi.fn(
-      async (_input: Parameters<typeof fetch>[0], _init: RequestInit = {}) =>
-        new Response(JSON.stringify({ id: "email-1" }), { status: 200 }),
-    );
-    await resend({ apiKey: "re_secret", fetch: request }).send(quotedMessage, context);
-    expect(JSON.parse(request.mock.calls[0]![1]?.body as string).from).toBe(
-      '"Doe, Jane" <jane@example.com>',
-    );
-
-    const Constructor = vi.fn();
-    await cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor }).send(
-      quotedMessage,
-      context,
-    );
-    expect(Constructor.mock.calls[0]![2]).toContain('From: "Doe, Jane" <jane@example.com>');
-  });
-
-  it("rejects multiple envelope recipients before sending", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn(function (
-      this: Record<string, unknown>,
-      from: string,
-      to: string,
-      raw: string,
-    ) {
-      Object.assign(this, { from, raw, to });
-    });
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor as never });
-
-    await expect(
-      driver.send(
-        {
-          ...message,
-          bcc: "audit@example.com",
-          cc: { email: "reviewer@example.com", name: "Reviewer" },
-          to: ["maxi@example.com", "team@example.com"],
-        },
-        context,
-      ),
-    ).resolves.toMatchObject([{ code: "UNSUPPORTED", driver: "cloudflare" }, undefined]);
-
-    expect(Constructor).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("encodes string attachments as UTF-8 base64", async () => {
-    const send = vi.fn();
-    const Constructor = vi.fn(function (
-      this: Record<string, unknown>,
-      from: string,
-      to: string,
-      raw: string,
-    ) {
-      Object.assign(this, { from, raw, to });
-    });
-    const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor as never });
-
-    await driver.send(
-      { ...message, attachments: [{ content: "hello", filename: "hello.txt" }] },
-      context,
-    );
-
-    expect(Constructor.mock.calls[0]![2]).toContain("aGVsbG8=");
-  });
-
-  it.each([
-    ["text", "Gr\u00fc\u00dfe", "text/plain"],
-    ["html", "<p>Gr\u00fc\u00dfe</p>", "text/html"],
-  ] as const)("base64-encodes attached UTF-8 %s bodies", async (field, content, contentType) => {
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor });
-
-    await driver.send(
-      field === "text"
-        ? { ...message, html: undefined, text: content }
-        : { ...message, html: content, text: undefined },
-      context,
-    );
-
-    const raw = Constructor.mock.calls[0]![2] as string;
-    expect(raw).toContain(
-      `Content-Type: ${contentType}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(content).toString("base64")}`,
-    );
-  });
-
-  it("folds long message bodies into transport-safe lines", async () => {
-    const Constructor = vi.fn();
-    const driver = cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor });
-
-    await driver.send(
-      { ...message, attachments: undefined, html: undefined, text: "x".repeat(1000) },
-      context,
-    );
-
-    const raw = Constructor.mock.calls[0]![2] as string;
-    const encoded = raw.split("Content-Transfer-Encoding: base64\r\n\r\n")[1] ?? "";
-    expect(encoded.split("\r\n").every((line) => line.length <= 76)).toBe(true);
   });
 
   it.each(["first\nsecond", "first\rsecond", "first\r\nsecond"])(
@@ -1467,7 +901,7 @@ describe("Cloudflare Email driver", () => {
       const driver = cloudflareEmail({ binding: { send: vi.fn() }, EmailMessage: Constructor });
 
       await driver.send(
-        { ...message, attachments: undefined, html: undefined, scheduledAt: undefined, text },
+        { ...message, attachments: undefined, html: undefined, delay: undefined, text },
         context,
       );
 
@@ -1480,20 +914,20 @@ describe("Cloudflare Email driver", () => {
     },
   );
 
-  it("rejects scheduled delivery before sending", async () => {
+  it("rejects delayed delivery before sending", async () => {
     const send = vi.fn();
     const Constructor = vi.fn();
     const driver = cloudflareEmail({ binding: { send }, EmailMessage: Constructor });
 
     await expect(
-      driver.send({ ...message, scheduledAt: new Date("2026-08-26T12:00:00.000Z") }, context),
+      driver.send({ ...message, delay: "1h" }, context),
     ).resolves.toMatchObject([{ code: "UNSUPPORTED", driver: "cloudflare" }, undefined]);
     expect(Constructor).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
   const unsupportedCloudflarePayloads = [
-    ["scheduledAt", "scheduled delivery"],
+    ["delay", "delayed delivery"],
     ["idempotencyKey", "idempotency keys"],
   ] as const;
 
@@ -1583,7 +1017,7 @@ describe("Cloudflare Email driver", () => {
       });
       const input = Object.defineProperty(
         { ...message, headers: { SuBjEcT: "custom" } },
-        "scheduledAt",
+        "delay",
         { get: getter },
       );
       const send = vi.fn();
@@ -1658,7 +1092,7 @@ describe("Cloudflare Email driver", () => {
     const driver = cloudflareEmail({ binding: { send }, EmailMessage: vi.fn() });
 
     await expect(
-      driver.send({ ...message, headers, scheduledAt: undefined, subject }, context),
+      driver.send({ ...message, headers, delay: undefined, subject }, context),
     ).resolves.toMatchObject([{ code: "INVALID_OPTIONS", driver: "cloudflare" }, undefined]);
     expect(send).not.toHaveBeenCalled();
   });

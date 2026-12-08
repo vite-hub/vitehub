@@ -25,7 +25,7 @@ import type { NitroServerKit } from "@vite-hub/internal/nitro-kit";
 import { discoverConnectionDefinitions } from "./discovery.ts";
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts";
 export { discoverConnectionDefinitions } from "./discovery.ts";
-import { resolveActivityRetention } from "./internal/activity-retention.ts";
+import { defaultActivityRetention, resolveActivityRetention } from "./internal/activity-retention.ts";
 
 import type { NitroServerHandler } from "@vite-hub/internal/nitro-kit";
 import type { ViteHubCliContributor } from "@vite-hub/internal/cli";
@@ -281,7 +281,8 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
   const database = options.database ?? false;
   const databaseName = options.databaseName ?? "default";
   if (!/^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/i.test(databaseName)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_CONFIG({ name: databaseName, problem: "database" });
-  const activityRetention = resolveActivityRetention(options.activityRetention);
+  resolveActivityRetention(options.activityRetention);
+  const activityRetention = options.activityRetention === false ? false : { ...defaultActivityRetention, ...options.activityRetention };
   let resolved: ResolvedConfig | undefined;
   let definitions: DiscoveredConnectionDefinition[] = [];
   let serverDirs: string[] | undefined;

@@ -107,7 +107,7 @@ function consoleRecord(message: EmailOutboxMessage): ViteHubConsoleRecord {
     { label: "Provider", value: message.provider },
     { label: "Delivery", value: formatEmailOutboxDelivery(message.delivery) },
     { label: "Captured", value: message.capturedAt },
-    ...(message.scheduledAt ? [{ label: "Scheduled at", value: message.scheduledAt }] : []),
+    ...(message.delay ? [{ label: "Delay", value: message.delay }] : []),
     { label: "Headers", value: headers.length ? headers.map(([name, value]) => `${name}: ${value}`).join("\n") : "None" },
     {
       label: "Attachments",
