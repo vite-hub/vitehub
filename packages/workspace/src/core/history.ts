@@ -56,7 +56,7 @@ function historyUnavailable(capabilities: WorkspaceCapabilities | undefined, ope
 export function createWorkspaceHistoryReader(history: WorkspaceHistoryReader | undefined, complete: boolean, capabilities?: WorkspaceCapabilities): WorkspaceHistoryReader & Pick<WorkspaceRetainedHistory, "diff"> {
   function requireHistory(operation: "retainedHistory" | "revisionStats" = "retainedHistory") {
     if (!complete) throw workspaceOperationUnsupported(capabilities, operation, "Retained folder history requires access to the complete Workspace. Open the Workspace with a scope that grants all paths.")
-    if (!history) throw historyUnavailable(capabilities, operation)
+    if (!history) throw historyUnavailable(capabilities)
     return history
   }
   return {
