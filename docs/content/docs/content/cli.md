@@ -26,6 +26,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | Command | Use it for |
 | --- | --- |
 | `vitehub content collections` | List collections and singletons with path, fields, and document count per state. |
+| `vitehub content schema <collection>` | Print the fields of one collection with type, required, default, and description, then its paths, format, and URL pattern. |
 | `vitehub content list <collection>` | List one collection's documents with state, title, and field issue count. |
 | `vitehub content get <collection> [id]` | Print one document's stored file and field issues. |
 | `vitehub content status [collection] [id]` | Print the state of all documents, one collection, or one document, with field issues and schedules. |
@@ -50,6 +51,31 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
 Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
+
+## Schema
+
+```bash [Terminal]
+pnpm vitehub content schema posts
+pnpm vitehub content schema posts --json
+```
+
+`schema` prints one line for each field of the collection, with its type, whether it is required, its default, and its description. Then it prints the collection: kind, format, paths, page URL pattern, title field, and locales. It reads the collection from the running app, so it works with `--url` on a deployed app. It needs `read-draft` access to the collection.
+
+```txt [Output]
+title        string    required
+date         string    required
+category     string    optional, default "story"
+tags         string[]  optional, default []
+featured     boolean   optional, default false
+summary      string    optional
+
+posts  documents  markdown
+  Path: posts/**/*.md
+  URL: /blog/:id
+  Title field: title
+```
+
+`--json` prints `{ name, label, kind, format, path, paths, titleField?, url?, locales?, fields, schema }`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
 
 ## List and show
 

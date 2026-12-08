@@ -36,6 +36,31 @@ export interface ContentDevCollectionsResult {
   collections: ContentDevCollection[]
 }
 
+export interface ContentDevSchemaField {
+  name: string
+  /** The JSON Schema type, such as `string`, `string[]`, or `string | null`. `any` when the field has no type. */
+  type: string
+  required: boolean
+  default?: unknown
+  description?: string
+}
+
+export interface ContentDevSchemaResult {
+  name: string
+  label: string
+  kind: "documents" | "singleton"
+  path: string
+  paths: string[]
+  format: ContentFormat
+  titleField?: string
+  /** The page URL pattern, such as `/blog/:id`. */
+  url?: string
+  locales?: string[]
+  fields: ContentDevSchemaField[]
+  /** The JSON Schema of the frontmatter. */
+  schema: Record<string, unknown>
+}
+
 export interface ContentDevListItem {
   id: string
   /** The value of the title field, or the label of a singleton, or the id. */

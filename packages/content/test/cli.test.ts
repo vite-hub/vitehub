@@ -206,6 +206,37 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     })
   })
 
+  it("prints the fields and the JSON Schema of a collection", async () => {
+    const { content } = await setup()
+    const { run } = cli(content)
+
+    expect(await run("schema", "posts")).toEqual({
+      code: 0,
+      stderr: "",
+      stdout: [
+        "title  string    required",
+        "tags   string[]  optional, default []",
+        "",
+        "posts  documents  markdown",
+        "  Path: posts/**/*.md",
+        "  Title field: title",
+        "",
+      ].join("\n"),
+    })
+    const json = JSON.parse((await run("schema", "posts", "--json")).stdout)
+    expect(json).toMatchObject({
+      name: "posts",
+      kind: "documents",
+      format: "markdown",
+      paths: ["posts/**/*.md"],
+      titleField: "title",
+      fields: [{ name: "title", type: "string", required: true }, { name: "tags", type: "string[]", required: false, default: [] }],
+      schema: { type: "object", required: ["title"] },
+    })
+    expect(await run("schema", "missing")).toMatchObject({ code: 1, stderr: expect.stringContaining("missing") })
+    expect((await run("schema", "posts", "--url", "https://app.example.com")).code).toBe(0)
+  })
+
   it("reports draft, published, changed, and deleted documents", async () => {
     const { content, pages, posts } = await setup()
     await posts.save("hello", hello)

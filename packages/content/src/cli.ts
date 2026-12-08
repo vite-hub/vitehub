@@ -30,6 +30,7 @@ import type {
   ContentDevRemoveResult,
   ContentDevRevisionsResult,
   ContentDevSaveResult,
+  ContentDevSchemaResult,
   ContentDevSchedulesResult,
   ContentDevShareResult,
   ContentDevShowResult,
@@ -58,7 +59,7 @@ type ContentCliOption =
 
 type ContentCliCommandName =
   | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "restore"
-  | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "previews" | "head" | "advance" | "pin" | "unpin"
+  | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
   | "check"
 
 interface ContentCliCommand {
@@ -122,6 +123,7 @@ const contentDevTargetErrors = {
 
 const contentCommands: readonly ContentCliCommand[] = [
   { description: "List collections and singletons with their fields and document counts.", name: "collections", options: [], positionals: [] },
+  { description: "Show the fields of one collection with type, required, default, and description, then its paths, format, and URL pattern. --json also prints the JSON Schema.", name: "schema", options: [], positionals: ["collection"] },
   { description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless --ref published.", name: "list", options: ["ref", "search", "limit", "cursor"], positionals: ["collection"] },
   { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
   { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
@@ -507,6 +509,24 @@ function writeSchedules(result: ContentDevSchedulesResult, context: ContentCliCo
   context.stdout.write(`${lines.join("\n")}\n`)
 }
 
+function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext): void {
+  const width = Math.max(0, ...result.fields.map(field => field.name.length))
+  const typeWidth = Math.max(0, ...result.fields.map(field => field.type.length))
+  const lines = result.fields.map((field) => {
+    const notes = [field.required ? "required" : "optional", ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
+    return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
+  })
+  lines.push(
+    "",
+    `${result.name}  ${result.kind}  ${result.format}`,
+    `  Path: ${result.paths.join(", ")}`,
+    ...(result.url ? [`  URL: ${result.url}`] : []),
+    ...(result.titleField ? [`  Title field: ${result.titleField}`] : []),
+    ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
+  )
+  context.stdout.write(`${lines.join("\n")}\n`)
+}
+
 function writeSitemap(result: ContentDevSitemapResult, parsed: Pick<ParsedContentArgs, "xml">, context: ContentCliContext): void {
   if (parsed.xml) {
     context.stdout.write(renderContentSitemap(result.entries))
@@ -738,6 +758,7 @@ interface ContentDevResults {
   restore: ContentDevSaveResult
   revisions: ContentDevRevisionsResult
   save: ContentDevSaveResult
+  schema: ContentDevSchemaResult
   schedule: ContentSchedule
   schedules: ContentDevSchedulesResult
   share: ContentDevShareResult
@@ -1112,6 +1133,13 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       if (failure) return writeFailure(parsed, context, failure)
       if (parsed.json) print(result)
       else writeSitemap(result, parsed, context)
+      return 0
+    }
+    case "schema": {
+      const { failure, result } = await call("schema", requestBody(parsed))
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else writeSchema(result, context)
       return 0
     }
     case "collections": {

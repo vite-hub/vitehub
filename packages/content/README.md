@@ -458,6 +458,7 @@ Content contributes `vitehub content` when the app defines `server/content.ts`. 
 
 ```bash
 vitehub content collections
+vitehub content schema <collection>
 vitehub content list <collection> [--ref published] [--search <text>]
 vitehub content get <collection> [id] [--ref published]
 vitehub content status [collection] [id]
