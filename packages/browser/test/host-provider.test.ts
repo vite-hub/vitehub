@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { ok } from "./result.ts"
 
-import { useBrowser } from "../src/actions.ts"
 import { isBrowserAvailable } from "../src/availability.ts"
-import { defineBrowser, executeBrowserDefinition, runBrowser } from "../src/runtime.ts"
+import { defineBrowser, executeBrowserDefinition, useBrowser } from "../src/runtime.ts"
 
 import type { BrowserController } from "../src/types.ts"
 import type { CDPClient } from "../src/controllers/cdp.ts"
@@ -61,8 +61,8 @@ function connectionOf(): { controller: BrowserController<CDPClient, PlaywrightBr
   }
 }
 
-const openPage = defineBrowser({ handler: async (_input, { browser }) => {
-  await browser.open()
+const openPage = defineBrowser({ run: async (_input, { browser }) => {
+  await ok(browser.open())
 } })
 
 describe("Browser providers per host", () => {
@@ -72,7 +72,7 @@ describe("Browser providers per host", () => {
     expect(isBrowserAvailable()).toBe(false)
     browserRegistry.page = openPage
     const name: string = "page"
-    const [error] = await runBrowser(name)
+    const [error] = await useBrowser(name).run()
     expect(error).toMatchObject({
       code: "BROWSER_UNAVAILABLE",
       status: 503,
@@ -85,11 +85,11 @@ describe("Browser providers per host", () => {
     runtimeConfig.host = "vercel"
     runtimeConfig.driver = "cdp"
     process.env.BROWSER_CDP_URL = "ws://127.0.0.1:1"
-    browserRegistry.page = defineBrowser({ handler: async () => {
+    browserRegistry.page = defineBrowser({ run: async () => {
       throw new Error("connect failed")
     } })
     const name: string = "page"
-    const [error] = await runBrowser(name)
+    const [error] = await useBrowser(name).run()
     expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED" })
   })
 

@@ -9,11 +9,11 @@ import { startBuiltServer } from "./content-preview-fixture.ts"
 import { createProject } from "./support/content-cms.ts"
 
 const route = [
-  "import { isBrowserAvailable, runBrowser } from 'vite-hub/browser'",
+  "import { isBrowserAvailable, useBrowser } from 'vite-hub/browser'",
   "import { isRealtimeAvailable, refreshRealtimeDocument } from 'vite-hub/realtime/server'",
   "",
   "export default async () => {",
-  "  const [error] = await runBrowser('page')",
+  "  const [error] = await useBrowser('page').run()",
   "  return {",
   "    browser: { available: isBrowserAvailable(), status: error?.status, error: { code: error?.code, data: error?.data, why: error?.why } },",
   "    realtime: { available: isRealtimeAvailable(), refreshed: await refreshRealtimeDocument('docs', 'a.md') },",

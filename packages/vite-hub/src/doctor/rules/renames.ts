@@ -259,7 +259,9 @@ function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown
 
 function isDefinitionHandler(r: Resolver, handler: unknown, row: RemovedMethod): boolean {
   const property = parentOf(handler)
-  if (!isNodeType(property, "Property") || propertyName(property) !== "handler" || property.value !== handler) return false
+  if (!isNodeType(property, "Property") || property.value !== handler) return false
+  const name = propertyName(property)
+  if (name !== "handler" && name !== "run") return false
   const options = parentOf(property)
   const call = parentOf(options)
   if (!isNodeType(options, "ObjectExpression") || !isNodeType(call, "CallExpression") || !Array.isArray(call.arguments) || call.arguments[0] !== options) return false

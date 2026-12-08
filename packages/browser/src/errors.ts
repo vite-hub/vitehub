@@ -1,24 +1,18 @@
 import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
+import { Diagnostic } from "nostics"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
+import { browserRunErrors } from "./run-errors.ts"
 
-export function browserSessionStateError(action: string, state: string): ViteHubError {
-  return new ViteHubError("BROWSER_SESSION_STATE", `[vitehub:browser] Cannot ${action} a Browser Session while it is ${state}.`, {
-    details: { action, state },
-  })
+import type { Result, ResultError } from "@vite-hub/runtime"
+import type { BrowserSessionRefReason } from "./run-errors.ts"
+import type { BrowserSessionErrorCode } from "./types.ts"
+
+export function browserSessionStateError(action: string, state: string) {
+  return browserRunErrors.BROWSER_SESSION_STATE({ action, state })
 }
 
-export function browserSessionRefError(reason: "audience" | "expired" | "unknown"): ViteHubError {
-  return new ViteHubError("BROWSER_SESSION_REF_INVALID", "[vitehub:browser] The Browser Session reference is invalid or no longer claimable.", {
-    details: { reason },
-  })
-}
-
-export function browserLiveHandoffUnsupportedError(provider: string, controller?: string): ViteHubError {
-  return new ViteHubError(
-    "BROWSER_LIVE_HANDOFF_UNSUPPORTED",
-    `[vitehub:browser] Live handoff is not supported by ${controller ? `${provider} with ${controller}` : provider}.`,
-    { details: { provider, ...(controller ? { controller } : {}) } },
-  )
+export function browserSessionRefError(reason: BrowserSessionRefReason) {
+  return browserRunErrors.BROWSER_SESSION_REF_INVALID({ reason })
 }
 
 export function browserProviderError(provider: string, operation: string, options: { cause?: unknown, status?: number } = {}): ViteHubError {
@@ -75,4 +69,28 @@ export function toBrowserError(error: unknown): ViteHubError<`BROWSER_${string}`
     message || "[vitehub:browser] Browser Definition execution failed.",
     { cause: error },
   )
+}
+
+function isOperationUnsupported(error: unknown): error is ResultError<"BROWSER_OPERATION_UNSUPPORTED"> {
+  return error instanceof Diagnostic && error.code === "BROWSER_OPERATION_UNSUPPORTED"
+}
+
+function browserSessionResultError(operation: string, error: unknown): ResultError<BrowserSessionErrorCode> {
+  if (browserRunErrors.BROWSER_SESSION_FAILED.is(error) || browserRunErrors.BROWSER_SESSION_STATE.is(error) || browserRunErrors.BROWSER_SESSION_REF_INVALID.is(error)) return error
+  if (isOperationUnsupported(error)) return error
+  const reason = (errorMessage(error) ?? "").replace(/^\[vitehub:browser\] /, "")
+  return browserRunErrors.BROWSER_SESSION_FAILED({ operation, reason, cause: error })
+}
+
+export async function settleBrowserSession<TData>(operation: string, run: () => Promise<TData>): Promise<Result<TData, BrowserSessionErrorCode>> {
+  try {
+    return [undefined, await run()]
+  }
+  catch (error) {
+    return [browserSessionResultError(operation, error), undefined]
+  }
+}
+
+export function sessionErrorCause(error: ResultError<BrowserSessionErrorCode>): unknown {
+  return error.code === "BROWSER_SESSION_FAILED" && error.cause !== undefined ? error.cause : error
 }
