@@ -216,7 +216,10 @@ class CDPBrowserLocator implements BrowserLocator {
 
   async hover(): Promise<void> {
     const point = await this.evaluate<{ x: number, y: number }>("hover")
-    await this.queuePageOperation(() => this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })).promise
+    await this.queuePageOperation(async () => {
+      await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+      await this.send("Runtime.evaluate", { awaitPromise: true, expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))" })
+    }).promise
   }
 
   async inputValue(): Promise<string> {
@@ -474,7 +477,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     )
   }
 
-  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>): Promise<TResult> => {
+  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<TResult> => {
     assertPageUsable()
     let expired = false
     let started = false
@@ -485,7 +488,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       return await run()
     })
     return await withBrowserTimeout(queued.promise, () => browserProviderError("cdp", operation), {
-      timeoutMs: DEFAULT_TIMEOUT_MS,
+      timeoutMs,
       onTimeout: (error) => {
         expired = true
         queued.release()
@@ -494,12 +497,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     })
   }
 
-  const evaluatePage = async (expression: string, operation: string) => {
+  const evaluatePage = async (expression: string, operation: string, timeoutMs?: number) => {
     const result = await runQueued(operation, () => send<EvaluateResponse>("Runtime.evaluate", {
       awaitPromise: true,
       expression,
       returnByValue: true,
-    }))
+    }), timeoutMs)
     if (result.exceptionDetails) {
       const { exception, text } = result.exceptionDetails
       const detail = exception?.description ?? text ?? "the page threw"
@@ -594,7 +597,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       const deadline = Date.now() + timeoutOf(options)
       const operation = "wait for the page to load"
       do {
-        if (await evaluatePage("document.readyState", operation) === "complete") return
+        if (await evaluatePage("document.readyState", operation, Math.max(1, deadline - Date.now())) === "complete") return
         await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))))
       } while (Date.now() < deadline)
       throw browserProviderError("cdp", operation)

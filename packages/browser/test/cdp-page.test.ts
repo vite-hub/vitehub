@@ -45,6 +45,33 @@ function fakeClient(engine?: CDPClient["engine"]) {
 }
 
 describe("CDP page", () => {
+  it("waits for a rendered frame after the pointer moves in hover", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockClear()
+    await page.locator("button").hover()
+    const methods = fake.send.mock.calls.map(([method]) => method)
+    const move = methods.indexOf("Input.dispatchMouseEvent")
+    expect(move).toBeGreaterThan(-1)
+    expect(fake.send.mock.calls.slice(move + 1).some(([method, params]) => method === "Runtime.evaluate" && params?.expression?.includes("requestAnimationFrame"))).toBe(true)
+  })
+
+  it("bounds waitForLoad by its timeout while an earlier page operation runs", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const original = fake.send.getMockImplementation()!
+    fake.send.mockImplementation(async (method, params) => {
+      if (params?.expression === "slow") return await new Promise(resolve => setTimeout(() => resolve({ result: { value: 1 } }), 300))
+      if (params?.expression === "document.readyState") return { result: { value: "complete" } }
+      return await original(method, params)
+    })
+    const slow = page.evaluate("slow")
+    const started = Date.now()
+    await expect(page.waitForLoad({ timeout: "20ms" })).rejects.toThrow()
+    expect(Date.now() - started).toBeLessThan(200)
+    await slow
+  })
+
   it("creates a page target when the browser opens empty", async () => {
     const fake = fakeClient()
     fake.send.mockImplementation(async (method: string) => {
