@@ -1,5 +1,6 @@
 import discoveredRegistry, { enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
 import { isPlainObject } from "@vite-hub/internal/object"
+import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { createChannel, runChannelHandler } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"

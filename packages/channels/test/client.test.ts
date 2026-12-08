@@ -141,11 +141,12 @@ describe("createChannel", () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it("returns CHANNEL_INVALID_SEND for an adapter that only receives", async () => {
+  it("returns CHANNEL_OPERATION_UNSUPPORTED for an adapter that only receives", async () => {
     const channel = createChannel("payments", { adapter: { kind: "stripe" } })
 
+    expect(channel.capabilities.send).toBe(false)
     const [error, receipt] = await channel.send("Build finished.")
-    expect(error).toMatchObject({ code: "CHANNEL_INVALID_SEND", why: 'Channel "payments" cannot send: its "stripe" adapter only receives messages.' })
+    expect(error).toMatchObject({ code: "CHANNEL_OPERATION_UNSUPPORTED", data: { driver: "stripe", operation: "send", reason: 'The "stripe" adapter has no `send()`.' } })
     expect(receipt).toBeUndefined()
   })
 

@@ -1,6 +1,8 @@
 import type { Duration, LeaseStore, Result, ResultError } from "@vite-hub/runtime"
+import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 
 import type { channelDefinitionBrand } from "./brand.ts"
+import type { ChannelCapabilities } from "./capabilities.ts"
 
 type MaybePromise<T> = T | Promise<T>
 
@@ -19,10 +21,16 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 }
 
 /** Codes of the errors that `send()` returns. */
-export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
+export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
 
-/** Codes of the errors that `receive()` returns. */
-export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_PULL_FAILED" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+/** Codes of the errors that `receive()` and `pull()` return. */
+export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_PULL_FAILED" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+
+/** Codes of the errors that the methods of `message(id)` return. */
+export type ChannelMessageErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_MESSAGE" | "CHANNEL_MESSAGE_FAILED" | "CHANNEL_OPERATION_UNSUPPORTED"
+
+/** The error of an operation that the Channel's adapter cannot run. `data.reason` says why. */
+export type ChannelOperationUnsupportedError = ResultError<"CHANNEL_OPERATION_UNSUPPORTED", OperationUnsupportedData>
 
 /** What `receive()` returns on success. */
 export interface ChannelReceiveResult {
@@ -94,7 +102,7 @@ export interface ChannelSendPacedError extends ResultError<"CHANNEL_SEND_PACED">
 }
 
 /** The error that `send()` returns. Check `error.code` to read `retryAfter` on `CHANNEL_SEND_PACED`. */
-export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_SEND_PACED">> | ChannelSendPacedError
+export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_SEND_PACED">> | ChannelOperationUnsupportedError | ChannelSendPacedError
 
 /** What `send()` returns: `[undefined, receipt]` or `[error, undefined]`. */
 export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult]

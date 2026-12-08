@@ -553,7 +553,7 @@ No Channel Definition has this name, or its file failed to load. Add `server/cha
 
 ### CHANNEL_INVALID_SEND
 
-The text is empty, the options are not an object, or the adapter has no `send`, such as `stripe()`. `error.why` names the problem. Pass non-empty text and an options object, and send through a Channel whose adapter sends.
+The text is empty or the options are not an object. `error.why` names the problem. Pass non-empty text and an options object.
 
 ### CHANNEL_INVALID_RECEIVE
 

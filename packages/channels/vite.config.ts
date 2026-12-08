@@ -12,6 +12,7 @@ export default defineConfig({
     },
     entry: [
       "src/adapters.ts",
+      "src/capabilities.ts",
       "src/index.ts",
       "src/runtime/empty-registry.ts",
       "src/server.ts",
