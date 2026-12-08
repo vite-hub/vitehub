@@ -188,9 +188,9 @@ export type EmailErrorCode =
 
 /**
  * The error of `send()`. `retryable` is `true` when the same send can work later without a duplicate: a rate limit, a
- * failure before the driver started to send, or a failure of a driver whose capabilities declare `idempotencyKey` when the
- * message has a key. A key lasts for a limited time, 24 hours for Resend. It is `false` for an invalid message, an
- * unsupported option, and a failure after which the provider can have accepted the message.
+ * timeout before the driver started to send, or a failure the driver knows is safe to retry. If retrying relies on
+ * provider deduplication, reuse the same key and payload within the provider's window (24 hours for Resend). An expired
+ * client deadline after delivery starts is not safe to retry automatically, even if the message has a key.
  */
 export type EmailError = ResultError<EmailErrorCode> & { readonly retryable: boolean }
 
@@ -209,7 +209,7 @@ export interface EmailSendOptions {
 
 /** `createEmail()` clients take an `EmailMessage`. The `email` helper also takes an `EmailTemplateMessage`. */
 export interface EmailClient<TMessage = EmailMessage> {
-  /** What the driver can do. A `send()` with an option whose flag is `false` returns `EMAIL_OPERATION_UNSUPPORTED`. */
+  /** What the driver can do. For a factory without declared capabilities, the flags are unknown until a send resolves it. */
   readonly capabilities: EmailCapabilities
   /**
    * Sends one message and returns `[error, data]`. `data` tells that the provider accepted the message.

@@ -2,14 +2,14 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { emailProviderError, isEmailProviderError } from "./provider.ts"
 import { createEmailDriverResolver } from "./driver.ts"
-import { customEmailCapabilities } from "./driver-capabilities.ts"
+import { customEmailCapabilities, unresolvedEmailCapabilities } from "./driver-capabilities.ts"
 import { readTimeout, runWithSendOptions } from "./send-options.ts"
 import { applyUnsubscribe } from "./drivers/shared.ts"
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { ResultError } from "@vite-hub/runtime"
 import type { EmailCapabilities } from "./capabilities.ts"
-import type { EmailClient, EmailDefinition, EmailDriverResult, EmailError, EmailErrorCode, EmailMessage, EmailProviderError, EmailProviderErrorCode } from "./types.ts"
+import type { EmailClient, EmailDefinition, EmailDriver, EmailDriverResult, EmailError, EmailErrorCode, EmailMessage, EmailProviderError, EmailProviderErrorCode } from "./types.ts"
 
 const errorCodes: Record<Exclude<EmailProviderErrorCode, "NOT_CONFIGURED">, Exclude<EmailErrorCode, "EMAIL_OPERATION_UNSUPPORTED" | "EMAIL_TEMPLATE_RENDER_FAILED">> = {
   AUTH: "EMAIL_AUTHENTICATION",
@@ -83,32 +83,37 @@ export function sendError(error: unknown, driver: string): EmailError {
 }
 
 export function createEmail(options: EmailDefinition): EmailClient {
+  return createEmailClient(options)
+}
+
+export function createEmailClient(options: EmailDefinition, testDriver?: () => EmailDriver | undefined): EmailClient {
   if (!options || typeof options !== "object" || !Object.hasOwn(options, "driver")) throw emailErrorDiagnostics.EMAIL_INVALID_DRIVER({ problem: "definition" })
   const resolveDriver = createEmailDriverResolver(options.driver)
-  const declared = options.capabilities ?? (typeof options.driver === "function" ? undefined : options.driver.capabilities)
+  const declared = options.capabilities ?? (typeof options.driver === "function" ? undefined : options.driver.capabilities ?? customEmailCapabilities)
   let resolved: EmailCapabilities | undefined
 
   return {
     get capabilities() {
-      return declared ?? resolved ?? customEmailCapabilities
+      return declared ?? resolved ?? unresolvedEmailCapabilities
     },
     async send(message, sendOptions) {
       const timeout = readTimeout(sendOptions)
       let driverName = "unknown"
       let delivering = false
-      let deduplicates = false
       try {
         const outcome = await runWithSendOptions(
           sendOptions,
           timeout,
           () => driverName,
-          () => !delivering || (deduplicates && message.idempotencyKey !== undefined),
+          () => !delivering,
           async (signal): Promise<{ early: EmailError } | { result: EmailDriverResult }> => {
-            const driver = await resolveDriver()
+            const capture = testDriver?.()
+            const configured = capture && declared ? capture : await resolveDriver()
+            signal?.throwIfAborted()
+            const driver = capture ?? configured
             driverName = driver.name
-            resolved = driver.capabilities
-            const capabilities = declared ?? driver.capabilities ?? customEmailCapabilities
-            deduplicates = capabilities.idempotencyKey && (declared !== undefined || driver.capabilities !== undefined)
+            const capabilities = declared ?? configured.capabilities ?? customEmailCapabilities
+            resolved = capabilities
             const invalid = invalidMessage(message, driver.name)
             if (invalid) return { early: sendError(invalid, driverName) }
             const unsupported = unsupportedOption(message, capabilities)

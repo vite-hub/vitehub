@@ -291,6 +291,7 @@ export async function createEmailDevOutboxDriver(options: EmailDevOutboxDriverOp
       let result: EmailDriverResult
       try {
         await driver.initialize?.()
+        context.signal?.throwIfAborted()
         result = await driver.send(message, context)
       }
       catch (error) {

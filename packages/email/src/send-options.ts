@@ -33,11 +33,20 @@ export async function runWithSendOptions<T>(
     controller.signal.addEventListener("abort", () => reject(failure()), { once: true })
   })
   options?.signal?.addEventListener("abort", forward, { once: true })
-  if (timeout !== undefined && timeout <= maxTimer) {
-    timer = setTimeout(() => {
-      expired = true
-      controller.abort(new DOMException("The send timed out.", "TimeoutError"))
-    }, timeout)
+  if (timeout !== undefined) {
+    const start = performance.now()
+    const schedule = (remaining: number) => {
+      timer = setTimeout(() => {
+        const left = timeout - (performance.now() - start)
+        if (left > 0) {
+          schedule(left)
+          return
+        }
+        expired = true
+        controller.abort(new DOMException("The send timed out.", "TimeoutError"))
+      }, Math.min(maxTimer, Math.ceil(remaining)))
+    }
+    schedule(timeout)
   }
   try {
     const running = run(controller.signal)

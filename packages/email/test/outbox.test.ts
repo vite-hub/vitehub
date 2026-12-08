@@ -68,6 +68,17 @@ describe("Email development outbox", () => {
     expect(getEmailOutbox()?.list().map(entry => entry.delivery.status)).toEqual(["sent", "sent", "sent"])
   })
 
+  it("does not deliver after a send is cancelled during provider initialization", async () => {
+    const controller = new AbortController()
+    const driver = { ...providerDriver(), initialize: () => controller.abort() }
+    const wrapped = await createEmailDevOutboxDriver({ deliver: true, driver, provider: "resend" })
+
+    await expect(createEmail({ driver: wrapped }).send(message, { signal: controller.signal })).resolves.toMatchObject([
+      { code: "EMAIL_PROVIDER_FAILED", retryable: false }, undefined,
+    ])
+    expect(driver.send).not.toHaveBeenCalled()
+  })
+
   it.each(["synchronous", "asynchronous"])("retries %s provider initialization failures and records each delivery", async (failure) => {
     const cause = new Error("temporarily unavailable")
     const initialize = vi.fn().mockImplementationOnce(() => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createEmail } from "../src/client.ts"
 import { resendCapabilities, smtpCapabilities } from "../src/capabilities.ts"
@@ -33,11 +33,11 @@ describe("send options", () => {
     expect(driver.signals[0]?.aborted).toBe(true)
   })
 
-  it("marks a timeout as retryable when the driver deduplicates and the message has a key", async () => {
-    const [error] = await createEmail({ driver: slowDriver(resendCapabilities) }).send({ ...message, idempotencyKey: "welcome-1" }, { timeout: "20ms" })
+  it("does not infer retry safety from capability flags and a key after delivery starts", async () => {
+    const [error] = await createEmail({ capabilities: resendCapabilities, driver: slowDriver() }).send({ ...message, idempotencyKey: "welcome-1" }, { timeout: "20ms" })
 
     expect(error?.code).toBe("EMAIL_TIMEOUT")
-    expect(error?.retryable).toBe(true)
+    expect(error?.retryable).toBe(false)
   })
 
   it("does not mark a timeout as retryable when the driver does not declare deduplication", async () => {
@@ -73,6 +73,7 @@ describe("send options", () => {
 
   it("enforces the capabilities of the resolved driver the way the client reports them", async () => {
     const client = createEmail({ driver: () => slowDriver(smtpCapabilities) })
+    expect(client.capabilities.tags).toBe(false)
     const [error] = await client.send({ ...message, tags: [{ name: "a", value: "b" }] })
 
     expect(error?.code).toBe("EMAIL_OPERATION_UNSUPPORTED")
@@ -100,6 +101,23 @@ describe("send options", () => {
 
     expect(error?.code).toBe("EMAIL_PROVIDER_FAILED")
     expect(error?.retryable).toBe(false)
+  })
+
+  it("still enforces a deadline above the timer limit", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] })
+    try {
+      const driver: EmailDriver = { name: "stalled", send: () => new Promise(() => {}) }
+      const pending = createEmail({ driver }).send(message, { timeout: "4w" })
+      const settled = vi.fn()
+      void pending.then(settled)
+      await vi.advanceTimersByTimeAsync(2_419_199_999)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toHaveBeenCalledWith([expect.objectContaining({ code: "EMAIL_TIMEOUT", retryable: false }), undefined])
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it("does not call the driver when the signal is already aborted", async () => {
