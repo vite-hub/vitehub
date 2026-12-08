@@ -256,7 +256,7 @@ function nextValue(id: FeatureId, status: SetupStatus, project: SetupProject, op
   const literal = current?.value
   if (!options) {
     const on = status.features.find(item => item.id === id)!.enabled === "on"
-    return on ? undefined : { value: enabledValues[id] ?? true }
+    return on ? undefined : { value: mergeValue(literal, enabledValues[id] ?? true)! }
   }
   const merged = mergeValue(isRecord(literal) ? literal : {}, options)!
   return sameValue(literal, merged) ? undefined : { value: merged }

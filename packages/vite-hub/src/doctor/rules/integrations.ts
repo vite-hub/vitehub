@@ -331,7 +331,9 @@ function ownerPluginFix(ctx: RuleContext, name: string, plugin: OwnerPlugin, nux
   const where = useFile ? `\`${key}\` of \`${file.name}\`, which already sets it`
     : nuxt && override ? `the highest-priority Nuxt ViteHub options that set \`${key}\` (inline module options take precedence over the \`vitehub\` key)`
     : nuxt ? `the \`vitehub\` key of \`nuxt.config.ts\`, such as \`vitehub: { ${key}: ... }\`` : `\`vitehub({ ${key}: ... })\``
-  const bare = plugin.form === "off-or-object" ? `\`vitehub()\` turns ${plugin.key} on by default` : `set \`${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}\``
+  const bare = plugin.form === "off-or-object" ? `\`vitehub()\` turns ${plugin.key} on by default`
+    : plugin.nested ? `set \`${plugin.key}: { ${plugin.nested}: true }\``
+      : `set \`${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}\``
   const caution = override || (higher && !higher.ok && higher.reason !== "no-vitehub")
     ? ` Make sure no framework value or spread overrides \`${key}\`.` : ""
   return `${remove} Pass its options in ${where}.${caution} If it had no options, ${bare}. \`npx @vite-hub/codemods owner-plugins\` moves it for you.`

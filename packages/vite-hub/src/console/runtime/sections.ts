@@ -349,7 +349,7 @@ export function resolveConsoleSectionIds(options: {
   logs?: unknown;
   queue?: unknown;
   rateLimit?: unknown;
-  sandboxTask?: unknown;
+  sandbox?: { tasks?: unknown };
   schedule?: unknown;
   workflow?: unknown;
   workspace?: unknown
@@ -367,7 +367,7 @@ export function resolveConsoleSectionIds(options: {
     ...(options.kv ? ["kv"] : []),
     ...(options.cache ? ["cache"] : []),
     ...(options.rateLimit ? ["rate-limits"] : []),
-    ...(options.sandboxTask ? ["sandbox-tasks"] : []),
+    ...(options.sandbox?.tasks ? ["sandbox-tasks"] : []),
     ...(options.workspace ? ["workspaces"] : []),
     ...(options.workflow ? ["workflows"] : []),
     ...(options.queue ? ["queues"] : []),

@@ -174,11 +174,17 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     return setupFailure(cliErrorDiagnostics.SETUP_FEATURE_IMPLIED({ by: by.join(", "), feature: id }), setupExitCodes.conflict, { data: { impliedBy: by } })
   }
 
+  const withoutTasks = (id: FeatureId): JsonValue => {
+    const value = keys[id]?.kind === "literal" ? keys[id].value : undefined
+    if (id !== "sandbox" || !isRecord(value)) return false
+    const rest = Object.fromEntries(Object.entries(value).filter(([name]) => name !== "tasks"))
+    return Object.keys(rest).length ? rest : false
+  }
   const edits = new Map<FeatureId, ConfigEdit>()
   for (const id of args.features) {
     const current = keys[id]
     if (current?.kind === "expression") throw manual("dynamic-options")
-    if (current && current.value !== false) edits.set(id, { key: id, op: "delete" })
+    if (current && current.value !== false) edits.set(id, withoutTasks(id) === false ? { key: id, op: "delete" } : { key: id, op: "set", value: withoutTasks(id) })
   }
   const deleted = simulate([...edits.values()]).status
   const blocking: SetupReference[] = []
@@ -198,7 +204,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
         }
       }
     }
-    if (features[id].configKey !== false) edits.set(id, { key: id, op: "set", value: false })
+    if (features[id].configKey !== false) edits.set(id, { key: id, op: "set", value: withoutTasks(id) })
   }
   const unkeyed = new Set(args.features.filter(id => features[id].configKey === false))
   const after = simulate([...edits.values()], unkeyed.size ? unkeyed : undefined)
@@ -258,7 +264,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     modules.set(runtimeModule(id), id)
     for (const name of packagesOf(id, project.config)) if (!assumedNeeded.has(name) && !modules.has(name)) modules.set(name, id)
   }
-  const imported = new Set<string>()
+  const imported = new Set<string>(args.features.includes("sandbox") && withoutTasks("sandbox") !== false ? features.sandbox.packages : [])
   for (const file of listMatchingFiles(project.root, name => sourceFile.test(name))) {
     const path = relative(project.root, file)
     if (starters.has(path) && !args.keepFiles) continue
@@ -266,6 +272,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     for (const match of content.matchAll(specifierPattern)) {
       const specifier = (match[2] ?? match[3])!
       imported.add(packageName(specifier))
+      if (importsModule(specifier, "vite-hub/sandbox")) for (const name of features.sandbox.packages) imported.add(name)
       for (const id of featureIds) {
         if (importsModule(specifier, runtimeModule(id))) for (const name of features[id].packages) imported.add(name)
       }
@@ -280,7 +287,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     const used = [...new Set(blocking.map(item => item.feature))].join(", ")
     throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_IN_USE({ features: used, references: list }), setupExitCodes.conflict, { data: { references: blocking } })
   }
-  const emptied = new Set(args.keepFiles ? [] : [...discovered].filter(id => !blocking.some(item => item.feature === id)))
+  const emptied = new Set(args.keepFiles ? [] : [...discovered].filter(id => withoutTasks(id) === false && !blocking.some(item => item.feature === id)))
   const withoutKeys = (omit: ReadonlySet<FeatureId>) => [...edits].flatMap(([id, edit]) => !omit.has(id) ? [edit] : keys[id] ? [{ key: id, op: "delete" as const }] : [])
   let written = simulate([...edits.values()], emptied)
   if (emptied.size) {

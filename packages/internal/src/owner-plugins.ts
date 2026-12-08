@@ -6,6 +6,8 @@ export interface OwnerPlugin {
   sources: readonly string[]
   /** The `vitehub()` option that turns the feature on. Unset when `vitehub()` adds the plugin whenever the package is installed. */
   key?: string
+  /** The option inside `key` that turns the feature on, such as `tasks` in `sandbox: { tasks }`. */
+  nested?: string
   /** The values that `key` accepts. `off-or-object` options are on by default. */
   form?: OwnerPluginOptionForm
 }
@@ -38,7 +40,7 @@ export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubQueue: { sources: ["@vite-hub/queue/vite"], key: "queue", form: "feature" },
   hubRateLimit: { sources: ["@vite-hub/rate-limit/vite"], key: "rateLimit", form: "feature" },
   hubRealtime: { sources: ["@vite-hub/realtime/vite"], key: "realtime", form: "feature" },
-  hubSandboxTask: { sources: ["@vite-hub/sandbox/task/vite"], key: "sandbox", form: "object" },
+  hubSandboxTask: { sources: ["@vite-hub/sandbox/task/vite"], key: "sandbox", nested: "tasks", form: "object" },
   hubSchedule: { sources: ["@vite-hub/schedule/vite"], key: "schedule", form: "feature" },
   hubSource: { sources: ["@vite-hub/source/vite", "vite-hub/source/vite"] },
   hubSync: { sources: ["@vite-hub/sync/vite"] },
@@ -56,6 +58,6 @@ export function findOwnerPlugin(source: string, name: string): OwnerPlugin | und
 /** How to write the feature in `vitehub()`, such as `` `vitehub({ kv })` ``, for a Doctor or codemod message. */
 export function vitehubOptionHint(name: string, plugin: OwnerPlugin): string {
   return plugin.key
-    ? `\`vitehub({ ${plugin.key} })\``
+    ? `\`vitehub({ ${plugin.nested ? `${plugin.key}: { ${plugin.nested} }` : plugin.key} })\``
     : `\`vitehub()\`, which adds \`${name}()\` when the package is installed`
 }
