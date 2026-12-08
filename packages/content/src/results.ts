@@ -5,6 +5,7 @@ import type {
   ContentRef,
 } from "./collections-types.ts"
 import type { ContentFieldIssue, ContentFormat } from "./documents.ts"
+import type { ContentMissingReference, ContentReference, ContentReferrer } from "./reference.ts"
 import type { ContentSchedule } from "./schedules.ts"
 import type { ContentSitemapEntry } from "./sitemap.ts"
 import type { ContentSourceHead } from "./source-heads.ts"
@@ -94,6 +95,10 @@ export interface ContentDevShowResult {
   issues?: ContentFieldIssue[]
   /** Comparison of draft and published, or null for a new document. */
   status: ContentDocumentStatus | null
+  /** The targets of its `reference()` fields on `ref`. Present when the collection has `reference()` fields. */
+  references?: ContentReference[]
+  /** The documents whose `reference()` fields name it on `ref`. Present when a collection references this collection. */
+  usedIn?: ContentReferrer[]
 }
 
 export interface ContentDevSaveResult {
@@ -124,6 +129,8 @@ export interface ContentDevRenameResult {
 
 export interface ContentDevStatusResult {
   documents: ContentDocumentStatus[]
+  /** `reference()` values on `draft` whose target does not exist. Present when there is one. They do not block a publish. */
+  warnings?: ContentMissingReference[]
 }
 
 /** One side of a diff: the raw stored file, frontmatter included. */
@@ -164,6 +171,8 @@ export interface ContentDevPublishDocument extends ContentPublishedDocument {
   digest?: string | null
   /** How many field issues the draft has. A publish refuses the document until it is 0. Present in dry runs. */
   issues?: number
+  /** For a deletion: the documents on `draft` whose `reference()` fields still name it. Present in dry runs when there is one. */
+  usedIn?: ContentReferrer[]
 }
 
 export interface ContentDevPublishResult {

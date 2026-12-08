@@ -382,6 +382,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `ref` or `revision` to the read, not both.",
       why: ({ method }: { method: string }) => `[vitehub] Content ${method}() takes ref or revision, not both.`,
     },
+    CONTENT_REFERENCE_COLLECTION_UNKNOWN: {
+      fix: "Pass the name of a collection from `defineContent({ collections })` to `reference()`, or add the collection there.",
+      why: ({ name, field, collection, known }: { name: string, field: string, collection: string, known: string }) => `[vitehub] Field ${JSON.stringify(field)} of Content collection ${JSON.stringify(name)} references collection ${JSON.stringify(collection)}, which is not defined. Defined collections: ${known}.`,
+    },
+    CONTENT_REFERENCE_FIELD_INVALID: {
+      fix: "Call `reference()` with a collection name and optional `{ many: true }`, such as `reference(\"authors\")`.",
+      why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
+    },
     CONTENT_REF_INVALID: {
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,

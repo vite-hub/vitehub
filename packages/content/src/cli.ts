@@ -494,6 +494,7 @@ function writeStatus(result: ContentDevStatusResult, context: ContentCliContext)
     const from = document.renamedFrom === undefined ? "" : `${document.collection}/${document.renamedFrom} to `
     return `${stateOf(document).padEnd(width)}  ${from}${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
   }).join("\n")}\n`)
+  for (const warning of result.warnings ?? []) context.stdout.write(`warning  ${warning.collection}/${warning.id}  ${warning.field}: ${warning.target.collection}/${warning.target.id} does not exist on draft\n`)
 }
 
 function writeList(result: ContentDevListResult, context: ContentCliContext): void {
@@ -705,7 +706,8 @@ function changeLines(documents: ContentDevPublishResult["documents"]): string {
       ? `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
       : `  rename  ${document.collection}/${document.renamedFrom} to ${document.collection}/${document.id}`
     if (document.digest === undefined) return line
-    return `${line}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}`
+    const usedIn = document.usedIn?.length ? `  (still used by ${document.usedIn.map(use => `${use.collection}/${use.id}`).join(", ")})` : ""
+    return `${line}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}${usedIn}`
   }).join("\n")
 }
 

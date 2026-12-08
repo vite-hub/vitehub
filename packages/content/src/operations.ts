@@ -9,6 +9,7 @@ import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./d
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dispatchContentRender } from "./preview.ts"
 import { renameOperation } from "./operations-rename.ts"
+import { contentMissingReferences, contentReferenceFields, contentReferences, contentUsedIn } from "./reference.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
@@ -281,10 +282,19 @@ const show = defineOperation({
     const result: ContentDevShowResult = { collection: collection.name, digest: raw.digest, id, path: raw.path, ref: selectedRef, status, text: raw.text }
     const issues = await issuesOf(collection, id, selectedRef)
     if (issues?.length) result.issues = issues
+    const all = content.collections()
+    if (contentReferenceFields(collection.schema).length) result.references = await contentReferences(all, collection, id, selectedRef)
+    if (all.some(other => contentReferenceFields(other.schema).some(field => field.collection === collection.name))) result.usedIn = await contentUsedIn(all, collection.name, id, selectedRef)
     return result
   }),
   section: "content",
 })
+
+async function withReferenceWarnings(content: ContentOperationsRuntime, collections: AnyContentCollection[], documents: ContentDocumentStatus[]): Promise<ContentDevStatusResult> {
+  const shown = new Set(documents.map(document => `${document.collection}/${document.id}`))
+  const warnings = (await contentMissingReferences(content.collections(), "draft", collections)).filter(warning => shown.has(`${warning.collection}/${warning.id}`))
+  return warnings.length ? { documents, warnings } : { documents }
+}
 
 const status = defineOperation({
   cli: { command: "status", positional: ["collection", "id"] },
@@ -301,16 +311,18 @@ const status = defineOperation({
       await access.allow("read-draft", collection.name, input.id)
       const one = await collection.status(input.id)
       if (!one) throw notFound(collection.name, input.id)
-      return { documents: [one] }
+      return withReferenceWarnings(content, [collection], [one])
     }
     const documents: ContentDocumentStatus[] = []
+    const shown: AnyContentCollection[] = []
     for (const collection of selected(content, input.collection)) {
       if (!await access.can("read-draft", collection.name)) continue
       const statuses = await statusesOf(collection)
       const readable = await access.readable(collection.name, statuses.map(entry => entry.id))
       documents.push(...statuses.filter(entry => readable.has(entry.id)))
+      shown.push(collection)
     }
-    return { documents }
+    return withReferenceWarnings(content, shown, documents)
   }),
   section: "content",
 })
@@ -591,6 +603,8 @@ const publish = defineOperation({
           const document: ContentDevPublishResult["documents"][number] = { change: pendingChange[entry.state], collection: entry.collection, digest: entry.draft, id: entry.id }
           if (entry.issues) document.issues = entry.issues
           if (entry.renamedFrom !== undefined) document.renamedFrom = entry.renamedFrom
+          const usedIn = entry.state === "deleted" ? await contentUsedIn(content.collections(), collection.name, entry.id, "draft") : []
+          if (usedIn.length) document.usedIn = usedIn
           documents.push(document)
         }
       }
