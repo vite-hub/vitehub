@@ -377,7 +377,7 @@ Saved 3 drafts of posts, 0 unchanged, 0 failed.
 
 `import` saves each Markdown, JSON, or YAML file of the folder, below sub folders too, as a draft of the collection, through the same operation as `edit --file`. The id is the path of the file below the folder, without the extension, so `./posts/guide/setup.md` becomes `guide/setup`. A file with field issues is still saved as a draft, and its line lists the issues, because publishing refuses it until you fix them. A file whose content equals the stored draft is skipped, so a second run changes nothing.
 
-`--dry-run` lists what would be saved and writes nothing. `--publish` publishes the saved drafts in one revision when no write failed. The command exits 1 only when a write fails, for example while someone else holds the edit lease. `--json` prints each file with its outcome and issues. To import files from a repository for good, follow [Import existing Markdown](/docs/cms/configure#import-existing-markdown).
+`--dry-run` lists what would be saved and reports files that cannot be read or parsed. It writes nothing. `--publish` publishes the saved drafts in one revision when the import succeeds. With `publish: 'pr'`, it opens a pull request and the drafts go live when it merges. The command exits 1 if it cannot find the collection or read the folder, if a file fails to import, or if publishing fails. `--json` prints each file with its outcome and issues, and includes the pull request number and URL when publishing opens one. To import files from a repository for good, follow [Import existing Markdown](/docs/cms/configure#import-existing-markdown).
 
 ## Check
 

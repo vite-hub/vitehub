@@ -25,7 +25,10 @@ async function setup(files: Record<string, string>) {
   const workspace = await historyWorkspace(cleanup)
   const content = defineContent({
     workspace,
-    collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string().min(1), tags: z.array(z.string()).default([]) } }) },
+    collections: {
+      posts: documents({ path: "posts/**/*.md", fields: { title: z.string().min(1), tags: z.array(z.string()).default([]) } }),
+      data: documents({ path: "data/**/*.json", fields: { title: z.string() } }),
+    },
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -55,11 +58,11 @@ async function setup(files: Record<string, string>) {
     }, { fetch })
     return { code, stderr, stdout }
   }
-  return { content, posts: content.collection("posts"), run }
+  return { content, fetch, posts: content.collection("posts"), run }
 }
 
 const files = {
-  "import/hello.md": "---\ntitle: Hello\ntags:\n  - vue\n---\n# Hello\n",
+  "import/hello.md": "---\ntags:\n  - vue\ntitle: Hello\n---\n# Hello\n",
   "import/guide/setup.md": "---\ntitle: Setup\n---\nSteps\n",
   "import/bad.md": "---\ntitle: \"\"\n---\nNo title\n",
   "import/notes.txt": "not a document\n",
@@ -77,7 +80,7 @@ describe("vitehub content import", { timeout: 30_000 }, () => {
   })
 
   it("saves every file as a draft, keeps files with issues, and skips all on a second run", async () => {
-    const { posts, run } = await setup(files)
+    const { fetch, posts, run } = await setup(files)
     const first = await run("import", "posts", "import")
     expect(first.code).toBe(0)
     expect(first.stdout).toMatch(/new\s+bad {2}1 field issue\n\s+title: /)
@@ -86,13 +89,34 @@ describe("vitehub content import", { timeout: 30_000 }, () => {
     expect(await posts.raw("bad", { ref: "draft" })).not.toBeNull()
     expect((await run("status", "posts")).stdout).toContain("posts/hello")
 
+    const digest = (await posts.raw("hello", { ref: "draft" }))?.digest
+    fetch.mockClear()
     const second = await run("import", "posts", "import")
     expect(second.code).toBe(0)
     expect(second.stdout.match(/unchanged/g)).toHaveLength(3)
     expect(second.stderr).toBe("Saved 0 drafts of posts, 3 unchanged, 0 failed.\n")
-    const digest = (await posts.raw("hello", { ref: "draft" }))?.digest
-    await run("import", "posts", "import")
+    expect(fetch.mock.calls.map(([, init]) => operationRpcRequest(init?.body).operation)).not.toContain("content.save")
     expect((await posts.raw("hello", { ref: "draft" }))?.digest).toBe(digest)
+  })
+
+  it("reports malformed JSON as a failure even on a dry run", async () => {
+    const { content, run } = await setup({ "import/bad.json": "{ broken json", "import/good.json": '{"title":"Good"}' })
+    const preview = await run("import", "data", "import", "--dry-run")
+    expect(preview.code).toBe(1)
+    expect(preview.stdout).toMatch(/failed\s+bad/)
+    expect(preview.stdout).toContain("The file is not valid JSON")
+    expect(preview.stderr).toBe("Would save 1 draft of data, 0 unchanged, 1 failed.\n")
+    const result = await run("import", "data", "import", "--publish", "--json")
+    expect(result.code).toBe(1)
+    expect(JSON.parse(result.stdout)).toMatchObject({ entries: [{ id: "bad", outcome: "failed" }, { id: "good", outcome: "new" }] })
+    expect(await content.collection("data").raw("good", { ref: "published" })).toBeNull()
+  })
+
+  it("imports files inside folders whose names end in a document extension", async () => {
+    const { run } = await setup({ "import/archive.md/hello.md": files["import/hello.md"] })
+    const result = await run("import", "posts", "import", "--json")
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ entries: [{ id: "archive.md/hello", outcome: "new" }] })
   })
 
   it("fails for a missing folder or collection, and publishes the drafts with --publish", async () => {
@@ -103,5 +127,36 @@ describe("vitehub content import", { timeout: 30_000 }, () => {
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ collection: "posts", entries: [{ id: "guide/setup", outcome: "new" }, { id: "hello", outcome: "new" }], revision: expect.any(String) })
     expect(await posts.get("hello", { ref: "published" })).toMatchObject({ data: { title: "Hello" } })
+  })
+
+  it("does not publish an empty plan when the import restores the published content", async () => {
+    const { posts, run } = await setup({ "import/hello.md": files["import/hello.md"] })
+    expect((await run("import", "posts", "import", "--publish")).code).toBe(0)
+    await posts.save("hello", { data: { title: "Changed" } })
+    const result = await run("import", "posts", "import", "--publish", "--json")
+    expect(result.code).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ entries: [{ id: "hello", outcome: "changed" }] })
+    expect(await posts.status("hello")).toMatchObject({ state: "published" })
+  })
+
+  it.each([false, true])("reports a pending publish pull request (JSON: %s)", async (json) => {
+    const { content, posts, run } = await setup({ "import/hello.md": files["import/hello.md"] })
+    const pullRequest = { number: 42, url: "https://github.com/example/site/pull/42" }
+    vi.spyOn(content, "publish").mockResolvedValueOnce({
+      documents: [{ change: "add", collection: "posts", id: "hello" }],
+      pending: true,
+      pullRequest,
+      revision: { createdAt: new Date().toISOString(), id: "branch-revision", parentId: null, ref: "vitehub/publish/test" },
+    })
+    const result = await run("import", "posts", "import", "--publish", ...(json ? ["--json"] : []))
+    expect(result.code).toBe(0)
+    if (json) {
+      expect(JSON.parse(result.stdout)).toMatchObject({ pullRequest, revision: "branch-revision" })
+    }
+    else {
+      expect(result.stderr).toContain(`Opened pull request #42 (${pullRequest.url}). The drafts are published when it merges.`)
+      expect(result.stderr).not.toContain("Published in revision")
+    }
+    expect(await posts.raw("hello", { ref: "published" })).toBeNull()
   })
 })

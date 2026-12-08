@@ -18,6 +18,7 @@ import {
   fieldsJsonSchema,
   localeGlobs,
   normalizeFrontmatter,
+  orderFrontmatter,
   parseDocumentFile,
   renderDocumentFile,
   validateFields,
@@ -1403,14 +1404,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       ...(format === "markdown" ? ["body"] : []),
     ]).map(fieldPath)
 
-    function inFieldOrder(values: Record<string, unknown>): Record<string, unknown> {
-      const ordered: Record<string, unknown> = {}
-      for (const field of fieldNames) {
-        if (Object.hasOwn(values, field)) ordered[field] = values[field]
-      }
-      return Object.assign(ordered, values)
-    }
-
     function fieldPath(field: string): string {
       return fieldNames.has(field) ? `data.${field}` : field
     }
@@ -1584,7 +1577,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (target.document && frontmatter && "data" in frontmatter) {
         let posted: { text: string, document: IndexedDocument } | undefined
         try {
-          const text = renderDocumentFile(inFieldOrder(frontmatter.data), format === "markdown" ? target.document.body ?? "" : "", format)
+          const text = renderDocumentFile(orderFrontmatter(frontmatter.data, fieldNames), format === "markdown" ? target.document.body ?? "" : "", format)
           const parsed = await parseText(text)
           if (!parsed.malformed) posted = { text, document: documentOf(target.id, { path: target.path, digest: await sha256(text) }, parsed, opened.revision, updatedAt, sourceLocale) }
         }
@@ -1861,7 +1854,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
       }
       const validated = await validateFields(definition.fields, frontmatter)
-      const text = renderDocumentFile(inFieldOrder(frontmatter), body, format)
+      const text = renderDocumentFile(orderFrontmatter(frontmatter, fieldNames), body, format)
       const stored = parseDocumentFile(text, format)
       if ("issues" in stored) throw contentInvalid(name, id, path, stored.issues)
       const derivedFrom = derivedFromOf(stored.frontmatter)

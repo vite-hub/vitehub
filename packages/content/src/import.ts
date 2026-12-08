@@ -3,15 +3,17 @@
  * operation of the running app. The id of a draft is the path of its file below the folder, without the extension.
  *
  * A file that has field issues is still saved, as an editor autosave does, and its issues print on its line. A file
- * that the draft already holds is skipped, so a second run changes nothing. Only a failed write fails the command.
+ * that the draft already holds is skipped, so a second run changes nothing. A file that cannot be read, parsed, or
+ * saved fails the command but does not stop the other files from being processed.
  */
 import { readdir, readFile } from "node:fs/promises"
-import { extname, join, resolve } from "node:path"
+import { extname, join, relative, resolve, sep } from "node:path"
 
-import { parseDocumentFile, renderDocumentFile } from "./documents.ts"
+import { normalizeFrontmatter, orderFrontmatter, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 
 import type { ContentCliContext, ContentDevCall } from "./cli.ts"
 import type { ContentFieldIssue } from "./documents.ts"
+import type { ContentDevPublishResult } from "./results.ts"
 
 export interface ContentImportOptions {
   collection: string
@@ -39,7 +41,7 @@ function failure(message: string): { code: string, message: string } {
 }
 
 function line(entry: ContentImportEntry, dryRun: boolean): string {
-  const verb = dryRun && entry.outcome !== "unchanged" ? `would ${entry.outcome === "new" ? "add" : "save"}` : entry.outcome
+  const verb = dryRun && entry.outcome === "new" ? "would add" : dryRun && entry.outcome === "changed" ? "would save" : entry.outcome
   const issues = entry.issues?.length ? `  ${entry.issues.length} field ${entry.issues.length === 1 ? "issue" : "issues"}` : ""
   const issueLines = entry.issues?.map(issue => `      ${[issue.field, ...issue.path].filter(segment => segment !== undefined).join(".") || "file"}: ${issue.message}`) ?? []
   return [`  ${verb.padEnd(10)}${entry.id}${issues}${entry.reason ? `: ${entry.reason}` : ""}`, ...issueLines].join("\n")
@@ -53,19 +55,22 @@ export async function runImport(options: ContentImportOptions, context: ContentC
   }
   const schema = await call("schema", { collection: options.collection })
   if (schema.failure) return fail(schema.failure)
-  const accepted = extensions.get(schema.result.format) ?? []
+  const { fields, format, locales } = schema.result
+  const fieldOrder = fields.map(field => field.name)
+  const accepted = extensions.get(format) ?? []
   const root = resolve(context.cwd, options.dir)
   let names: string[]
   try {
-    names = await readdir(root, { recursive: true })
+    const listed = await readdir(root, { recursive: true, withFileTypes: true })
+    names = listed.filter(entry => entry.isFile()).map(entry => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"))
   }
   catch (error) {
     return fail(failure(`Could not read the folder ${options.dir}: ${error instanceof Error ? error.message : String(error)}`))
   }
   const files = names
-    .flatMap(name => accepted.includes(extname(name).toLowerCase()) && !name.split(/[\\/]/).some(part => part.startsWith(".") || part === "node_modules") ? [name.split("\\").join("/")] : [])
+    .filter(name => accepted.includes(extname(name).toLowerCase()) && !name.split("/").some(part => part.startsWith(".") || part === "node_modules"))
     .sort()
-  if (!files.length) return fail(failure(`The folder ${options.dir} has no ${accepted.join(" or ")} file for the ${schema.result.format} collection ${options.collection}.`))
+  if (!files.length) return fail(failure(`The folder ${options.dir} has no ${accepted.join(" or ")} file for the ${format} collection ${options.collection}.`))
   const entries: ContentImportEntry[] = []
   const message = options.message === undefined ? {} : { message: options.message }
   const lease = options.overrideLease ? { lease: "override" } : {}
@@ -73,15 +78,32 @@ export async function runImport(options: ContentImportOptions, context: ContentC
     const id = file.slice(0, file.length - extname(file).length)
     const entry: ContentImportEntry = { file, id, outcome: "new" }
     entries.push(entry)
-    const text = await readFile(join(root, file), "utf8")
+    let text: string
+    try {
+      text = await readFile(join(root, file), "utf8")
+    }
+    catch (error) {
+      Object.assign(entry, { outcome: "failed", reason: `Could not read ${file}: ${error instanceof Error ? error.message : String(error)}` })
+      continue
+    }
+    const parsed = parseDocumentFile(text, format)
+    if ("issues" in parsed) {
+      Object.assign(entry, { outcome: "failed", reason: `Cannot read as ${format}.`, issues: parsed.issues })
+      continue
+    }
+    const normalized = normalizeFrontmatter(parsed.frontmatter)
+    if ("issue" in normalized) {
+      Object.assign(entry, { outcome: "failed", reason: normalized.issue })
+      continue
+    }
     const shown = await call("show", { collection: options.collection, create: true, id })
     if (shown.failure) {
       Object.assign(entry, { outcome: "failed", reason: shown.failure.message })
       continue
     }
-    const parsed = parseDocumentFile(text, schema.result.format)
-    const rendered = "frontmatter" in parsed ? renderDocumentFile(parsed.frontmatter, parsed.body, schema.result.format) : undefined
     if (shown.result.digest !== null) {
+      if (locales) delete normalized.data.derivedFrom
+      const rendered = renderDocumentFile(orderFrontmatter(normalized.data, fieldOrder), parsed.body, format)
       if (shown.result.text === text || shown.result.text === rendered) {
         entry.outcome = "unchanged"
         continue
@@ -97,18 +119,25 @@ export async function runImport(options: ContentImportOptions, context: ContentC
   const written = entries.filter(entry => entry.outcome === "new" || entry.outcome === "changed").length
   const unchanged = entries.filter(entry => entry.outcome === "unchanged").length
   let revision: string | undefined
+  let pullRequest: ContentDevPublishResult["pullRequest"]
   if (options.publish && !options.dryRun && !failed && written) {
     const ids = entries.filter(entry => entry.outcome !== "unchanged").map(entry => entry.id)
     const plan = await call("publish", { collection: options.collection, dryRun: true, ids })
     if (plan.failure) return fail(plan.failure)
-    const published = await call("publish", { expect: plan.result.documents.map(({ collection, id, digest }) => ({ collection, id, digest: digest ?? null })), ...message })
-    if (published.failure) return fail({ ...published.failure, message: `Imported ${written} drafts, but publishing failed. ${published.failure.message}` })
-    revision = published.result.revision?.id
+    if (plan.result.documents.length) {
+      const published = await call("publish", { expect: plan.result.documents.map(({ collection, id, digest }) => ({ collection, id, digest: digest ?? null })), ...message })
+      if (published.failure) return fail({ ...published.failure, message: `Imported ${written} drafts, but publishing failed. ${published.failure.message}` })
+      revision = published.result.revision?.id
+      pullRequest = published.result.pullRequest
+    }
   }
-  if (options.json) context.stdout.write(`${JSON.stringify({ collection: options.collection, dryRun: options.dryRun, entries, ...revision ? { revision } : {} }, null, 2)}\n`)
+  if (options.json) context.stdout.write(`${JSON.stringify({ collection: options.collection, dryRun: options.dryRun, entries, revision, pullRequest }, null, 2)}\n`)
   else {
     context.stdout.write(`${entries.map(entry => line(entry, options.dryRun)).join("\n")}\n`)
-    context.stderr.write(`${options.dryRun ? "Would save" : "Saved"} ${written} ${written === 1 ? "draft" : "drafts"} of ${options.collection}, ${unchanged} unchanged, ${failed} failed.${revision ? ` Published in revision ${revision}.` : ""}\n`)
+    const publishNote = pullRequest
+      ? ` Opened pull request #${pullRequest.number} (${pullRequest.url}). The drafts are published when it merges.`
+      : revision ? ` Published in revision ${revision}.` : ""
+    context.stderr.write(`${options.dryRun ? "Would save" : "Saved"} ${written} ${written === 1 ? "draft" : "drafts"} of ${options.collection}, ${unchanged} unchanged, ${failed} failed.${publishNote}\n`)
   }
   return failed ? 1 : 0
 }
