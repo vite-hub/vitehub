@@ -530,7 +530,7 @@ describe("hubRealtime", () => {
     expect(registry).toContain("content.mjs")
     const types = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/realtime.d.ts"), "utf8"))
     expect(types).toContain('declare module "@vite-hub/realtime" {')
-    expect(types).toContain('"content": typeof import("./nitro/realtime/content.mjs").default')
+    expect(types).toContain('"content": unknown')
     const durable = driver === "cloudflare" ? [join(root, ".vitehub/nitro/realtime/durable-object.mjs")] : []
     const bus = command === "build" && !("driver" in options) && driver === "memory" ? [join(root, ".vitehub/nitro/realtime/bus.mjs")] : []
     expect(config.nitro).toMatchObject({ plugins: [...durable, ...bus, join(root, ".vitehub/nitro/realtime/content-live.mjs")] })
