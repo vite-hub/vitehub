@@ -28,7 +28,7 @@ function stream() {
 function app() {
   return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
     const { input } = operationRpcRequest(request?.body) as { input: { data: string, pathname: string } }
-    return operationRpcResponse(request?.body, { ok: true, value: { created: true, object: { customMetadata: {}, httpEtag: "\"abc\"", httpMetadata: {}, pathname: input.pathname, size: atob(input.data).length, uploadedAt: "2026-11-17T10:00:00.000Z" }, store: "default" } })
+    return operationRpcResponse(request?.body, { ok: true, value: { created: true, object: { metadata: {}, etag: "\"abc\"", pathname: input.pathname, size: atob(input.data).length, uploadedAt: "2026-11-17T10:00:00.000Z" }, store: "default" } })
   })
 }
 

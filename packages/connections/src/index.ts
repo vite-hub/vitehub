@@ -26,6 +26,8 @@ export type {
   ConnectionApprovalPage,
   ConnectionApprovalStatus,
   ConnectionCallOptions,
+  ConnectionBlueskyDefinition,
+  ConnectionBlueskyProvider,
   ConnectionChatGPTProvider,
   ConnectionChatGPTDefinition,
   ConnectionClient,

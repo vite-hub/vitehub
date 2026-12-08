@@ -2,21 +2,23 @@ import { randomUUID } from "node:crypto"
 import { hostname } from "node:os"
 
 import { invariant } from "@vite-hub/internal/invariant"
-import postgres from "postgres"
+import { isRecord } from "@vite-hub/internal/object"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { isQueueError, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
+import { isQueueError, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
-import { postgresTransactionQuery } from "../internal/postgres-transaction.ts"
+import { openPostgresQueueDriver, postgresQueueDriver } from "../internal/postgres-driver.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
 
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
+import type { PostgresQueueDriver, PostgresQueueQuery } from "../internal/postgres-driver.ts"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
 import type { QueueRetryLater } from "../internal/retry-later.ts"
 
@@ -34,14 +36,11 @@ export const postgresQueueDrainTimeoutMs = 10_000
 
 type DeliveryError = QueueDeliveryErrorDetails
 
-/** A postgres.js client. */
-export type PostgresQueueSql = postgres.Sql
-
 /**
- * Where the jobs are. `client` borrows the postgres.js client of the app's Database, which keeps owning it. `url` opens
- * a client that the engine owns and closes.
+ * Where the jobs are. `client` borrows the client of the app's Database, a postgres.js client or a node-postgres `Pool`,
+ * and the Database keeps owning it. `url` opens a postgres.js client that the engine owns and closes.
  */
-export type PostgresQueueConnection = { client: PostgresQueueSql } | { url: string }
+export type PostgresQueueConnection = { client: unknown } | { url: string }
 
 export interface PostgresQueueEngineOptions {
   connection: PostgresQueueConnection
@@ -82,7 +81,7 @@ export interface PostgresQueueEngine extends QueueJobStore {
   readonly workerId: string
 }
 
-interface JobRow {
+interface JobRow extends Record<string, unknown> {
   attempts: number
   created_at: string
   failed_at: string | null
@@ -102,6 +101,10 @@ const identifier = /^[a-z_][a-z\d_]{0,62}$/
 const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
 const cursorTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/
 
+function uuidArrayText(ids: readonly string[]): string {
+  return `{${ids.join(",")}}`
+}
+
 function isCursorTimestamp(timestamp: string): boolean {
   if (!cursorTimestampPattern.test(timestamp) || timestamp.startsWith("0000-")) return false
   const wallTime = timestamp.slice(0, 19)
@@ -109,17 +112,24 @@ function isCursorTimestamp(timestamp: string): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === wallTime
 }
 
-/** Returns `true` for a postgres.js client, such as the `$client` of a Postgres Database. */
-export function isPostgresQueueSql(value: unknown): value is PostgresQueueSql {
-  return typeof value === "function"
-    && ["begin", "end", "listen", "unsafe"].every(name => typeof Reflect.get(value, name) === "function")
+class SqlFragment {
+  readonly strings: readonly string[]
+  readonly values: readonly unknown[]
+  constructor(strings: readonly string[], values: readonly unknown[]) {
+    this.strings = strings
+    this.values = values
+  }
 }
 
-/** The host, port, and database of the client without credentials, for logs, `vitehub queue list`, and the Console. */
-export function describePostgresQueueLocation(sql: PostgresQueueSql, table: string): string {
-  const { database, host, port } = sql.options
-  const hosts = host.map((name, index) => `${name}${port[index] ? `:${port[index]}` : ""}`).join(",")
-  return `postgres://${hosts}/${database} (table ${table})`
+const sql = (strings: TemplateStringsArray, ...values: unknown[]) => new SqlFragment(strings, values)
+
+const raw = (text: string) => new SqlFragment([text], [])
+
+function compile(fragment: SqlFragment, params: unknown[]): string {
+  return fragment.strings.reduce((text, part, index) => {
+    const value = fragment.values[index - 1]
+    return `${text}${value instanceof SqlFragment ? compile(value, params) : `$${params.push(value)}`}${part}`
+  })
 }
 
 const iso = (date: string) => new Date(date).toISOString()
@@ -140,24 +150,38 @@ function toJobSummary(row: JobRow): LocalQueueJob {
 export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): PostgresQueueEngine {
   const table = options.table ?? postgresQueueTable
   invariant(identifier.test(table), "the Queue table name is a lowercase SQL identifier, because only the Queue runtime and its tests choose it")
-  const rules: LocalQueueDeliveryRules = { ...localQueueDeliveryRules.postgres, unsupportedOptions: postgresUnsupportedEnqueueOptions }
+  const rules: LocalQueueDeliveryRules = { ...localQueueDeliveryRules.postgres, unsupportedOptions: queueUnsupportedEnqueueOptions(queueCapabilities("postgres")) }
   const lockSeconds = options.lockSeconds ?? postgresQueueLockSeconds
   const pollIntervalMs = options.pollIntervalMs ?? postgresQueuePollIntervalMs
   const drainTimeoutMs = options.drainTimeoutMs ?? postgresQueueDrainTimeoutMs
   const workerId = options.workerId ?? `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`
   const channel = table
   const ownsClient = "url" in options.connection
-  const sql = "url" in options.connection ? postgres(options.connection.url, { onnotice: () => {} }) : options.connection.client
-  let control: PostgresQueueSql | undefined
-  function controlClient() {
-    if (ownsClient) return sql
-    if (control) return control
-    const client: unknown = Reflect.apply(postgres, undefined, [{ ...sql.options, max: 1, idle_timeout: 20 }])
-    invariant(isPostgresQueueSql(client), "postgres.js returns a SQL client from its parsed options")
-    return control = client
+  const borrowed = "client" in options.connection ? postgresQueueDriver(options.connection.client) : undefined
+  let opened: Promise<PostgresQueueDriver> | undefined
+  function db(): Promise<PostgresQueueDriver> {
+    if ("url" in options.connection) return opened ??= openPostgresQueueDriver(options.connection.url)
+    invariant(borrowed, "the Queue runtime passes the client of a Database only when it is postgres.js or a node-postgres Pool")
+    return Promise.resolve(borrowed)
   }
-  const base = describePostgresQueueLocation(sql, table)
-  const t = sql(table)
+  let control: Promise<PostgresQueueDriver> | undefined
+  function ownConnection(): Promise<PostgresQueueDriver> {
+    if (ownsClient) return db()
+    return control ??= db().then(driver => driver.single())
+  }
+  async function run(fragment: SqlFragment, query?: PostgresQueueQuery) {
+    const params: unknown[] = []
+    const text = compile(fragment, params)
+    return await (query ?? (await db()).query)(text, params)
+  }
+  async function jobRows(fragment: SqlFragment): Promise<JobRow[]> {
+    // SAFETY: these queue statements select the fixed job columns with timestamps converted to text.
+    return (await run(fragment)).rows as JobRow[]
+  }
+  const parsedUrl = "url" in options.connection ? URL.parse(options.connection.url) : undefined
+  const location = borrowed?.location ?? (parsedUrl?.hostname ? `${parsedUrl.host}${parsedUrl.pathname}` : undefined)
+  const base = `${location ? `postgres://${location}` : "Postgres"} (table ${table})`
+  const t = raw(`"${table}"`)
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at`
 
   const running = new Map<string, Promise<void>>()
@@ -173,16 +197,16 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let closed = false
 
   function ensureTable(): Promise<void> {
-    const sql = controlClient()
     ready ??= (async () => {
+      const control = await ownConnection()
       try {
-        await sql`select 1 from ${t} limit 0`
+        await run(sql`select 1 from ${t} limit 0`, control.query)
         return
       }
       catch {}
-      await sql.begin(async (tx) => {
-        await tx`select pg_advisory_xact_lock(hashtext(${`vitehub:queue:${table}`}))`
-        await tx`create table if not exists ${t} (
+      await control.begin(async (tx) => {
+        await run(sql`select pg_advisory_xact_lock(hashtext(${`vitehub:queue:${table}`}))`, tx)
+        await run(sql`create table if not exists ${t} (
           id uuid primary key,
           message_id text not null,
           queue text not null,
@@ -197,11 +221,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           created_at timestamptz not null default now(),
           updated_at timestamptz not null default now(),
           failed_at timestamptz
-        )`
-        await tx`create unique index if not exists ${sql(`${table}_idempotency`)} on ${t} (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'`
-        await tx`create index if not exists ${sql(`${table}_due`)} on ${t} (queue, run_at) where status <> 'dead'`
-        await tx`create index if not exists ${sql(`${table}_message`)} on ${t} (message_id)`
-        await tx`create index if not exists ${sql(`${table}_listing`)} on ${t} (created_at desc, id desc)`
+        )`, tx)
+        await run(sql`create unique index if not exists ${raw(`"${table}_idempotency"`)} on ${t} (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'`, tx)
+        await run(sql`create index if not exists ${raw(`"${table}_due"`)} on ${t} (queue, run_at) where status <> 'dead'`, tx)
+        await run(sql`create index if not exists ${raw(`"${table}_message"`)} on ${t} (message_id)`, tx)
+        await run(sql`create index if not exists ${raw(`"${table}_listing"`)} on ${t} (created_at desc, id desc)`, tx)
       })
     })().catch((error: unknown) => {
       ready = undefined
@@ -276,11 +300,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   }
 
   async function claim(queue: string, limit: number): Promise<JobRow[]> {
-    return await sql<JobRow[]>`
+    return await jobRows(sql`
       with next_jobs as materialized (
         select id as claim_id from ${t}
         where queue = ${queue} and run_at <= now() and (status = 'pending' or (status = 'running' and locked_until < now()))
-        ${running.size ? sql`and id not in ${sql([...running.keys()])}` : sql``}
+        and id <> all(${uuidArrayText([...running.keys()])}::text::uuid[])
         order by run_at, created_at
         for update skip locked
         limit ${limit}
@@ -288,7 +312,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       update ${t} set status = 'running', attempts = attempts + 1, locked_by = ${workerId},
         locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
       from next_jobs where id = next_jobs.claim_id
-      returning id, message_id, queue, payload, payload is null as no_payload, attempts, status, ${times}, last_error, idempotency_key, true as locked`
+      returning id, message_id, queue, payload, payload is null as no_payload, attempts, status, ${times}, last_error, idempotency_key, true as locked`)
   }
 
   function start(row: JobRow) {
@@ -302,9 +326,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   }
 
   async function markDead(row: JobRow, error: DeliveryError, reason: string) {
-    const result = await sql`update ${t} set status = 'dead', last_error = ${JSON.stringify(error)}::text::jsonb, failed_at = now(), locked_by = null,
-      locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
-    if (!result.count) return
+    const { count } = await run(sql`update ${t} set status = 'dead', last_error = ${JSON.stringify(error)}::text::jsonb, failed_at = now(), locked_by = null,
+      locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
+    if (!count) return
     console.error(`[vitehub:queue] The postgres provider stopped delivery of a "${row.queue}" job ${reason}. The job stays in ${base}.`)
   }
 
@@ -323,8 +347,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     let handling = true
     const claim = new AbortController()
     const renew = setInterval(() => {
-      void sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
-        where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`.then((result) => {
+      void run(sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
+        where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`).then((result) => {
         if (!result.count && handling) {
           clearInterval(renew)
           renewals.delete(renew)
@@ -341,7 +365,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      retryLater = await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
+      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: iso(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
     }
     catch (error) {
       failure = { error }
@@ -353,12 +377,12 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     }
     try {
       if (retryLater) {
-        await sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retryLater.delaySeconds}), locked_by = null,
-          locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
+        await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retryLater.delaySeconds}), locked_by = null,
+          locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
         return
       }
       if (!failure) {
-        await sql`delete from ${t} where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
+        await run(sql`delete from ${t} where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
         return
       }
       const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
@@ -368,9 +392,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         await markDead(row, report, `after ${row.attempts} attempts`)
         return
       }
-      await sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retries.delayMs(row.attempts) / 1000}),
+      await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retries.delayMs(row.attempts) / 1000}),
         last_error = ${JSON.stringify(report)}::text::jsonb, locked_by = null, locked_until = null, updated_at = now()
-        where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
+        where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
     }
     catch (storeError) {
       console.error(`[vitehub:queue] The postgres provider cannot update a job in ${base}. The job runs again when its claim ends.`, storeError)
@@ -382,25 +406,47 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   async function findJob(id: string, payload: boolean): Promise<JobRow | undefined> {
     await ensureTable()
-    const [row] = await sql<JobRow[]>`select ${columns}${payload ? sql`, payload, payload is null as no_payload` : sql``} from ${t}
-      where message_id = ${id} order by created_at desc limit 1`
+    const [row] = await jobRows(sql`select ${columns}${payload ? sql`, payload, payload is null as no_payload` : sql``} from ${t}
+      where message_id = ${id} order by created_at desc limit 1`)
     return row
   }
 
   async function notify(queue: string) {
-    await sql`select pg_notify(${channel}, ${queue})`
+    await run(sql`select pg_notify(${channel}, ${queue})`)
   }
 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
 
-  async function enqueueInTransaction(queue: string, prepared: readonly { delaySeconds: number, entry: LocalQueueEntry, text: string | undefined }[], transaction: QueueTransaction) {
-    const query = postgresTransactionQuery(transaction)
+  function transactionQuery(transaction: QueueTransaction) {
+    if (typeof Reflect.get(transaction, "$query") !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    return async (text: string, params: readonly unknown[]) => {
+      try {
+        return await transaction.$query(text, params)
+      }
+      catch (error) {
+        const code = isRecord(error) ? error.code : undefined
+        if (code === "DATABASE_TRANSACTION_ENDED") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "scope" })
+        if (code === "DATABASE_TRANSACTION_QUERY_UNSUPPORTED") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+        throw error
+      }
+    }
+  }
+
+  type PreparedJob = { delaySeconds: number, entry: LocalQueueEntry, text: string | undefined }
+
+  async function enqueueInTransaction(queue: string, prepared: readonly PreparedJob[], transaction: QueueTransaction) {
+    const query = transactionQuery(transaction)
     await ensureTable()
-    const [ours] = await controlClient().unsafe<Record<string, unknown>[]>(identityQuery)
+    const { rows: [ours] } = await (await ownConnection()).query(identityQuery)
     const [theirs] = await query(identityQuery, [])
     if (!ours?.relation || !theirs || ["database", "started", "relation"].some(key => theirs[key] !== ours[key])) {
       throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
     }
+    return await insertJobs(queue, prepared, query)
+  }
+
+  /** Inserts the jobs and notifies the workers, which see both only after the transaction of `query` commits. */
+  async function insertJobs(queue: string, prepared: readonly PreparedJob[], query: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>) {
     const accepted: string[] = []
     for (const { delaySeconds, entry, text } of prepared) {
       const [row] = await query(`with inserted as (
@@ -417,7 +463,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   }
 
   function isDuplicateKey(error: unknown): boolean {
-    return error instanceof postgres.PostgresError && error.code === "23505"
+    return isRecord(error) && error.code === "23505"
   }
 
   const keyHeld = sql`job.idempotency_key is not null and exists (
@@ -425,11 +471,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       and (other.status <> 'dead' or (coalesce(other.failed_at, '-infinity'), other.id) > (coalesce(job.failed_at, '-infinity'), job.id)))`
 
   async function reviveDead(ids: readonly string[]): Promise<string[]> {
-    const rows = await sql<{ id: string }[]>`update ${t} as job set status = 'pending', attempts = 0, last_error = null, failed_at = null,
+    const { rows: revived } = await run(sql`update ${t} as job set status = 'pending', attempts = 0, last_error = null, failed_at = null,
         run_at = now(), updated_at = now()
-      where job.id in ${sql(ids)} and job.status = 'dead' and not (${keyHeld})
-      returning job.id`
-    return rows.map(row => row.id)
+      where job.id = any(${uuidArrayText(ids)}::text::uuid[]) and job.status = 'dead' and not (${keyHeld})
+      returning job.id`)
+    return revived.map(row => String(row.id))
   }
 
   return {
@@ -441,8 +487,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         : filter.state === "pending"
           ? sql`(status = 'pending' or (status = 'running' and locked_until < now()))`
           : sql`not (status = 'running' and locked_until >= now())`
-      const result = await sql`delete from ${t} where ${state}${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}`
-      return result.count
+      const { count } = await run(sql`delete from ${t} where ${state}${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}`)
+      return count
     },
     async close() {
       if (closed) return
@@ -463,32 +509,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       renewals.clear()
       if (running.size) console.warn(`[vitehub:queue] The postgres provider stopped with ${running.size} running job${running.size === 1 ? "" : "s"}. Another instance runs ${running.size === 1 ? "it" : "them"} again in ${lockSeconds} s.`)
       await unlisten?.().catch(() => {})
-      if (control) await control.end({ timeout: 5 })
-      if (ownsClient) await sql.end({ timeout: 5 })
+      if (control) await (await control).end()
+      if (opened) await (await opened).end()
     },
     async enqueue(queue, entries, transaction) {
-      const prepared = entries.map((entry) => {
-        const text = JSON.stringify(entry.payload)
-        return { delaySeconds: delayMs(entry.delaySeconds, rules) / 1000, entry, text }
-      })
+      const prepared = entries.map(entry => ({ delaySeconds: delayMs(entry.delaySeconds, rules) / 1000, entry, text: JSON.stringify(entry.payload) }))
       if (transaction !== undefined) return await enqueueInTransaction(queue, prepared, transaction)
       await ensureTable()
-      const ids = await sql.begin(async (tx) => {
-        const accepted: string[] = []
-        for (const { delaySeconds, entry, text } of prepared) {
-          const [row] = await tx<{ message_id: string }[]>`
-            insert into ${t} (id, message_id, queue, payload, run_at, idempotency_key)
-            values (${randomUUID()}, ${entry.id}, ${queue}, ${text === undefined ? null : text}::text::jsonb,
-              now() + make_interval(secs => ${delaySeconds}), ${entry.idempotencyKey ?? null})
-            on conflict (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'
-            do update set updated_at = ${t}.updated_at
-            returning message_id`
-          accepted.push(row!.message_id)
-        }
-        await tx`select pg_notify(${channel}, ${queue})`
-        return accepted
-      })
-      return ids
+      return await (await db()).begin(tx => insertJobs(queue, prepared, async (text, params) => (await tx(text, params)).rows))
     },
     async job(id): Promise<LocalQueueJobDetail | undefined> {
       const row = await findJob(id, true)
@@ -512,13 +540,13 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         : filter.state === "pending"
           ? sql` and (status = 'pending' or (status = 'running' and locked_until < now()))`
           : filter.state === "dead" ? sql` and status = 'dead'` : sql``
-      const rows = await sql<JobRow[]>`select ${columns} from ${t}
+      const found = await jobRows(sql`select ${columns} from ${t}
         where true${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}${state}${after ? sql` and (created_at, id) < (${after.at}::text::timestamptz, ${after.id}::uuid)` : sql``}
-        order by ${t}.created_at desc, ${t}.id desc limit ${limit + 1}`
-      const page = rows.slice(0, limit)
+        order by ${t}.created_at desc, ${t}.id desc limit ${limit + 1}`)
+      const page = found.slice(0, limit)
       const last = page.at(-1)
       return {
-        ...(rows.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: last.created_at, id: last.id }) } : {}),
+        ...(found.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: last.created_at, id: last.id }) } : {}),
         jobs: page.map(toJobSummary),
       }
     },
@@ -530,10 +558,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       let updated: JobRow | undefined
       try {
         [updated] = row.status === "dead"
-          ? await sql<JobRow[]>`update ${t} set status = 'pending', attempts = 0, last_error = null, failed_at = null,
-              run_at = now(), updated_at = now() where id = ${row.id} and status = 'dead' returning ${columns}`
-          : await sql<JobRow[]>`update ${t} set run_at = now(), updated_at = now()
-              where id = ${row.id} and not (status = 'running' and locked_until >= now()) returning ${columns}`
+          ? await jobRows(sql`update ${t} set status = 'pending', attempts = 0, last_error = null, failed_at = null,
+              run_at = now(), updated_at = now() where id = ${row.id} and status = 'dead' returning ${columns}`)
+          : await jobRows(sql`update ${t} set run_at = now(), updated_at = now()
+              where id = ${row.id} and not (status = 'running' and locked_until >= now()) returning ${columns}`)
       }
       catch (error) {
         if (isDuplicateKey(error)) return "duplicate"
@@ -545,14 +573,15 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     },
     async retryDead(queue): Promise<QueueRetryDeadResult> {
       await ensureTable()
-      const initiallyBlocked = new Set((await sql<{ id: string }[]>`select job.id from ${t} as job
-        where job.queue = ${queue} and job.status = 'dead' and ${keyHeld}`).map(row => row.id))
+      const initiallyBlocked = new Set((await run(sql`select job.id from ${t} as job
+        where job.queue = ${queue} and job.status = 'dead' and ${keyHeld}`)).rows.map(row => String(row.id)))
       const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
       let after: string | undefined
       for (;;) {
-        const batch = await sql<{ id: string, message_id: string }[]>`select id, message_id from ${t}
-          where queue = ${queue} and status = 'dead'${after === undefined ? sql`` : sql` and id > ${after}`}
-          order by id limit ${retryDeadBatchSize}`
+        const { rows: candidates } = await run(sql`select id, message_id from ${t}
+          where queue = ${queue} and status = 'dead'${after === undefined ? sql`` : sql` and id > ${after}::uuid`}
+          order by id limit ${retryDeadBatchSize}`)
+        const batch = candidates.map(row => ({ id: String(row.id), message_id: String(row.message_id) }))
         if (!batch.length) break
         after = batch.at(-1)!.id
         const eligible = batch.filter(row => !initiallyBlocked.has(row.id))
@@ -583,8 +612,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       if (closed) return Promise.resolve()
       started ??= (async () => {
         try {
-          const listener = await sql.listen(channel, () => wake())
-          unlisten = listener.unlisten
+          unlisten = await (await db()).listen(channel, () => wake())
         }
         catch (error) {
           console.warn(`[vitehub:queue] The postgres provider cannot LISTEN on ${base}. It checks for jobs every ${pollIntervalMs} ms.`, error)
@@ -595,13 +623,15 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     },
     async status(): Promise<LocalQueueStatus> {
       await ensureTable()
-      const rows = await sql<{ dead: number, pending: number, queue: string, running: number }[]>`select queue,
+      const { rows: counts } = await run(sql`select queue,
         count(*) filter (where status = 'dead')::int as dead,
         count(*) filter (where status = 'running' and locked_until >= now())::int as running,
         count(*) filter (where status = 'pending' or (status = 'running' and locked_until < now()))::int as pending
-        from ${t} group by queue`
+        from ${t} group by queue`)
       const queues: LocalQueueStatus["queues"] = {}
-      for (const { queue, ...counts } of rows) queues[queue] = counts
+      for (const { queue, dead, pending, running } of counts) {
+        queues[String(queue)] = { dead: Number(dead), pending: Number(pending), running: Number(running) }
+      }
       return { base, durability: "shared", queues }
     },
     workerId,
@@ -621,7 +651,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
     queue,
     async send(payload, options) {
       const normalized = normalizeQueueEnqueueInput(payload, options)
-      const optionsError = queueUnsupportedOptionsError(normalized.options, "postgres", engine.rules.unsupportedOptions)
+      const optionsError = queueUnsupportedOptionsError(normalized.options, "postgres", queueCapabilities("postgres"))
       if (optionsError) return [optionsError, undefined]
       const [timeError, times] = readQueueTimes(normalized.options)
       if (timeError) return [timeError, undefined]
@@ -636,13 +666,13 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       return [undefined, { messageId: ids[0], status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueBatchOptionsError("postgres", options, items)
+      const removed = queueBatchOptionsError("postgres", queueCapabilities("postgres"), options, items)
       if (removed) return [removed, undefined]
       const entries: LocalQueueEntry[] = []
       for (const item of items) {
         const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay })
         if (timeError) return [timeError, undefined]
-        entries.push({ delaySeconds: times.delaySeconds, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.body })
+        entries.push({ delaySeconds: times.delaySeconds, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.payload })
       }
       const [error, ids] = await queueProviderResult("postgres", "send-batch", () => enqueue(entries))
       if (error) return [error, undefined]

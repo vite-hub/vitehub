@@ -44,13 +44,13 @@ function localHost(): WorkspaceSessionHost {
       async mkdir(path, options) {
         await mkdir(path, { recursive: options?.recursive })
       },
-      async read(path) {
+      async readFile(path) {
         return await readFile(path).then(content => new Uint8Array(content), () => null)
       },
-      async remove(path, options) {
+      async rm(path, options) {
         await rm(path, { force: true, recursive: options?.recursive })
       },
-      async write(path, content) {
+      async writeFile(path, content) {
         await mkdir(posix.dirname(path), { recursive: true })
         await writeFile(path, content)
       },
@@ -100,9 +100,9 @@ describe("hosted Workspace Sessions on a disposable target", () => {
     const workspaceRead = vi.spyOn(docs, "readFile")
     const hostCalls = [
       vi.spyOn(host.files, "list"),
-      vi.spyOn(host.files, "read"),
-      vi.spyOn(host.files, "remove"),
-      vi.spyOn(host.files, "write"),
+      vi.spyOn(host.files, "readFile"),
+      vi.spyOn(host.files, "rm"),
+      vi.spyOn(host.files, "writeFile"),
     ]
 
     await session.close()
@@ -143,9 +143,9 @@ describe("hosted Workspace Sessions on a disposable target", () => {
     const docs = await docsWorkspace()
     const host = localHost()
     const root = await target()
-    const write = host.files.write.bind(host.files)
+    const write = host.files.writeFile.bind(host.files)
     let writes = 0
-    host.files.write = async (path, content, options) => {
+    host.files.writeFile = async (path, content, options) => {
       if (++writes === 2) throw new Error("host write failed")
       await write(path, content, options)
     }
@@ -203,7 +203,7 @@ describe("hosted Workspace Session baselines", () => {
   it("captures copied files and detects later Session edits", async () => {
     const docs = await docsWorkspace()
     const host = localHost()
-    const read = vi.spyOn(host.files, "read")
+    const read = vi.spyOn(host.files, "readFile")
     const root = await target()
 
     const session = await docs.startSession({ host, target: root })

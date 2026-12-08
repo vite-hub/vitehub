@@ -7,7 +7,7 @@ import { H3, setResponseHeader } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
-import { blobSignedRoute } from "../src/internal/fs-sign.ts"
+import { blobSignedRoute } from "../src/internal/signed-route.ts"
 import signedRoute, { handleSignedBlobRequest } from "../src/runtime/signed.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { setBlobRuntimeConfig } from "../src/runtime/state.ts"
@@ -136,7 +136,7 @@ describe("signed requests of the fs driver", () => {
     vi.setSystemTime(new Date("2026-11-10T12:00:59Z"))
     expect((await send(download.url)).status).toBe(200)
     vi.setSystemTime(new Date("2026-11-10T12:01:00Z"))
-    expect(await rejection(await send(download.url))).toMatchObject({ code: "BLOB_R0042", status: 403 })
+    expect(await rejection(await send(download.url))).toMatchObject({ code: "BLOB_SIGNED_LINK_EXPIRED", status: 403 })
   })
 
   it("rejects a tampered link", async () => {
@@ -153,7 +153,7 @@ describe("signed requests of the fs driver", () => {
       url.replace(`&signature=${signature}`, ""),
     ]
     for (const link of tampered) {
-      expect(await rejection(await send(link)), link).toMatchObject({ code: "BLOB_R0041", status: 403 })
+      expect(await rejection(await send(link)), link).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 403 })
     }
   })
 
@@ -161,7 +161,7 @@ describe("signed requests of the fs driver", () => {
     await blob.put("notes.txt", "hello")
     const { url } = await sign("notes.txt", { expiresIn: 60, method: "GET" })
     vi.stubEnv("VITEHUB_SECRET", "another-root-secret-of-32-characters")
-    expect(await rejection(await send(url))).toMatchObject({ code: "BLOB_R0041", status: 403 })
+    expect(await rejection(await send(url))).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 403 })
     vi.stubEnv("VITEHUB_SECRET", secret)
     configure()
     expect((await send(url)).status).toBe(200)
@@ -172,18 +172,18 @@ describe("signed requests of the fs driver", () => {
     const download = await sign("notes.txt", { expiresIn: 60, method: "GET" })
     const upload = await sign("notes.txt", { expiresIn: 60, method: "PUT" })
 
-    expect(await rejection(await send(download.url, { body: "changed", method: "PUT" }))).toMatchObject({ code: "BLOB_R0041", status: 403 })
-    expect(await rejection(await send(upload.url))).toMatchObject({ code: "BLOB_R0041", status: 403 })
+    expect(await rejection(await send(download.url, { body: "changed", method: "PUT" }))).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 403 })
+    expect(await rejection(await send(upload.url))).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 403 })
     const deleted = await send(download.url, { method: "DELETE" })
     expect(deleted.headers.get("allow")).toBe("GET, PUT")
-    expect(await rejection(deleted)).toMatchObject({ code: "BLOB_R0041", status: 405 })
+    expect(await rejection(deleted)).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 405 })
     expect(await (await blob.get("notes.txt"))[1]?.text()).toBe("hello")
   })
 
   it("rejects another content type than the link binds", async () => {
     const upload = await sign("avatar.png", { contentType: "image/png", expiresIn: 60, method: "PUT" })
     const response = await send(upload.url, { body: "<svg/>", headers: { "Content-Type": "image/svg+xml" }, method: "PUT" })
-    expect(await rejection(response)).toMatchObject({ code: "BLOB_R0041", status: 403 })
+    expect(await rejection(response)).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 403 })
     expect((await blob.head("avatar.png"))[1]).toBeNull()
   })
 
@@ -191,7 +191,7 @@ describe("signed requests of the fs driver", () => {
     const upload = await sign("avatar.png", { expiresIn: 60, maxSize: "4B", method: "PUT" })
 
     const declared = await send(upload.url, { body: "12345", method: "PUT" })
-    expect(await rejection(declared)).toMatchObject({ code: "BLOB_R0043", status: 413 })
+    expect(await rejection(declared)).toMatchObject({ code: "BLOB_SIGNED_BODY_TOO_LARGE", status: 413 })
 
     const stream = new ReadableStream({
       start(controller) {
@@ -201,7 +201,7 @@ describe("signed requests of the fs driver", () => {
       },
     })
     const streamed = await send(upload.url, { body: stream, duplex: "half", method: "PUT" } as RequestInit)
-    expect(await rejection(streamed)).toMatchObject({ code: "BLOB_R0043", status: 413 })
+    expect(await rejection(streamed)).toMatchObject({ code: "BLOB_SIGNED_BODY_TOO_LARGE", status: 413 })
     expect((await blob.head("avatar.png"))[1]).toBeNull()
 
     expect((await send(upload.url, { body: "1234", method: "PUT" })).status).toBe(200)
@@ -241,10 +241,10 @@ describe("signed requests of the fs driver", () => {
     expect(upload.headers).toEqual({ "Content-Type": "audio/mpeg" })
 
     const declared = await send(upload.url, { body: "12345", headers: { ...upload.headers, "Content-Length": "5" }, method: "PUT" })
-    expect(await rejection(declared)).toMatchObject({ code: "BLOB_R0041", status: 403 })
+    expect(await rejection(declared)).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 403 })
     for (const body of ["12345", "123"]) {
       const response = await send(upload.url, { body, headers: upload.headers, method: "PUT" })
-      expect(await rejection(response), body).toMatchObject({ code: "BLOB_R0041", status: 403 })
+      expect(await rejection(response), body).toMatchObject({ code: "BLOB_SIGNED_LINK_INVALID", status: 403 })
     }
     expect((await blob.head("audio/source.mp3"))[1]).toBeNull()
     expect((await send(upload.url.replace("content-length=4", "content-length=5"), { body: "12345", headers: upload.headers, method: "PUT" })).status).toBe(403)
@@ -257,7 +257,7 @@ describe("signed requests of the fs driver", () => {
     vi.stubEnv("VITEHUB_SECRET", "")
     vi.stubEnv("NUXT_APP_SECRET", "")
     const [missing] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
-    expect(missing).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0040" } })
+    expect(missing).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_SECRET_MISSING" } })
     expect(missing?.cause).toHaveProperty("message", "The links of `fs` stores need VITEHUB_SECRET in the runtime environment.")
     vi.stubEnv("NUXT_APP_SECRET", secret)
     const [nuxtOnly] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
@@ -265,14 +265,14 @@ describe("signed requests of the fs driver", () => {
     vi.stubEnv("NUXT_APP_SECRET", "")
     vi.stubEnv("VITEHUB_SECRET", "short")
     const [short] = await blob.sign("notes.txt", { expiresIn: 60, method: "GET" })
-    expect(short).toMatchObject({ cause: { code: "BLOB_R0040" } })
+    expect(short).toMatchObject({ cause: { code: "BLOB_SECRET_MISSING" } })
 
     vi.stubEnv("VITEHUB_SECRET", secret)
     const [createOnly] = await blob.sign("notes.txt", { createOnly: true, expiresIn: 60, method: "PUT" })
-    expect(createOnly).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0025" } })
-    await expect(blob.sign("notes.txt", { expiresIn: 60, maxSize: "8 megabytes" as BlobSize, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_R0039" })
+    expect(createOnly).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "fs", operation: "signCreateOnly" } })
+    expect((await blob.sign("notes.txt", { expiresIn: 60, maxSize: "8 megabytes" as BlobSize, method: "PUT" }))[0]).toMatchObject({ code: "BLOB_SIGN_MAX_SIZE_INVALID" })
     for (const contentLength of [-1, 1.5, Number.NaN, "4" as unknown as number, 4n as unknown as number]) {
-      await expect(blob.sign("notes.txt", { contentLength, expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_SIGN_CONTENT_LENGTH_INVALID" })
+      expect((await blob.sign("notes.txt", { contentLength, expiresIn: 60, method: "PUT" }))[0]).toMatchObject({ code: "BLOB_SIGN_CONTENT_LENGTH_INVALID" })
     }
   })
 
@@ -286,6 +286,6 @@ describe("signed requests of the fs driver", () => {
       secretAccessKey: "secret-key",
     }))
     const [error] = await storage.sign("audio.mp3", { expiresIn: 60, maxSize: "8MB", method: "PUT" })
-    expect(error).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause: { code: "BLOB_R0025" } })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "cloudflare", operation: "signMaxSize" } })
   })
 })

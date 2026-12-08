@@ -1,5 +1,5 @@
 ---
-description: Off Cloudflare, read a page with runBrowserContent() and a URL, or open a session with browser.open() for other page steps.
+description: Off Cloudflare, a Browser action accepts the portable options only. Open a session with browser.open() for other page steps.
 ---
 
-Off Cloudflare, the quick action `content` needs a `url`. Use `runBrowserContent()` with that URL to read HTML. To navigate, read the title, or perform other page operations, open a session with `browser.open()`. Cloudflare Browser Run supports the full set of quick actions.
+Off Cloudflare, local Chromium and remote CDP run each Browser action in a page session. The action needs a `url` and accepts only the portable options: `timeout` (navigation, in milliseconds), `viewport`, `userAgent`, `waitForSelector` (`{ selector, timeout? }`), `screenshotOptions` (`type`, `quality`, `fullPage`), and `elements` for `scrape()`. Other Browser Run options, such as `authenticate` or `gotoOptions`, fail with this code instead of being ignored. For other page steps, open a session with `browser.open()`. Cloudflare Browser Run accepts all of its options.

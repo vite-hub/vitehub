@@ -40,7 +40,7 @@ function createWorkflowInstanceBinding(statuses: Map<string, string>) {
 function createReplayingStep(): CloudflareWorkflowStep {
   const results = new Set<string>()
   return {
-    do: async <TResult>(name: string, _options: unknown, run: () => TResult | Promise<TResult>): Promise<TResult> => {
+    do: async <TResult>(name: string, _options: unknown, run: () => Promise<TResult>): Promise<TResult> => {
       if (results.has(name)) throw new Error(`step.do(${name}) ran twice`)
       results.add(name)
       return await run()
@@ -116,7 +116,7 @@ describe("Cloudflare runs", () => {
       review: async () => ({
         default: defineWorkflow({
           concurrency: 3,
-          handler: async () => {
+          run: async () => {
             state.active++
             state.max = Math.max(state.max, state.active)
             await new Promise(resolve => setTimeout(resolve, 20))
@@ -138,7 +138,7 @@ describe("Cloudflare runs", () => {
   })
 
   it("fails with a coded error when the counter binding is missing", async () => {
-    const registry = { review: async () => ({ default: defineWorkflow({ concurrency: 1, handler: async () => null }) }) }
+    const registry = { review: async () => ({ default: defineWorkflow({ concurrency: 1, run: async () => null }) }) }
 
     await expect(runCloudflareWorkflow({ config: { driver: "cloudflare" }, env: {}, event: { instanceId: "review-1" }, name: "review", registry, step: createReplayingStep() }))
       .rejects.toMatchObject({ code: "WORKFLOW_CONCURRENCY_BINDING_MISSING" })

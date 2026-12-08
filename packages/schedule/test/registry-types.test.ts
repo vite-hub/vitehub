@@ -13,24 +13,36 @@ it.each(["@vite-hub/schedule", "vite-hub/schedule"])("checks %s Schedule names t
   try {
     await symlink(resolve(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "dir")
     await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, "server/schedules"), { recursive: true })
+    await writeFile(join(root, "server/schedules/daily-report.ts"), `import { defineSchedule } from ${JSON.stringify(importBase)}\nexport default defineSchedule({ cron: "0 8 * * *", run() {} })\n`)
+    await writeFile(join(root, "server/schedules/reminder.ts"), [
+      `import { defineSchedule } from ${JSON.stringify(importBase)}`,
+      'import type { StandardSchemaV1 } from "@standard-schema/spec"',
+      'declare const schema: StandardSchemaV1<{ email: string, sendAt: string }, { email: string, sendAt: Date }>',
+      "export default defineSchedule({ schema, run({ payload }) { const sendAt: Date = payload.sendAt; return [payload.email, sendAt] } })",
+      "",
+    ].join("\n"))
     await writeScheduleTypes(root, [{ handler: join(root, "server/schedules/daily-report.ts"), name: "daily-report" }], [{ handler: join(root, "server/schedules/reminder.ts"), name: "reminder", startable: true }], importBase)
     const consumer = join(root, "consumer.ts")
     await writeFile(consumer, [
-      `import { cancelSchedule, runSchedule, startSchedule } from ${JSON.stringify(importBase)}`,
-      'await runSchedule("daily-report")',
-      'await startSchedule("reminder", { at: "2026-11-28T09:00:00Z" })',
-      '// @ts-expect-error A typo in a Static Schedule name.',
-      'await runSchedule("daily-reprot")',
-      '// @ts-expect-error A Schedule without cron does not run by name.',
-      'await runSchedule("reminder")',
+      `import { useSchedule } from ${JSON.stringify(importBase)}`,
+      'await useSchedule("daily-report").run()',
+      'await useSchedule("reminder").start({ at: "2026-11-28T09:00:00Z", payload: { email: "a@b.c", sendAt: "2026-11-28T09:00:00Z" } })',
+      '// @ts-expect-error The payload is the schema input, not its output.',
+      'await useSchedule("reminder").start({ at: "2026-11-28T09:00:00Z", payload: { email: "a@b.c", sendAt: new Date() } })',
+      '// @ts-expect-error The payload must match the schema input.',
+      'await useSchedule("reminder").start({ at: "2026-11-28T09:00:00Z", payload: { name: "x" } })',
+      '// @ts-expect-error A Schedule with cron takes no payload.',
+      'await useSchedule("daily-report").run({ payload: { name: "x" } })',
+      'await useSchedule("reminder").run()',
+      '// @ts-expect-error A typo in a Schedule name.',
+      'useSchedule("daily-reprot")',
       '// @ts-expect-error A typo in a Schedule name without cron.',
-      'await startSchedule("remindr", { at: "2026-11-28T09:00:00Z" })',
-      '// @ts-expect-error A Static Schedule runs on its cron, so code does not start it.',
-      'await startSchedule("daily-report", { at: "2026-11-28T09:00:00Z" })',
+      'useSchedule("remindr")',
       'declare const name: string',
-      'await runSchedule(name)',
-      'await startSchedule(name, { at: "2026-11-28T09:00:00Z" })',
-      'await cancelSchedule(name)',
+      'await useSchedule(name).run()',
+      'await useSchedule(name).start({ at: "2026-11-28T09:00:00Z" })',
+      'await useSchedule(name).cancel("sched_1")',
     ].join("\n"))
     const program = ts.createProgram([consumer, join(root, ".vitehub/schedule.d.ts")], {
       allowImportingTsExtensions: true,
@@ -56,8 +68,8 @@ it("writes the Schedule names when Vite loads the config", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-types-plugin-"))
   try {
     await mkdir(join(root, "server/schedules"), { recursive: true })
-    await writeFile(join(root, "server/schedules/daily-report.ts"), "export default defineSchedule({ cron: '0 8 * * *', handler() {} })\n")
-    await writeFile(join(root, "server/schedules/reminder.ts"), "export default defineSchedule({ handler() {} })\n")
+    await writeFile(join(root, "server/schedules/daily-report.ts"), "export default defineSchedule({ cron: '0 8 * * *', run() {} })\n")
+    await writeFile(join(root, "server/schedules/reminder.ts"), "export default defineSchedule({ run() {} })\n")
 
     await (hubSchedule().config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => unknown)({ root }, { command: "serve", mode: "development" })
 
@@ -68,11 +80,8 @@ it("writes the Schedule names when Vite loads the config", async () => {
       "    generated: true",
       "  }",
       "  interface ScheduleRegistry {",
-      '    "daily-report": true',
-      '    "vitehub/started-schedules": true',
-      "  }",
-      "  interface StartableScheduleRegistry {",
-      '    "reminder": true',
+      '    "daily-report": typeof import("../server/schedules/daily-report.ts").default',
+      '    "reminder": typeof import("../server/schedules/reminder.ts").default',
       "  }",
       "}",
       "",

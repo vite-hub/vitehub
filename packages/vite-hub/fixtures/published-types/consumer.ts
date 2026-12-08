@@ -15,13 +15,14 @@ import * as agentSqliteState from "vite-hub/agent/state"
 import { useAgent, useChat } from "vite-hub/agent/vue"
 import * as authAgent from "vite-hub/auth/agent"
 import { createAuthClient, useUserSession } from "vite-hub/auth/vue"
+import { defineChannel, type ChannelEvent, type ChannelHandler } from "vite-hub/channels"
+import { discord, type ChatMention } from "vite-hub/channels/adapters"
 import type { SandboxDefinition } from "vite-hub/sandbox"
 import { useDatabase } from "vite-hub/database"
 import { defineEnvProvider, env, type SecretEnv } from "vite-hub/env"
 import * as markdownTemplate from "vite-hub/markdown-template"
 import viteHubNuxtModule from "vite-hub/nuxt"
 import * as scheduleOs from "vite-hub/schedule/os"
-import * as scheduleProcess from "vite-hub/schedule/runtime/process"
 import * as justBashShell from "vite-hub/shell/providers/just-bash"
 import * as cloudflareWorkspace from "vite-hub/workspace/cloudflare"
 import * as workspaceLoader from "vite-hub/workspace/loader"
@@ -43,7 +44,6 @@ export const appFacingModules = [
   authAgent,
   markdownTemplate,
   scheduleOs,
-  scheduleProcess,
   justBashShell,
   cloudflareWorkspace,
   workspaceLoader,
@@ -54,6 +54,8 @@ export const nuxtModule = viteHubNuxtModule
 export const customAuthClient = createAuthClient({ basePath: "/auth" })
 export const userSession = useUserSession(customAuthClient)
 export const supportChat = useChat(useAgent("support"))
+const onMention = ((event: ChannelEvent<ChatMention>) => event.data.thread) satisfies ChannelHandler<ChatMention>
+export const supportChannel = defineChannel({ adapter: discord(), on: { mention: onMention } })
 export const notesTable = useDatabase("default").schema.notes
 export const builtInAgent = defineAgent({
   capabilities: [otlp({

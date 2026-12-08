@@ -1,11 +1,13 @@
 import { downloadDisposition } from "../internal/active-content.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
 import { getActiveCloudflareBinding } from "../runtime/state.ts"
-import { r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
+import { cloudflareBindingCapabilities, r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
 
 import { AwsClient } from "aws4fetch"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { BlobDriverAdapter, BlobDriverByteRange, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartPart, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig, ResolvedFsBlobStoreConfig } from "../types.ts"
+import { cloudflareCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -17,7 +19,7 @@ interface R2ObjectLike {
   body?: ReadableStream
   customMetadata?: Record<string, string>
   httpEtag?: string
-  httpMetadata?: { contentType?: string }
+  httpMetadata?: R2HttpMetadataLike
   key: string
   size?: number
   uploaded?: Date
@@ -31,9 +33,14 @@ interface R2MultipartUploadLike {
   uploadPart(partNumber: number, value: BlobPutBody): Promise<BlobMultipartPart>
 }
 
+interface R2HttpMetadataLike {
+  cacheControl?: string
+  contentType?: string
+}
+
 interface R2PutOptionsLike {
   customMetadata?: Record<string, string>
-  httpMetadata?: { contentType?: string }
+  httpMetadata?: R2HttpMetadataLike
 }
 
 type R2PutCondition = { etagDoesNotMatch: "*" } | { etagMatches: string }
@@ -72,7 +79,7 @@ export function getOptionalBucket(options: ResolvedCloudflareR2BlobStoreConfig):
 export function getCloudflareDevFallback(options: ResolvedCloudflareR2BlobStoreConfig): ResolvedFsBlobStoreConfig | undefined {
   if (!options.localFallback || getOptionalBucket(options)) return undefined
   if (globalThis.navigator?.userAgent === "Cloudflare-Workers") {
-    throw blobErrorDiagnostics.BLOB_R0001({ message: `R2 binding "${options.binding}" not found in the dev runner. Add a local R2 binding or use the Node dev runner for the filesystem fallback.` })
+    throw blobErrorDiagnostics.BLOB_R2_BINDING_MISSING({ message: `R2 binding "${options.binding}" not found in the dev runner. Add a local R2 binding or use the Node dev runner for the filesystem fallback.` })
   }
   return options.localFallback
 }
@@ -80,19 +87,18 @@ export function getCloudflareDevFallback(options: ResolvedCloudflareR2BlobStoreC
 function getBucket(options: ResolvedCloudflareR2BlobStoreConfig): R2BucketLike {
   const binding = getOptionalBucket(options)
   if (!binding) {
-    throw blobErrorDiagnostics.BLOB_R0001({ message: `R2 binding "${options.binding}" not found` })
+    throw blobErrorDiagnostics.BLOB_R2_BINDING_MISSING({ message: `R2 binding "${options.binding}" not found` })
   }
 
   return binding
 }
 
 function mapObject(object: R2ObjectLike): BlobObject {
-  const contentType = object.httpMetadata?.contentType
   return {
-    contentType,
-    customMetadata: object.customMetadata || {},
-    httpEtag: object.httpEtag,
-    httpMetadata: contentType ? { contentType } : {},
+    cacheControl: object.httpMetadata?.cacheControl,
+    contentType: object.httpMetadata?.contentType,
+    etag: object.httpEtag,
+    metadata: object.customMetadata || {},
     pathname: object.key,
     size: object.size,
     uploadedAt: object.uploaded || new Date(),
@@ -114,15 +120,12 @@ function encodePathname(pathname: string): string {
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
-  if (signOptions.method === "PUT" && signOptions.maxSize !== undefined) {
-    throw blobErrorDiagnostics.BLOB_R0025({ message: "Cloudflare R2 cannot bind `maxSize` to a signed request. Bind the exact size with `contentLength`." })
-  }
   const accountId = runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
   const accessKeyId = r2Credential(options, "accessKeyId")
   const secretAccessKey = r2Credential(options, "secretAccessKey")
   const bucket = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
-    throw blobErrorDiagnostics.BLOB_R0002({ message: "Cloudflare R2 signed requests require `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName` HTTP credentials." })
+    throw unsupportedOperation("BLOB", cloudflareCapabilities, signOptions.method === "GET" ? "signGet" : "signPut")
   }
 
   const headers: Record<string, string> = {}
@@ -153,24 +156,104 @@ const r2MaximumListLimit = 1000
 
 function assertListPageCursor(result: { cursor?: string, truncated?: boolean }) {
   if (typeof result.truncated !== "boolean" || (result.truncated && !result.cursor) || (!result.truncated && result.cursor)) {
-    throw blobErrorDiagnostics.BLOB_R0033({ message: "Cloudflare R2 returned an invalid list page: `truncated` must be a boolean, and `cursor` is present only when `truncated` is true." })
+    throw blobErrorDiagnostics.BLOB_R2_LIST_PAGE_INVALID({ message: "Cloudflare R2 returned an invalid list page: `truncated` must be a boolean, and `cursor` is present only when `truncated` is true." })
+  }
+}
+
+type FixedLengthStreamCtor = new (expectedLength: number) => TransformStream<unknown, Uint8Array>
+
+function parseContentLength(value: string | undefined): number | undefined {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined
+  const length = Number(value)
+  return Number.isSafeInteger(length) ? length : undefined
+}
+
+function chunkBytes(value: unknown): Uint8Array | undefined {
+  return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined
+}
+
+async function ignoreCleanup(promise: Promise<unknown> | undefined): Promise<void> {
+  try {
+    await promise
+  }
+  catch {
+    // Cleanup errors do not matter after the write settles or fails.
+  }
+}
+
+async function copyStream(reader: ReadableStreamDefaultReader<unknown>, expected: number, writable?: WritableStream<unknown>): Promise<void> {
+  const writer = writable?.getWriter()
+  try {
+    let seen = 0
+    let tail: Uint8Array | undefined
+    for (let item = await reader.read(); !item.done; item = await reader.read()) {
+      const chunk = chunkBytes(item.value)
+      if (!chunk) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ problem: "chunk" })
+      if (chunk.byteLength === 0) continue
+      const next = seen + chunk.byteLength
+      if (next > expected) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ expected, problem: "length" })
+      if (next === expected) {
+        if (chunk.byteLength > 1) await writer?.write(chunk.subarray(0, chunk.byteLength - 1))
+        tail = chunk.slice(chunk.byteLength - 1)
+      }
+      else {
+        await writer?.write(chunk)
+      }
+      seen = next
+    }
+    if (seen !== expected) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ expected, problem: "length" })
+    if (tail) await writer?.write(tail)
+    await writer?.close()
+  }
+  catch (error) {
+    await ignoreCleanup(writer?.abort(error))
+    void ignoreCleanup(reader.cancel(error))
+    if (!writer) throw error
+  }
+  finally {
+    reader.releaseLock()
+    writer?.releaseLock()
+  }
+}
+
+async function withKnownLength<T>(body: BlobPutBody, putOptions: BlobPutOptions, run: (value: BlobPutBody) => Promise<T>): Promise<T> {
+  if (!(body instanceof ReadableStream)) return await run(body)
+  const length = parseContentLength(putOptions.contentLength)
+  const ctor: unknown = length === undefined ? undefined : Reflect.get(globalThis, "FixedLengthStream")
+  if (length === undefined || typeof ctor !== "function") return await run(body)
+  const reader = body.getReader()
+  if (length === 0) {
+    await copyStream(reader, 0)
+    return await run(new Uint8Array(0))
+  }
+  // SAFETY: workerd exposes FixedLengthStream as a TransformStream constructor taking the byte length.
+  const fixed = new (ctor as FixedLengthStreamCtor)(length)
+  void copyStream(reader, length, fixed.writable)
+  try {
+    return await run(fixed.readable)
+  }
+  finally {
+    void ignoreCleanup(reader.cancel())
+    void ignoreCleanup(fixed.readable.cancel())
   }
 }
 
 export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const putOptionsOf = (body: BlobPutBody, putOptions: BlobPutOptions): R2PutOptionsLike => ({
-    customMetadata: putOptions.customMetadata,
+    customMetadata: putOptions.metadata,
     httpMetadata: {
+      cacheControl: putOptions.cacheControl,
       contentType: putOptions.contentType || (isBlob(body) ? body.type : undefined),
     },
   })
   return {
     name: "cloudflare",
     options,
+    get capabilities() { return cloudflareBindingCapabilities(options) },
     async createMultipartUpload(pathname, multipartOptions) {
       return toDriverMultipartUpload(await getBucket(options).createMultipartUpload(pathname, {
-        customMetadata: multipartOptions.customMetadata,
-        httpMetadata: { contentType: multipartOptions.contentType },
+        customMetadata: multipartOptions.metadata,
+        httpMetadata: { cacheControl: multipartOptions.cacheControl, contentType: multipartOptions.contentType },
       }))
     },
     async resumeMultipartUpload(pathname, uploadId) {
@@ -232,20 +315,23 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       assertListPageCursor(result)
       const heldBlob = limit === 0 && result.objects.length > 0
       return {
-        blobs: limit === 0 ? [] : result.objects.map(mapObject),
         cursor: heldBlob ? unconsumedListCursor(cursor) : fromProviderListCursor(result.cursor),
-        folders: listOptions.folded ? result.delimitedPrefixes?.sort() : undefined,
-        hasMore: heldBlob || Boolean(result.truncated),
+        folders: listOptions.folded ? result.delimitedPrefixes?.sort() ?? [] : [],
+        items: limit === 0 ? [] : result.objects.map(mapObject),
       }
     },
     async put(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions = {}) {
-      return mapObject(await getBucket(options).put(pathname, body, putOptionsOf(body, putOptions)))
+      const bucket = getBucket(options)
+      const r2Options = putOptionsOf(body, putOptions)
+      return mapObject(await withKnownLength(body, putOptions, value => bucket.put(pathname, value, r2Options)))
     },
     async putIf(pathname, body, putOptions, condition) {
-      const object = await getBucket(options).put(pathname, body, {
+      const bucket = getBucket(options)
+      const r2Options = {
         ...putOptionsOf(body, putOptions),
         onlyIf: condition.type === "create" ? { etagDoesNotMatch: "*" } : { etagMatches: bareETag(condition.etag) },
-      })
+      }
+      const object = await withKnownLength(body, putOptions, value => bucket.put(pathname, value, r2Options))
       return object ? mapObject(object) : null
     },
     sign: (pathname, signOptions) => signRequest(options, pathname, signOptions),

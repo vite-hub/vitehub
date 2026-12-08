@@ -75,6 +75,8 @@ const agentCapabilities = {
 const movedLearningPages = new Map(Object.entries({
   "/docs/ui/built-for-vue": "/docs/getting-started/built-for-vue",
   "/docs/frameworks-hosts/migrate-from-nuxthub": "/docs/compare/nuxthub",
+  "/docs/frameworks-hosts/nuxt": "/docs/frameworks/nuxt",
+  "/docs/frameworks-hosts/nuxt-server-auto-imports": "/docs/frameworks/nuxt-server-auto-imports",
   "/docs/getting-started/migrate-from-nuxthub": "/docs/compare/nuxthub",
   "/docs/getting-started/concepts/workspace-and-sources": "/docs/workspace/concepts",
   "/docs/getting-started/concepts/auth-users-and-agent-invokers": "/docs/agents/invokers",
@@ -179,6 +181,9 @@ export const docsPageRedirects = {
 } satisfies Record<string, string>;
 
 export const docsLegacyFragmentRedirects = {
+  "/docs/frameworks-hosts": {
+    "choose-a-framework": "/docs/frameworks#pick-your-framework",
+  },
   "/docs/compare/nuxthub": {
     "where-nuxthub-is-stronger": "/docs/compare/nuxthub#compare-the-features",
     "what-nuxthub-has-that-vitehub-does-not": "/docs/compare/nuxthub#compare-the-features",
@@ -485,7 +490,7 @@ export const docsLegacyFragmentRedirects = {
     "set-up": "/docs/content/get-started#add-content",
     "define-the-collections": "/docs/content/get-started#add-content",
     "create-the-tables-and-resources": "/docs/content/get-started#create-the-tables",
-    "what-the-preset-adds": "/docs/cms/configure",
+    "what-the-preset-adds": "/docs/cms/configure#what-the-store-adds",
     options: "/docs/cms/configure",
     "github-store": "/docs/cms/configure",
     "what-is-stored-where": "/docs/cms/configure",
@@ -496,6 +501,12 @@ export const docsLegacyFragmentRedirects = {
     hosts: "/docs/cms/hosts",
     limits: "/docs/cms/limits-and-errors",
     errors: "/docs/cms/limits-and-errors",
+  },
+  "/docs/cms/configure": {
+    "what-the-preset-adds": "/docs/cms/configure#what-the-store-adds",
+  },
+  "/docs/cms/server-api": {
+    "select-the-preset": "/docs/cms/server-api#select-the-store",
   },
   "/docs/agents/channels": {
     "connect-a-web-chat": "/docs/agents/web-chat",
@@ -604,12 +615,15 @@ function rawMarkdownPath(path: string) {
   return `/raw${path}.md`;
 }
 
+export const workerRawMarkdownRedirects = new Map(
+  Object.entries(docsPageRedirects).map(([from, to]) => [rawMarkdownPath(from), rawMarkdownPath(to)]),
+);
+
 export function createDocsRedirectRouteRules(redirects: Record<string, string> = docsPageRedirects) {
   const routeRules: Record<string, { redirect: { status: 301, to: string } }> = {};
 
   for (const [from, to] of Object.entries(redirects)) {
     routeRules[from] = { redirect: { status: 301, to } };
-    routeRules[rawMarkdownPath(from)] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
   }
 
   for (const [from, to] of Object.entries({
@@ -625,6 +639,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     "/blog": "/learn",
     "/guides": "/learn",
     "/learn/decisions": "/learn/choices",
+    "/docs/workflows/concepts": "/docs/workflows",
   })) {
     routeRules[from] = { redirect: { status: 301, to } };
   }

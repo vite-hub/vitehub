@@ -40,7 +40,6 @@ it.each([false, true].flatMap(refresh => [false, true].map(reopen => ({ refresh,
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -64,7 +63,6 @@ it("preserves startup directories when retirement metadata fails before removal"
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -91,7 +89,6 @@ it("retains retry authority when removal and restoration both fail", async () =>
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -116,7 +113,6 @@ it.each([false, true])("restores failed startup removal without reviving complet
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -147,6 +143,5 @@ it("retries refresh directory cleanup after its retirement checkpoint fails", as
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })

@@ -1,6 +1,6 @@
 import type { AnyRelations, EmptyRelations, ExtractTablesFromSchema, ExtractTablesWithRelations } from "drizzle-orm"
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch"
-import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
+import type { PgAsyncDatabase, PgAsyncTransaction, PgQueryResultHKT, PgTransactionConfig } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 import type { ResolvedDatabaseContribution, ResolvedDatabaseMigrations } from "./contributions.ts"
 
@@ -33,7 +33,8 @@ export interface CloudflareD1BindingConfig {
   /**
    * Read from D1 read replicas through the Sessions API. Each request gets one D1 session. A request with a method
    * other than GET, HEAD, or OPTIONS starts on the primary and returns a bookmark cookie, so the same client reads its
-   * own writes next. Only native D1 bindings use it. D1 over HTTP and SQLite ignore it.
+   * own writes next. A GET, HEAD, or OPTIONS request returns it when its session may have written. Only native D1
+   * bindings use it. D1 over HTTP and SQLite ignore it.
    */
   readReplication?: boolean
 }
@@ -86,8 +87,9 @@ export interface DatabaseIntegrationOptions {
    * `file:` URL, such as the default local file. Postgres migrations hold an advisory lock, so several instances can
    * start together; run one server process per SQLite file. `true` migrates every database. `false` turns it off.
    *
-   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. It logs a
-   * migration that fails or loses data and keeps running. `false` turns this off too.
+   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. When the app
+   * sets `migrateOnStart`, `true` or an object, it migrates Postgres servers too. It logs a migration that fails or
+   * loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
     /** Apply migrations that drop tables or columns or delete rows. */
@@ -111,9 +113,24 @@ export interface DatabaseIntegrationOptions {
   projectRoot?: string
 }
 
-export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
+/**
+ * What the `database` option sets beyond the D1 options. `dialect: "postgresql"` describes the default Database of an
+ * app with no Definition file, such as one with an empty schema and hand-written SQL migrations. A Database Definition
+ * file replaces these Postgres options.
+ */
+export interface DatabaseDefaultOptions {
+  /** `http` for D1. `binding` and `hyperdriveId` for Postgres. */
+  cloudflare?: Pick<CloudflareD1BindingConfig, "http"> & CloudflareHyperdriveConfig
+  /** `url` and `authToken` for libSQL. `url`, `max`, and `replicas` for Postgres. */
+  connection?: DatabaseConnectionConfig & PostgresConnectionConfig
+  dialect?: DatabaseDialect
+  /** `cloudflare` selects D1 output. A Postgres driver needs `dialect: "postgresql"`. */
+  driver?: "cloudflare" | PostgresDatabaseDriver
+  /** Postgres only. The schema of the migration ledger. */
+  migrationsSchema?: string
 }
+
+export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Omit<Partial<DatabaseRuntimeD1Options>, "cloudflare" | "driver"> & DatabaseDefaultOptions
 
 export interface DatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
@@ -242,11 +259,28 @@ export type MergeDatabaseRelations<TSchema extends Record<string, unknown>, TPar
   }
 }
 
+/**
+ * A Drizzle transaction of a ViteHub Postgres Database, with `$query()` for SQL that has positional parameters.
+ * `$query()` is not `query`: Drizzle keeps `tx.query` for the relational API.
+ */
+export type PostgresTransaction<TRelations extends AnyRelations = EmptyRelations> = {
+  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>) => Promise<T>
+} & PgAsyncTransaction<PgQueryResultHKT, TRelations> & {
+  /**
+   * Runs one SQL statement with positional `$1`, `$2` parameters on this transaction and returns its rows as objects.
+   * It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. After the callback ends, it rejects with
+   * `DATABASE_TRANSACTION_ENDED`.
+   */
+  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
+}
+
 export type RuntimePostgresDatabase<
   TSchema extends Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
   TClient = unknown,
-> = PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
+> = {
+  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>, config?: PgTransactionConfig) => Promise<T>
+} & PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
   /**
    * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, a Drizzle
    * Postgres Pool for `driver: "drizzle-postgres"`, or a PGlite instance for `driver: "pglite"`. In development, the
@@ -258,6 +292,10 @@ export type RuntimePostgresDatabase<
    * database when there are no replicas, or when Hyperdrive or PGlite serves the database. Writes belong on `db`.
    */
   readonly $replica: PgAsyncDatabase<PgQueryResultHKT, TRelations>
+  /** Run the queries in order as one transaction: all of them commit, or none. A literal list types each result. */
+  batch<U extends BatchItem<"pg">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
+  /** Run a list of queries that the code builds. An empty list runs nothing and resolves `[]`. */
+  batch(queries: readonly BatchItem<"pg">[]): Promise<unknown[]>
 }
 
 export interface DatabaseDefinition<
@@ -379,9 +417,7 @@ export interface ResolvedDBViteConfig {
   migrationContributionsByDatabase: Record<string, ResolvedDatabaseMigrations[]>
 }
 
-export type DatabaseOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
-}
+export type DatabaseOptions = DatabaseNuxtIntegrationOptions
 
 export type DatabaseBuildOptions = DatabaseOptions & (false | {
   defaultD1?: { name: string, externalBindings: string[] }

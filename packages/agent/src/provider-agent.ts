@@ -114,7 +114,7 @@ import type {
   WorkspaceSessionOptions,
 } from "@vite-hub/workspace"
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
-import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-box.ts"
+import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
 import { cleanupRoot, codexRuntimeCleanupFailure, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finalizeLateRuntimeCreation, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
 import type { CodexCredentialHome, GeneratedProviderFile, PartitionedProviderSessionStore, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
@@ -1683,15 +1683,15 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
         await mkdir(path, options)
         options?.signal?.throwIfAborted()
       },
-      async read(path, options) {
+      async readFile(path, options) {
         return await readFile(path, { signal: options?.signal }).then(value => new Uint8Array(value), error => (error as NodeJS.ErrnoException).code === "ENOENT" ? null : Promise.reject(error))
       },
-      async remove(path, options) {
+      async rm(path, options) {
         options?.signal?.throwIfAborted()
         await rm(path, { force: true, recursive: options?.recursive })
         options?.signal?.throwIfAborted()
       },
-      async write(path, content, options) {
+      async writeFile(path, content, options) {
         options?.signal?.throwIfAborted()
         await mkdir(dirname(path), { recursive: true })
         await writeFile(path, content, { signal: options?.signal })

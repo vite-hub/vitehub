@@ -4,6 +4,13 @@ import { normalizePackageExports, packDefaults } from "@vite-hub/internal/packag
 
 const privateEntries = new Set(["./definition", "./operations", "./runtime/console", "./runtime/state"]);
 
+const exportNames = new Map([
+  ["./runtime", "./internal/runtime"],
+  ["./runtime/kv", "./internal/runtime/kv"],
+  ["./runtime/process", "./internal/runtime/process"],
+  ["./runtime/static", "./internal/runtime/static"],
+])
+
 export default defineConfig({
   pack: {
     ...packDefaults,
@@ -25,6 +32,7 @@ export default defineConfig({
       },
     }],
     entry: [
+      "src/capabilities.ts",
       "src/definition.ts",
       "src/durability.ts",
       "src/index.ts",
@@ -40,7 +48,7 @@ export default defineConfig({
     ],
     exports: {
       customExports(exports) {
-        return normalizePackageExports(Object.fromEntries(Object.entries(exports).filter(([key]) => !privateEntries.has(key))));
+        return normalizePackageExports(Object.fromEntries(Object.entries(exports).filter(([key]) => !privateEntries.has(key)).map(([key, value]) => [exportNames.get(key) ?? key, value])));
       },
       inlinedDependencies: false,
     },

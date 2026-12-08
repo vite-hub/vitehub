@@ -146,8 +146,7 @@ export async function switchConsoleTeam(teamId: string): Promise<void> {
 export async function createConsoleTeam(name: string): Promise<void> {
   const trimmed = name.replace(/\s+/g, " ").trim()
   if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a team name.")
-  const slug = `${trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "team"}-${crypto.randomUUID().slice(0, 6)}`
-  const { team } = await consoleOperation("teams.create", { name: trimmed, slug })
+  const { team } = await consoleOperation("teams.create", { name: trimmed })
   await switchConsoleTeam(team.id)
 }
 

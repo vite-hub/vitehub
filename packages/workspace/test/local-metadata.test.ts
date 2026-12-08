@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
@@ -15,10 +15,30 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "workspace-local-metadata-"))
   roots.push(directory)
   const root = join(directory, "workspace")
-  const metadataPath = `${root}.meta.json`
+  const metadataPath = join(root, ".vitehub", "metadata.json")
+  await mkdir(join(root, ".vitehub"), { recursive: true })
   await writeFile(metadataPath, JSON.stringify({ ready: "persisted" }))
   return { root, metadataPath, store: createLocalWorkspaceStore(root) }
 }
+
+it("keeps metadata inside the root", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "workspace-local-metadata-"))
+  roots.push(directory)
+  const root = join(directory, "workspace")
+  const store = createLocalWorkspaceStore(root)
+  await store.setMeta!("ready", "saved")
+  expect(await readdir(directory)).toEqual(["workspace"])
+  expect(JSON.parse(await readFile(join(root, ".vitehub", "metadata.json"), "utf8"))).toEqual({ ready: "saved" })
+  await expect(store.list("", { recursive: true })).resolves.toEqual([])
+})
+
+it("ignores metadata beside the root when the root already has metadata", async () => {
+  const { root, store } = await fixture()
+  const legacyPath = `${root}.meta.json`
+  await writeFile(legacyPath, JSON.stringify({ ready: "legacy" }))
+  await expect(store.getMeta!("ready")).resolves.toBe("persisted")
+  await expect(readFile(legacyPath, "utf8")).resolves.toContain("legacy")
+})
 
 it("loads persisted metadata for concurrent first reads and writes", async () => {
   const { root, store } = await fixture()

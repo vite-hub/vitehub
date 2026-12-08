@@ -21,6 +21,8 @@ icon: i-lucide-cloud-cog
 
 On every Node host, `BROWSER_CDP_URL` wins over the local Chromium. Use it to share one Chromium between servers.
 
+Only local Chromium loads Chromium extensions. See [Load extensions](/docs/browser/server-api#load-extensions). An `extensions` property directly in a `defineBrowser({ ... })` call makes the build warn on Cloudflare, Vercel, Netlify, and Deno.
+
 Local Chromium checks these paths in order:
 
 1. `BROWSER_EXECUTABLE_PATH`.
@@ -39,7 +41,7 @@ Chromium runs in its own sandbox. A root process, the default in Docker, runs wi
 
 If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket. For `cdpBrowser()`, pass the `token` option.
 
-Off Cloudflare, `runBrowserContent()` accepts a URL or `{ url, timeout }` and returns the page HTML. The optional `timeout` is a navigation timeout in milliseconds. Browser Run options such as `waitForSelector`, and other quick actions such as `screenshot`, fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. Open a session with `browser.open()` for those steps.
+Off Cloudflare, `useBrowser()` runs every action except `json` in a page session. `json()` asks a model for the data, so it needs Browser Run and returns `BROWSER_OPERATION_UNSUPPORTED` on the other drivers. An action accepts the portable options `timeout`, `viewport`, `userAgent`, `waitForSelector`, `screenshotOptions`, and `elements`. Other Browser Run options fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. See [Browser actions](/docs/browser/server-api#browser-actions).
 
 ## Cloudflare
 
@@ -47,11 +49,11 @@ The Cloudflare host writes the Browser Run binding, a default `compatibility_dat
 
 If `vite dev` runs Nitro on Node, Browser Definitions can use local Chromium. If Nitro runs in Miniflare, set `browser: { remote: true }` to use Browser Run, or set Nitro's `devServer.runner` to `node-worker` to use local Chromium. Browser Run needs a Cloudflare account and network access in development.
 
-With `engine: 'chromium'`, install `@cloudflare/playwright` and `playwright-core`. Stateless actions and the default Kitesurf engine do not need them.
+A session that needs Chromium, such as `browser.open({ require: ['liveHandoff'] })`, needs `@cloudflare/playwright` and `playwright-core`. Actions and Kitesurf sessions do not need them.
 
 ## Low-level clients
 
-`createBrowser()` takes a driver that you choose: `cloudflareBrowser()`, `localBrowser()`, or `cdpBrowser({ url })` from `vite-hub/browser/providers/cdp`. Use it when your code owns the session and its cleanup.
+`createBrowser()` takes a driver that you choose: `cloudflareBrowser()`, `localBrowser()`, or `cdpBrowser({ url })` from `vite-hub/browser/drivers/cdp`. Use it when your code owns the session and its cleanup.
 
 ## Builds without Browser
 

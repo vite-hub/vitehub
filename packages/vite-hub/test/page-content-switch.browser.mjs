@@ -68,6 +68,7 @@ after(async () => {
 
 const views = { draft: "?vitehub-content-preview=", published: "?vitehub-content-published=" }
 const orange = "oklch(0.769 0.188 70.08)"
+const draftAction = "content.draft"
 
 async function open(name, view, { scheme = "light", motion = "reduce" } = {}) {
   const context = await browsers[name].newContext({ viewport: { width: 720, height: 420 }, colorScheme: scheme, reducedMotion: motion })
@@ -82,32 +83,31 @@ async function open(name, view, { scheme = "light", motion = "reduce" } = {}) {
 
 async function shown(tab) {
   await tab.waitForSelector("html[data-ready]")
-  await tab.locator("vitehub-tool[slot=content] [role=group]").waitFor()
+  await tab.locator(`vitehub-account [data-item="${draftAction}"]`).waitFor({ state: "attached" })
 }
 
 function read(tab) {
-  return tab.evaluate(() => {
+  return tab.evaluate((id) => {
     const pill = document.querySelector("vitehub-pill")
     const mark = pill.shadowRoot.querySelector(".mark")
     const notice = pill.shadowRoot.querySelector(".notice")
-    const group = pill.querySelector("vitehub-tool[slot=content]").shadowRoot.querySelector("[role=group]")
+    const button = pill.querySelector("vitehub-actions").shadowRoot.querySelector(`button[data-action="${id}"]`)
+    const item = pill.querySelector("vitehub-account").shadowRoot.querySelector(`[data-item="${id}"]`)
     const box = (element) => {
       const { x, y, width, height } = element.getBoundingClientRect()
       return [x, y, width, height].map(value => Math.round(value * 100) / 100)
     }
     return {
-      group: group.getAttribute("aria-label"),
-      buttons: [...group.querySelectorAll("button")].map((button) => {
-        const dot = button.querySelector("i")
-        return { text: button.textContent, pressed: button.getAttribute("aria-pressed"), dot: dot ? getComputedStyle(dot).backgroundColor : null, background: getComputedStyle(button).backgroundColor }
-      }),
+      button: button ? { text: button.textContent, pressed: button.getAttribute("aria-pressed") } : null,
+      item: { text: item.textContent, checked: item.getAttribute("aria-checked") },
+      tool: pill.querySelector("vitehub-tool[slot=content]")?.shadowRoot ?? null,
       tabs: pill.querySelectorAll("vitehub-tab").length,
       mark: { label: mark.getAttribute("aria-label"), box: box(mark) },
       notice: { opacity: getComputedStyle(notice).opacity, color: getComputedStyle(notice).backgroundColor, box: box(notice) },
       bar: box(pill.shadowRoot.querySelector("[role=toolbar]")),
       page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
     }
-  })
+  }, draftAction)
 }
 
 async function fold(tab, collapsed) {
@@ -117,12 +117,13 @@ async function fold(tab, collapsed) {
 
 for (const name of Object.keys(browsers)) {
   for (const scheme of ["light", "dark"]) {
-    test(`the draft view has one switch in the bar and an orange dot on the collapsed mark in ${name}, ${scheme}`, async () => {
+    test(`the draft view shows Draft pressed in the bar and an orange dot on the collapsed mark in ${name}, ${scheme}`, async () => {
       const { context, tab } = await open(name, "draft", { scheme })
       try {
         const opened = await read(tab)
-        assert.equal(opened.group, "Content view")
-        assert.deepEqual(opened.buttons.map(button => [button.text, button.pressed, button.dot]), [["Draft", "true", orange], ["Published", "false", null]])
+        assert.deepEqual(opened.button, { text: "Draft", pressed: "true" })
+        assert.equal(opened.item.checked, "true")
+        assert.equal(opened.tool, null)
         assert.equal(opened.tabs, 0)
         assert.equal(opened.mark.label, "Hide ViteHub tools. This page shows a draft")
         assert.equal(opened.notice.opacity, "0")
@@ -148,11 +149,12 @@ for (const name of Object.keys(browsers)) {
       }
     })
 
-    test(`the published view has no orange in ${name}, ${scheme}`, async () => {
+    test(`the published view keeps Draft in the menu and has no orange in ${name}, ${scheme}`, async () => {
       const { context, tab } = await open(name, "published", { scheme })
       try {
         const opened = await read(tab)
-        assert.deepEqual(opened.buttons.map(button => [button.text, button.pressed, button.dot]), [["Draft", "false", "rgba(0, 0, 0, 0)"], ["Published", "true", null]])
+        assert.equal(opened.button, null)
+        assert.equal(opened.item.checked, "false")
         assert.equal(opened.mark.label, "Hide ViteHub tools")
         if (screenshots) await tab.screenshot({ path: join(screenshots, `${name}-${scheme}-published-open.png`) })
         await fold(tab, true)
@@ -167,38 +169,20 @@ for (const name of Object.keys(browsers)) {
     })
   }
 
-  test(`the switch has the same size in both views, so the bar does not move, in ${name}`, async () => {
-    const draft = await open(name, "draft")
-    const published = await open(name, "published")
-    try {
-      const [inDraft, inPublished] = [await read(draft.tab), await read(published.tab)]
-      assert.equal(inDraft.bar[3], inPublished.bar[3])
-      assert.equal(inDraft.bar[1], inPublished.bar[1])
-      assert.equal(inDraft.bar[2], inPublished.bar[2])
-      assert.equal(inDraft.bar[0], inPublished.bar[0])
-    }
-    finally {
-      await draft.context.close()
-      await published.context.close()
-    }
-  })
-
-  test(`a press of each view opens it and prints nothing in the console in ${name}`, async () => {
+  test(`Draft in the menu opens the draft, Draft in the bar opens the published page, and nothing prints in ${name}`, async () => {
     const { context, tab, printed } = await open(name, "published", { motion: "no-preference" })
     try {
-      await tab.locator("vitehub-tool[slot=content] button", { hasText: "Published" }).click()
-      assert.equal(new URL(tab.url()).search, views.published)
-
-      await tab.locator("vitehub-tool[slot=content] button", { hasText: "Draft" }).click()
+      await tab.locator("vitehub-account button.who").click()
+      await tab.locator(`vitehub-account [data-item="${draftAction}"]`).click()
       await tab.waitForURL(url => url.searchParams.has("vitehub-content-preview"))
       await shown(tab)
-      assert.equal((await read(tab)).buttons[0].pressed, "true")
+      assert.equal((await read(tab)).button?.pressed, "true")
       assert.equal(await tab.evaluate(key => sessionStorage.getItem(key) !== null, draftKey), true)
 
-      await tab.locator("vitehub-tool[slot=content] button", { hasText: "Published" }).click()
+      await tab.locator(`vitehub-actions button[data-action="${draftAction}"]`).click()
       await tab.waitForURL(url => url.searchParams.has("vitehub-content-published"))
       await shown(tab)
-      assert.equal((await read(tab)).buttons[1].pressed, "true")
+      assert.equal((await read(tab)).button, null)
       assert.deepEqual(printed, [])
     }
     finally {
@@ -206,19 +190,18 @@ for (const name of Object.keys(browsers)) {
     }
   })
 
-  test(`the keyboard reaches both views of the switch in ${name}`, async () => {
+  test(`the keyboard reaches Draft in the bar of the draft view in ${name}`, async () => {
     const { context, tab } = await open(name, "draft")
     try {
-      const names = []
-      for (let presses = 0; presses < 12 && names.length < 2; presses += 1) {
+      let reached
+      for (let presses = 0; presses < 12 && !reached; presses += 1) {
         await tab.keyboard.press("Tab")
-        const focused = await tab.evaluate(() => {
+        reached = await tab.evaluate((id) => {
           const element = document.activeElement?.shadowRoot?.activeElement
-          return element?.closest("[role=group]") ? `${element.textContent}:${element.matches(":focus-visible")}` : undefined
-        })
-        if (focused) names.push(focused)
+          return element?.dataset.action === id ? `${element.textContent}:${element.matches(":focus-visible")}` : undefined
+        }, draftAction)
       }
-      assert.deepEqual(names, ["Draft:true", "Published:true"])
+      assert.equal(reached, "Draft:true")
     }
     finally {
       await context.close()

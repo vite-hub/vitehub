@@ -30,6 +30,7 @@ function context(given: Partial<ViteHubPageToolContext> = {}) {
     createTab: () => { throw new Error("The Content tool draws no tab.") },
     notice,
     openTool: async () => false,
+    actions: vi.fn(),
     menu: () => {},
     onOpen: () => {},
     beforeExit: () => {},
@@ -37,6 +38,11 @@ function context(given: Partial<ViteHubPageToolContext> = {}) {
     ...given,
   }
   return { bar, notice, value }
+}
+
+function withoutActions(value: ViteHubPageToolContext) {
+  const { actions: _actions, ...older } = value
+  return older
 }
 
 function views(bar: HTMLElement) {
@@ -59,11 +65,39 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe("the Draft and Published switch of the Content tool", () => {
-  it("draws one switch in the bar, with Draft chosen, its dot, and the notice in the draft view", () => {
+describe("the Draft action of the Content tool", () => {
+  it("gives the pill one Draft action, pressed in the draft view, and the notice", () => {
     open("?vitehub-content-preview=")
     const { bar, notice, value } = context()
     start(value, script)
+    expect(vi.mocked(value.actions).mock.calls).toEqual([[[expect.objectContaining({ id: "draft", label: "Draft", named: true, pressed: true })]]])
+    expect(vi.mocked(value.actions).mock.calls[0]![0][0]).not.toHaveProperty("bar")
+    expect(bar.shadowRoot).toBeNull()
+    expect(notice.mock.calls).toEqual([["This page shows a draft"]])
+  })
+
+  it("opens the published page from the pressed action and the draft from the other one", () => {
+    const toPublished = open("?vitehub-content-preview=")
+    const first = context()
+    start(first.value, script)
+    vi.mocked(first.value.actions).mock.calls[0]![0][0]!.press()
+    expect(toPublished.mock.calls).toEqual([[`${page}?vitehub-content-published=&vitehub=content`]])
+
+    const toDraft = open("?vitehub-content-published=")
+    const second = context()
+    start(second.value, script)
+    const [draft] = vi.mocked(second.value.actions).mock.calls[0]![0]
+    expect(draft!.pressed).toBe(false)
+    draft!.press()
+    expect(toDraft.mock.calls).toEqual([[draftUrl]])
+  })
+})
+
+describe("the Draft and Published switch of the Content tool, with a loader that has no actions", () => {
+  it("draws one switch in the bar, with Draft chosen, its dot, and the notice in the draft view", () => {
+    open("?vitehub-content-preview=")
+    const { bar, notice, value } = context()
+    start(withoutActions(value), script)
     expect(views(bar).label).toBe("Content view")
     expect(views(bar).state).toEqual([["Draft", "true", true, true], ["Published", "false", false, false]])
     expect(notice.mock.calls).toEqual([["This page shows a draft"]])
@@ -72,7 +106,7 @@ describe("the Draft and Published switch of the Content tool", () => {
   it("reserves space for the Draft dot but sends no notice in the published view", () => {
     open("?vitehub-content-published=")
     const { bar, notice, value } = context()
-    start(value, script)
+    start(withoutActions(value), script)
     expect(views(bar).state).toEqual([["Draft", "false", false, true], ["Published", "true", true, false]])
     expect(notice).not.toHaveBeenCalled()
   })
@@ -80,7 +114,7 @@ describe("the Draft and Published switch of the Content tool", () => {
   it("draws the switch with a loader that has no notice", () => {
     open("?vitehub-content-preview=")
     const { bar, value } = context()
-    const { notice: _notice, ...older } = value
+    const { notice: _notice, ...older } = withoutActions(value)
     start(older, script)
     expect(views(bar).state).toEqual([["Draft", "true", true, true], ["Published", "false", false, false]])
   })
@@ -89,7 +123,7 @@ describe("the Draft and Published switch of the Content tool", () => {
     const printed = consoleMethods.map(method => vi.spyOn(console, method).mockImplementation(() => {}))
     const toPublished = open("?vitehub-content-preview=")
     const first = context()
-    start(first.value, script)
+    start(withoutActions(first.value), script)
     const [draft, published] = views(first.bar).buttons
     draft!.click()
     expect(toPublished).not.toHaveBeenCalled()
@@ -98,7 +132,7 @@ describe("the Draft and Published switch of the Content tool", () => {
 
     const toDraft = open("?vitehub-content-published=")
     const second = context()
-    start(second.value, script)
+    start(withoutActions(second.value), script)
     views(second.bar).buttons[0]!.click()
     expect(toDraft.mock.calls).toEqual([[draftUrl]])
     for (const print of printed) expect(print).not.toHaveBeenCalled()

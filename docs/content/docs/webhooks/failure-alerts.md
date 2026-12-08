@@ -23,7 +23,7 @@ export default defineWebhook({
 | --- | --- |
 | `invocation.failed` | An Agent Invocation fails and no retry is left. A queued Channel delivery that will run again does not send it. |
 | `workflow.failed` | A Workflow run fails after its step retries. A failed step that OpenWorkflow or Cloudflare will try again does not send it. |
-| `schedule.failed` | The handler of a Schedule run throws. |
+| `schedule.failed` | The `run` of a Schedule throws. |
 
 The `debounce` is optional. With it, failures of the same Agent, Workflow, or Schedule in the window collapse into one delivery with the last failure, and `x-vitehub-events` counts them. A Workflow that fails 50 times in 10 minutes gives one alert, not 50. Other Workflows still get their own alert.
 

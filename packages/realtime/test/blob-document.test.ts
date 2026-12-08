@@ -19,7 +19,7 @@ function memoryBlob() {
     },
     async head(pathname) {
       const file = files.get(decodeURIComponent(pathname))
-      return [undefined, file ? { httpEtag: file.etag } : null]
+      return [undefined, file ? { etag: file.etag } : null]
     },
     async put(pathname, body, options) {
       const key = decodeURIComponent(pathname)
@@ -110,7 +110,7 @@ describe("blobDocument", () => {
     const { store, write } = memoryBlob()
     write(context.documentId, "# Draft", "text/markdown")
     const loaded = await blobDocument(store).load(context)
-    const adapter = blobDocument({ ...store, head: async () => [undefined, { httpEtag: undefined }] })
+    const adapter = blobDocument({ ...store, head: async () => [undefined, { etag: undefined }] })
     await expect(adapter.save(context, { body: "# Room" }, { ...save, ifDigest: loaded.digest }))
       .rejects.toMatchObject({ code: "REALTIME_BLOB_ETAG_MISSING" })
   })

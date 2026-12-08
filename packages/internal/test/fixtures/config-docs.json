@@ -530,7 +530,7 @@
     "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      kv: {\n        driver: 'fs-lite',\n        base: '.vitehub/data/kv',\n      },\n    }),\n  ],\n})\n"
   },
   {
-    "key": "docs/content/docs/frameworks-hosts/nuxt.md#1",
+    "key": "docs/content/docs/frameworks/nuxt.md#1",
     "file": "nuxt.config.ts",
     "code": "import viteHubNuxt from \"vite-hub/nuxt\"\n\nexport default defineNuxtConfig({\n  modules: [\n    [viteHubNuxt, { host: \"node\" }],\n  ],\n})\n"
   },

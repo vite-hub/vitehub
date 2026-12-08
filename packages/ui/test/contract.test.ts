@@ -184,6 +184,15 @@ describe("migrations.ts", () => {
     expect(missingMigrations(base.components, report.components), "Add a row to contract/migrations.ts for each removed surface.").toEqual([])
   })
 
+  it("sends each renamed event to an event that the component emits", () => {
+    const lost = uiMigrations.filter((row) => {
+      if (row.fromKind !== "event" || row.kind !== "event") return false
+      const events = report.components.find((item) => item.name === row.component)?.events
+      return events?.every((event) => event.name !== row.from && event.name !== row.to)
+    })
+    expect(lost).toEqual([])
+  })
+
   it("does not let a prop migration cover a same-name slot", () => {
     const current = component("AgentSessionDetailsRow")
     const before = { ...current, props: [...current.props, { name: "icon", type: "string", required: false }] }

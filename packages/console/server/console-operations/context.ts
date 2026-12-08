@@ -38,12 +38,14 @@ export interface ConsoleMember extends ConsoleTeamCaller {
 
 export interface ConsoleOperationCall {
   identity: ConsoleOperationIdentity
-  origin: string
+  request: Request
+  scopes?: readonly string[]
   surface: "cli" | "console" | "mcp"
 }
 
 export interface ConsoleOperationContext extends ConsoleOperationCall {
   member: () => Promise<ConsoleMember>
+  origin: string
 }
 
 export type ConsoleOperationHandlers = {

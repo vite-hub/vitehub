@@ -6,8 +6,10 @@ import { nuxtSafeRuntimeConfig } from "./nuxt-safe-runtime-config/index.ts"
 import { nuxtServerImports } from "./nuxt-server-imports/index.ts"
 import { nuxthub } from "./nuxthub/index.ts"
 import { ownerPlugins } from "./owner-plugins/index.ts"
+import { primitives } from "./primitives/index.ts"
 import { resend } from "./resend/index.ts"
 import { t3Env } from "./t3-env/index.ts"
+import { viteHubServer } from "./vite-hub-server/index.ts"
 
 import type { Codemod } from "./types.ts"
 
@@ -26,5 +28,7 @@ export const codemods: readonly Codemod[] = [
   docus,
   nuxtContent,
   ownerPlugins,
+  primitives,
   nuxtServerImports,
+  viteHubServer,
 ]

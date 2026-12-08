@@ -44,7 +44,7 @@ describe("Netlify Blobs runtime", () => {
     vi.stubGlobal("netlifyBlobsContext", context)
     const fetchMock = vi.fn<typeof fetch>(async (_input, init) => init?.method === "HEAD"
       ? new Response(null, { status: 404 })
-      : new Response(JSON.stringify({ blobs: [], directories: [] }), { status: 200 }))
+      : new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 }))
     vi.stubGlobal("fetch", fetchMock)
 
     const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
@@ -66,7 +66,7 @@ describe("Netlify Blobs runtime", () => {
       siteID: "context-site",
       token: "context-token",
     })))
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ blobs: [], directories: [] }), { status: 200 }))
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 }))
     vi.stubGlobal("fetch", fetchMock)
 
     const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
@@ -95,7 +95,7 @@ describe("Netlify Blobs runtime", () => {
     })))
     const fetchMock = vi.fn<typeof fetch>(async (_input, init) => init?.method === "HEAD"
       ? new Response(null, { status: 404 })
-      : new Response(JSON.stringify({ blobs: [], directories: [] }), { status: 200 }))
+      : new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 }))
     vi.stubGlobal("fetch", fetchMock)
 
     const { createDriver } = await import("../src/drivers/netlify-blobs.ts")

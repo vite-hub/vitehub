@@ -43,16 +43,16 @@ async function syncGitHubIssues() {
 }
 
 export default defineEventHandler(async () => {
-  const [error, result] = await kv.lock('sync:github-issues', { ttl: 60 }).run(syncGitHubIssues)
+  const [error, result] = await kv.lock('sync:github-issues', { ttl: '1m' }).run(syncGitHubIssues)
   if (error) throw new HTTPError({ status: 503, message: error.why })
   if (!result.acquired) return { skipped: true }
   return { synced: result.value }
 })
 ```
 
-- `ttl` is required: a duration such as `'1m'`, or a number of seconds. Pick a value longer than the work. A lock does not renew, so when the work runs longer than `ttl`, another runner can take the key while the first one still runs.
+- `ttl` is required: a duration such as `'1m'`. Pick a value longer than the work. A lock does not renew, so when the work runs longer than `ttl`, another runner can take the key while the first one still runs.
 - `wait` is optional, in seconds. Without it, a held lock returns `{ acquired: false }` at once. With it, `run()` tries again until the lock is free or `wait` ends.
-- The `redis`, `upstash`, and `database` KV drivers support locks across servers. The local `fs-lite` driver locks across the processes of one host only. Cloudflare KV and Deno KV return `KV_UNSUPPORTED_OPERATION` and do not call your function. On Cloudflare, give the KV store the `upstash` driver (see [KV configuration](/docs/kv/configure)), or use a lease.
+- The `redis`, `upstash`, `database`, and `deno-kv` KV drivers support locks across servers. The local `fs-lite` driver locks across the processes of one host only. Cloudflare KV returns `KV_OPERATION_UNSUPPORTED` and does not call your function. On Cloudflare, give the KV store the `upstash` driver (see [KV configuration](/docs/kv/configure)), or use a lease.
 
 ## Hold a lease for long work
 
@@ -70,7 +70,7 @@ async function reindexSearch(signal: AbortSignal) {
 }
 
 export default defineEventHandler(async () => {
-  const [error, lease] = await useLeases().acquire('search:reindex', { ttl: 30, owner: process.env.HOSTNAME ?? 'local' })
+  const [error, lease] = await useLeases().acquire('search:reindex', { ttl: '30s', owner: process.env.HOSTNAME ?? 'local' })
   if (error) throw new HTTPError({ status: 503, message: error.why })
   if (!lease) return { skipped: true }
 
@@ -96,7 +96,7 @@ export default defineEventHandler(async () => {
 ```
 
 - `acquire()` returns `[error, lease]`. `lease` is `null` when another runner holds the key. Leases are not reentrant: the same `owner` also gets `null`.
-- `renew({ ttl? })` moves the end of the lease and returns `[error, renewed]`. `renewed` is `false` when the lease expired and another runner took it. Then stop the work, as the `AbortController` above does. Work that already ran stays done.
+- `renew({ ttl? })` takes a duration such as `'30s'`, moves the end of the lease and returns `[error, renewed]`. `renewed` is `false` when the lease expired and another runner took it. Then stop the work, as the `AbortController` above does. Work that already ran stays done.
 - `get(key)` returns `[error, lease]` with the live lease, its `owner` and `expiresAt`, or `null`. Use it to show who runs a job.
 - `owner` is a label for inspection, such as the server name. The default is `VITEHUB_INSTANCE_ID`, or `<hostname>:<pid>:<random>` when it is not set. `acquire()` does not compare it.
 - Expiry uses the clock of the Database, not the clocks of the servers.
@@ -116,6 +116,6 @@ The [runtime README](https://github.com/vite-hub/vitehub/tree/main/packages/runt
 | Extend while the work runs | No | `renew()` |
 | See who holds the key | No | `get()` |
 | Release after a crash | After `ttl` | After `ttl` |
-| Errors | `KV_UNSUPPORTED_OPERATION`, `KV_OPERATION_FAILED` | `RUNTIME_LEASE_FAILED`, `RUNTIME_LEASE_INVALID_TTL` |
+| Errors | `KV_OPERATION_UNSUPPORTED`, `KV_OPERATION_FAILED` | `RUNTIME_LEASE_FAILED`, `RUNTIME_LEASE_INVALID_TTL` |
 
 Neither one can stop a runner that paused longer than its `ttl`, such as a server that froze, from writing after another runner took the key. When a late write does damage, make the write itself safe: check a version column in the `UPDATE`, or use `withIdempotency()`.

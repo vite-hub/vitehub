@@ -14,8 +14,8 @@ export interface TaskSandbox {
   readonly provider: SandboxTaskExecutionProvider
   /** The directory for the files of a run. Commands and file operations must see the same path. */
   readonly tempDir: string
-  /** The runner closes this Sandbox after the run, which removes its files with it. */
-  readonly closesAfterRun: boolean
+  /** The Sandbox stays after the run, so the run removes its own files. */
+  readonly reused: boolean
   close(): Promise<void>
   exec(
     command: string,
@@ -31,7 +31,7 @@ export interface TaskSandbox {
 export function createTaskSandbox(
   session: SandboxSession,
   provider: SandboxTaskExecutionProvider,
-  closesAfterRun: boolean,
+  reused: boolean,
 ): TaskSandbox {
   return {
     executionAuthority: session.executionAuthority,
@@ -39,7 +39,7 @@ export function createTaskSandbox(
     files: session.files,
     provider,
     tempDir: provider === 'local' ? `${session.cwd}/tmp` : '/tmp',
-    closesAfterRun,
+    reused,
     async close() {
       await session.close()
     },
@@ -68,13 +68,13 @@ export function createTaskSandbox(
       await session.files.mkdir(path, options)
     },
     async readFile(path, options) {
-      const contents = await session.files.read(path, options)
+      const contents = await session.files.readFile(path, options)
       if (!contents)
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0066({ message: `[vitehub] Sandbox file does not exist: ${path}` })
       return new TextDecoder().decode(contents)
     },
     async writeFile(path, contents, options) {
-      await session.files.write(path, new TextEncoder().encode(contents), options)
+      await session.files.writeFile(path, new TextEncoder().encode(contents), options)
     },
   }
 }

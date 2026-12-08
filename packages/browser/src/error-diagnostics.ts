@@ -12,7 +12,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "In local `wrangler dev`, set `browser: { remote: true }` to use hosted Browser Run for untrusted pages. If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, retrying does not fix the sandbox failure. Only for trusted test pages in a trusted local setup, run `CI=1 wrangler dev`. This disables Chrome's sandbox. If Wrangler only prints `Downloading browser...`, retry after `downloaded browser`. On a deployed Worker, check that your account has a free Browser Run session.",
     },
     BROWSER_B0001: { ...dynamicError, fix: "Set `browser: { binding }` in `vitehub()` to letters, digits, and `_` that do not start with a digit, such as `\"BROWSER\"`, or remove `binding`." },
-    BROWSER_B0002: { ...dynamicError, fix: "Set `browser: { engine }` in `vitehub()` to `\"kitesurf\"` or `\"chromium\"`, or remove `engine` to use Kitesurf." },
+    BROWSER_B0002: { ...dynamicError, fix: "Remove `engine`. Browser Run uses Kitesurf, and Chromium for a session that needs it: open it with `open({ require: [\"liveHandoff\"] })`, `require: [\"scale\"]`, `require: [\"fullChromium\"]`, `idleTimeout`, or a `viewport` larger than 2560 × 1440." },
     BROWSER_BINDING_MISSING: {
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
       fix: "When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. Use your app's build command, then run `wrangler dev` from the app root to preview the Worker locally, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
@@ -41,28 +41,36 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ reason }: { reason: string }) => reason,
       fix: "Pass one object to `defineBrowser()`, such as `defineBrowser({ viewport: { width: 1280, height: 800 }, handler: async (input, { browser }) => { ... } })`. Put `viewport` and `userAgent` in the same object.",
     },
+    BROWSER_EXTENSIONS_INVALID: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Pass `extensions: { paths: [\"./extensions/my-extension\"] }`. Each path is a folder with the `manifest.json` of an unpacked extension, absolute or relative to the working directory. `required` is a boolean.",
+    },
+    BROWSER_EXTENSIONS_UNSUPPORTED: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Load extensions with `localBrowser()` and a full Chromium, such as the one that `npx playwright install chromium` installs. Browser Run and remote CDP browsers cannot load them. To open the session without them, set `extensions: { paths, required: false }`, and read `session.inspect().features.extensions`.",
+    },
     BROWSER_MINIFLARE_REQUIRES_REMOTE: {
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
       fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
     },
+    BROWSER_PAGE_CRASHED: {
+      why: ({ engine, reason }: { engine: "chromium" | "kitesurf", reason?: string }) => `${engine === "kitesurf" ? "Kitesurf" : "The browser"} stopped the page${reason ? ` (${reason})` : ""}, so the Browser Session cannot run more page steps.`,
+      fix: "Kitesurf cannot run some pages, such as pages with heavy scripts. Open the session with `browser.open({ require: [\"fullChromium\"] })` to use Chromium on Browser Run. On Chromium, open the page again in a new Browser Session.",
+    },
     BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN: {
       ...dynamicError,
-      fix: "Use `runBrowserContent()` with a URL, or open a session with `browser.open()`. Other quick actions need Cloudflare Browser Run.",
+      fix: "Off Cloudflare, pass a URL or `{ url, timeout, viewport, userAgent, waitForSelector, screenshotOptions, elements }`. For other steps, open a session with `browser.open()`. Other Browser Run options need `host: \"cloudflare\"`.",
     },
     BROWSER_R0001: { ...dynamicError, fix: "Pass a non-empty `audience` string to `session.handoff()` and to `claim()`, and use the same value on both sides." },
     BROWSER_R0002: { ...dynamicError, fix: "Pass `mode: \"live\"` to `session.handoff()`, for example `session.handoff({ mode: \"live\", audience: \"worker\" })`." },
-    BROWSER_R0003: { ...dynamicError, fix: "Set `ttl` of `session.handoff()` or `policy.handoffTtl` to a number of milliseconds from 1 to 2147483647, or remove it to use 60000." },
+    BROWSER_R0003: { ...dynamicError, fix: "Set `ttl` of `session.handoff()` or `policy.handoffTtl` to a duration from `\"1ms\"` to `\"24d\"`, such as `\"30s\"`, or remove it to use `\"1m\"`." },
     BROWSER_R0004: { ...dynamicError, fix: "Pass a driver to `createBrowser()`, for example `createBrowser({ driver: localBrowser({ executablePath: \"/usr/bin/chromium\" }) })`." },
     BROWSER_R0005: { ...dynamicError, fix: "Check that the host can open a TCP port on `127.0.0.1` for the local Chromium, then open the session again." },
     BROWSER_R0006: { ...dynamicError, fix: "Run the `executablePath` binary by hand to see why Chromium stops. Check that the host has the libraries that Chromium needs, or raise `startupTimeout` of `localBrowser()`." },
     BROWSER_R0007: { ...dynamicError, fix: "Pass the path of an installed Chromium to `localBrowser({ executablePath })`, for example `\"/usr/bin/chromium\"`, or remove `executablePath` to find one." },
-    BROWSER_R0008: { ...dynamicError, fix: "Set `startupTimeout` of `localBrowser()` to a number of milliseconds from 1 to 2147483647, or remove it to use 15000." },
+    BROWSER_R0008: { ...dynamicError, fix: "Set `startupTimeout` of `localBrowser()` to a duration from `\"1ms\"` to `\"24d\"`, such as `\"30s\"`, or remove it to use `\"15s\"`." },
     BROWSER_R0009: { ...dynamicError, fix: "Default-export `defineBrowser()` from the Browser Definition file that the message names, in `server/browsers/` or a `*.browser.ts` file." },
     BROWSER_R0011: { ...dynamicError, fix: "In Workers, connect through a Cloudflare Browser binding. Run CDP providers, such as `localBrowser()`, on a Node.js host." },
-    BROWSER_RENAMED_PROVIDER_KEY: {
-      why: "`createBrowser()` got a `provider` option. ViteHub renamed this option to `driver`, and it does not read `provider`.",
-      fix: "Pass the driver as `createBrowser({ driver: localBrowser() })`.",
-    },
     BROWSER_SCREENSHOT_OPTIONS_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
       fix: "Set `type` to `\"png\"`, `\"jpeg\"`, or `\"webp\"`. Set `quality` to an integer from 0 to 100 for JPEG and WebP only, and `scale` to a number greater than 0. On Kitesurf, use quality from 1 to 100 and omit `scale` or set it to `1`.",

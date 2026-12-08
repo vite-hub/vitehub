@@ -4,11 +4,14 @@ import { discoverWorkflowDefinitions } from "./discovery.ts"
 import { createCloudflareWorkflowBindings } from "./integrations/cloudflare.ts"
 import { withAgentInvocationRecoveryDefinitions } from "./internal/vite-build.ts"
 
+import type { CollectedWorkflowContribution } from "./contributions.ts"
 import type { ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
 import type { ViteHubDefinitionSummary, ViteHubResourceSummary } from "@vite-hub/internal/inspect"
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
 
 export interface WorkflowInspectionOptions {
+  /** Workflow Definitions that Vite plugins contribute through `vitehub.workflows`. */
+  contributions?: readonly CollectedWorkflowContribution[]
   projectRoot: string
   rootDir: string
   serverDirs?: string[]
@@ -17,17 +20,9 @@ export interface WorkflowInspectionOptions {
 function summarizeWorkflowDefinition(projectRoot: string, definition: DiscoveredWorkflowDefinition): ViteHubDefinitionSummary {
   return {
     fields: [
-      ...(definition.agentIdentity
-        ? [{ label: "Agent identity", value: definition.agentIdentity }]
-        : []),
-      ...(definition.steps?.length
-        ? [{
-            label: "Steps",
-            value: definition.steps
-              .map(step => relativeDefinitionFile(projectRoot, step))
-              .join(", "),
-          }]
-        : []),
+      ...definition.agentIdentity ? [{ label: "Agent identity", value: definition.agentIdentity }] : [],
+      ...definition.contributor ? [{ label: "Contributed by", value: definition.contributor }] : [],
+      ...definition.reason ? [{ label: "Reason", value: definition.reason }] : [],
     ],
     file: relativeDefinitionFile(projectRoot, definition.handler),
     name: definition.name,
@@ -37,7 +32,7 @@ function summarizeWorkflowDefinition(projectRoot: string, definition: Discovered
 
 /** Lists user-facing Workflow Definitions. Generated Agent recovery Workflows are internal and stay hidden. */
 export function inspectWorkflowDefinitions(options: WorkflowInspectionOptions): ViteHubDefinitionSummary[] {
-  return discoverWorkflowDefinitions({ rootDir: options.rootDir, serverDirs: options.serverDirs })
+  return discoverWorkflowDefinitions({ contributions: options.contributions, rootDir: options.rootDir, serverDirs: options.serverDirs })
     .filter(definition => definition.source !== "agent-workflow-recovery")
     .map(definition => summarizeWorkflowDefinition(options.projectRoot, definition))
 }
@@ -47,7 +42,7 @@ export function inspectWorkflowDefinitions(options: WorkflowInspectionOptions): 
  * config. Agent recovery Workflows are listed too, since the Worker needs their bindings. Reads local files only.
  */
 export function inspectWorkflowResources(options: WorkflowInspectionOptions & { binding?: string, name?: string }): ViteHubResourceSummary[] {
-  const definitions = withAgentInvocationRecoveryDefinitions(discoverWorkflowDefinitions({ rootDir: options.rootDir, serverDirs: options.serverDirs }))
+  const definitions = withAgentInvocationRecoveryDefinitions(discoverWorkflowDefinitions({ contributions: options.contributions, rootDir: options.rootDir, serverDirs: options.serverDirs }))
   const bindings = createCloudflareWorkflowBindings(definitions, { binding: options.binding, name: options.name }) ?? []
   return bindings.map((workflow, index) => ({
     binding: workflow.binding,

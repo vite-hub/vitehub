@@ -8,13 +8,16 @@ import type {
   BrowserHandoffOptions,
   BrowserDriverSession,
   BrowserDriverOpenOptions,
+  BrowserOpenOptions,
   BrowserSession,
   BrowserSessionInfo,
   BrowserSessionRef,
   BrowserSessionState,
   CreateBrowserOptions,
 } from "./types.ts"
-import type { TraceEvent } from "@vite-hub/runtime"
+import { parseDuration } from "@vite-hub/runtime"
+import type { Duration, TraceEvent } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import {
   browserLiveHandoffUnsupportedError,
@@ -23,8 +26,11 @@ import {
   browserSessionStateError,
 } from "./errors.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
+import { assertBrowserExtensions } from "./internal/extensions.ts"
 
+export type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 export type {
+  BrowserActionErrorCode,
   BrowserClaimOptions,
   BrowserClient,
   BrowserControl,
@@ -38,7 +44,9 @@ export type {
   BrowserDriver,
   BrowserDriverInfo,
   BrowserDriverOpenOptions,
+  BrowserOpenOptions,
   BrowserDriverSession,
+  BrowserExtensions,
   BrowserSession,
   BrowserSessionInfo,
   BrowserSessionRef,
@@ -46,6 +54,7 @@ export type {
   CreateBrowserOptions,
 } from "./types.ts"
 export type {
+  BrowserAccessibilityNode,
   BrowserAction,
   BrowserActionInput,
   BrowserContentOptions,
@@ -60,14 +69,18 @@ export type {
   BrowserLocatorWaitOptions,
   BrowserPage,
   BrowserPageGotoOptions,
+  BrowserScrapeResult,
+  BrowserSnapshot,
   BrowserPageOptions,
   BrowserPageSession,
-  BrowserRunResult,
+  BrowserHandle,
+  BrowserActionData,
   BrowserScreenshotOptions,
   BrowserViewport,
 } from "./types.ts"
 
-const defaultFeatures: BrowserFeatures = {
+const defaultFeatures: Required<BrowserFeatures> = {
+  extensions: false,
   liveHandoff: false,
 }
 
@@ -75,7 +88,7 @@ interface HandoffRecord<TConnection> {
   audience: string
   cleanup?: Promise<void>
   expiresAt: number
-  features: BrowserFeatures
+  features: Required<BrowserFeatures>
   providerSession: BrowserDriverSession<TConnection>
   publicId: string
   timer: ReturnType<typeof setTimeout>
@@ -102,7 +115,7 @@ function assertAudience(value: unknown): asserts value is string {
 function mergedFeatures(
   driver: BrowserFeatures,
   session: BrowserDriverSession["features"],
-): BrowserFeatures {
+): Required<BrowserFeatures> {
   return { ...defaultFeatures, ...driver, ...session }
 }
 
@@ -136,7 +149,7 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
   constructor(
     private readonly owner: BrowserClientImpl<TConnection>,
     private readonly providerSession: BrowserDriverSession<TConnection>,
-    private readonly features: BrowserFeatures,
+    private readonly features: Required<BrowserFeatures>,
     options: { claimed?: boolean, publicId?: string } = {},
   ) {
     this.claimed = options.claimed === true
@@ -327,6 +340,18 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     this.driver = options.driver
   }
 
+  get capabilities() {
+    return this.driver.capabilities
+  }
+
+  private assertCapabilities(idleTimeoutMs: number | undefined, require: BrowserDriverOpenOptions["require"] = []) {
+    const capabilities = this.driver.capabilities
+    if (!capabilities) return
+    if (idleTimeoutMs !== undefined && !capabilities.idleTimeout) throw unsupportedOperation("BROWSER", capabilities, "idleTimeout")
+    const missing = require.find(requirement => !capabilities[requirement])
+    if (missing) throw unsupportedOperation("BROWSER", capabilities, missing)
+  }
+
   async emit(
     name: string,
     session: BrowserSessionImpl<TConnection>,
@@ -339,19 +364,48 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     }))
   }
 
-  async open(options: BrowserDriverOpenOptions = {}): Promise<BrowserSession<TConnection>> {
-    const idleTimeoutMs = options.idleTimeoutMs ?? this.options.policy?.idleTimeoutMs
-    const providerSession = await this.driver.open({ ...options, idleTimeoutMs })
+  async open(options: BrowserOpenOptions = {}): Promise<BrowserSession<TConnection>> {
+    const idleTimeout = options.idleTimeout ?? this.options.policy?.idleTimeout
+    const idleTimeoutMs = idleTimeout === undefined ? undefined : parseDuration(idleTimeout, "idleTimeout")
+    this.assertCapabilities(idleTimeoutMs, options.require)
+    const { extensions, require, viewport } = options
+    if (extensions !== undefined) assertBrowserExtensions(extensions)
+    const loadExtensions = extensions !== undefined && extensions.paths.length > 0
+    if (loadExtensions && !this.driver.features.extensions && extensions.required !== false) {
+      throw browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
+        reason: `The "${this.driver.name}" Browser driver cannot load Chromium extensions.`,
+      })
+    }
+    const providerSession = await this.driver.open({
+      ...(require ? { require } : {}),
+      ...(viewport ? { viewport } : {}),
+      ...(loadExtensions && this.driver.features.extensions ? { extensions } : {}),
+      idleTimeoutMs,
+    })
     const features = mergedFeatures(this.driver.features, providerSession.features)
+    features.extensions = loadExtensions && this.driver.features.extensions === true && providerSession.features?.extensions === true
+    if (loadExtensions && extensions.required !== false && !features.extensions) {
+      const error = browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
+        reason: `The "${this.driver.name}" Browser driver did not confirm that all requested extensions loaded.`,
+      })
+      try {
+        await releaseResource({ providerSession })
+      }
+      catch (closeError) {
+        throw new AggregateError([error, closeError], "[vitehub:browser] Browser extension loading failed and cleanup also failed.")
+      }
+      throw error
+    }
     const session = new BrowserSessionImpl(this, providerSession, features)
     await this.emitAcquisition("browser.session.acquire", session, { providerSession })
     return session
   }
 
-  createHandoff(input: Omit<HandoffRecord<TConnection>, "cleanup" | "expiresAt" | "timer"> & { ttl?: number }): BrowserSessionRef {
-    const ttl = input.ttl ?? this.options.policy?.handoffTtl ?? 60_000
+  createHandoff(input: Omit<HandoffRecord<TConnection>, "cleanup" | "expiresAt" | "timer"> & { ttl?: Duration }): BrowserSessionRef {
+    const ttlInput = input.ttl ?? this.options.policy?.handoffTtl
+    const ttl = ttlInput === undefined ? 60_000 : parseDuration(ttlInput, "ttl")
     if (!Number.isFinite(ttl) || ttl <= 0 || ttl > 2_147_483_647) {
-      throw browserErrorDiagnostics.BROWSER_R0003({ message: "[vitehub:browser] Browser handoff ttl must be a positive number of milliseconds no greater than 2147483647." })
+      throw browserErrorDiagnostics.BROWSER_R0003({ message: "[vitehub:browser] Browser handoff ttl must be greater than zero and no greater than 2147483647ms." })
     }
     const id = randomId("browser_ref")
     const expiresAt = Date.now() + ttl
@@ -446,9 +500,6 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
 }
 
 export function createBrowser<TConnection>(options: CreateBrowserOptions<TConnection>): BrowserClient<TConnection> {
-  if (options && typeof options === "object" && !options.driver && Object.hasOwn(options, "provider")) {
-    throw browserErrorDiagnostics.BROWSER_RENAMED_PROVIDER_KEY()
-  }
   if (!options || typeof options !== "object" || !options.driver) {
     throw browserErrorDiagnostics.BROWSER_R0004({ message: "[vitehub:browser] createBrowser() requires a driver." })
   }

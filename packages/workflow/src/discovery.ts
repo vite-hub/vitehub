@@ -20,7 +20,10 @@ import {
 import { maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
+import type { CollectedWorkflowContribution } from "./contributions.ts"
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
+import { describeWorkflowContribution } from "./contributions.ts"
+import { workflowErrorDiagnostics } from "./error-diagnostics.ts"
 
 const workflowSuffixPattern = /\.workflow\.(?:c|m)?[jt]s$/i
 const agentSuffixPattern = /\.agent\.(?:c|m)?[jt]s$/i
@@ -386,17 +389,15 @@ function discoverWorkflowFolders(scanDirs: string[], source: NonNullable<Discove
         .map(entry => resolve(directory, entry.name))
         .sort()
       const index = files.find(file => /\/index\.(?:c|m)?[jt]s$/i.test(normalize(file)))
-      const steps = files.filter(file => stepFilePattern.test(file.split("/").pop()!))
-      if (!index && steps.length === 0) {
-        continue
-      }
-
+      const steps = files.map(file => file.split("/").pop()!).filter(file => stepFilePattern.test(file))
       const relativeName = normalize(relative(workflowsDir, directory))
+      if (steps.length) throw workflowErrorDiagnostics.WORKFLOW_STEP_FILES_REMOVED({ files: steps.join(", "), name: relativeName })
+      if (!index) continue
+
       registerDefinition(definitions, {
-        handler: index || directory,
+        handler: index,
         name: relativeName,
         source,
-        steps,
       }, "workflow")
     }
   }
@@ -424,23 +425,51 @@ function discoverFlatServerWorkflowDefinitions(scanDirs: string[], source: NonNu
   ])
 }
 
+function mergeContributedWorkflowDefinitions(
+  discovered: DiscoveredWorkflowDefinition[],
+  contributions: readonly CollectedWorkflowContribution[] | undefined,
+): DiscoveredWorkflowDefinition[] {
+  if (!contributions?.length) return discovered
+  const definitions = new Map(discovered.map(definition => [definition.name, definition]))
+  for (const contribution of contributions) {
+    const existing = definitions.get(contribution.name)
+    if (existing) {
+      throw workflowErrorDiagnostics.WORKFLOW_DEFINITION_DUPLICATE({
+        message: `[vitehub] Workflow "${contribution.name}" is defined more than once:\n  - ${existing.handler}\n  - ${describeWorkflowContribution(contribution)}\nRename or remove one definition. Each Workflow name must have one definition.`,
+      })
+    }
+    definitions.set(contribution.name, {
+      contributor: contribution.plugin,
+      handler: contribution.definition.module,
+      name: contribution.name,
+      ...(contribution.reason ? { reason: contribution.reason } : {}),
+      source: "vite-plugin-contribution",
+    })
+  }
+  return sortDefinitions(definitions)
+}
+
+interface WorkflowContributionOptions {
+  contributions?: readonly CollectedWorkflowContribution[]
+}
+
 export function discoverWorkflowDefinitions(options:
-  | { mode?: "vite-suffix" | "standalone", projectRoot?: string, rootDir: string, scanDirs?: string[], serverDirs?: string[] }
-  | { mode: "server-workflows", scanDirs: string[] }
+  | WorkflowContributionOptions & { mode?: "vite-suffix" | "standalone", projectRoot?: string, rootDir: string, scanDirs?: string[], serverDirs?: string[] }
+  | WorkflowContributionOptions & { mode: "server-workflows", scanDirs: string[] }
 ): DiscoveredWorkflowDefinition[] {
   if (options.mode === "server-workflows") {
-    return mergeDefinitions(
+    return mergeContributedWorkflowDefinitions(mergeDefinitions(
       "workflow",
       discoverFlatServerWorkflowDefinitions(options.scanDirs, "server-workflows"),
       discoverWorkflowFolders(options.scanDirs, "server-workflows"),
-    )
+    ), options.contributions)
   }
 
   const roots = resolveDefinitionScanRoots(options.rootDir, options.scanDirs)
   const serverScanDirs = options.serverDirs ?? roots.map(root => resolve(root, "server"))
   const folderDefinitions = discoverWorkflowFolders(serverScanDirs, "server-workflows")
 
-  return mergeDefinitions(
+  return mergeContributedWorkflowDefinitions(mergeDefinitions(
     "workflow",
     discoverDefinitions("workflow", [
       createSuffixDefinitionSource<DiscoveredWorkflowDefinition>("vite-suffix", roots, workflowSuffixPattern, normalizeSuffixWorkflowName, {
@@ -450,5 +479,5 @@ export function discoverWorkflowDefinitions(options:
     discoverFlatServerWorkflowDefinitions(serverScanDirs, "server-workflows"),
     folderDefinitions,
     options.mode === "standalone" ? [] : discoverAgentWorkflowDefinitions(roots, serverScanDirs, options.projectRoot ?? options.rootDir),
-  )
+  ), options.contributions)
 }

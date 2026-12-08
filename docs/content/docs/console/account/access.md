@@ -16,9 +16,13 @@ The app's own Site access policy decides what you see and what you give. A perso
 | `access.site-invite` | `invite_site_guest` | `vitehub access site-invite <id> <name> --grants a,b` | Write |
 | `access.site-revoke-invite` | `revoke_site_invite` | `vitehub access site-revoke-invite <id> <invite>` | Destructive |
 | `access.site-revoke-session` | `revoke_site_session` | `vitehub access site-revoke-session <id> <session>` | Destructive |
-| `access.site-phone-link` | `create_site_phone_link` | `vitehub access site-phone-link <id>` | Write |
+| `access.site-phone-link` | — | `vitehub access site-phone-link <id>` | Write |
 
-`site-invite` answers with a link that the guest opens once. `site-phone-link` answers with a single-use link for you, valid for ten minutes. Open it on a phone, or show it as a QR code. Guests never get the `console` role.
+`site-invite` answers with a link that the guest opens once. Guests never get the `console` role.
+
+`site-phone-link` answers with a single-use link that signs in as you, valid for ten minutes. Open it on a phone, or show it as a QR code. Create it in the Console or CLI. There is no MCP tool because the link is a sign-in credential.
+
+`site-revoke-session` stops the Console from renewing the browser's access. The browser keeps access until its app cookie expires, up to 12 hours.
 
 ## Comments access
 

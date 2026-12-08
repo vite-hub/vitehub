@@ -11,7 +11,7 @@ import { collectDatabaseContributions, resolveDatabaseContributionTargets, resol
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { assertContributedTablesGenerated } from "../src/internal/contributed-tables-check.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
-import { hubDatabase } from "../src/vite.ts"
+import { DB_VIRTUAL_SCHEMA_ID, hubDatabase } from "../src/vite.ts"
 
 import type { CollectedDatabaseContribution, DatabaseContribution } from "../src/contributions.ts"
 
@@ -275,6 +275,18 @@ describe("the implicit default Database for contributions", () => {
     ]))
   })
 
+  it("inspects the Postgres default Database that the database option describes", async () => {
+    const rootDir = await createProject({})
+
+    const [summary] = await inspectDatabaseDefinitions({ implicitDefault: true, options: { dialect: "postgresql", driver: "node-postgres" }, projectRoot: rootDir, rootDir })
+
+    expect(summary?.fields).toEqual(expect.arrayContaining([
+      { label: "Dialect", value: "PostgreSQL" },
+      { label: "Definition", value: "Implicit. The app has no Database Definition, so the `database` option describes an empty default Database. Add `server/databases/default.ts` to define it yourself." },
+      { label: "Driver", value: "node-postgres. Queries use a `pg` Pool." },
+    ]))
+  })
+
   it("gives the default Database the dialect of its contributions, and fails on two dialects", async () => {
     const rootDir = await createProject({})
     const postgres = await collectDatabaseContributions([commentsPlugin("postgresql")], { projectRoot: rootDir, root: rootDir, rootDir })
@@ -468,6 +480,17 @@ describe("contributed tables in generated artifacts", () => {
 })
 
 describe("contributed tables at runtime", () => {
+  it("finishes writing generated configs before closing the dev server", async () => {
+    const rootDir = await createProject()
+    const plugin = hubDatabase()
+    const contributor = { name: "history-owner/vite", vitehub: { databases: [historyContribution] } }
+    const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [plugin, contributor], root: rootDir, server: { middlewareMode: true, watch: null } })
+    await server.close()
+
+    const config = plugin.api.getConfig()!
+    await expect(readFile(config.generatedDrizzleConfigFilesByDatabase.default!, "utf8")).resolves.toContain("export default")
+  })
+
   it.each([false, true])("refreshes a linked workspace schema only outside CLI discovery (discovery: %s)", async (discovery) => {
     const rootDir = await createProject()
     const workspace = join(rootDir, "packages/audit-tables")
@@ -492,8 +515,9 @@ describe("contributed tables at runtime", () => {
       ...(discovery ? { vitehubCliDiscovery: true } : {}),
     })
     try {
+      await server.environments.ssr.pluginContainer.load(`\0${DB_VIRTUAL_SCHEMA_ID}`)
       const schema = plugin.api.getConfig()!.generatedSchemaFilesByDatabase.default!
-      await expect.poll(() => readFile(schema, "utf8"), { timeout: 10_000 }).toContain(" as audits }")
+      expect(await readFile(schema, "utf8")).toContain(" as audits }")
       expect(server.moduleGraph.getModuleById(entry)).toBeUndefined()
       await writeFile(tables, `${tablesSource}export const auditEvents = sqliteTable('audit_events', { id: text('id') })\n`)
 

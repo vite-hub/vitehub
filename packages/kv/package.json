@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/kv",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Vite-first key-value storage primitives and integration for ViteHub.",
   "keywords": [
     "cloudflare",
@@ -36,10 +36,20 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./cli": {
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js",
       "default": "./dist/cli.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js",
+      "default": "./dist/config.js"
     },
     "./durability": {
       "types": "./dist/durability.d.ts",
@@ -67,6 +77,12 @@
       "default": "./dist/vite.js"
     },
     "./package.json": "./package.json"
+  },
+  "imports": {
+    "#vitehub/kv/config": {
+      "types": "./dist/runtime/env-config.d.ts",
+      "default": "./dist/runtime/env-config.js"
+    }
   },
   "scripts": {
     "build": "vp pack",

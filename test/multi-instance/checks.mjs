@@ -137,7 +137,7 @@ export const checks = [
       const ids = Array.from({ length: 1000 }, (_, index) => `${run}-${index}`)
       for (let start = 0; start < ids.length; start += 100) {
         const { errors } = await post(a, "/api/queue", { ids: ids.slice(start, start + 100) })
-        if (errors.length) return fail(`sendQueue failed: ${errors[0]}`)
+        if (errors.length) return fail(`useQueue().send failed: ${errors[0]}`)
       }
       const read = async () => {
         const [totals] = await context.sql`select count(*)::int as total, count(distinct key)::int as distinct from oracle_events where kind = 'job' and key like ${`${run}-%`}`
@@ -509,7 +509,7 @@ export const checks = [
       const run = randomUUID().slice(0, 8)
       const ids = Array.from({ length: 20 }, (_, index) => `${run}-${index}`)
       const { errors } = await post(a, "/api/queue", { delay: "5s", ids })
-      if (errors.length) return fail(`sendQueue failed: ${errors[0]}`)
+      if (errors.length) return fail(`useQueue().send failed: ${errors[0]}`)
       await context.stop("a")
       const read = async () => {
         const [totals] = await context.sql`select count(*)::int as total, count(distinct key)::int as distinct from oracle_events where kind = 'job' and key like ${`${run}-%`}`

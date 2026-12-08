@@ -248,7 +248,7 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     await store.delete()
     const [error, remaining] = await blob.list()
     expect(error).toBeUndefined()
-    expect(remaining?.blobs).toHaveLength(1)
+    expect(remaining?.items).toHaveLength(1)
   })
 
   it("lets only one concurrent CAS win and excludes its losing candidate from the timeline and usage", async () => {
@@ -279,7 +279,7 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(losing).toBeDefined()
     await expect(store.history.open(losing.id)).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
     await store.delete()
-    expect((await blob.list())[1]?.blobs).toEqual([])
+    expect((await blob.list())[1]?.items).toEqual([])
   })
 
   it("preserves the previous head if manifest insertion fails in the atomic batch", async () => {
@@ -310,14 +310,14 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     await fresh().delete()
     release()
     await rejected
-    expect((await blob.list())[1]?.blobs).toEqual([])
+    expect((await blob.list())[1]?.items).toEqual([])
     await expect(fresh().history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
     const [catalog] = await blob.list()
     expect(catalog).toBeUndefined()
     const key = vi.mocked(blob.put).mock.calls[0]![0]
     await originalPut(key, "abandoned late upload", { addRandomSuffix: false })
     await fresh().delete()
-    expect((await blob.list())[1]?.blobs).toEqual([])
+    expect((await blob.list())[1]?.items).toEqual([])
   })
 
   it("retries cleanup after a Blob outage and removes failed-publication objects", async () => {
@@ -334,7 +334,7 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(await store.getMeta!("source-state")).toBeUndefined()
     blob.delete = originalDelete
     await store.delete()
-    expect((await blob.list())[1]?.blobs).toEqual([])
+    expect((await blob.list())[1]?.items).toEqual([])
   })
 
   it("rejects a staged write that resumes after another instance deletes the workspace", async () => {
@@ -516,7 +516,7 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(await fresh().history.refs()).toEqual([])
     expect(await fresh().history.head({ ref: "draft" })).toBeNull()
     await expect(fresh().history.commit({ ref: "draft", ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
-    expect((await blob.list())[1]?.blobs).toEqual([])
+    expect((await blob.list())[1]?.items).toEqual([])
   })
 
   it("retains a 200-file folder and uploads no bytes for an unchanged publication", async () => {
@@ -840,7 +840,7 @@ describe("retained history Blob prefix", () => {
     expect(keys[0]).toMatch(/^_vitehub\/workspace-history\/handbook\/[a-f0-9]{64}\/sha256\/[a-f0-9]{64}-[a-f0-9-]{36}$/)
     const [error, listed] = await blob.list()
     expect(error).toBeUndefined()
-    expect(listed?.blobs.map(object => object.pathname)).toEqual(keys)
+    expect(listed?.items.map(object => object.pathname)).toEqual(keys)
   })
 
   it.each(["", "/handbook", "handbook/", "../handbook", "hand//book", "hand.book"])("rejects prefix %j", async (prefix) => {

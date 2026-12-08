@@ -1,4 +1,5 @@
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
+import { siteDraftLink } from "@vite-hub/internal/site-token"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 import type {
@@ -424,6 +425,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       updatedAt: document.updatedAt,
     }
     if (document.url !== undefined) result.url = document.url
+    if (document.url) result.draftSharePath = siteDraftLink("", { section: "content", collection: collection.name, id: document.id })
     if (document.issues?.length) result.issues = json(document.issues)
     if (document.locale !== undefined) result.locale = document.locale
     if (document.fallback) result.fallback = true

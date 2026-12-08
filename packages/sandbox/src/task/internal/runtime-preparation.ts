@@ -26,7 +26,7 @@ import {
   withSandboxTaskRuntimeGenerationLock,
 } from './runtime-generation'
 import type { EmittedArtifact, FeatureRuntimePlan } from './shared/runtime-artifacts'
-import type { AgentSandboxTaskConfig } from '../module-types'
+import type { SandboxTaskConfig } from '../module-types'
 import type { Alias, ConfigEnv, ResolvedConfig } from 'vite'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -38,14 +38,14 @@ const builtinModuleSet = new Set([
 ])
 
 type AliasMap = Record<string, string>
-type SandboxTaskOptions = AgentSandboxTaskConfig | false
+type SandboxTaskOptions = SandboxTaskConfig | false
 type SandboxTaskRuntimeConfig = {
   hosting?: string
-  sandboxTask: AgentSandboxTaskConfig | false
+  sandboxTask: SandboxTaskConfig | false
 }
 type SandboxTaskViteContext = {
   rootDir: string
-  config: AgentSandboxTaskConfig | false
+  config: SandboxTaskConfig | false
   deps: Record<string, string>
   runtimeConfig: SandboxTaskRuntimeConfig
   hosting?: string
@@ -57,7 +57,7 @@ function readNodeErrorCode(error: unknown) {
   return error instanceof Error && 'code' in error ? error.code : undefined
 }
 
-function normalizeSandboxTaskOptions(options: SandboxTaskOptions): AgentSandboxTaskConfig | false {
+function normalizeSandboxTaskOptions(options: SandboxTaskOptions): SandboxTaskConfig | false {
   if (options === false)
     return false
   if (!isPlainObject(options))
@@ -67,10 +67,10 @@ function normalizeSandboxTaskOptions(options: SandboxTaskOptions): AgentSandboxT
     const provider = (options as { provider?: unknown }).provider
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_RENAMED_PROVIDER_KEY({ value: JSON.stringify(provider) ?? String(provider) })
   }
-  return { ...options } as AgentSandboxTaskConfig
+  return { ...options } as SandboxTaskConfig
 }
 
-function createSandboxTaskRuntimeConfig(config: AgentSandboxTaskConfig | false, hosting?: string): SandboxTaskRuntimeConfig {
+function createSandboxTaskRuntimeConfig(config: SandboxTaskConfig | false, hosting?: string): SandboxTaskRuntimeConfig {
   const provider = getSandboxTaskFeatureDriver(config)
   const sandbox = provider?.driver === 'vercel'
     ? {
@@ -193,7 +193,7 @@ function readResolveOptions(config: unknown): { alias?: unknown } {
 
 function createSandboxTaskRuntimeFacadeContents(
   file: string,
-  runtimeConfig: AgentSandboxTaskConfig | false,
+  runtimeConfig: SandboxTaskConfig | false,
   registryFile: string,
   localDev: boolean,
   providerLoaderImport?: string,
