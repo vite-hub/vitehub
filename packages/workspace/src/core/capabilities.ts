@@ -1,0 +1,122 @@
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
+import type { WorkspaceCapabilities, WorkspaceStore } from "./types.ts"
+
+export const localStoreCapabilities = defineDriverCapabilities("local", {
+  persistent: true,
+  retainedHistory: false,
+  conditionalWrites: true,
+  deleteRef: false,
+  revisionStats: false,
+  gitAuthor: false,
+}, {
+  retainedHistory: "The local Store keeps the files on disk and no earlier revisions. Use the Blob + Database Store or the GitHub Store for history.",
+  deleteRef: "The local Store keeps no refs.",
+  revisionStats: "The local Store keeps no revisions to count.",
+  gitAuthor: "The local Store makes no Git commits.",
+})
+
+export const memoryStoreCapabilities = defineDriverCapabilities("memory", {
+  persistent: false,
+  retainedHistory: false,
+  conditionalWrites: true,
+  deleteRef: false,
+  revisionStats: false,
+  gitAuthor: false,
+}, {
+  persistent: "The memory Store ends with the process.",
+  retainedHistory: "The memory Store keeps the files and no earlier revisions. Use the Blob + Database Store or the GitHub Store for history.",
+  deleteRef: "The memory Store keeps no refs.",
+  revisionStats: "The memory Store keeps no revisions to count.",
+  gitAuthor: "The memory Store makes no Git commits.",
+})
+
+export const githubStoreCapabilities = defineDriverCapabilities("github", {
+  persistent: true,
+  retainedHistory: true,
+  conditionalWrites: true,
+  deleteRef: true,
+  revisionStats: true,
+  gitAuthor: true,
+})
+
+export const cloudflareStoreCapabilities = defineDriverCapabilities("cloudflare", {
+  persistent: true,
+  retainedHistory: false,
+  conditionalWrites: true,
+  deleteRef: false,
+  revisionStats: false,
+  gitAuthor: true,
+}, {
+  retainedHistory: "The Artifacts Store keeps the working tree and does not expose earlier revisions yet. Use the Blob + Database Store or the GitHub Store for history.",
+  deleteRef: "The Artifacts Store keeps no refs that a Workspace can delete.",
+  revisionStats: "The Artifacts Store reports no revision statistics.",
+})
+
+export const vercelStoreCapabilities = defineDriverCapabilities("vercel", {
+  persistent: true,
+  retainedHistory: false,
+  conditionalWrites: false,
+  deleteRef: false,
+  revisionStats: false,
+  gitAuthor: false,
+}, {
+  retainedHistory: "The Vercel Blob Store keeps the files and no earlier revisions. Use the Blob + Database Store or the GitHub Store for history.",
+  conditionalWrites: "Vercel Blob has no write that checks the digest of the file it replaces.",
+  deleteRef: "The Vercel Blob Store keeps no refs.",
+  revisionStats: "The Vercel Blob Store keeps no revisions to count.",
+  gitAuthor: "The Vercel Blob Store makes no Git commits.",
+})
+
+export const blobDatabaseStoreCapabilities = defineDriverCapabilities("blob-database", {
+  persistent: true,
+  retainedHistory: true,
+  conditionalWrites: true,
+  deleteRef: true,
+  revisionStats: true,
+  gitAuthor: false,
+}, {
+  gitAuthor: "The Blob + Database Store saves the author as revision metadata and makes no Git commits.",
+})
+
+const customStoreReasons = {
+  persistent: "The custom Store does not declare that it keeps files after the process ends.",
+  retainedHistory: "The custom Store has no `history`. Use the Blob + Database Store or the GitHub Store for history.",
+  conditionalWrites: "The custom Store has no `writeFileConditional`.",
+  deleteRef: "The custom Store has no `history.deleteRef`.",
+  revisionStats: "The custom Store has no `history`, so it counts no revisions.",
+  gitAuthor: "The custom Store does not declare that it gives an author to Git commits.",
+} as const
+
+export function workspaceStoreCapabilities(store: WorkspaceStore): WorkspaceCapabilities {
+  if (store.capabilities) return store.capabilities
+  const retainedHistory = Boolean(store.history)
+  return defineDriverCapabilities("custom", {
+    persistent: false,
+    retainedHistory,
+    conditionalWrites: typeof store.writeFileConditional === "function",
+    deleteRef: typeof store.history?.deleteRef === "function",
+    revisionStats: retainedHistory,
+    gitAuthor: false,
+  }, customStoreReasons)
+}
+
+const unknownStoreCapabilities = defineDriverCapabilities("store", {
+  persistent: false,
+  retainedHistory: false,
+  conditionalWrites: false,
+  deleteRef: false,
+  revisionStats: false,
+  gitAuthor: false,
+}, {
+  persistent: "The Workspace Store does not declare that it keeps files after the process ends.",
+  retainedHistory: "The Workspace Store keeps no retained history. Use the Blob + Database Store or the GitHub Store for history.",
+  conditionalWrites: "The Workspace Store has no conditional writes.",
+  deleteRef: "The Workspace Store keeps no refs to delete.",
+  revisionStats: "The Workspace Store keeps no revisions to count.",
+  gitAuthor: "The Workspace Store does not declare that it gives an author to Git commits.",
+})
+
+export function workspaceOperationUnsupported(capabilities: WorkspaceCapabilities | undefined, operation: keyof WorkspaceCapabilities, reason?: string) {
+  return unsupportedOperation("WORKSPACE", capabilities ?? unknownStoreCapabilities, operation, reason)
+}

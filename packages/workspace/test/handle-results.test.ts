@@ -7,6 +7,18 @@ import { useWorkspace } from "../src/core/use-tools.ts"
 afterEach(() => resetWorkspaceRegistry())
 
 describe("useWorkspace() results", () => {
+  it("keeps renamed write tools disabled when old options opt out", () => {
+    registerWorkspace("results", defineWorkspace({ store: { driver: "memory" } }))
+    const workspace = useWorkspace("results", { mode: "write" })
+
+    const tools = workspace.tools.write({ writeFile: true, copyPath: false, movePath: false })
+    expect(tools).toHaveProperty("writeFile")
+    expect(tools).not.toHaveProperty("copyFile")
+    expect(tools).not.toHaveProperty("rename")
+    expect(workspace.tools.write()).toHaveProperty("copyFile")
+    expect(workspace.tools.write()).toHaveProperty("rename")
+  })
+
   it("returns [error, data] from every async method instead of throwing", async () => {
     registerWorkspace("results", defineWorkspace({ store: { driver: "memory" } }))
     const workspace = useWorkspace("results", { mode: "write" })

@@ -50,6 +50,13 @@ export function checkRemovedCall(ctx: RuleContext, r: Resolver, node: unknown): 
 
 function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, property: unknown): void {
   if (row.kind === "renamed-option") {
+    if (row.call === "workspace.tools.write") {
+      ctx.report(diagnostics.VHUB0033({
+        why: `\`${row.call}()\` uses \`${row.to}\` in place of the old \`${row.from}\` option.`,
+        fix: `Use \`${row.to}\` only. If both options are present, keep the tool disabled if either option is false.`,
+      }), { range: ctx.range(property) })
+      return
+    }
     ctx.report(diagnostics.VHUB0033({
       why: `\`${row.call}()\` no longer reads \`${row.from}\`. ViteHub ignores it.`,
       fix: `Rename \`${row.from}\` to \`${row.to}\`.`,
@@ -84,6 +91,8 @@ function isWorkspaceHandle(resolver: Resolver, node: unknown): boolean {
 export function workspaceOptionCall(resolver: Resolver, callee: unknown): string | undefined {
   if (!isNodeType(callee, "MemberExpression") || callee.computed || !isIdentifier(callee.property)) return
   if (isWorkspaceHandle(resolver, callee.object)) return `workspace.${callee.property.name}`
+  if (isNodeType(callee.object, "MemberExpression") && !callee.object.computed && isIdentifier(callee.object.property)
+    && callee.object.property.name === "tools" && isWorkspaceHandle(resolver, callee.object.object)) return `workspace.tools.${callee.property.name}`
   const receiver = unwrap(callee.object)
   const declaration = resolver.binding(receiver)?.declaration
   if (!isIdentifier(receiver) || !isNodeType(declaration, "VariableDeclarator") || parentOf(declaration)?.kind !== "const") return

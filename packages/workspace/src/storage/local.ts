@@ -1,3 +1,4 @@
+import { localStoreCapabilities } from "../core/capabilities.ts"
 import { createHash, randomUUID } from "node:crypto"
 import { readFileSync, readlinkSync } from "node:fs"
 import { constants, createReadStream, createWriteStream } from "node:fs"
@@ -807,6 +808,7 @@ async function fileDigest(path: string): Promise<string> {
 }
 
 class LocalWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = localStoreCapabilities
   #storeTarget() {
     return {
       provider: "local",

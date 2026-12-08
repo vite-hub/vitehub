@@ -95,8 +95,8 @@ function apply(fs: WritableWorkspaceFacade["fs"], step: Command): Promise<unknow
     case "glob": return fs.glob(step.pattern).then(entries => entries.map(entry))
     case "mkdir": return fs.mkdir(step.path, { recursive: step.recursive })
     case "rm": return fs.rm(step.path, { recursive: step.recursive, force: step.force })
-    case "copy": return fs.copyPath(step.from, step.to, { overwrite: step.overwrite })
-    case "move": return fs.movePath(step.from, step.to, { overwrite: step.overwrite })
+    case "copy": return fs.copyFile(step.from, step.to, { overwrite: step.overwrite })
+    case "move": return fs.rename(step.from, step.to, { overwrite: step.overwrite })
   }
 }
 

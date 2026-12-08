@@ -55,6 +55,11 @@
       "import": "./dist/blob-database/postgres.js",
       "default": "./dist/blob-database/postgres.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./checkout": {
       "types": "./dist/checkout.d.ts",
       "import": "./dist/checkout.js",
@@ -190,7 +195,8 @@
     "vitest": "catalog:tooling",
     "drizzle-orm": "catalog:database",
     "miniflare": "4.20260730.0",
-    "@libsql/client": "catalog:database"
+    "@libsql/client": "catalog:database",
+    "postgres": "catalog:database"
   },
   "peerDependencies": {
     "@vite-hub/shell": "workspace:*",

@@ -65,7 +65,7 @@ A Store can return `revision` from `stat()` to identify a file version. This opa
 | Surface | Methods |
 | --- | --- |
 | `workspace.fs` read mode | `readFile`, `stat`, `exists`, `list`, `glob`, `search` |
-| `workspace.fs` write mode | read methods plus `writeFile`, `appendFile`, `mkdir`, `rm`, `movePath`, `copyPath` |
+| `workspace.fs` write mode | read methods plus `writeFile`, `appendFile`, `mkdir`, `rm`, `rename`, `copyFile` |
 | writable facade | `diff`, `snapshot`, `history.checkpoint`, `history.rebase`, `materializeSources`, `sync`, `startSession`, optional Store metadata methods `getMeta` and `setMeta`, and `tools` |
 | tools | default tools, `tools.inspect(options)`, `tools.write(options)`, `tools.none()` |
 
@@ -85,15 +85,15 @@ When the model turn is cancelled, AI SDK tool cancellation reaches the Shell dri
 | `search(query)` | `pattern`, `cwd?`, `paths?`, `regex?`, `caseSensitive?`, `limit?` | Searches text. Default: case-insensitive literal pattern, limit `100`. |
 | `mkdir(path, options?)` | `recursive?: boolean` | Creates a directory. |
 | `rm(path, options?)` | `recursive?: boolean`, `force?: boolean` | Removes a file or directory if the write rules allow it. |
-| `movePath(from, to, options?)` | `overwrite?: boolean` | Copies a path, then removes the source. An existing destination fails without `overwrite`. |
-| `copyPath(from, to, options?)` | `overwrite?: boolean` | Copies a path. An existing destination fails without `overwrite`. |
+| `rename(from, to, options?)` | `overwrite?: boolean` | Copies a path, then removes the source. An existing destination fails without `overwrite`. |
+| `copyFile(from, to, options?)` | `overwrite?: boolean` | Copies a path. An existing destination fails without `overwrite`. |
 | `snapshot(options?)` | `name?: string`, `author?: { name, email }` | Saves the current tree, with an optional name. The GitHub and Cloudflare Artifacts Stores write `author` as the Git author of the commit. Stores with retained history keep it as `metadata.author`. `history.checkpoint({ message, author })` takes the same `author`. On the GitHub and Cloudflare Artifacts Stores, when another writer moved the branch, it moves your changes onto the new head and tries once more. A path that both sides changed fails with `WORKSPACE_CONFLICT` and `details.paths`. |
 | `history.rebase(options?)` | `takeRemote?: string[]` | Reloads a remote Store and keeps staged paths. A listed path takes the remote version only when both sides changed. Other overlapping changes stay conflicts, listed in `details.paths`. Listed paths must be writable, so a Source path fails. |
 | `diff(options?)` | `from?: WorkspaceSnapshot` | Compares the current tree with the given snapshot or the Store baseline. |
 | `materializeSources(options?)` | `signal?`, `details?: 'paths'`, `onProgress?`, `sources?`, `path?` | Copies in every Source, or selected Sources or paths, with cancellation and progress. |
 | `getMeta(key)` / `setMeta(key, value)` | Store-defined | Reads or writes Store metadata, if the Store supports it. Workspace reserves keys that start with `source:`, `workspace:`, `workspace-file-`, or `loader:`, and `setMeta` rejects them. |
 
-For `copyPath()` and `movePath()` overwrites, the Workspace checks write rules and Source ownership before replacing the destination. A Store that cannot safely replace a tree refuses before removing it. If the Store refuses the replacement, the old destination stays; if recovery also fails, the error includes both failures. Recovery does not cover a process crash or uncoordinated writes from another host.
+For `copyFile()` and `rename()` overwrites, the Workspace checks write rules and Source ownership before replacing the destination. A Store that cannot safely replace a tree refuses before removing it. If the Store refuses the replacement, the old destination stays; if recovery also fails, the error includes both failures. Recovery does not cover a process crash or uncoordinated writes from another host.
 
 On Stores without conditional writes, such as Vercel Blob, `appendFile()` only serializes calls through the same Workspace object. On Stores that stage changes, the write condition checks the Store's working tree, not changes staged by another Store instance. Publication still follows the Store's checkpoint rules. A validator cannot redirect an append, and a write hook cannot recursively append to the same file.
 
@@ -220,7 +220,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 - Read mode has `head`, `list`, `refs`, `open`, `diff`, and `usage`. `commit` needs write mode.
 - `deleteRef` needs write mode and access to the complete Workspace.
-- `capabilities().retainedHistory` on the writable facade tells you if the Store supports history. Stores without it return a `WORKSPACE_R0069` error.
+- `capabilities().retainedHistory` on the writable facade tells you if the Store supports history. Stores without it return a `WORKSPACE_OPERATION_UNSUPPORTED` error.
 - `history.checkpoint()` and `history.rebase()` work as before and use `main`. A checkpoint does not prove that every Store kept the file bytes.
 - History covers the Store file tree, not live Source responses or a running Session. Empty directories are not part of it.
 - The working tree follows `main`. A commit to `main` replaces staged `fs` writes. Commits to other refs leave them alone.
@@ -228,7 +228,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 A commit waits for Definition sync before it checks Source ownership. Sync can publish a Source revision and move the `main` head. The commit then reports `WORKSPACE_CONFLICT`, so read the new head and retry. No ref can change or delete Source-owned files, including materialized files not yet in a revision.
 
-Retained history needs access to the whole Workspace. A Workspace limited to some paths or Sources returns a `WORKSPACE_R0069` error, so it cannot expose or replace a full folder outside its scope.
+Retained history needs access to the whole Workspace. A Workspace limited to some paths or Sources returns a `WORKSPACE_OPERATION_UNSUPPORTED` error, so it cannot expose or replace a full folder outside its scope.
 
 ### Work on a ref in a local folder
 

@@ -51,6 +51,16 @@ ViteHub Schedule needs a five-field UTC cron string and does not retry a
 failed run. Read [Schedule hosts](/docs/schedule/hosts) and the
 [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs) guide.
 
+## Daemons
+
+| Host | Host service | From the host docs | ViteHub on this host |
+| --- | --- | --- | --- |
+| Vercel | [Vercel Daemons](https://vercel.com/docs/daemons) | Public beta on all plans. Containers that stay on, in production deployments only. Hobby has monthly quotas for Active CPU and Provisioned Memory. | One Vercel Daemon container for each Daemon. The Functions and Daemon containers need access to the same Database. Commit the files from `vitehub prepare`. See [Daemon hosts](/docs/daemon/hosts#vercel). |
+| Netlify | None | No process that stays on. | No. A Daemon fails the build with `DAEMON_HOST_UNSUPPORTED`. See [Daemon host support](/docs/daemon/hosts#host-support). |
+| Cloudflare | [Durable Objects](https://developers.cloudflare.com/durable-objects/) | Cloudflare bills the time that an object is active in memory. | One `ViteHubDaemon` Durable Object for each Daemon. A deploy or an eviction stops it without `onStop()`. See [Daemon hosts](/docs/daemon/hosts#cloudflare). |
+
+Read [Daemon hosts](/docs/daemon/hosts).
+
 ## Blob storage
 
 | Host | Host service | From the host docs | ViteHub on this host |

@@ -755,7 +755,7 @@ describe("history policy and capabilities", () => {
     registerWorkspace("no-history", defineWorkspace({ store: createMemoryWorkspaceStore() }))
     const workspace = useWorkspaceFacade("no-history", { mode: "write" })
     for (const read of [() => workspace.history.head(), () => workspace.history.list(), () => workspace.history.open("missing"), () => workspace.history.usage(), () => workspace.history.commit({ ifHead: null, files: {} })]) {
-      await expect(read()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+      await expect(read()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
     }
     await expect(workspace.history.checkpoint()).resolves.toHaveProperty("id")
   })
@@ -808,9 +808,9 @@ describe("history policy and capabilities", () => {
     expect(second).toMatchObject({ parentId: first.id })
     await expect(writable.history.commit({ ifHead: first.id, files: { "locked.txt": "owned" } })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { expected: first.id, actual: second.id } })
     const scoped = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, selectedWorkspaceScope: { all: false, name: "private", paths: ["a.txt"] } })
-    await expect(scoped.workspace.history.head()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(scoped.workspace.history.head()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
     const scopedWritable = scoped.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
-    await expect(scopedWritable.history.commit({ ifHead: first.id, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(scopedWritable.history.commit({ ifHead: first.id, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
   })
 
   it("requires grants for the actual additions and deletions and rejects foreign grants", async () => {

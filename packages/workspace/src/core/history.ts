@@ -1,6 +1,7 @@
 import { lookup } from "mrmime"
 import { isRuntimeObject } from "@vite-hub/runtime/internal/runtime-type"
 
+import { workspaceOperationUnsupported, workspaceStoreCapabilities } from "./capabilities.ts"
 import { workspaceConflict, workspaceError } from "./errors.ts"
 import { copyJsonFileMetadata, copyJsonWorkspaceMetadata } from "./file-metadata.ts"
 import { contentToBytes, isWorkspaceBytes, normalizeSafeWorkspacePath, sha256 } from "./path.ts"
@@ -8,7 +9,7 @@ import { createWorkspaceWritePolicy } from "./rules.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { WorkspaceSourceView, WorkspaceSourceWriteGrant } from "../sources/view.ts"
-import type { Workspace, WorkspaceDefinition, WorkspaceDiff, WorkspaceDiffEntry, WorkspaceEntry, WorkspaceFile, WorkspaceHistoryCommitOptions, WorkspaceHistoryDiffOptions, WorkspaceHistoryFile, WorkspaceHistoryFileInput, WorkspaceHistoryReader, WorkspaceMergeCommit, WorkspaceMergeOptions, WorkspaceOpenPullRequestOptions, WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceStore, WorkspaceStoreHistoryCommitOptions, WorkspaceWriteCommit, WorkspaceWriteInput } from "./types.ts"
+import type { Workspace, WorkspaceCapabilities, WorkspaceDefinition, WorkspaceDiff, WorkspaceDiffEntry, WorkspaceEntry, WorkspaceFile, WorkspaceHistoryCommitOptions, WorkspaceHistoryDiffOptions, WorkspaceHistoryFile, WorkspaceHistoryFileInput, WorkspaceHistoryReader, WorkspaceMergeCommit, WorkspaceMergeOptions, WorkspaceOpenPullRequestOptions, WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceStore, WorkspaceStoreHistoryCommitOptions, WorkspaceWriteCommit, WorkspaceWriteInput } from "./types.ts"
 import type { WorkspaceHistoryDeleteRefOptions } from "./types.ts"
 
 /** The ref used when a history call omits `ref`. A Store's working tree follows this ref. */
@@ -42,20 +43,20 @@ function deepFreeze<T>(value: T): T {
   return Object.freeze(value)
 }
 
-export function requireWorkspaceHistory(workspace: Pick<Workspace, "history">): WorkspaceRetainedHistory {
-  if (!workspace.history) throw historyUnavailable()
+export function requireWorkspaceHistory(workspace: Pick<Workspace, "history" | "storeCapabilities">): WorkspaceRetainedHistory {
+  if (!workspace.history) throw historyUnavailable(workspace.storeCapabilities)
   return workspace.history
 }
 
-function historyUnavailable() {
-  return workspaceErrorDiagnostics.WORKSPACE_R0069({ message: "[vitehub] This Workspace Store does not support retained history. Configure a Store with the history capability." })
+function historyUnavailable(capabilities: WorkspaceCapabilities | undefined, operation: "retainedHistory" | "revisionStats" = "retainedHistory") {
+  return workspaceOperationUnsupported(capabilities, operation)
 }
 
 /** Forward history only when the caller can inspect the complete folder. */
-export function createWorkspaceHistoryReader(history: WorkspaceHistoryReader | undefined, complete: boolean): WorkspaceHistoryReader & Pick<WorkspaceRetainedHistory, "diff"> {
-  function requireHistory() {
-    if (!complete) throw workspaceErrorDiagnostics.WORKSPACE_R0069({ message: "[vitehub] Retained folder history requires access to the complete Workspace." })
-    if (!history) throw historyUnavailable()
+export function createWorkspaceHistoryReader(history: WorkspaceHistoryReader | undefined, complete: boolean, capabilities?: WorkspaceCapabilities): WorkspaceHistoryReader & Pick<WorkspaceRetainedHistory, "diff"> {
+  function requireHistory(operation: "retainedHistory" | "revisionStats" = "retainedHistory") {
+    if (!complete) throw workspaceOperationUnsupported(capabilities, operation, "Retained folder history requires access to the complete Workspace. Open the Workspace with a scope that grants all paths.")
+    if (!history) throw historyUnavailable(capabilities)
     return history
   }
   return {
@@ -66,7 +67,7 @@ export function createWorkspaceHistoryReader(history: WorkspaceHistoryReader | u
     list: async options => await requireHistory().list(options),
     refs: async () => await requireHistory().refs(),
     open: async id => await requireHistory().open(id),
-    usage: async () => await requireHistory().usage(),
+    usage: async () => await requireHistory("revisionStats").usage(),
     diff: async options => await diffWorkspaceRevisions(requireHistory(), options),
   }
 }
@@ -122,10 +123,10 @@ export function normalizeHistoryRef(ref: unknown): string {
   return ref
 }
 
-/** `history.deleteRef()` of a Workspace facade. A Store without it throws `WORKSPACE_R0069`. */
-export async function deleteWorkspaceHistoryRef(history: WorkspaceRetainedHistory | undefined, options: WorkspaceHistoryDeleteRefOptions): Promise<boolean> {
-  if (!history?.deleteRef) throw workspaceErrorDiagnostics.WORKSPACE_R0069({ message: "[vitehub] This Workspace Store cannot delete history refs. Use the Blob + Database Store or the GitHub Store." })
-  return await history.deleteRef(options)
+/** `history.deleteRef()` of a Workspace facade. A Store without it returns `WORKSPACE_OPERATION_UNSUPPORTED`. */
+export async function deleteWorkspaceHistoryRef(workspace: Pick<Workspace, "history" | "storeCapabilities">, options: WorkspaceHistoryDeleteRefOptions): Promise<boolean> {
+  if (!workspace.history?.deleteRef) throw workspaceOperationUnsupported(workspace.storeCapabilities, "deleteRef")
+  return await workspace.history.deleteRef(options)
 }
 
 /** Check the options of `history.deleteRef()`. The default ref stays, because the working tree follows it. */
@@ -208,8 +209,8 @@ function readHistoryCommit(options: WorkspaceHistoryCommitOptions): HistoryCommi
 
 export function createWorkspaceHistory(definition: WorkspaceDefinition, store: WorkspaceStore, files: WorkspaceSourceView): WorkspaceRetainedHistory {
   const policy = createWorkspaceWritePolicy(definition)
-  const history = () => {
-    if (!store.history) throw historyUnavailable()
+  const history = (operation: "retainedHistory" | "revisionStats" = "retainedHistory") => {
+    if (!store.history) throw historyUnavailable(workspaceStoreCapabilities(store), operation)
     return store.history
   }
 
@@ -334,7 +335,7 @@ export function createWorkspaceHistory(definition: WorkspaceDefinition, store: W
     list: async options => await history().list(options),
     refs: async () => await history().refs(),
     open: async id => await history().open(id),
-    usage: async () => await history().usage(),
+    usage: async () => await history("revisionStats").usage(),
     diff: async options => await diffWorkspaceRevisions(history(), options),
     commit,
   }
