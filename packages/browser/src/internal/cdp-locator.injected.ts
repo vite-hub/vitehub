@@ -9,7 +9,7 @@ export interface LocatorSpec {
  * `evaluateResult()` turns a thrown error into `BROWSER_PROVIDER_ERROR`.
  */
 export function locatorExpression(
-  operation: "click" | "count" | "fill" | "inputValue" | "visible",
+  operation: "attribute" | "click" | "count" | "fill" | "hover" | "inputValue" | "select" | "text" | "visible",
   locator: LocatorSpec,
   value?: string,
 ) {
@@ -25,7 +25,7 @@ export function locatorExpression(
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
     }
-    if (${JSON.stringify(operation)} === "click") {
+    if (${JSON.stringify(operation)} === "click" || ${JSON.stringify(operation)} === "hover") {
       if (!(element instanceof Element)) throw new Error("Browser locator did not match an element");
       element.scrollIntoView({ block: "center", inline: "center" });
       const rects = [...element.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
@@ -36,6 +36,23 @@ export function locatorExpression(
       }
       if (rects.length === 0) throw new Error("Browser locator matched a non-actionable element");
       throw new Error("Browser locator target is covered by another element");
+    }
+    if (${JSON.stringify(operation)} === "text") {
+      if (!(element instanceof Element)) throw new Error("Browser locator did not match an element");
+      return element.textContent ?? "";
+    }
+    if (${JSON.stringify(operation)} === "attribute") {
+      if (!(element instanceof Element)) throw new Error("Browser locator did not match an element");
+      return element.getAttribute(${JSON.stringify(value)});
+    }
+    if (${JSON.stringify(operation)} === "select") {
+      if (!(element instanceof HTMLSelectElement)) throw new Error("Browser locator does not support select() for this element");
+      const option = [...element.options].find(item => item.value === ${JSON.stringify(value)});
+      if (!option) throw new Error("Browser locator found no option with this value");
+      element.value = option.value;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
     }
     if (!(element instanceof HTMLElement)) throw new Error("Browser locator did not match an HTML element");
     if (${JSON.stringify(operation)} === "inputValue") {

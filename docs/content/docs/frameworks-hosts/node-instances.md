@@ -12,7 +12,7 @@ builds the app once, runs three instances with Docker Compose, and puts Caddy in
 front of them.
 
 Start with a ViteHub app from [Installation](/docs/getting-started/installation).
-Follow [Add feature packages](/docs/getting-started/installation#add-feature-packages)
+Follow [Add feature packages](/docs/reference/packages#add-feature-packages)
 for KV, Queue, Rate Limit, Realtime, Schedule, and Workflow before
 you turn them on. Use package versions that match your `vite-hub` release.
 
@@ -25,8 +25,8 @@ Kit for generating migrations. Use a matching pair of Drizzle versions supported
 by your ViteHub release; for example:
 
 ```bash [Terminal]
-pnpm add @vite-hub/database postgres drizzle-orm@1.0.0-rc.5
-pnpm add -D drizzle-kit@1.0.0-rc.5
+pnpm add @vite-hub/database postgres drizzle-orm@1.0.0-rc.6
+pnpm add -D drizzle-kit@1.0.0-rc.6
 ```
 
 ```ts [server/databases/default.ts]

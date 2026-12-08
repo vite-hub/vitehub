@@ -298,6 +298,7 @@ describe("rateLimit capability", () => {
         scope: "global" as const,
       },
       policy: {
+        algorithm: "fixed-window" as const,
         enforcement: "best-effort" as const,
         failure: "deny" as const,
         limit: 1,
@@ -328,6 +329,7 @@ describe("rateLimit capability", () => {
         scope: "global" as const,
       },
       policy: {
+        algorithm: "fixed-window" as const,
         enforcement: "best-effort" as const,
         failure: "deny" as const,
         limit: 1,

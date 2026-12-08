@@ -1,3 +1,4 @@
+import type { CapabilityFlags } from "@vite-hub/runtime/capabilities"
 import type { Duration, Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 
 type MaybePromise<T> = Promise<T> | T
@@ -7,7 +8,17 @@ export type RateLimitFailurePolicy = "allow" | "deny"
 export type RateLimitCounterScope = "global" | "location" | "process"
 export type RateLimitRejectedAttemptBehavior = "counted" | "not-counted" | "unknown"
 
+/**
+ * How a Rate Limit counts. `fixed-window` counts requests in windows that start at fixed times. `sliding-window` counts
+ * the requests of the last `window`, so a burst at the end of one window does not pass again at the start of the next.
+ * `token-bucket` refills `limit` tokens over each `window`, one at a time, so a client can burst up to `limit` and then
+ * continues at the refill rate.
+ */
+export type RateLimitAlgorithm = "fixed-window" | "sliding-window" | "token-bucket"
+
 export interface RateLimitPolicy {
+  /** How the Rate Limit counts. Defaults to `fixed-window`. A driver that cannot count this way fails when the Rate Limit starts. */
+  algorithm?: RateLimitAlgorithm
   enforcement?: RateLimitEnforcement
   failure?: RateLimitFailurePolicy
   limit: number
@@ -16,6 +27,8 @@ export interface RateLimitPolicy {
 }
 
 export interface CheckRateLimitOptions extends RateLimitPolicy {
+  /** How many requests this call uses, a positive integer. Defaults to `1`. A call with a cost above `limit` is always refused. */
+  cost?: number
   key?: string
 }
 
@@ -38,6 +51,7 @@ export type RateLimitRequest = Pick<Request, "headers">
 export type RateLimitRequestEvent = RateLimitRequest | ViteHubContext
 
 export interface ResolvedRateLimitPolicy {
+  readonly algorithm: RateLimitAlgorithm
   readonly enforcement: RateLimitEnforcement
   readonly failure: RateLimitFailurePolicy
   readonly limit: number
@@ -46,10 +60,16 @@ export interface ResolvedRateLimitPolicy {
 }
 
 export interface RateLimitConsumeInput {
+  /** How many requests this call uses, a positive integer. Defaults to `1`. */
+  cost?: number
   key: string
 }
 
-export interface RateLimitDriverInput extends RateLimitConsumeInput {
+export interface RateLimitDriverInput {
+  algorithm: RateLimitAlgorithm
+  /** How many requests the call uses. A driver counts it as one request of this size, and does nothing when it would pass `limit`. */
+  cost: number
+  key: string
   limit: number
   name?: string
   windowMs: number
@@ -122,6 +142,8 @@ export type RateLimitResult =
   | [error: undefined, decision: RateLimitDecision]
 
 export interface RateLimitDriverCapabilities {
+  /** The algorithms that the driver counts with. Defaults to `["fixed-window"]`. */
+  readonly algorithms?: readonly RateLimitAlgorithm[]
   readonly enforcement: RateLimitEnforcement
   readonly rejectedAttempts: RateLimitRejectedAttemptBehavior
   readonly scope: RateLimitCounterScope
@@ -154,6 +176,11 @@ export interface RateLimitDriverRefundInput extends RateLimitDriverInput {
 
 export interface RateLimitDriver {
   capabilities: RateLimitDriverCapabilities
+  /**
+   * What the driver can do, from `defineDriverCapabilities()`. The Rate Limiter reads the reason of an algorithm that
+   * the driver does not count with, and shows it in the `RATE_LIMIT_ALGORITHM_UNSUPPORTED` error. Optional for a custom driver.
+   */
+  flags?: CapabilityFlags
   consume: (input: RateLimitDriverInput) => MaybePromise<RateLimitDriverOutcome>
   name: string
   /**
@@ -181,6 +208,7 @@ export interface RateLimitCounter {
 
 /** What a Rate Limiter can do. `peek`, `reset`, and `refund` are `false` when the driver cannot run them. */
 export interface RateLimiterCapabilities extends RateLimitDriverCapabilities {
+  readonly algorithms: readonly RateLimitAlgorithm[]
   readonly peek: boolean
   readonly refund: boolean
   readonly reset: boolean

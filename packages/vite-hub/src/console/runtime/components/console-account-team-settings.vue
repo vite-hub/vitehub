@@ -45,9 +45,13 @@ const logoProblem = ref<string>();
 const saveProblem = ref<string>();
 const saving = ref(false);
 
-const cleanName = computed(() => name.value.trim());
+function cleanTeamName(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+const cleanName = computed(() => cleanTeamName(name.value));
 const cleanLogo = computed(() => logo.value.trim());
-const nameChanged = computed(() => cleanName.value !== savedName.value);
+const nameChanged = computed(() => cleanName.value !== cleanTeamName(savedName.value));
 const logoChanged = computed(() => cleanLogo.value !== savedLogo.value);
 const dirty = computed(() => nameChanged.value || logoChanged.value);
 const logoAddress = computed(() => cleanLogo.value.startsWith("https://") && URL.canParse(cleanLogo.value) ? cleanLogo.value : undefined);

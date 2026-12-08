@@ -11,6 +11,7 @@ import { withBrowserTimeout } from "./timeout.ts"
 import type { CDPClient } from "../controllers/cdp.ts"
 import type { LocatorSpec } from "./cdp-locator.injected.ts"
 import type {
+  BrowserCookie,
   BrowserLocator,
   BrowserLocatorOptions,
   BrowserLocatorWaitOptions,
@@ -24,6 +25,18 @@ const DEFAULT_TIMEOUT_MS = 30_000
 interface AttachedPage {
   page: BrowserPage
   send<TResult = unknown>(method: string, params?: object): Promise<TResult>
+}
+
+interface CDPCookie {
+  domain: string
+  expires: number
+  httpOnly: boolean
+  name: string
+  path: string
+  sameSite?: "Lax" | "None" | "Strict"
+  secure: boolean
+  session: boolean
+  value: string
 }
 
 interface QueuedPageOperation<TResult> {
@@ -149,6 +162,8 @@ class CDPBrowserLocator implements BrowserLocator {
     private readonly queuePageOperation: <TResult>(operation: () => Promise<TResult>) => QueuedPageOperation<TResult>,
     private readonly assertPageUsable: () => void,
     private readonly invalidatePage: (error: Error) => void,
+    private readonly runQueued: <TResult>(operation: string, run: () => Promise<TResult>) => Promise<TResult>,
+    private readonly kitesurf: boolean,
   ) {}
 
   private async evaluate<TResult>(
@@ -189,6 +204,10 @@ class CDPBrowserLocator implements BrowserLocator {
     await this.clickLocator(this.locator)
   }
 
+  async attribute(name: string): Promise<string | null> {
+    return await this.evaluate<string | null>("attribute", name)
+  }
+
   async count(): Promise<number> {
     return await this.evaluate<number>("count")
   }
@@ -197,8 +216,33 @@ class CDPBrowserLocator implements BrowserLocator {
     await this.evaluate("fill", value)
   }
 
+  async hover(): Promise<void> {
+    const operation = `hover over Browser locator ${JSON.stringify(this.locator.selector)}`
+    await this.runQueued(operation, async () => {
+      const point = evaluateResult(await this.send<{ exceptionDetails?: unknown, result?: { value?: { x: number, y: number } } }>("Runtime.evaluate", {
+        expression: locatorExpression("hover", this.locator),
+        returnByValue: true,
+      }), operation)
+      this.assertPageUsable()
+      await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+      if (this.kitesurf) {
+        this.assertPageUsable()
+        const result = await this.send<EvaluateResponse>("Runtime.evaluate", { awaitPromise: true, expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))" })
+        if (result.exceptionDetails) throw browserProviderError("cdp", operation)
+      }
+    })
+  }
+
   async inputValue(): Promise<string> {
     return await this.evaluate<string>("inputValue")
+  }
+
+  async select(value: string): Promise<void> {
+    await this.evaluate("select", value)
+  }
+
+  async text(): Promise<string> {
+    return await this.evaluate<string>("text")
   }
 
   async waitFor(options: BrowserLocatorWaitOptions = {}): Promise<void> {
@@ -444,7 +488,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     )
   }
 
-  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>): Promise<TResult> => {
+  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<TResult> => {
     assertPageUsable()
     let expired = false
     let started = false
@@ -455,7 +499,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       return await run()
     })
     return await withBrowserTimeout(queued.promise, () => browserProviderError("cdp", operation), {
-      timeoutMs: DEFAULT_TIMEOUT_MS,
+      timeoutMs,
       onTimeout: (error) => {
         expired = true
         queued.release()
@@ -464,12 +508,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     })
   }
 
-  const evaluatePage = async (expression: string, operation: string) => {
+  const evaluatePage = async (expression: string, operation: string, timeoutMs?: number) => {
     const result = await runQueued(operation, () => send<EvaluateResponse>("Runtime.evaluate", {
       awaitPromise: true,
       expression,
       returnByValue: true,
-    }))
+    }), timeoutMs)
     if (result.exceptionDetails) {
       const { exception, text } = result.exceptionDetails
       const detail = exception?.description ?? text ?? "the page threw"
@@ -536,6 +580,40 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
     async setCookies(cookies) {
       await runQueued("set browser cookies", () => send("Network.setCookies", { cookies }))
+    },
+    async cookies() {
+      const { cookies } = await runQueued("read browser cookies", async () => {
+        const { result } = await send<{ result?: { value?: string } }>("Runtime.evaluate", { expression: "location.href", returnByValue: true })
+        return await send<{ cookies: CDPCookie[] }>("Network.getCookies", { urls: [result?.value ?? ""] })
+      })
+      return cookies.map(({ expires, name, value, domain, path, httpOnly, sameSite, secure, session }): BrowserCookie => ({
+        domain,
+        name,
+        path,
+        value,
+        ...(session ? {} : { expires }),
+        httpOnly,
+        ...(sameSite ? { sameSite } : {}),
+        secure,
+      }))
+    },
+    async pdf() {
+      const operation = "print the page to PDF"
+      const { data, error } = await runQueued(operation, () => send<{ data: string, error?: string }>("Page.printToPDF", { printBackground: true }))
+      if (error !== undefined) throw browserProviderError("cdp", operation, { cause: error })
+      return decodeBase64(data)
+    },
+    async url() {
+      return await evaluatePageText("location.href", "read the page URL")
+    },
+    async waitForLoad(options = {}) {
+      const deadline = Date.now() + timeoutOf(options)
+      const operation = "wait for the page to load"
+      do {
+        if (await evaluatePage("document.readyState", operation, Math.max(1, deadline - Date.now())) === "complete") return
+        await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))))
+      } while (Date.now() < deadline)
+      throw browserProviderError("cdp", operation)
     },
     async content() {
       const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""
@@ -608,7 +686,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       })
     },
     locator(selector: string, options: BrowserLocatorOptions = {}) {
-      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, queuePageOperation, assertPageUsable, invalidatePage)
+      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, queuePageOperation, assertPageUsable, invalidatePage, runQueued, kitesurf)
     },
     async press(key) {
       assertPageUsable()

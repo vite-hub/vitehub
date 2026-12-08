@@ -219,6 +219,11 @@ export async function cancelConsoleInvitation(invitationId: string): Promise<voi
   await consoleOperation("invitations.cancel", { team: shownTeam(), id: invitationId, confirm: true })
 }
 
+/** Change the name and the logo of a team in one request. A `null` logo removes it. */
+export async function updateConsoleTeam(team: string, change: { name?: string, logoUrl?: string | null }): Promise<void> {
+  await consoleOperation("teams.update", { team, ...change })
+}
+
 /** A team of the person, with the logo and the roles that `teams.list` returns. */
 export interface ConsoleTeamEntry {
   id: string
@@ -230,11 +235,6 @@ export interface ConsoleTeamEntry {
 
 export async function listConsoleTeams(): Promise<ConsoleTeamEntry[]> {
   return (await consoleOperation("teams.list", {})).teams
-}
-
-/** Change the name and the logo of a team in one request. A `null` logo removes it. */
-export async function updateConsoleTeam(team: string, change: { name?: string, logoUrl?: string | null }): Promise<void> {
-  await consoleOperation("teams.update", { team, ...change })
 }
 
 /** Delete the active team. The Console refuses a team with apps and a personal team. The session then opens `next`. */

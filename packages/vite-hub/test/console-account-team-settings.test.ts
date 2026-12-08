@@ -73,7 +73,7 @@ describe("Team settings", () => {
   it("sends only the changed field, in one request", async () => {
     const root = mount()
     const [name, logo] = [...root.querySelectorAll("input")]
-    await type(name!, "Acme Cloud")
+    await type(name!, "  Acme  Cloud  ")
     await type(logo!, "")
     root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }))
     await vi.waitFor(() => expect(sent).toHaveLength(1))

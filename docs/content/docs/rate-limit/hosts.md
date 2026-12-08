@@ -1,10 +1,24 @@
 ---
 title: Rate Limit hosts
-description: Inspect the Rate Limit manifest, share counts across instances through KV on every host, and count Rate Limits in a Durable Object on Cloudflare.
+description: Compare what each Rate Limit driver supports, share counts through KV on every host, and count Rate Limits in a Durable Object on Cloudflare.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
+
+## Compare the drivers
+
+This table lists what each driver supports. `limiter.capabilities` reports the same for a Rate Limiter, and `capabilities.algorithms` lists the algorithms of its driver. A policy with an `algorithm` that the driver cannot count fails when the Rate Limit starts with `RATE_LIMIT_ALGORITHM_UNSUPPORTED` and the reason. A build with a static policy fails the same way. An operation that the driver cannot run returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. A test checks the table against the drivers.
+
+| Capability | Memory | KV | Durable Object | Cloudflare binding |
+| --- | --- | --- | --- | --- |
+| `cost` | Yes | Yes. One `increment` adds the cost. | Yes | Yes. The cost is the `delta` of `limit()`. A call can cross the limit by up to its cost. |
+| `fixed-window` | Yes | Yes | Yes | Yes. Only `10s` and `1m` windows. |
+| `peek` | Yes | Yes | Yes | No. The binding has only `limit()`, which consumes a token. |
+| `refund` | Yes | Yes | Yes | No. The binding cannot give back a request. |
+| `reset` | Yes | Yes | Yes | No. The binding cannot delete a counter. |
+| `sliding-window` | Yes. Exact. | Yes. An estimate from two counters. | No. It keeps one fixed window for each window length. | No. The binding counts its own windows and has no sliding option. |
+| `token-bucket` | Yes | No. KV has only an atomic `increment`, so two requests could spend the same token. | No. It keeps no token count. | No. The binding counts its own windows and has no token bucket. |
 
 ## Inspect generated guarantees
 
