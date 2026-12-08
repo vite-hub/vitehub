@@ -237,6 +237,38 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await run("schema", "posts", "--url", "https://app.example.com")).code).toBe(0)
   })
 
+  it("prints unions in text and JSON field summaries", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: {
+        posts: documents({
+          path: "posts/*.md",
+          fields: {
+            tags: z.array(z.string().nullable()),
+            author: z.union([z.object({ name: z.string() }), z.string()]),
+            related: z.array(z.xor([z.number(), z.string()])),
+          },
+        }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const { run } = cli(content)
+
+    const result = await run("schema", "posts")
+    expect(result.code).toBe(0)
+    expect(result.stdout).toMatch(/^tags +\(string \| null\)\[\] +required$/m)
+    expect(result.stdout).toMatch(/^author +object \| string +required$/m)
+    expect(result.stdout).toMatch(/^related +\(number \| string\)\[\] +required$/m)
+    const json = await run("schema", "posts", "--json")
+    expect(json.code).toBe(0)
+    expect(JSON.parse(json.stdout).fields).toEqual([
+      { name: "tags", type: "(string | null)[]", required: true },
+      { name: "author", type: "object | string", required: true },
+      { name: "related", type: "(number | string)[]", required: true },
+    ])
+  })
+
   it("reports draft, published, changed, and deleted documents", async () => {
     const { content, pages, posts } = await setup()
     await posts.save("hello", hello)
@@ -803,10 +835,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, list, get, status, diff, share, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
   })
 })
 
