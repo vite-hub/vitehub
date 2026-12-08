@@ -7,12 +7,14 @@ import { useRealtime } from "vite-hub/realtime/server"
 import { useWorkflow } from "vite-hub/workflow"
 import { useWorkspace } from "vite-hub/workspace"
 
+const channelName: string = "support"
+
 const handles: Array<[string, () => object]> = [
-  ["queue", () => useQueue("jobs").capabilities],
+  ["queue", () => Reflect.apply(useQueue, undefined, ["jobs"]).capabilities],
   ["workflow", () => useWorkflow("reminder").capabilities],
   ["realtime", () => useRealtime("docs").capabilities],
   ["email", () => email.capabilities],
-  ["channels", () => useChannel("support").capabilities],
+  ["channels", () => useChannel(channelName).capabilities],
   ["workspace", () => useWorkspace("docs", { mode: "write" }).capabilities],
 ]
 
