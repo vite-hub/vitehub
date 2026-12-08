@@ -73,22 +73,30 @@ async function readVersion(base: URL, headers: Record<string, string> | undefine
   )
 }
 
-async function onResolvedAddress(base: URL): Promise<URL> {
-  const { lookup } = await import("node:dns/promises")
-  const { address, family } = await lookup(base.hostname)
-  const url = new URL(base)
-  url.hostname = family === 6 ? `[${address}]` : address
-  return url
+async function readVersionByAddress(endpoint: URL, headers: Record<string, string> | undefined): Promise<{ base: URL, version: Record<string, unknown> }> {
+  const operation = "read the CDP version endpoint"
+  const abort = new AbortController()
+  return await withBrowserTimeout(
+    (async () => {
+      const { lookup } = await import("node:dns/promises")
+      for (const { address, family } of await lookup(endpoint.hostname, { all: true })) {
+        const base = new URL(endpoint)
+        base.hostname = family === 6 ? `[${address}]` : address
+        const response = await fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).catch(() => undefined)
+        if (response) return { base, version: await readJson(response, operation) }
+      }
+      throw browserProviderError("cdp", operation)
+    })(),
+    () => browserProviderError("cdp", operation),
+    { onTimeout: error => abort.abort(error) },
+  )
 }
 
 async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<string, string> | undefined): Promise<string> {
-  let base = endpoint
-  let version = await readVersion(base, headers)
-  if (version === "host refused") {
-    base = await onResolvedAddress(base)
-    version = await readVersion(base, headers)
-  }
-  if (version === "host refused") throw browserProviderError("cdp", "read the CDP version endpoint")
+  const direct = await readVersion(endpoint, headers)
+  const { base, version } = direct === "host refused"
+    ? await readVersionByAddress(endpoint, headers)
+    : { base: endpoint, version: direct }
   const advertised = typeof version.webSocketDebuggerUrl === "string" && URL.canParse(version.webSocketDebuggerUrl)
     ? new URL(version.webSocketDebuggerUrl)
     : undefined

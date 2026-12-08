@@ -75,7 +75,7 @@ describe("cdpBrowser", () => {
 
   it("connects by IP address when Chromium refuses the host name of the URL", async () => {
     stubSocket()
-    const lookup = vi.fn(async () => ({ address: "10.0.0.7", family: 4 }))
+    const lookup = vi.fn(async () => [{ address: "10.0.0.7", family: 4 }])
     vi.doMock("node:dns/promises", () => ({ lookup }))
     const fetch = vi.fn(async (url: URL) => url.hostname === "browser"
       ? new Response("Host header is specified and is not an IP address or localhost.", { status: 500 })
@@ -83,8 +83,28 @@ describe("cdpBrowser", () => {
     vi.stubGlobal("fetch", fetch)
     try {
       const session = await cdpBrowser({ url: "http://browser:9222" }).open()
-      expect(lookup).toHaveBeenCalledExactlyOnceWith("browser")
+      expect(lookup).toHaveBeenCalledExactlyOnceWith("browser", { all: true })
       expect(fetch.mock.calls.map(([url]) => url.href)).toEqual(["http://browser:9222/json/version", "http://10.0.0.7:9222/json/version"])
+      expect(session.connection.endpoint).toBe("ws://10.0.0.7:9222/devtools/browser/abc")
+      await session.close()
+    }
+    finally {
+      vi.doUnmock("node:dns/promises")
+    }
+  })
+
+  it("tries the next address when a resolved address does not answer", async () => {
+    stubSocket()
+    vi.doMock("node:dns/promises", () => ({ lookup: vi.fn(async () => [{ address: "fd00::7", family: 6 }, { address: "10.0.0.7", family: 4 }]) }))
+    const fetch = vi.fn(async (url: URL) => {
+      if (url.hostname === "browser") return new Response("Host header is specified and is not an IP address or localhost.", { status: 500 })
+      if (url.hostname === "[fd00::7]") throw new TypeError("fetch failed")
+      return Response.json({ webSocketDebuggerUrl: "ws://localhost:9222/devtools/browser/abc" })
+    })
+    vi.stubGlobal("fetch", fetch)
+    try {
+      const session = await cdpBrowser({ url: "http://browser:9222" }).open()
+      expect(fetch.mock.calls.map(([url]) => url.href)).toEqual(["http://browser:9222/json/version", "http://[fd00::7]:9222/json/version", "http://10.0.0.7:9222/json/version"])
       expect(session.connection.endpoint).toBe("ws://10.0.0.7:9222/devtools/browser/abc")
       await session.close()
     }
