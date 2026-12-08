@@ -62,7 +62,7 @@ pnpm vitehub content schema posts
 pnpm vitehub content schema posts --json
 ```
 
-`schema` prints one line for each field of the collection, with its type, whether it is required, its default, and its description. Then it prints the collection: kind, format, paths, page URL pattern, title field, and locales. It reads the collection from the running app, so it works with `--url` on a deployed app. It needs `read-draft` access to the collection.
+`schema` prints one line for each field of the collection, with its type, whether it is required, its default, and its description. Then it prints the collection: kind, format, paths, page URL pattern, title field, and locales. It reads the collection from the running app, so it works with `--url` on a deployed app. It needs `read-draft` access to the collection and, for a singleton, to its document.
 
 ```txt [Output]
 title        string    required
