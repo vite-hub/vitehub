@@ -197,7 +197,7 @@ The actor module default-exports one of these policies:
 - The string `"console-key"`. It accepts a request that a Console key signed, as operations do: the app has `VITEHUB_CONSOLE_KEY_<NAME>`, and the CLI signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. The manager is `user:<id>` of the Console user, or `user:cli:<NAME>`. `management: true` uses it in production.
 - The string `"development"`. It allows a request from this machine as `user:local`, but only when `NODE_ENV` is `development`. A request from another machine, such as a LAN address of `vite --host` or a tunnel, returns `403` with `CONNECTIONS_FORBIDDEN`. Any other runtime returns `500` with `CONNECTIONS_AUTH_REQUIRED`.
 
-Without an actor module, the development server uses `"development"`. `management: true` in a production build without an actor module fails.
+Without an actor module, the development server uses `"development"` and a production build with `management: true` uses `"console-key"`.
 
 The management API belongs to the app, not to the Console. Set `connections: { management: true }` in `vitehub()` to mount it in production behind a Console key, or `management: { actor: "./server/connections-auth.ts" }` for your own check.
 
