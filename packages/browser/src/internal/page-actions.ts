@@ -96,10 +96,6 @@ function readInput(action: BrowserAction, input: Record<string, unknown>): PageA
   }
 }
 
-function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
-  return Uint8Array.from(atob(data), char => char.charCodeAt(0))
-}
-
 function encodeBase64(bytes: Uint8Array): string {
   let binary = ""
   for (const byte of bytes) binary += String.fromCharCode(byte)
@@ -135,7 +131,6 @@ type PageActionData = { bytes: Uint8Array<ArrayBuffer> } | { value: unknown }
 
 interface PageCommands {
   accessibilityNodes(): Promise<AXNode[]>
-  printToPDF(): Promise<string>
 }
 
 async function read(page: BrowserPage, commands: PageCommands, action: BrowserAction, input: PageActionInput): Promise<PageActionData> {
@@ -153,7 +148,7 @@ async function read(page: BrowserPage, commands: PageCommands, action: BrowserAc
     case "snapshot":
       return { value: { content: await page.content(), screenshot: encodeBase64(await page.screenshot(input.screenshot)) } }
     case "pdf":
-      return { bytes: decodeBase64(await commands.printToPDF()) }
+      return { bytes: await page.pdf() }
     case "accessibilityTree":
       return { value: { accessibilityTree: accessibilityTree(await commands.accessibilityNodes()) } }
     case "json":
@@ -179,7 +174,6 @@ export async function readPageAction(client: BrowserClient<CDPBrowserConnection>
       }
       return await read(page, {
         accessibilityNodes: async () => (await send<{ nodes: AXNode[] }>("Accessibility.getFullAXTree")).nodes,
-        printToPDF: async () => (await send<{ data: string }>("Page.printToPDF", { printBackground: true })).data,
       }, action, input)
     }
     finally {

@@ -32,13 +32,17 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 | `browser.content(input, options?)` | Returns the rendered HTML as text, or Markdown with `{ format: 'markdown' }` on Browser Run. |
 | `browser.open(options?)` | Opens a page session for this run. ViteHub closes it for you. `session.inspect().features.extensions` tells if the session loaded the extensions. |
 | `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. |
-| `session.page.locator(selector, options?)` | Creates a locator with `click()`, `count()`, `fill()`, `inputValue()`, and `waitFor()`. |
+| `session.page.locator(selector, options?)` | Creates a locator with `click()`, `hover()`, `fill()`, `select(value)`, `count()`, `text()`, `attribute(name)`, `inputValue()`, and `waitFor()`. |
+| `session.page.url()` | Returns the URL of the current page, after redirects. |
+| `session.page.waitForLoad(options?)` | Waits until the document has loaded. Use it after a click that starts a navigation. |
+| `session.page.pdf()` | Returns the page as PDF bytes, with its backgrounds. |
 | `session.page.press(key)` | Presses a keyboard key on the page. |
 | `session.page.screenshot(options?)` | Returns the image bytes as a `Uint8Array`. Options: `type` (`'png'`, `'jpeg'`, or `'webp'`), `quality`, `fullPage`, and `scale`. |
 | `session.page.evaluate(fn, arg?)` | Runs a function or an expression string in the page and returns its JSON value. |
 | `session.page.addInitScript(fn, arg?)` | Runs a function or a source string in each new document, before the scripts of the page. |
 | `session.page.addStyle(css)` | Adds CSS to the current document. |
 | `session.page.setCookies(cookies)` | Sets cookies. Each cookie has `name`, `value`, and `url` or `domain`. |
+| `session.page.cookies()` | Returns the cookies that the browser sends to the URL of the current page. |
 | `session.inspect()` | Returns the session id, state, features, and expiry, the same on every provider. |
 | `session.close()` | Releases the controller and provider session. Parallel calls share one cleanup. |
 | `runBrowser(name, input)` | Runs a Definition with typed input and returns `[error, data]`. `data` is the value that the handler returned. It never throws. |
