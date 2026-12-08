@@ -25,7 +25,7 @@ Netlify and Deno are experimental. Check the [support matrix](/docs/frameworks-h
 ## Primitives
 
 - Data: [KV](/docs/kv), [Database](/docs/database), [Blob](/docs/blob), [Sync](/docs/sync), [Device](/docs/device), [Workspace](/docs/workspace)
-- Background work: [Queue](/docs/queue), [Workflow](/docs/workflows), [Schedule](/docs/schedule), [Webhooks](/docs/webhooks), [Email](/docs/email)
+- Background work: [Queue](/docs/queue), [Workflow](/docs/workflows), [Schedule](/docs/schedule), [Daemon](/docs/daemon), [Webhooks](/docs/webhooks), [Email](/docs/email)
 - Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Forms](/docs/forms)
 - Agents: [Agent](/docs/agents), [Channels](/docs/channels), [AI Gateways](/docs/gateways), [Choices](/docs/choices), [MCP server](/docs/mcp), [UI](/docs/ui)
 - Content: [Content](/docs/content), [Source](/docs/source), [CMS](/docs/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
