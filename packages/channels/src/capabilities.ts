@@ -1,7 +1,7 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
 /**
- * What the adapter of a Channel can do. Read it from `useChannel(name).capabilities` before you call an operation that
+ * What the adapter of a Channel can do. Read it with `await useChannel(name).loadCapabilities()` before an operation that
  * some platforms lack. A call that needs a `false` flag returns `CHANNEL_OPERATION_UNSUPPORTED` with the reason.
  *
  * - `send`: `send(message, options)` posts a message.

@@ -9,6 +9,7 @@ declare global {
   interface ViteHubChannelDefinitionModules {
     alerts: { default: typeof definition }
     payments: { default: typeof payments }
+    custom: { default: typeof custom }
   }
 }
 
@@ -30,7 +31,39 @@ const payments = defineChannel({
   },
 })
 
+const custom = defineChannel({
+  adapter: {
+    kind: "custom",
+    send: (_text: string) => ({ recipient: "general" }),
+    update: (id: string, _message: { text: string }) => ({ id }),
+    delete: (_id: string, _options?: { workspace: string }) => {},
+    react: (_id: string, _emoji: string, _options: { recipient: string }) => {},
+  },
+})
+
 describe("Channel types", () => {
+  it("uses each message operation's input independently of send", async () => {
+    for (const channel of [createChannel("custom", custom), useChannel("custom")]) {
+      const [error, sent] = await channel.send("First")
+      if (error) throw error
+      if (sent.id) await channel.message(sent.id, { recipient: sent.recipient, workspace: "team" }).update({ text: "Second" })
+      // @ts-expect-error The handle update takes an object, not the send payload.
+      await channel.message("one", { recipient: "general", workspace: "team" }).update("Second")
+      // @ts-expect-error The adapter's react method requires options.
+      channel.message("one")
+      // @ts-expect-error If supplied, the delete method needs a workspace.
+      channel.message("one", { recipient: "general" })
+    }
+
+    const reactions = createChannel("reactions", { adapter: { kind: "custom", react: custom.adapter.react } })
+    await reactions.message("one", { recipient: "general" }).react("thumbs_up")
+    // @ts-expect-error A react-only adapter can still require options.
+    reactions.message("one")
+
+    const deletions = createChannel("deletions", { adapter: { kind: "custom", update: custom.adapter.update, delete: (_id: string, _options: { workspace: string }) => {} } })
+    // @ts-expect-error Update's lack of options does not mask required delete options.
+    deletions.message("one")
+  })
   it("types receive() and the on handler from the adapter's receive()", () => {
     const firehose = createChannel("bluesky", defineChannel({
       adapter: { kind: "firehose", receive: (post: { uri: string, text: string }) => ({ name: "mention", id: post.uri, data: post }) },

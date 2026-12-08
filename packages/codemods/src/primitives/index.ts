@@ -23,8 +23,10 @@ function importedModules(program: ReturnType<typeof parseProgram>): Set<string> 
   const modules = new Set<string>()
   for (const statement of program.program.body) {
     if (statement.type !== "ImportDeclaration") continue
-    const match = /^(?:@)?vite-hub\/([^/]+)/.exec(statement.source.value)
-    if (match?.[1]) modules.add(match[1])
+    const match = /^(?:@)?vite-hub\/(.+)$/.exec(statement.source.value)
+    if (!match?.[1]) continue
+    const segments = match[1].split("/")
+    for (let count = 1; count <= segments.length; count++) modules.add(segments.slice(0, count).join("/"))
   }
   return modules
 }
@@ -240,14 +242,22 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         const member = memberCall(node)
         if (!member ? !importedFunction(path, node.callee, row.module, row.call) : !matchesMemberCall(path, row, member)) continue
         const argument = node.arguments[row.argument]
-        const target = row.option && argument?.type === "ObjectExpression"
-          ? argument.properties.find(property => propertyKey(property) === row.option)
-          : undefined
-        const value = target?.type === "ObjectProperty" ? target.value : argument
-        if (value?.type !== "NumericLiteral") continue
-        const text = quoteString(durationText(value.value, row.unit), style)
-        output.overwrite(start(value), end(value), row.wrap ? `{ ${row.wrap}: ${text} }` : text)
-        changed = true
+        const values = row.option && argument?.type === "ObjectExpression"
+          ? argument.properties.flatMap((property) => {
+              if (property.type !== "ObjectProperty") return []
+              const key = propertyKey(property)
+              const renamed = present.some(entry => entry.kind === "renamed-option"
+                && entry.module === row.module && entry.call === row.call && (entry.argument ?? 0) === row.argument
+                && entry.from === key && entry.to === row.option)
+              return key === row.option || renamed ? [property.value] : []
+            })
+          : row.option ? [] : [argument]
+        for (const value of values) {
+          if (value?.type !== "NumericLiteral") continue
+          const text = quoteString(durationText(value.value, row.unit), style)
+          output.overwrite(start(value), end(value), row.wrap ? `{ ${row.wrap}: ${text} }` : text)
+          changed = true
+        }
         continue
       }
       if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result") continue

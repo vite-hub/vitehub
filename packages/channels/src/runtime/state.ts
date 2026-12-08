@@ -8,21 +8,14 @@ import { defineChannel, isChannelDefinition, validateChannelDefinition } from ".
 import type { ChannelCapabilities } from "../capabilities.ts"
 import type { CreateChannelOptions } from "../client.ts"
 import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions } from "../types.ts"
-import type {
-  ChannelDefinitionInboundEvent,
-  ChannelDefinitionMessage,
-  ChannelDefinitionMessageOptions,
-  ChannelDefinitionName,
-  ChannelDefinitionSendOptions,
-  ChannelRegistryDefinition,
-} from "../registry-types.ts"
+import type { ChannelDefinitionClient, ChannelDefinitionName, ChannelRegistryDefinition } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
 let registryOverride: { agentChannel?: AgentChannelLoader, options: CreateChannelOptions, registry: ChannelDefinitionRegistry } | undefined
 let channels = new Map<string, Promise<ChannelClient<unknown, unknown, unknown, unknown>>>()
 const loaded = new Map<string, ChannelClient<unknown, unknown, unknown, unknown>>()
 
-const notLoaded = "The Channel has not loaded yet. Any call on `useChannel(name)` loads it. Then `capabilities` shows the flags of its adapter."
+const notLoaded = "The Channel has not loaded yet. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
 
 const unloadedCapabilities: ChannelCapabilities = defineDriverCapabilities("unknown", {
   send: false,
@@ -130,7 +123,7 @@ function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unkn
  * such as `defineAgent({ channels: { slack: slack() } })`. `send()` and `receive()` work from any server code, such as a
  * Schedule or a Daemon.
  */
-export function useChannel<const TName extends ChannelDefinitionName>(name: TName): ChannelClient<ChannelDefinitionSendOptions<ChannelRegistryDefinition<TName>>, ChannelDefinitionMessage<ChannelRegistryDefinition<TName>>, ChannelDefinitionInboundEvent<ChannelRegistryDefinition<TName>>, ChannelDefinitionMessageOptions<ChannelRegistryDefinition<TName>>>
+export function useChannel<const TName extends ChannelDefinitionName>(name: TName): ChannelDefinitionClient<ChannelRegistryDefinition<TName>>
 export function useChannel<
   TName extends string,
 >(name: string extends TName ? TName : never): ChannelClient<Record<string, unknown> | undefined, string | object, unknown, Record<string, unknown> | undefined>
@@ -154,6 +147,17 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
     name,
     get capabilities() {
       return loaded.get(name)?.capabilities ?? unloadedCapabilities
+    },
+    get capabilitiesLoaded() {
+      return loaded.has(name)
+    },
+    async loadCapabilities() {
+      try {
+        return [undefined, (await resolveCachedChannel(name)).capabilities]
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
+      }
     },
     message(id: string, options?: unknown) {
       return {

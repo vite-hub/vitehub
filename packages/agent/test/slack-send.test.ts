@@ -145,6 +145,23 @@ describe("slack() send", () => {
     const { slack } = await import("../src/channels.ts")
     await expect(slack().send("x", { recipient: "slack:C123:" })).rejects.toThrow("requires an adapter")
   })
+
+  it("reports unsupported outbound operations on a receive-only Channel", async () => {
+    const { slack } = await import("../src/channels.ts")
+    const { createChannel } = await import("@vite-hub/channels")
+    const channel = createChannel("receive-only", { adapter: slack() })
+    expect(channel.capabilities).toEqual({ send: false, thread: false, pull: false, update: false, delete: false, react: false })
+    const options = { recipient: "slack:C123:" }
+    const handle = channel.message("one", options)
+    const outcomes = await Promise.all([channel.send("Hi", options), handle.update("Hello"), handle.delete(), handle.react("thumbs_up")])
+    for (const [error] of outcomes) {
+      expect(error).toMatchObject({ code: "CHANNEL_OPERATION_UNSUPPORTED", data: { driver: "slack", reason: expect.stringContaining("slack({ adapter })") } })
+    }
+    const [receiveError] = await channel.receive({ name: "mention", id: "one", data: { author: { id: "U123", isBot: false, name: "Visitor" }, direct: false, id: "one", text: "Hi", thread: options.recipient } })
+    expect(receiveError).toBeUndefined()
+    const { connector } = await setup()
+    expect(createChannel("outbound", { adapter: connector }).capabilities.send).toBe(true)
+  })
 })
 
 describe("useChannel() with a Channel that an Agent defines inline", () => {

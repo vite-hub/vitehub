@@ -6,7 +6,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
 import type { ChannelCapabilities } from "./capabilities.ts"
-import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelInboundEvent, ChannelMessage, ChannelMessageHandle, ChannelMessageOptions, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelAdapter, ChannelClient, ChannelClientFor, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
 import { isReceiveData } from "./receive-data.ts"
 
@@ -83,7 +83,7 @@ function logDelivery(event: string, deliveryId: string, channel: string, kind: s
 function normalizeSendReceipt(result: object): ChannelSendReceipt {
   const entries: Array<[PropertyKey, unknown]> = []
   for (const key of unlessItThrows(() => Reflect.ownKeys(result)) ?? []) {
-    if (key === "id") continue
+    if (key === "id" || key === "recipient") continue
     unlessItThrows(() => {
       if (Object.prototype.propertyIsEnumerable.call(result, key)) entries.push([key, Reflect.get(result, key)])
     })
@@ -91,16 +91,19 @@ function normalizeSendReceipt(result: object): ChannelSendReceipt {
   const normalized: ChannelSendReceipt = Object.fromEntries(entries)
   const id = unlessItThrows(() => Reflect.get(result, "id"))
   if (typeof id === "string") normalized.id = id
+  const recipient = unlessItThrows(() => Reflect.get(result, "recipient"))
+  if (typeof recipient === "string") normalized.recipient = recipient
   return normalized
 }
 
-function replayReceipt({ channel, deliveryId, id, raw }: ChannelSendResult): ChannelSendResult {
+function replayReceipt({ channel, deliveryId, id, recipient, raw }: ChannelSendResult): ChannelSendResult {
   const json = unlessItThrows(() => JSON.stringify(raw))
   const replayRaw: unknown = json === undefined ? undefined : JSON.parse(json)
   return {
     channel,
     deliveryId,
     ...(id === undefined ? {} : { id }),
+    ...(recipient === undefined ? {} : { recipient }),
     ...(replayRaw === undefined ? {} : { raw: replayRaw }),
   }
 }
@@ -239,8 +242,13 @@ export interface CreateChannelOptions {
 export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   name: string,
   definition: ChannelDefinitionOptions<TAdapter>,
+  options?: CreateChannelOptions,
+): ChannelClientFor<TAdapter>
+export function createChannel(
+  name: string,
+  definition: ChannelDefinitionOptions<ChannelAdapter<never, never>>,
   options: CreateChannelOptions = {},
-): ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>, ChannelInboundEvent<TAdapter>, ChannelMessageOptions<TAdapter>> {
+): ChannelClient<unknown, unknown, unknown, unknown> {
   const channel = isChannelDefinition(definition) ? definition : defineChannel(definition)
   const adapter: ChannelAdapter<never, never, never> = channel.adapter
   const capabilities = adapterCapabilities(adapter)
@@ -250,6 +258,10 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   const client = {
     name,
     capabilities,
+    capabilitiesLoaded: true,
+    async loadCapabilities(): ReturnType<ChannelClient["loadCapabilities"]> {
+      return [undefined, capabilities]
+    },
     message(id: string, messageOptions?: unknown): ChannelMessageHandle<unknown> {
       return messageHandle(name, adapter, capabilities, id, messageOptions)
     },

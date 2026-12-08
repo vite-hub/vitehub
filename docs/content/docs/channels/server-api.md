@@ -97,7 +97,7 @@ For Channels-managed keys:
 - With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` under the `channel:` prefix, and every server of the app shares them. Channels requests the implicit default Database when the app has no Database Definition. Without a Database, the keys live in the memory of the process. When the app has more than one Database, name one `default`.
 - The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable.
 
-Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. Channels calls the adapter and assigns a new `deliveryId` even when the adapter returns a stored provider receipt. The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior. See [Send through a chat adapter](#send-through-a-chat-adapter).
+Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. Channels calls the adapter and assigns a new `deliveryId` even when the adapter returns a stored provider receipt. The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient or thread and use KV for keyed sends. See [Send through a chat adapter](#send-through-a-chat-adapter).
 
 ### Space sends with interval
 
@@ -116,7 +116,7 @@ Queue caps each retry delay at one hour. For a longer interval, set the Queue re
 
 - The lease starts when a new send goes through and is released on failure. Sends without `interval` do not use the lease.
 - The app Database shares the lease `channel:<name>:interval` across servers in `vitehub_leases`. Without a Database, the lease lives in process memory.
-- Channels-managed receipt replays do not take a new lease. The built-in chat adapters also check for a stored receipt before taking the lease, and still apply `update` and `replace` to stored messages.
+- Channels-managed receipt replays do not take a new lease. The built-in chat adapters also check for a stored receipt before taking the lease.
 
 ## Receive webhooks
 
@@ -333,7 +333,7 @@ The Connection actor needs `read` and `write` access to `bsky.notification.listN
 
 ## Send through a chat adapter
 
-The chat adapters in `vite-hub/channels/adapters` also send: `teams()`, `slack()`, `discord()`, and `telegram()`. Each one sends through one Chat SDK adapter, which it builds on the first send. Text is Markdown. An object goes to the Chat SDK adapter as is, so a card from `Card()` in `chat` shows as an Adaptive Card in Teams and as Block Kit in Slack. Use `{ raw }` for text without Markdown conversion. Enable KV when you use `thread`, `idempotencyKey`, or `replace`.
+The chat adapters in `vite-hub/channels/adapters` also send: `teams()`, `slack({ adapter })`, `discord()`, and `telegram()`. Each one resolves its Chat SDK adapter on the first send. Text is Markdown. An object goes to the Chat SDK adapter as is, so a card from `Card()` in `chat` shows as an Adaptive Card in Teams and as Block Kit in Slack. Use `{ raw }` for text without Markdown conversion. Enable KV when you use `thread` or `idempotencyKey`.
 
 ```ts [server/channels/teams.ts]
 import { teams } from 'vite-hub/channels/adapters'
@@ -342,14 +342,14 @@ import { defineChannel } from 'vite-hub/channels'
 export default defineChannel({ adapter: teams() })
 ```
 
-| Adapter | Chat SDK adapter for sends | `thread` | `replace` |
-| --- | --- | --- | --- |
-| `teams()` | Built from `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`, and the optional `TEAMS_API_URL`. Install `@chat-adapter/teams`. | Yes | Yes |
-| `slack({ adapter })` | Required. Pass your adapter, such as `createSlackAdapter()` from `@chat-adapter/slack`. | Yes | Yes |
-| `discord()` | Built from `DISCORD_APPLICATION_ID`, `DISCORD_BOT_TOKEN`, and `DISCORD_PUBLIC_KEY`. Install `@chat-adapter/discord`. | No | Yes |
-| `telegram()` | Built from `TELEGRAM_BOT_TOKEN` and `TELEGRAM_API_BASE_URL`, or the `botToken` and `apiBaseUrl` options. | No | Yes |
+| Adapter | Chat SDK adapter for sends | `thread` |
+| --- | --- | --- |
+| `teams()` | Built from `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`, and the optional `TEAMS_API_URL`. Install `@chat-adapter/teams`. | Yes |
+| `slack({ adapter })` | Required. Pass your adapter, such as `createSlackAdapter()` from `@chat-adapter/slack`. Without it, `slack()` only receives. | Yes |
+| `discord()` | Built from `DISCORD_APPLICATION_ID`, `DISCORD_BOT_TOKEN`, and `DISCORD_PUBLIC_KEY`. Install `@chat-adapter/discord`. | No |
+| `telegram()` | Built from `TELEGRAM_BOT_TOKEN` and `TELEGRAM_API_BASE_URL`, or the `botToken` and `apiBaseUrl` options. | No |
 
-Each adapter also accepts `{ adapter }` with your own Chat SDK adapter or a function that returns it. An adapter without `thread` support throws a `TypeError` for a send with `thread`, and `send()` returns it as `CHANNEL_SEND_FAILED`.
+Each adapter also accepts `{ adapter }` with your own Chat SDK adapter or a function that returns it. A send with `thread` on an adapter without thread support returns `CHANNEL_OPERATION_UNSUPPORTED`.
 
 ```ts fragment
 const [error] = await useChannel('teams').send('**Build failed**', {
@@ -408,7 +408,7 @@ On Teams, `send()` also takes a raw Adaptive Card, `{ adaptiveCard, fallbackText
 | --- | --- |
 | `update(message)` | Edits the message. |
 | `delete()` | Deletes the message. A message that the platform no longer has counts as deleted. |
-| `react(emoji)` | Adds a reaction, such as `thumbsup`. |
+| `react(emoji)` | Adds a reaction, such as `thumbs_up`. |
 
 Use `update` to keep one message current, such as a status card:
 
@@ -433,7 +433,7 @@ if (error) throw error
 if (drafting.id) await teams.message(drafting.id, { recipient: drafting.recipient }).delete()
 ```
 
-Set `thread.root` on the first send so the temporary message is a reply, not the root. `useChannel(name).capabilities` tells which operations the adapter supports. An operation that the adapter does not support returns `CHANNEL_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`.
+Set `thread.root` on the first send so the temporary message is a reply, not the root. Use `await channel.loadCapabilities()` to check support before the first send. An operation that the adapter does not support returns `CHANNEL_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`.
 
 ViteHub stores roots and receipts in KV under the channel name, such as `teams:` or `slack:`, and keeps them until you remove them. Sends with the same key run one after another within one process. Two processes that send with the same new key at the same time can each post a root, so keep one sender per key or one replica.
 
@@ -567,11 +567,23 @@ The message ID is empty, the options are not an object, or the new message or em
 
 ### CHANNEL_MESSAGE_FAILED
 
-The adapter's `update()`, `delete()`, or `react()` threw. `error.cause` keeps the reason, and `error.data.operation` names the method.
+The adapter's `update()`, `delete()`, or `react()` threw. `error.cause` keeps the adapter error, and `error.why` names the method.
 
 ### CHANNEL_OPERATION_UNSUPPORTED
 
-The adapter cannot do the operation, such as `send()` through `stripe()` or `pull()` through `slack()`. `error.data` has `driver`, `operation`, and `reason`. `useChannel(name).capabilities` tells which operations the adapter supports before you call one.
+The adapter cannot do the operation, such as `send()` through `stripe()` or `pull()` through `slack()`. `error.data` has `driver`, `operation`, and `reason`. Use `loadCapabilities()` to read the flags without performing an operation:
+
+```ts fragment
+const channel = useChannel('teams')
+const [error, flags] = await channel.loadCapabilities()
+if (error) throw error
+if (flags.send) {
+  const [sendError] = await channel.send('Ready', { recipient: teamsChannelThreadId })
+  if (sendError) throw sendError
+}
+```
+
+Read `channel.capabilities` synchronously once `channel.capabilitiesLoaded` is `true`. Before that, the flags are placeholders, not a report of what the configured adapter supports.
 
 ### CHANNEL_PULL_FAILED
 

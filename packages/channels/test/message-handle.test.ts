@@ -55,17 +55,45 @@ describe("capabilities", () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it("shows the adapter flags on useChannel() after the first call", async () => {
+  it("resolves the adapter flags before the first send", async () => {
     const adapter = chatAdapter()
-    setChannelRuntimeRegistry({ chat: async () => defineChannel({ adapter }) })
+    const load = vi.fn(async () => defineChannel({ adapter }))
+    setChannelRuntimeRegistry({ chat: load })
     const channel = useChannel("chat")
-    expect(channel.capabilities.update).toBe(false)
-    await channel.send("Hi")
-    expect(channel.capabilities.update).toBe(true)
+    expect(channel.capabilitiesLoaded).toBe(false)
+    expect(channel.capabilities.send).toBe(false)
+    expect(load).not.toHaveBeenCalled()
+    const [error, flags] = await channel.loadCapabilities()
+    if (error) throw error
+    expect(channel.capabilitiesLoaded).toBe(true)
+    expect(channel.capabilities).toBe(flags)
+    expect(flags).toMatchObject({ send: true, pull: false })
+    expect(adapter.send).not.toHaveBeenCalled()
+    if (flags.send) await channel.send("Hi")
+    expect(adapter.send).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledOnce()
+
+    const missing = useChannel("missing" as "chat")
+    expect((await missing.loadCapabilities())[0]).toMatchObject({ code: "CHANNEL_DEFINITION_FAILED" })
+    expect(missing.capabilitiesLoaded).toBe(false)
   })
 })
 
 describe("message(id)", () => {
+  it("keeps the recipient when it replays a custom adapter's receipt", async () => {
+    const send = vi.fn(async (_message: string) => ({ id: "m-2", recipient: "general" }))
+    const remove = vi.fn(async (_id: string, _options: { recipient: string }) => {})
+    const channel = createChannel("replay-address", { adapter: { kind: "chat", send, delete: remove } })
+    const options = { idempotencyKey: "one" }
+    const [firstError, first] = await channel.send("Hi", options)
+    if (firstError) throw firstError
+    const [replayError, replay] = await channel.send("Hi", options)
+    if (replayError) throw replayError
+    expect(replay).toEqual(first)
+    expect(send).toHaveBeenCalledOnce()
+    await channel.message(replay.id, { recipient: replay.recipient }).delete()
+    expect(remove).toHaveBeenCalledWith("m-2", { recipient: "general" })
+  })
   it("updates, deletes, and reacts through the adapter", async () => {
     const adapter = chatAdapter()
     const message = createChannel("chat", { adapter }).message("m-1", { recipient: "general" })

@@ -8,6 +8,7 @@
  */
 import type { TelegramAdapterConfig } from "@chat-adapter/telegram"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
+import { defineDriverCapabilities, inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import type { ChannelEvent } from "@vite-hub/channels"
 import { discordCapabilities, slackCapabilities, teamsCapabilities, telegramCapabilities, type ChannelCapabilities } from "@vite-hub/channels/capabilities"
 import type { Adapter, AdapterPostableMessage, FileUpload } from "chat"
@@ -666,10 +667,29 @@ function discordChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntime
 /** The Discord adapter. An Agent that lists the Channel answers its messages, and `useChannel(name).send()` posts to Discord. */
 export const discord: typeof discordChannel = discordChannel
 
+const slackWithoutOutbound = "Pass a Chat SDK adapter to `slack({ adapter })` to send or change messages."
+const receiveOnlySlackCapabilities = defineDriverCapabilities("slack", {
+  send: false,
+  pull: false,
+  thread: false,
+  update: false,
+  delete: false,
+  react: false,
+}, {
+  send: slackWithoutOutbound,
+  pull: inspectCapabilities(slackCapabilities)?.reasons.pull ?? "Slack pushes events to a webhook.",
+  thread: slackWithoutOutbound,
+  update: slackWithoutOutbound,
+  delete: slackWithoutOutbound,
+  react: slackWithoutOutbound,
+})
+
 function slackChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "slack", TData, TMethods>>
 function slackChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options?: AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem>): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "slack", TData, TMethods>>
 function slackChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options: AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem> = {}): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "slack", TData, TMethods>> {
-  return withChatSend(channelAdapter("slack", options), slackCapabilities, () => slackConnector({ adapter: chatSendAdapterInput<SlackConnectorOptions["adapter"]>(options.adapter)! }))
+  const adapter = chatSendAdapterInput<SlackConnectorOptions["adapter"]>(options.adapter)
+  const canSend = typeof adapter === "function" || isAdapter(adapter)
+  return withChatSend(channelAdapter("slack", options), canSend ? slackCapabilities : receiveOnlySlackCapabilities, () => slackConnector({ adapter: adapter! }))
 }
 
 /**

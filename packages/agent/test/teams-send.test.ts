@@ -67,6 +67,18 @@ describe("teams() send", () => {
     expect(adapter.postMessage).toHaveBeenLastCalledWith(encode({ conversationId: "a:29:abc", serviceUrl: "https://smba.example" }), { markdown: "Hi" })
   })
 
+  it("edits a message using the typed receipt from a Channel send", async () => {
+    const { createChannel } = await import("@vite-hub/channels")
+    const { adapter, connector } = await setup()
+    const teams = createChannel("teams", { adapter: connector })
+    const [sendError, sent] = await teams.send("Build running", { recipient: channel })
+    if (sendError) throw sendError
+    if (!sent.id) throw new Error("Teams returned no message ID")
+    const [updateError] = await teams.message(sent.id, { recipient: sent.recipient }).update("Build finished")
+    expect(updateError).toBeUndefined()
+    expect(adapter.editMessage).toHaveBeenCalledWith(channel, "100", { markdown: "Build finished" })
+  })
+
   it("passes a raw Adaptive Card to the adapter as is", async () => {
     const { adapter, connector } = await setup()
     const message = { adaptiveCard: { type: "AdaptiveCard", version: "1.5", body: [{ type: "Badge", text: "Draft" }] }, fallbackText: "Draft" }
@@ -156,7 +168,7 @@ describe("teams() send", () => {
     await connector.update(String(reply.id), "Draft + reply", { recipient: reply.recipient })
     await connector.update(String(dm.id), "two", { recipient: dm.recipient })
     await connector.delete(String(reply.id), { recipient: reply.recipient })
-    await connector.react(String(dm.id), "thumbsup", { recipient: { user: "29:abc" } })
+    await connector.react(String(dm.id), "thumbs_up", { recipient: { user: "29:abc" } })
 
     expect(adapter.editMessage.mock.calls).toEqual([
       [rootThread, "100", { markdown: "Status: done" }],
@@ -164,7 +176,7 @@ describe("teams() send", () => {
       [dmThread, "102", { markdown: "two" }],
     ])
     expect(adapter.deleteMessage.mock.calls).toEqual([[rootThread, "101"]])
-    expect(adapter.addReaction.mock.calls).toEqual([[dmThread, "102", "thumbsup"]])
+    expect(adapter.addReaction.mock.calls).toEqual([[dmThread, "102", "thumbs_up"]])
   })
 
   it("treats a missing Teams message as deleted and rethrows other delete failures", async () => {
