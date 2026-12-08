@@ -1,13 +1,13 @@
-import { isPlainRecord } from "@vite-hub/internal/object"
+import { isObject } from "@vite-hub/internal/object"
 import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationActor, OperationContext } from "@vite-hub/internal/operations"
 import type { AnyContentCollection, ContentDocumentStatus, ContentWriteOptions } from "./collections-types.ts"
-import type { ContentAction, ContentDocumentsRuntime } from "./index.ts"
+import type { ContentAction, ContentActor, ContentDocumentsRuntime } from "./index.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
 
@@ -88,14 +88,19 @@ export interface Guard {
   readable(collection: string, ids: Iterable<string>): Promise<Set<string>>
 }
 
+function isContentActor(actor: OperationActor): actor is ContentActor {
+  return actor.meta === undefined || isObject(actor.meta)
+}
+
 export function guard(content: ContentOperationsRuntime, context: OperationContext): Guard {
   const can = async (action: CollectionAction, collection: string, id?: string): Promise<boolean> => {
     if (trusted(context)) return true
+    const actor = context.actor
     return await content.can({
       action,
       collection,
       user: context.user,
-      ...(context.actor ? { actor: { ...context.actor, meta: isPlainRecord(context.actor.meta) ? context.actor.meta : undefined } } : {}),
+      ...(actor ? { actor: isContentActor(actor) ? actor : { ...actor, meta: undefined } } : {}),
       ...(id === undefined ? {} : { id }),
     })
   }
