@@ -53,4 +53,35 @@ describe("vitehub/no-removed-apis: rate-limit", () => {
       ),
     })).toEqual([])
   })
+
+  it("reports a Rate Limit handle tuple used as a value or a condition", async () => {
+    const files = {
+      "server/jobs/limited.ts": lines(
+        "import { useRateLimit } from \"vite-hub/rate-limit\"",
+        "const upload = useRateLimit(\"upload\", { limit: 5, window: \"1m\" })",
+        "export const limited = async (key: string) => {",
+        "  if (!(await upload.check(key)).allowed) return 429",
+        "  const counter = await upload.peek(key)",
+        "  return counter",
+        "}",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(2).fill("VHUB0033"))
+  })
+
+  it("accepts destructured Rate Limit handle tuples", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/jobs/limited.ts": lines(
+        "import { useRateLimit } from \"vite-hub/rate-limit\"",
+        "const upload = useRateLimit(\"upload\", { limit: 5, window: \"1m\" })",
+        "export const limited = async (key: string) => {",
+        "  const [error] = await upload.check(key, { cost: 2 })",
+        "  if (error) return 429",
+        "  const [, counter] = await upload.peek(key)",
+        "  await upload.reset(key)",
+        "  return counter",
+        "}",
+      ),
+    })).toEqual([])
+  })
 })

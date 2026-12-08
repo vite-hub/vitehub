@@ -80,7 +80,7 @@ describe("hubRateLimit", () => {
     expect(generated).toContain("setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })")
     expect(generated).toContain("resolveRateLimitDriver()")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
-    expect(manifest.rateLimits).toEqual([{ capabilities: { enforcement: "strict", rejectedAttempts: "counted", scope: "global" }, name: "upload", provider: "kv" }])
+    expect(manifest.rateLimits).toEqual([{ capabilities: expect.objectContaining({ cost: true }), driver: "kv", enforcement: "strict", name: "upload", rejectedAttempts: "counted", scope: "global" }])
     expect(warn).not.toHaveBeenCalled()
   })
 
@@ -95,9 +95,7 @@ describe("hubRateLimit", () => {
     const manifest = JSON.parse(await readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8"))
     const shared = driver !== "fs-lite"
     expect(manifest.rateLimits).toEqual([{
-      capabilities: { enforcement: "strict", rejectedAttempts: shared ? "counted" : "not-counted", scope: shared ? "global" : "process" },
-      name: "upload",
-      provider: shared ? "kv" : "memory",
+      capabilities: expect.objectContaining({ cost: true }), driver: shared ? "kv" : "memory", enforcement: "strict", name: "upload", rejectedAttempts: shared ? "counted" : "not-counted", scope: shared ? "global" : "process",
     }])
     await runBuildStart(plugin)
     await runBuildStart(plugin)
@@ -122,9 +120,7 @@ describe("hubRateLimit", () => {
     await runBuildStart(plugin)
     const manifest = JSON.parse(await readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8"))
     expect(manifest.rateLimits).toEqual([{
-      capabilities: { enforcement: "strict", rejectedAttempts: "counted", scope: "global" },
-      name: "upload",
-      provider: "kv",
+      capabilities: expect.objectContaining({ cost: true }), driver: "kv", enforcement: "strict", name: "upload", rejectedAttempts: "counted", scope: "global",
     }])
     expect(warn).not.toHaveBeenCalled()
   })
@@ -446,7 +442,7 @@ describe("hubRateLimit", () => {
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", logger: { warn: vi.fn() }, plugins: [upstash], root } as never)
       await runBuildStart(plugin)
       const manifest = JSON.parse(await readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8"))
-      expect(manifest.rateLimits).toEqual([expect.objectContaining({ provider: "kv" })])
+      expect(manifest.rateLimits).toEqual([expect.objectContaining({ driver: "kv" })])
 
       const withoutKV = hubRateLimit()
       await (withoutKV.configResolved as (config: unknown) => Promise<void>)({ command: "build", logger: { warn: vi.fn() }, plugins: [], root } as never)
@@ -532,8 +528,8 @@ describe("hubRateLimit", () => {
 
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ ...userConfig, build: { outDir: "dist" }, command: "build", plugins: [], resolve: { alias: [] } } as never)
     await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
-      rateLimits: [{ capabilities: { enforcement: "strict", rejectedAttempts: "counted", scope: "global" }, name: "tutor", provider: "durable-object" }],
-      schemaVersion: 3,
+      rateLimits: [{ capabilities: expect.objectContaining({ cost: true }), driver: "durable-object", enforcement: "strict", name: "tutor", rejectedAttempts: "counted", scope: "global" }],
+      schemaVersion: 4,
     })
   })
 
@@ -576,7 +572,7 @@ describe("hubRateLimit", () => {
     expect(installer).toContain('const config = {"driver":"cloudflare-binding","durableObjectPolicies":["tutor"],"namespace":"formula"}')
     expect(installer).not.toContain("kv")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
-    expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])
+    expect(manifest.rateLimits.map((entry: { name: string, driver: string }) => [entry.name, entry.driver])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])
   })
 
   describe("kv driver on the Cloudflare host", () => {
@@ -619,8 +615,8 @@ describe("hubRateLimit", () => {
       const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
       expect(installer).toContain('const config = {"driver":"kv","namespace":"formula"}')
       await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
-        rateLimits: [{ capabilities: { enforcement: "strict", rejectedAttempts: "counted", scope: "global" }, name: "login", provider: "kv" }],
-        schemaVersion: 3,
+        rateLimits: [{ capabilities: expect.objectContaining({ cost: true }), driver: "kv", enforcement: "strict", name: "login", rejectedAttempts: "counted", scope: "global" }],
+        schemaVersion: 4,
       })
       expect(inspectRateLimitDefinitions({ projectRoot: root, rootDir: root })[0]?.fields).toContainEqual({ label: "Counter", value: "kv, strict, one counter that every instance shares" })
     })
@@ -673,15 +669,14 @@ describe("hubRateLimit", () => {
     } as never)
     await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       rateLimits: [{
-        capabilities: {
-          enforcement: "strict",
-          rejectedAttempts: "not-counted",
-          scope: "process",
-        },
+        capabilities: expect.objectContaining({ cost: true }),
+        driver: "memory",
+        enforcement: "strict",
         name: "search",
-        provider: "memory",
+        rejectedAttempts: "not-counted",
+        scope: "process",
       }],
-      schemaVersion: 3,
+      schemaVersion: 4,
     })
   })
 

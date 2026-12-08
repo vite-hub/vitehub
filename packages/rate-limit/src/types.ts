@@ -1,4 +1,5 @@
 import type { CapabilityFlags } from "@vite-hub/runtime/capabilities"
+import type { RateLimitCapabilities } from "./capabilities.ts"
 import type { Duration, Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 
 type MaybePromise<T> = Promise<T> | T
@@ -102,8 +103,8 @@ export type RateLimitOperationErrorCode = "RATE_LIMIT_OPERATION_UNSUPPORTED" | "
 export interface RateLimitCounts {
   limit: number
   remaining?: number
-  /** End of the window as a Unix timestamp in milliseconds. */
-  resetAt?: number
+  /** End of the window. */
+  resetAt?: Date
   /** Seconds until the next request can pass. */
   retryAfter?: number
   used?: number
@@ -201,7 +202,7 @@ export interface RateLimitDriver {
 export interface RateLimitCounter {
   limit: number
   remaining: number
-  resetAt?: number
+  resetAt?: Date
   used: number
   windowMs: number
 }
@@ -226,9 +227,28 @@ export interface RateLimiter {
   reset: (input: RateLimitConsumeInput) => Promise<Result<void, RateLimitOperationErrorCode>>
 }
 
+export interface RateLimitCheckOptions {
+  /** How many requests this call uses, a positive integer. Defaults to `1`. A call with a cost above `limit` is always refused. */
+  cost?: number
+}
+
+/**
+ * The handle that `useRateLimit()` returns. `check()` consumes from the Rate Limit, `peek()` reads a counter without
+ * consuming a token, and `reset()` deletes it. Every call takes the key of the client.
+ */
+export interface RateLimitHandle {
+  /** What the driver of this Rate Limit can do. It never throws. A driver that is not known yet reports every flag as `false` with a reason. */
+  readonly capabilities: RateLimitCapabilities
+  /** The stable ID of the Rate Limit. */
+  readonly name: string
+  check: (key: string, options?: RateLimitCheckOptions) => Promise<RateLimitResult>
+  peek: (key: string) => Promise<Result<RateLimitCounter, RateLimitOperationErrorCode>>
+  reset: (key: string) => Promise<Result<void, RateLimitOperationErrorCode>>
+}
+
 export interface RateLimitDeclaration {
   /** The guard call that declares the Rate Limit. */
-  guard: "checkRateLimit" | "requireRateLimit"
+  guard: "checkRateLimit" | "requireRateLimit" | "useRateLimit"
   name: string
   policy: RateLimitPolicy
   source: {

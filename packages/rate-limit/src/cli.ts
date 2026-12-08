@@ -119,7 +119,7 @@ function scopeNotice(scope: string): string {
 }
 
 function formatPeek(result: RateLimitPeekInspection): string {
-  const header = `Rate Limit ${result.name}, key ${result.key}\nProvider: ${result.provider}\n`
+  const header = `Rate Limit ${result.name}, key ${result.key}\nDriver: ${result.driver}\n`
   if (result.status !== "known") return `${header}${result.status === "unused" ? "No counter" : "Counter unknown"}: ${result.reason}\n`
   return `${header}${scopeNotice(result.scope)}\n${table([
     ["LIMIT", "WINDOW", "USED", "REMAINING", "RESETS AT"],
@@ -128,14 +128,14 @@ function formatPeek(result: RateLimitPeekInspection): string {
       counter.window,
       String(counter.used),
       String(counter.remaining),
-      counter.resetAt === undefined ? "-" : new Date(counter.resetAt).toISOString(),
+      counter.resetAt === undefined ? "-" : counter.resetAt.toISOString(),
     ]),
   ])}\n`
 }
 
 function formatReset(result: RateLimitResetInspection): string {
-  if (result.status !== "reset") return `Rate Limit ${result.name}, key ${result.key}\nProvider: ${result.provider}\nNot reset: ${result.reason}\n`
-  return `Reset Rate Limit ${result.name} for key ${result.key}.\nProvider: ${result.provider}\n${scopeNotice(result.scope)}\n`
+  if (result.status !== "reset") return `Rate Limit ${result.name}, key ${result.key}\nDriver: ${result.driver}\nNot reset: ${result.reason}\n`
+  return `Reset Rate Limit ${result.name} for key ${result.key}.\nDriver: ${result.driver}\n${scopeNotice(result.scope)}\n`
 }
 
 const windowSchema = v.custom<Duration>((value) => {
@@ -149,10 +149,10 @@ const windowSchema = v.custom<Duration>((value) => {
   }
 })
 const finiteNumber = v.pipe(v.number(), v.finite())
-const targetFields = { key: v.string(), name: v.string(), provider: v.picklist(["memory", "kv", "cloudflare-binding", "durable-object"]) }
+const targetFields = { key: v.string(), name: v.string(), driver: v.picklist(["memory", "kv", "cloudflare-binding", "durable-object"]) }
 const scopeSchema = v.picklist(["global", "location", "process"])
 const counterSchema = v.object({
-  limit: finiteNumber, remaining: finiteNumber, resetAt: v.optional(v.pipe(finiteNumber, v.minValue(-8.64e15), v.maxValue(8.64e15))),
+  limit: finiteNumber, remaining: finiteNumber, resetAt: v.optional(v.pipe(v.string(), v.isoTimestamp(), v.transform(value => new Date(value)))),
   used: finiteNumber, window: windowSchema, windowMs: finiteNumber,
 })
 const unavailableSchema = v.object({ ...targetFields, reason: v.string(), status: v.literal("unavailable") })

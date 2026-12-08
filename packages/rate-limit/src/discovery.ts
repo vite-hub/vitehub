@@ -12,8 +12,14 @@ import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
 
 const rateLimitImports = new Set(["@vite-hub/rate-limit", "vite-hub/rate-limit"])
 
-const rateLimitGuards = ["checkRateLimit", "requireRateLimit"] as const
+const rateLimitGuards = ["checkRateLimit", "requireRateLimit", "useRateLimit"] as const
 type RateLimitGuard = typeof rateLimitGuards[number]
+
+function guardShape(guard: RateLimitGuard): { id: number, ordinal: string, policy: number, total: number } {
+  return guard === "useRateLimit"
+    ? { id: 0, ordinal: "second", policy: 1, total: 2 }
+    : { id: 1, ordinal: "third", policy: 2, total: 3 }
+}
 
 function isRateLimitGuard(name: unknown): name is RateLimitGuard {
   return rateLimitGuards.some(guard => guard === name)
@@ -324,10 +330,11 @@ function staticScalar(expression: ESTree.Expression, scopes: RateLimitScope[]): 
 }
 
 function staticPolicy(call: ESTree.CallExpression, guard: RateLimitGuard, scopes: RateLimitScope[], file: string, source: string): RateLimitPolicy {
-  const policyArgument = call.arguments[2]
+  const { ordinal, policy: policyIndex } = guardShape(guard)
+  const policyArgument = call.arguments[policyIndex]
   const policyNode = policyArgument?.type === "SpreadElement" ? policyArgument : policyArgument && unwrapStaticExpression(policyArgument)
   if (!policyNode || policyNode.type !== "ObjectExpression") {
-    throw declarationError(file, source, call, `\`${guard}()\` requires a static options object as its third argument.`)
+    throw declarationError(file, source, call, `\`${guard}()\` requires a static options object as its ${ordinal} argument.`)
   }
 
   const values = new Map<string, string | number>()
@@ -410,10 +417,11 @@ export function extractRateLimitDeclarations(file: string, source: string): Rate
     CallExpression(call) {
       const guard = rateLimitGuardOf(call.callee, scopes)
       if (!guard) return
-      if (call.arguments.length !== 3) {
-        throw declarationError(file, source, call, `\`${guard}()\` requires an event, a stable ID, and a static options object.`)
+      const shape = guardShape(guard)
+      if (call.arguments.length !== shape.total) {
+        throw declarationError(file, source, call, guard === "useRateLimit" ? "`useRateLimit()` requires a stable ID and a static options object." : `\`${guard}()\` requires an event, a stable ID, and a static options object.`)
       }
-      const idNode = call.arguments[1]
+      const idNode = call.arguments[shape.id]
       const staticId = idNode?.type === "SpreadElement" || !idNode ? undefined : staticScalar(idNode, scopes)
       if (typeof staticId !== "string" || !staticId.trim()) {
         throw declarationError(file, source, idNode ?? call, `\`${guard}()\` requires a non-empty static string ID.`)

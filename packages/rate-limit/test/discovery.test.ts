@@ -31,6 +31,23 @@ describe("Rate Limit declarations", () => {
     }])
   })
 
+  it("collects useRateLimit() handles with the ID first", () => {
+    expect(extractRateLimitDeclarations("server/jobs/sync.ts", [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'const sync = useRateLimit("sync", { limit: 2, window: "10s" })',
+      "export const run = (key: string) => sync.check(key)",
+    ].join("\n"))).toEqual([{
+      guard: "useRateLimit",
+      name: "sync",
+      policy: { enforcement: "best-effort", failure: "deny", limit: 2, window: "10s" },
+      source: { column: 14, file: "server/jobs/sync.ts", line: 2 },
+    }])
+    expect(() => extractRateLimitDeclarations("server/jobs/sync.ts", [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'export const sync = useRateLimit("sync")',
+    ].join("\n"))).toThrow("requires a stable ID and a static options object")
+  })
+
   it("collects the algorithm and ignores the cost", () => {
     const [declaration] = extractRateLimitDeclarations("server/api/scrape.ts", [
       'import { checkRateLimit } from "vite-hub/rate-limit"',

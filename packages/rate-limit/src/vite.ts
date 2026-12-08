@@ -316,7 +316,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
         }],
         resources: () => countsInCloudflare(driver) ? [rateLimitDurableObjectResource()] : [],
         providerOutput: [{
-          description: "Rate Limit manifest with provider and capabilities",
+          description: "Rate Limit manifest with driver and capabilities",
           owner: "rate-limit",
           path: resolve(inspectionRoot(), ".vitehub/rate-limit/manifest.json"),
         }],
