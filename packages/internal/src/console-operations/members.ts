@@ -10,6 +10,7 @@ export interface ConsoleMemberEntry {
   name: string
   /** `null` for an account that signed up with a passkey and has no email address. */
   email: string | null
+  image: string | null
   role: string
   /** The apps of the team that the member may reach, or `null` for every app. Only a member with the role `member` can have a list. */
   projectIds: string[] | null

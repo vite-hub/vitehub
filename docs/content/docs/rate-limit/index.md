@@ -90,8 +90,8 @@ const limiter = createRateLimiter({
 
 // Read the result and answer your own way
 export default defineEventHandler(async () => {
-  const result = await limiter.consume({ key: 'all' })
-  if (!result.allowed) return { busy: true }
+  const [error] = await limiter.consume({ key: 'all' })
+  if (error) return { busy: true }
   return { results: [] }
 })
 ```

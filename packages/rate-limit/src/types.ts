@@ -1,4 +1,4 @@
-import type { Duration, Result, ViteHubContext } from "@vite-hub/runtime"
+import type { Duration, Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 
 type MaybePromise<T> = Promise<T> | T
 
@@ -72,37 +72,54 @@ export interface RateLimitDriverResult {
 /** `[undefined, result]` after the driver consumed the counter, or `[error, undefined]` for an outage. */
 export type RateLimitDriverOutcome = Result<RateLimitDriverResult>
 
-interface RateLimitDecisionBase extends Omit<RateLimitDriverResult, "refundToken"> {
+/** The code of the error that `checkRateLimit()` and `limiter.consume()` return. */
+export type RateLimitErrorCode = "RATE_LIMIT_LIMITED" | "RATE_LIMIT_UNAVAILABLE"
+
+/** The code of the error that `peek()`, `reset()`, and `refund()` return. */
+export type RateLimitOperationErrorCode = "RATE_LIMIT_OPERATION_UNSUPPORTED" | "RATE_LIMIT_UNAVAILABLE"
+
+/** The counts of a decision. `remaining`, `resetAt`, `retryAfter`, and `used` are absent when the driver cannot tell them. */
+export interface RateLimitCounts {
   limit: number
-  refund: () => Promise<RateLimitRefundResult>
+  remaining?: number
+  /** End of the window as a Unix timestamp in milliseconds. */
+  resetAt?: number
+  /** Seconds until the next request can pass. */
+  retryAfter?: number
+  used?: number
   windowMs: number
 }
 
-interface RateLimitAllowedDecision extends RateLimitDecisionBase {
-  allowed: true
-  cause?: never
-  reason?: never
+/** The data of a `RATE_LIMIT_LIMITED` error: the counts of the refused request. */
+export type RateLimitLimitedData = RateLimitCounts
+
+/** The data of a `RATE_LIMIT_UNAVAILABLE` error. `error.cause` keeps the driver error. */
+export interface RateLimitUnavailableData {
+  limit: number
+  windowMs: number
 }
 
-interface RateLimitLimitedDecision extends RateLimitDecisionBase {
-  allowed: false
-  cause?: never
-  reason: "limited"
-}
+export type RateLimitLimitedError = ResultError<"RATE_LIMIT_LIMITED", RateLimitLimitedData>
+export type RateLimitUnavailableError = ResultError<"RATE_LIMIT_UNAVAILABLE", RateLimitUnavailableData>
+export type RateLimitError = RateLimitLimitedError | RateLimitUnavailableError
 
-interface RateLimitUnavailableDecision extends RateLimitDecisionBase {
-  cause: unknown
-  reason: "unavailable"
+/** An allowed request. */
+export interface RateLimitDecision extends RateLimitCounts {
+  /**
+   * The driver error when the counter failed and the policy has `failure: "allow"`. The request passed without a count.
+   */
+  cause?: unknown
+  /** Gives the request back, for example when its work failed. */
+  refund: () => Promise<Result<void, RateLimitOperationErrorCode>>
 }
-
-export type RateLimitDecision = RateLimitAllowedDecision | RateLimitLimitedDecision | RateLimitUnavailableDecision
 
 /**
- * The errors that `checkRateLimit()` returns. `RATE_LIMIT_R0013`: the request has no client address and the call has
- * no `key`. `RATE_LIMIT_R0009`: the Cloudflare binding that counts the policy, the `VITEHUB_RATE_LIMIT` Durable Object
- * or a Rate Limiting binding, is not on the request.
+ * `[undefined, decision]` when the request is allowed. `[error, undefined]` when it is not: `RATE_LIMIT_LIMITED` with
+ * the counts in `error.data`, or `RATE_LIMIT_UNAVAILABLE` when the check cannot run.
  */
-export type CheckRateLimitErrorCode = "RATE_LIMIT_R0009" | "RATE_LIMIT_R0013"
+export type RateLimitResult =
+  | [error: RateLimitError, decision: undefined]
+  | [error: undefined, decision: RateLimitDecision]
 
 export interface RateLimitDriverCapabilities {
   readonly enforcement: RateLimitEnforcement
@@ -141,47 +158,42 @@ export interface RateLimitDriver {
   name: string
   /**
    * Reads the counter of a key without consuming a token. Omit it when the provider cannot read a counter. The
-   * Rate Limiter then reports `unsupported`.
+   * Rate Limiter then returns `RATE_LIMIT_OPERATION_UNSUPPORTED`.
    */
   peek?: (input: RateLimitDriverInput) => MaybePromise<RateLimitDriverPeekOutcome>
   /**
    * Gives back one request to the counter that `token` names. It does nothing when that counter ended or was reset.
-   * Omit it when the provider cannot give back a request. The Rate Limiter then reports `unsupported`.
+   * Omit it when the provider cannot give back a request. The Rate Limiter then returns `RATE_LIMIT_OPERATION_UNSUPPORTED`.
    */
   refund?: (input: RateLimitDriverRefundInput) => MaybePromise<RateLimitDriverRefundOutcome>
-  /** Deletes the counter of a key. Omit it when the provider cannot reset a counter. */
+  /** Deletes the counter of a key. Omit it when the provider cannot reset a counter. The Rate Limiter then returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. */
   reset?: (input: RateLimitDriverInput) => MaybePromise<RateLimitDriverResetOutcome>
 }
 
-interface RateLimitPeekBase {
+/** Counter state of one key. `peek()` does not consume a token. */
+export interface RateLimitCounter {
   limit: number
+  remaining: number
+  resetAt?: number
+  used: number
   windowMs: number
 }
 
-/** Counter state of one key. `peek()` does not consume a token. */
-export type RateLimitPeekResult =
-  | (RateLimitPeekBase & { remaining: number, resetAt?: number, status: "known", used: number })
-  | (RateLimitPeekBase & { reason: string, status: "unsupported" })
-  | (RateLimitPeekBase & { cause: unknown, status: "unavailable" })
-
-export type RateLimitResetResult =
-  | { status: "reset" }
-  | { reason: string, status: "unsupported" }
-  | { cause: unknown, status: "unavailable" }
-
-export type RateLimitRefundResult =
-  | { status: "refunded" }
-  | { reason: string, status: "unsupported" }
-  | { cause: unknown, status: "unavailable" }
+/** What a Rate Limiter can do. `peek`, `reset`, and `refund` are `false` when the driver cannot run them. */
+export interface RateLimiterCapabilities extends RateLimitDriverCapabilities {
+  readonly peek: boolean
+  readonly refund: boolean
+  readonly reset: boolean
+}
 
 export interface RateLimiter {
-  readonly capabilities: RateLimitDriverCapabilities
-  consume: (input: RateLimitConsumeInput) => Promise<RateLimitDecision>
+  readonly capabilities: RateLimiterCapabilities
+  consume: (input: RateLimitConsumeInput) => Promise<RateLimitResult>
   /** Reads the counter of a key without consuming a token. */
-  peek: (input: RateLimitConsumeInput) => Promise<RateLimitPeekResult>
+  peek: (input: RateLimitConsumeInput) => Promise<Result<RateLimitCounter, RateLimitOperationErrorCode>>
   policy: ResolvedRateLimitPolicy
   /** Deletes the counter of a key, so the next request starts a new window. */
-  reset: (input: RateLimitConsumeInput) => Promise<RateLimitResetResult>
+  reset: (input: RateLimitConsumeInput) => Promise<Result<void, RateLimitOperationErrorCode>>
 }
 
 export interface RateLimitDeclaration {

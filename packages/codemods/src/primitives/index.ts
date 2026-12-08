@@ -125,6 +125,32 @@ function memberCall(node: Node): { object: string, property: string } | undefine
   return object.type === "Identifier" && property.type === "Identifier" ? { object: object.name, property: property.name } : undefined
 }
 
+function isWorkspaceFactoryCall(path: NodePath, node: Node | null | undefined): boolean {
+  return node?.type === "CallExpression" && ["useWorkspace", "createWorkspace"].some(name => importedFunction(path, node.callee, "workspace", name))
+}
+
+function isWorkspaceHandle(path: NodePath, node: Node): boolean {
+  if (isWorkspaceFactoryCall(path, node)) return true
+  if (node.type !== "Identifier") return false
+  const binding = path.scope.getBinding(node.name)
+  return Boolean(binding?.constant && binding.path.isVariableDeclarator() && binding.path.node.id.type === "Identifier"
+    && isWorkspaceFactoryCall(binding.path, binding.path.node.init))
+}
+
+function workspaceOptionCall(path: NodePath, callee: Node): string | undefined {
+  if (callee.type !== "MemberExpression" || callee.computed || callee.property.type !== "Identifier") return
+  if (isWorkspaceHandle(path, callee.object)) return `workspace.${callee.property.name}`
+  if (callee.object.type !== "Identifier") return
+  const binding = path.scope.getBinding(callee.object.name)
+  if (!binding?.constant || !binding.path.isVariableDeclarator()) return
+  const { id, init } = binding.path.node
+  if (id.type !== "Identifier" && (id.type !== "ArrayPattern" || id.elements[1] !== binding.identifier)) return
+  const call = init?.type === "AwaitExpression" ? init.argument : undefined
+  if (call?.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.callee.computed
+    || call.callee.property.type !== "Identifier" || call.callee.property.name !== "startSession") return
+  if (isWorkspaceHandle(binding.path, call.callee.object)) return `session.${callee.property.name}`
+}
+
 export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
   const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
   if (!/vite-hub\//.test(code) && !errorCodes.size) return undefined
@@ -225,7 +251,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         continue
       }
       if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method") continue
-      if (!importedFunction(path, node.callee, row.module, row.call)) continue
+      if (!importedFunction(path, node.callee, row.module, row.call)
+        && (row.kind !== "renamed-option" || row.module !== "workspace" || workspaceOptionCall(path, callee) !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue
       for (const property of options.properties) {

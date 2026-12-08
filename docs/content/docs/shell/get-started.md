@@ -56,7 +56,8 @@ import { useWorkspace } from 'vite-hub/workspace'
 
 export default defineEventHandler(async () => {
   const workspace = useWorkspace('docs', { mode: 'write' })
-  await workspace.fs.writeFile('README.md', '# ViteHub auth\n')
+  const [writeError] = await workspace.fs.writeFile('README.md', '# ViteHub auth\n')
+  if (writeError) throw writeError
 
   const shell = useShell({
     workspace,

@@ -596,7 +596,7 @@ async function handleWorkspaceDevRequest(server: ViteDevServer, req: IncomingMes
   const [error, host] = await useSandbox(undefined, { driver: "trusted-host" }).open({ signal: abortSignal })
   if (error) throw error
   const input = {
-    abortSignal,
+    signal: abortSignal,
     ...(args ? { args } : {}),
     command: command.command,
     host,

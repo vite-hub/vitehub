@@ -539,7 +539,7 @@ function withWorkspaceCommandRun(agent: AgentInput, command: { abortSignal?: Abo
     try {
       // SAFETY: The Agent context holds the Workspace that the Dev Loop command runs in.
       return await runWorkspaceDevCommand({
-        abortSignal: command.abortSignal,
+        signal: command.abortSignal,
         ...(command.args ? { args: command.args } : {}),
         command: command.command,
         host,

@@ -382,7 +382,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       const pending = pendingBySource.get(source.key)
       return pending ? [pending.tail] : []
     })
-    const previous = waitForMaterialization(Promise.all(predecessors), options.abortSignal)
+    const previous = waitForMaterialization(Promise.all(predecessors), options.signal)
     const current = (async () => {
       await previous
       const generations = new Map(selectedSources.map((source) => {
@@ -393,7 +393,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       const mutations = new Set<Promise<unknown>>()
       const isCurrent = () => selectedSources.every(source => generationBySource.get(source.key) === generations.get(source.key))
       async function trackMutation<T>(operation: () => Promise<T>) {
-        if (!isCurrent()) throw options.abortSignal?.reason ?? workspaceError("[vitehub] Workspace source materialization was superseded.")
+        if (!isCurrent()) throw options.signal?.reason ?? workspaceError("[vitehub] Workspace source materialization was superseded.")
         const mutation = operation()
         mutations.add(mutation)
         try {
@@ -414,7 +414,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       const control = {
         isCurrent,
         async mutate<T>(mutation: () => Promise<T>) {
-          options.abortSignal?.throwIfAborted()
+          options.signal?.throwIfAborted()
           return await trackMutation(mutation)
         },
         async checkpoint<T>(mutation: () => Promise<T>) {
@@ -440,7 +440,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
                   const preview = progressScope.preview ??= createMaterializationPreview(store)
                   let nested = nestedBySource.get(sourceKey)
                   if (!nested) {
-                    nested = materializeWorkspaceSources(definition, preview, { abortSignal: options.abortSignal, sources: [sourceKey] })
+                    nested = materializeWorkspaceSources(definition, preview, { signal: options.signal, sources: [sourceKey] })
                     nestedBySource.set(sourceKey, nested)
                   }
                   try {
@@ -463,10 +463,10 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         : options
       let result: WorkspaceMaterializeSourcesResult
       try {
-        result = await waitForMaterialization(materializeWorkspaceSources(definition, store, operationOptions, control), options.abortSignal)
+        result = await waitForMaterialization(materializeWorkspaceSources(definition, store, operationOptions, control), options.signal)
       }
       catch (error) {
-        if (options.abortSignal?.aborted && mutations.size) await Promise.allSettled(mutations)
+        if (options.signal?.aborted && mutations.size) await Promise.allSettled(mutations)
         throw error
       }
       for (const sourceResult of result.sources) {

@@ -179,13 +179,13 @@ describe("vitehub/check-rate-limit-decision", () => {
     })).toEqual(Array(3).fill("VHUB0008"))
   })
 
-  it("accepts decisions that check allowed", async () => {
+  it("accepts results that check the error", async () => {
     expect(await codes(checkRateLimitDecision, {
       "server/api/og.get.ts": [
         'import { checkRateLimit } from "vite-hub/rate-limit"',
         "export default defineEventHandler(async (event) => {",
-        '  const [error, decision] = await checkRateLimit(event, "og", { limit: 10, window: "1m" })',
-        "  if (error || !decision.allowed) return",
+        '  const [error] = await checkRateLimit(event, "og", { limit: 10, window: "1m" })',
+        "  if (error) return",
         "})",
       ].join("\n"),
     })).toEqual([])
