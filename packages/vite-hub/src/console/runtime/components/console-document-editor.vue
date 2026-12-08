@@ -2132,7 +2132,7 @@ const menuItems = computed(() => [[
                 @update:model-value="idEdited = true"
               >
                 <template #trailing>
-                  <span id="field-id-hint" class="text-xs text-dimmed">{{ idEdited ? `${folders[folderIndex]?.folder ?? ''}${newId || '…'}${fileExtension}` : "From the title" }}</span>
+                  <span id="field-id-hint" class="text-xs text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</span>
                 </template>
               </ConsoleInput>
             </ConsolePropertyRow>

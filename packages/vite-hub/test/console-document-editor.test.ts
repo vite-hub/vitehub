@@ -135,6 +135,36 @@ describe("Remote draft preview", () => {
   })
 })
 
+describe("New document file path", () => {
+  const hint = (wrapper: { get(selector: string): { text(): string } }) => wrapper.get("#field-id-hint").text()
+
+  async function mountCreating() {
+    const wrapper = shallowMount(ConsoleDocumentEditor, {
+      props: { changes: 0, client: createConsoleDocumentsClient("", "content"), collection },
+      global: { stubs: { ...stubs, ConsoleSchemaForm: { template: "<div><slot /></div>" }, ConsolePropertyRow: { template: "<div><slot /></div>" }, ConsoleInput: { props: ["modelValue"], emits: ["update:modelValue"], template: "<div><input :value='modelValue' @input=\"$emit('update:modelValue', $event.target.value)\" /><slot name='trailing' /></div>" } } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    return wrapper
+  }
+
+  it("shows the folder and a placeholder id before a title", async () => {
+    const wrapper = await mountCreating()
+
+    expect(hint(wrapper)).toBe("posts/hello-world.json")
+  })
+
+  it("follows the title until the id is edited", async () => {
+    const wrapper = await mountCreating()
+
+    await wrapper.get("textarea").setValue("My first post")
+    expect(hint(wrapper)).toBe("posts/my-first-post.json")
+
+    await wrapper.get("#field-id input").setValue("custom")
+    expect(hint(wrapper)).toBe("posts/custom.json")
+  })
+})
+
 describe("Embedded editor exit guards", () => {
   it.each(["shared", "local", "deleted"] as const)("reports pending %s edits to the page tools and clears the guard on unmount", async (mode) => {
     const postMessage = vi.fn()
