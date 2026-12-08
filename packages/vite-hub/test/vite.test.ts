@@ -2574,7 +2574,7 @@ describe("vitehub", () => {
   it.each([
     [true, { runtime: { driver: "process" } }],
     [{ providerOutput: "auto" }, { providerOutput: "auto", runtime: { driver: "process" } }],
-    [{ runtime: { driver: "process", intervalMs: 1000 } }, { runtime: { driver: "process", intervalMs: 1000 } }],
+    [{ runtime: { driver: "process", interval: "1s" } }, { runtime: { driver: "process", interval: "1s" } }],
     [{ providerOutput: false }, { providerOutput: false }],
   ] as const)("runs Node Schedules in the Process Runtime unless the app chooses the wake: %j", (schedule, expected) => {
     vitehub({ host: "node", schedule })

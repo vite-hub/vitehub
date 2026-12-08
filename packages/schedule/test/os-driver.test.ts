@@ -451,8 +451,8 @@ describe("launchd driver", () => {
 
   it.each([
     [{ catchUp: false }, "catchUp"],
-    [{ randomDelaySeconds: 30 }, "randomDelaySeconds"],
-  ])("rejects %j", async (options, option) => {
+    [{ randomDelay: "30s" }, "randomDelay"],
+  ] as const)("rejects %j", async (options, option) => {
     const [error] = await createOsSchedules(launchd().host).installOsSchedule("skync", { cron: "0 * * * *" }, { command, ...options })
     expect(osScheduleErrors.SCHEDULE_OS_OPTION_UNSUPPORTED.is(error) && error.data).toMatchObject({ platform: "darwin", option })
   })
@@ -616,10 +616,14 @@ describe("options", () => {
     ["skync", { cron: "0 * * * *" }, { command, env: { "BAD-NAME": "1" } }, "invalid variable name"],
     ["skync", { cron: "0 * * * *" }, { command, env: { TOKEN: "a\nExecStartPre=/bin/false" } }, "one line"],
     ["skync", { cron: "0 * * * *" }, { command, cwd: "srv" }, "`cwd` must be an absolute path"],
-    ["skync", { cron: "0 * * * *" }, { command, randomDelaySeconds: 1.5 }, "randomDelaySeconds"],
+    ["skync", { cron: "0 * * * *" }, { command, randomDelay: "1500ms" }, "randomDelay"],
   ])("rejects %j %j %j", async (name, schedule, options, problem) => {
     const [error] = await install(name, schedule, options)
     expect(osScheduleErrors.SCHEDULE_OS_INVALID_OPTIONS.is(error) && error.data.problem).toContain(problem)
+  })
+
+  it("rejects a bare number for randomDelay", async () => {
+    await expect(install("skync", { cron: "0 * * * *" }, { command, randomDelay: 30 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
   })
 
   it("accepts a Windows path on Windows only", async () => {
