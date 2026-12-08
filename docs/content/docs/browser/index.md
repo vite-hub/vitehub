@@ -17,8 +17,10 @@ import { defineBrowser } from 'vite-hub/browser'
 
 // Returns the HTML of a page after it renders
 export default defineBrowser({
-  handler: async (input: { url: string }, { browser }) => {
-    return await browser.content(input.url)
+  run: async (input: { url: string }, { browser }) => {
+    const [error, html] = await browser.content(input.url)
+    if (error) throw error
+    return html
   },
 })
 ```
@@ -29,8 +31,10 @@ import { defineBrowser } from 'vite-hub/browser'
 // Takes a JPEG of the first screen of a page
 export default defineBrowser({
   viewport: { width: 1280, height: 800 },
-  handler: async (input: { url: string }, { browser }) => {
-    const { page } = await browser.open()
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    const { page } = session
     await page.goto(input.url)
     return await page.screenshot({ type: 'jpeg', quality: 80 })
   },
@@ -40,13 +44,13 @@ export default defineBrowser({
 ```ts [server/api/page-html.post.ts]
 import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
-import { runBrowser } from 'vite-hub/browser'
+import { useBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'
 
 // Run the page-html file by its name
 export default defineEventHandler(async (event) => {
   const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.string() }), body))
-  const [error, html] = await runBrowser('page-html', input)
+  const [error, html] = await useBrowser('page-html').run(input)
   if (error) return toResponse(error)
   return html
 })
@@ -96,7 +100,7 @@ Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run
 
 ::product-features
   :::product-feature-item{title="Run multi-step page tasks" icon="i-lucide-mouse-pointer-click" to="/docs/browser/server-api#keep-a-page-session-open"}
-  Define tasks in `server/browsers` and call `runBrowser()`. Use `browser.open()` to click and fill forms, or use Playwright for low-level control.
+  Define tasks in `server/browsers` and call `useBrowser(name).run()`. Use `browser.open()` to click and fill forms, or use Playwright for low-level control.
   :::
 
   :::product-feature-item{title="Run one-shot page actions" icon="i-lucide-image" to="/docs/browser/server-api#browser-actions"}

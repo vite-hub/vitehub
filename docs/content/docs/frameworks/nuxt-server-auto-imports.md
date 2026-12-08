@@ -100,7 +100,7 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | Agent | `agent` | `server/agents/` | `runAgent`, `streamAgent` |
 | Auth | `auth` | `server/auth.ts` | `can`, `requireAbility`, `requireAuth`, `requireAuthorization`, `useAuth`, `withAnonymousAuthorization`, `withAuth`, `withAuthorization` |
 | Blob | `blob` | None | `blob` |
-| Browser | `browser` | `server/browsers/` | `defineBrowser`, `runBrowser`, `useBrowser` |
+| Browser | `browser` | `server/browsers/` | `defineBrowser`, `useBrowser` |
 | Channels | `channels` | `server/channels/` | `defineChannel`, `useChannel` |
 | Comments | `comments` | `server/comments.ts` | None |
 | Connections | `connections` | `server/connections/` | `defineConnection`, `useConnection` |

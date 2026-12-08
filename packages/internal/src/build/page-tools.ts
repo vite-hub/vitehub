@@ -54,7 +54,7 @@ function readStringField(value: unknown, key: string): string | undefined {
  * The app base of a Vite configuration. ViteHub's application-base config field or `__VITEHUB_APP_BASE_URL__` constant
  * takes precedence over the Vite `base`; the Nuxt module sets both from `app.baseURL`. Only a root-relative Vite `base`
  * supplies an application path; absolute and protocol-relative URLs are asset CDN bases. The Nitro base is
- * `nitro.baseURL`, else `NITRO_APP_BASE_URL`.
+ * `nitro.baseURL`, else `NITRO_APP_BASE_URL`, else the root-relative Vite `base`, as the Nitro Vite plugin sets it.
  */
 export function viteHubPageToolsBase(config: unknown, env: Record<string, string | undefined> = process.env): ViteHubPageToolsBase {
   const define: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "define") : undefined
@@ -69,9 +69,64 @@ export function viteHubPageToolsBase(config: unknown, env: Record<string, string
     catch {}
   }
   const base = viteHubBasePath(readStringField(config, VITEHUB_APP_BASE_URL) ?? appBase)
+  return { base, mount: mountBelow(base, viteHubNitroBase(config, env)) }
+}
+
+function mountBelow(base: string, nitroBase: string): string {
+  return nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base
+}
+
+/** The served path prefix for page tools, including the resolved Nitro base. */
+export function viteHubPageToolsServedBase(base: string, nitroBaseURL: string): string {
+  const nitroBase = viteHubBasePath(nitroBaseURL)
+  return `${nitroBase}${mountBelow(base, nitroBase)}`
+}
+
+interface NitroRouteBaseTarget {
+  options: {
+    baseURL: string
+    handlers: Array<{ route?: string }>
+    publicAssets: Array<{ baseURL?: string }>
+  }
+}
+
+const routeBaseModuleKey = Symbol.for("vitehub.route-base-module")
+
+/**
+ * Adds a Nitro module that moves the `/_vitehub` routes and assets of the Nitro configuration to the final Nitro
+ * `baseURL`. A Vite `config` hook reads `viteHubPageToolsBase(config).mount` before Nitro resolves a `baseURL` from the
+ * Nitro plugin options or `nitro.config.ts`, so the mount can be wrong. The module runs after Nitro resolves its options
+ * and keeps the routes at the app base. Each owner of a ViteHub route calls it; the first call adds the module.
+ */
+export function addViteHubRouteBaseModule(kit: NitroServerKit, config: unknown): void {
+  const modules = Array.isArray(kit.config.modules) ? [...kit.config.modules] : []
+  if (modules.some(module => typeof module === "function" && Reflect.has(module, routeBaseModuleKey))) return
+  const { base, mount } = viteHubPageToolsBase(config)
+  const from = `${mount}/_vitehub`
+  const module = Object.assign((nitro: NitroRouteBaseTarget) => {
+    const target = mountBelow(base, viteHubBasePath(nitro.options.baseURL))
+    if (target === mount) return
+    const move = (path: string): string => path === from || path.startsWith(`${from}/`) ? `${target}${path.slice(mount.length)}` : path
+    for (const handler of nitro.options.handlers) {
+      if (handler.route) handler.route = move(handler.route)
+    }
+    for (const asset of nitro.options.publicAssets) {
+      if (asset.baseURL) asset.baseURL = move(asset.baseURL)
+    }
+  }, { [routeBaseModuleKey]: true })
+  kit.config.modules = [...modules, module]
+}
+
+/**
+ * The base path that Nitro serves its routes below: `nitro.baseURL`, else `NITRO_APP_BASE_URL`, else the root-relative
+ * Vite `base`, as the Nitro Vite plugin sets it. A route at `viteHubPageToolsBase(config).mount` answers at this base
+ * plus the mount.
+ */
+export function viteHubNitroBase(config: unknown, env: Record<string, string | undefined> = process.env): string {
+  const viteBase = readStringField(config, "base")
+  const pathBase = viteBase?.startsWith("/") && !viteBase.startsWith("//") ? viteBase : undefined
   const nitro: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "nitro") : undefined
-  const nitroBase = viteHubBasePath(readStringField(nitro, "baseURL") ?? env.NITRO_APP_BASE_URL)
-  return { base, mount: nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base }
+  return viteHubBasePath(readStringField(nitro, "baseURL") ?? (env.NITRO_APP_BASE_URL || pathBase))
 }
 
 /**
