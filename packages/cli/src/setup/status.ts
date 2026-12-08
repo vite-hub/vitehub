@@ -169,7 +169,7 @@ function kvStores(value: unknown) {
 }
 
 export function missingProviderOption(project: SetupProject, option: string, value?: unknown): string | undefined {
-  const [id, ...path] = option.split(".") as [string, ...string[]]
+  const [id = "", ...path] = option.split(".")
   const configured = project.config?.ok ? project.config.site.keys[id] : undefined
   if (configured?.kind === "expression") return
   const options = value ?? configured?.value

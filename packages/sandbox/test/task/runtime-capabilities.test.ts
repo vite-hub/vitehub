@@ -11,6 +11,6 @@ describe("useSandboxTask capabilities", () => {
     const capabilities = useSandboxTask("echo").capabilities
     expect(capabilities.reuse).toBe(false)
     expect(capabilities.execStdin).toBe(false)
-    expect(inspectCapabilities(capabilities).reasons.reuse).toContain("driver is not known")
+    expect(inspectCapabilities(capabilities)?.reasons.reuse).toContain("driver is not known")
   })
 })
