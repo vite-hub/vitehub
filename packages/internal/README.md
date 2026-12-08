@@ -34,7 +34,7 @@ Handles that run without a request event, such as KV, Queue, and Rate Limit, fin
 1. The env of the current `runWithActiveCloudflareEnv(env, callback)` call.
 2. `globalThis.__env__`, which Nitro sets on each Worker event.
 3. The env that `setActiveCloudflareEnv(env)` installed last.
-4. The env of `cloudflare:workers`, which the Worker env plugin installs when the Worker loads.
+4. The Worker env that the Worker env plugin installs. It reads `cloudflare:workers` when the Worker loads, and the env that Nitro gives to each new Durable Object. The second source works with the `disallow_importable_env` flag.
 
 A Durable Object can run without a Worker event in its isolate. For example, a socket message wakes a hibernated object, or an alarm fires. Nitro gives these callbacks no env, so only the fourth source applies there. `vitehub()` adds the plugin, `renderCloudflareWorkerEnvPlugin()` from `@vite-hub/internal/build/cloudflare`, to every Cloudflare build. Thus `fetch`, `webSocketMessage`, `webSocketClose`, and `alarm` of every Durable Object in the Worker find the same bindings. The plugin does nothing outside Workers.
 

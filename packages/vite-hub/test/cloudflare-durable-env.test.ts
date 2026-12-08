@@ -78,51 +78,61 @@ describe("Durable Object callbacks on Cloudflare", () => {
     const server = await build()
     const wrangler = JSON.parse(await readFile(join(server, "wrangler.json"), "utf8")) as { compatibility_flags?: string[] }
     const modules = (await readdir(server, { recursive: true })).filter(file => file.endsWith(".mjs"))
-    const runtime = new Miniflare({
-      workers: [
-        {
-          name: "caller",
-          compatibilityDate: "2026-04-20",
-          durableObjects: { ROOMS: { className: "$DurableObject", scriptName: "app", useSQLite: true } },
-          modules: true,
-          script: `export default { fetch: (request, env) => env.ROOMS.get(env.ROOMS.idFromName("server")).fetch(request) }`,
-        },
-        {
-          name: "app",
-          compatibilityDate: "2026-04-20",
-          compatibilityFlags: [...new Set([...wrangler.compatibility_flags ?? [], "nodejs_compat"])],
-          durableObjects: { $DurableObject: { className: "$DurableObject", useSQLite: true } },
-          bindings: { GREETING: "hello" },
-          modules: ["index.mjs", ...modules.filter(file => file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
-          modulesRoot: server,
-        },
-      ],
-    })
-    try {
-      const socket = (await runtime.dispatchFetch("https://example.com/_ws", { headers: { upgrade: "websocket" } })).webSocket!
-      const replies: string[] = []
-      const waiters: Array<() => void> = []
-      socket.addEventListener("message", (event) => {
-        replies.push(String(event.data))
-        waiters.shift()?.()
-      })
-      const next = () => new Promise<void>(done => waiters.push(done))
-      let reply = next()
-      socket.accept()
-      await reply
-      reply = next()
-      socket.send("hello")
-      await reply
-      reply = next()
-      socket.send("alarm")
-      await reply
-      socket.close()
-
-      expect(replies).toEqual(["open hello", "message hello", "alarm hello"])
-      await expect.poll(async () => await (await runtime.dispatchFetch("https://example.com/closed")).json()).toEqual({ close: "hello" })
-    }
-    finally {
-      await runtime.dispose()
+    for (const flag of [undefined, "no_global_navigator", "disallow_importable_env"]) {
+      expect(await run(server, modules, [...wrangler.compatibility_flags ?? [], ...flag ? [flag] : []]), flag).toEqual({ close: "hello", replies: ["open hello", "message hello", "alarm hello"] })
     }
   })
 })
+
+async function run(server: string, modules: string[], flags: string[]): Promise<{ close: unknown, replies: string[] }> {
+  const runtime = new Miniflare({
+    workers: [
+      {
+        name: "caller",
+        compatibilityDate: "2026-04-20",
+        durableObjects: { ROOMS: { className: "$DurableObject", scriptName: "app", useSQLite: true } },
+        modules: true,
+        script: `export default { fetch: (request, env) => env.ROOMS.get(env.ROOMS.idFromName("server")).fetch(request) }`,
+      },
+      {
+        name: "app",
+        compatibilityDate: "2026-04-20",
+        compatibilityFlags: [...new Set([...flags, "nodejs_compat"])],
+        durableObjects: { $DurableObject: { className: "$DurableObject", useSQLite: true } },
+        bindings: { GREETING: "hello" },
+        modules: ["index.mjs", ...modules.filter(file => file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
+        modulesRoot: server,
+      },
+    ],
+  })
+  try {
+    const socket = (await runtime.dispatchFetch("https://example.com/_ws", { headers: { upgrade: "websocket" } })).webSocket!
+    const received: string[] = []
+    const waiters: Array<() => void> = []
+    socket.addEventListener("message", (event) => {
+      received.push(String(event.data))
+      waiters.shift()?.()
+    })
+    const next = () => new Promise<void>(done => waiters.push(done))
+    let reply = next()
+    socket.accept()
+    await reply
+    reply = next()
+    socket.send("hello")
+    await reply
+    reply = next()
+    socket.send("alarm")
+    await reply
+    socket.close()
+
+    let closed: { close: unknown } = { close: null }
+    for (let attempt = 0; attempt < 50 && closed.close === null; attempt++) {
+      await new Promise(done => setTimeout(done, 20))
+      closed = await (await runtime.dispatchFetch("https://example.com/closed")).json() as { close: unknown }
+    }
+    return { close: closed.close, replies: received }
+  }
+  finally {
+    await runtime.dispose()
+  }
+}

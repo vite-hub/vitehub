@@ -15,18 +15,26 @@ export const cloudflareRuntimeExternal = "cloudflare:*"
 export const vitehubD1BindingsFile = ".vitehub/d1-bindings.json"
 
 /**
- * The Nitro plugin that gives `getActiveCloudflareEnv()` the env of `cloudflare:workers` when the Worker loads. Code
- * that runs outside a Worker request, such as a Durable Object socket message, close, or alarm, then finds its
- * bindings. A request env still comes first. The plugin does nothing outside Workers, such as in a Node prerender
- * that replaces `cloudflare:workers` with an empty env.
+ * The Nitro plugin that gives `getActiveCloudflareEnv()` the Worker env. It reads the env of `cloudflare:workers` when
+ * the Worker loads, and the env of each Durable Object that Nitro creates, which works with `disallow_importable_env`.
+ * Code that runs outside a Worker request, such as a Durable Object socket message, close, or alarm, then finds its
+ * bindings. A request env still comes first. The plugin does nothing outside Workers, such as in a Node prerender that
+ * replaces `cloudflare:workers` with an empty env.
  */
 export function renderCloudflareWorkerEnvPlugin(): string {
+  const key = `Symbol.for(${JSON.stringify(workerEnvKey.description)})`
   return [
     "import { env } from \"cloudflare:workers\"",
     "",
-    "export default function vitehubCloudflareWorkerEnvPlugin() {}",
+    "const workers = typeof WebSocketPair === \"function\"",
+    `if (workers) globalThis[${key}] = env`,
     "",
-    `if (globalThis.navigator?.userAgent === "Cloudflare-Workers") globalThis[Symbol.for(${JSON.stringify(workerEnvKey.description)})] = env`,
+    "export default function vitehubCloudflareWorkerEnvPlugin(nitroApp) {",
+    "  if (!workers) return",
+    "  nitroApp.hooks.hook(\"cloudflare:durable:init\", (_object, { env }) => {",
+    `    globalThis[${key}] = env`,
+    "  })",
+    "}",
     "",
   ].join("\n")
 }
