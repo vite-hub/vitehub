@@ -1,5 +1,5 @@
 import { agentHostWorkspaceRoute, getAgentHostWorkspaceInspector } from "@vite-hub/agent/server"
-import { useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import * as v from "valibot"
 import { getConsoleAgentDefinition } from "../../console/runtime/server/agents.ts"
 import { getConsoleInvocations } from "../../console/runtime/server/invocations.ts"
@@ -55,7 +55,7 @@ async function consoleInvocationWorkspaceHandler(event: ConsoleRequestEvent): Pr
     const agent = invocation.agentName && getConsoleAgentDefinition(invocation.agentName, "inspect")
     if (!agent || !agent.workspace) throw failure(404, "This Agent has no mounted Workspace available on this host.")
   }
-  const workspace = useWorkspaceFiles(name, { mode: "read", refresh: false })
+  const workspace = openWorkspaceFiles(name, { mode: "read", refresh: false })
   const history = historyReader(workspace)
   const ref = requestedRef ?? recorded.ref
   const cursor = url.searchParams.get("cursor") ?? undefined

@@ -8,7 +8,8 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
+import { registerWorkspacePlugin } from "@vite-hub/workspace"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createFakeGitHub, textSha } from "../../workspace/test/fake-github.ts"
@@ -217,7 +218,7 @@ describe("Content on the GitHub store", () => {
   it("denies writes outside the collections at the repository root", async () => {
     const { workspace, posts } = await setup()
     await posts.save("b", { data: { title: "B" }, body: "" })
-    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const head = (await history.head({ ref: "draft" }))!.id
     await expect(history.commit({ ref: "draft", ifHead: head, changes: { put: { "package.json": { content: "{\"name\":\"x\"}" } } } }))
       .rejects.toThrow("does not allow writeFile for package.json")
@@ -416,7 +417,7 @@ describe("Content on the GitHub store", () => {
         vi.advanceTimersByTime(6_000)
       }
       else {
-        const history = useWorkspace(workspace as never, { mode: "write" }).history
+        const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
         await history.commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/d.md": page("D") } } })
       }
       expect(await posts.status("a")).toMatchObject({ state: "published" })
@@ -430,7 +431,7 @@ describe("Content on the GitHub store", () => {
       const { posts, content, workspace } = await setup()
       await posts.save("a", { data: { title: "A draft" }, body: "" })
       onMain({ "content/posts/a.md": page("A main") })
-      const history = useWorkspace(workspace as never, { mode: "write" }).history
+      const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
       await history.commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/b.md": page("B") } } })
       const main = fake.head("main")
       await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "published", documents: [{ id: "a" }] } })
@@ -644,7 +645,7 @@ describe("Content on the GitHub store", () => {
       const { posts, workspace } = await setup({ publish: "pr" })
       await posts.save("b", { data: { title: 123 as never }, body: "" })
       const main = fake.head("main")
-      await expect(useWorkspace(workspace, { mode: "write" }).history.merge!({ from: "draft", into: "published" })).rejects.toThrow()
+      await expect(openWorkspaceFiles(workspace, { mode: "write" }).history.merge!({ from: "draft", into: "published" })).rejects.toThrow()
       expect(fake.head("main")).toBe(main)
       expect(fake.branchNames().filter(name => name.startsWith("vitehub/merge/"))).toEqual([])
     })
@@ -937,8 +938,7 @@ describe("Content on the GitHub store", () => {
     await expect(content.resolve("/intro")).resolves.toBeNull()
     await expect(content.resolve("/intro", { ref: "draft" })).resolves.toEqual({ collection: "posts", id: "docs/pages/intro" })
 
-    const { useWorkspace } = await import("@vite-hub/workspace")
-    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const draft = (await history.head({ ref: "draft" }))!.id
     await expect(history.commit({ ref: "draft", ifHead: draft, changes: { put: { "packages/core/src/notes.md": { content: "x" } } } })).rejects.toThrow("does not allow writeFile")
     await expect(history.commit({ ref: "draft", ifHead: draft, changes: { put: { "README.md": { content: "x" } } } })).rejects.toThrow("does not allow writeFile")

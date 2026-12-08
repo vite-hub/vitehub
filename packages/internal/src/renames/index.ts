@@ -9,6 +9,7 @@ import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
 import { shellRenames } from "./shell.ts"
 import { workflowRenames } from "./workflow.ts"
+import { workspaceRenames } from "./workspace.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
 
@@ -23,6 +24,7 @@ export const renames: readonly RenameRow[] = [
   ...sandboxTaskRenames,
   ...shellRenames,
   ...databaseRenames,
+  ...workspaceRenames,
   ...scheduleRenames,
   ...rateLimitRenames,
   ...browserRenames,
