@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects } from "../modules/vitehub-docs/redirects";
+import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
 
 const comparison = "/docs/compare/nuxthub";
 const guide = readFileSync(new URL("../content/docs/compare/nuxthub.md", import.meta.url), "utf8");
@@ -10,7 +10,7 @@ it("keeps the NuxtHub migration entry points and renamed bookmarks", () => {
   for (const section of ["frameworks-hosts", "getting-started"]) {
     const legacy = `/docs/${section}/migrate-from-nuxthub`;
     expect(rules[legacy]?.redirect.to).toBe(comparison);
-    expect(rules[`/raw${legacy}.md`]?.redirect.to).toBe(`/raw${comparison}.md`);
+    expect(workerRawMarkdownRedirects.get(`/raw${legacy}.md`)).toBe(`/raw${comparison}.md`);
   }
 
   const fragments: Record<string, Record<string, string>> = docsLegacyFragmentRedirects;
