@@ -3,6 +3,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import type { BlueskyApis, BlueskyPostRecord } from "@vite-hub/connections/bluesky"
 import type { ConnectionClient } from "@vite-hub/connections"
 
+import { blueskyCapabilities, type ChannelCapabilities } from "./capabilities.ts"
 import type { ChannelEvent, ChannelPullOptions, ChannelPullPage, ChannelSendReceipt } from "./types.ts"
 import { detectFacets, graphemeLength } from "./bluesky-facets.ts"
 import { blueskyErrors } from "./error-diagnostics.ts"
@@ -118,6 +119,7 @@ export interface BlueskyAdapterOptions {
 /** The adapter from `bluesky()`. */
 export interface BlueskyChannelAdapter {
   readonly kind: "bluesky"
+  readonly channelCapabilities: ChannelCapabilities
   send: (message: BlueskyMessage) => Promise<ChannelSendReceipt>
   receive: (raw: BlueskyInbound) => Promise<ChannelEvent<BlueskyMention> | undefined>
   pull: (options: ChannelPullOptions) => Promise<ChannelPullPage>
@@ -231,6 +233,7 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
 
   return {
     kind: "bluesky",
+    channelCapabilities: blueskyCapabilities,
 
     async send(message: BlueskyMessage): Promise<ChannelSendReceipt> {
       const post = readPost(message)

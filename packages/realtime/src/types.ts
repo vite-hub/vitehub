@@ -1,3 +1,4 @@
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { AnyExtension, JSONContent } from "@tiptap/core"
 import type { AuthAuthorization } from "@vite-hub/auth"
 import type { WorkspaceAuthor, WorkspaceSnapshot } from "@vite-hub/workspace"
@@ -213,6 +214,18 @@ export type RealtimeDefinitionAccess = {
   }
 )
 
+/**
+ * Standard Schemas, such as Zod or Valibot schemas, that type the bodies of a room. `notice` types `room.notify()` on
+ * the server and `room.onNotice()` in the browser. `request` types `room.request()` and the body of
+ * `room.onRequest()`. `answer` types what `room.onRequest()` returns and what `room.request()` resolves. They type the
+ * bodies only: ViteHub does not run them.
+ */
+export interface RealtimeSchema {
+  notice?: StandardSchemaV1
+  request?: StandardSchemaV1
+  answer?: StandardSchemaV1
+}
+
 interface RealtimeDocumentFields {
   document: RealtimeWorkspaceDocumentOptions | RealtimeDocumentAdapter
   editor?: RealtimeEditor | ((context: RealtimeDocumentContext) => RealtimeEditor | Promise<RealtimeEditor>)
@@ -220,6 +233,7 @@ interface RealtimeDocumentFields {
     checkpoint: true | { message?: string }
   }
   persistence?: RealtimePersistenceOptions | false
+  schema?: RealtimeSchema
 }
 
 /** A definition whose rooms edit one stored document each. */
@@ -232,6 +246,7 @@ interface RealtimePresenceFields {
   history?: never
   persistence?: never
   requests?: boolean
+  schema?: RealtimeSchema
   scope?: "user"
 }
 
@@ -301,9 +316,25 @@ export type RealtimeWorkspaceChange =
 
 export type RealtimeResetReason = "source-changed" | "stale"
 
+/** Discovered Realtime Definitions by name. Generated declarations extend this interface. */
+export interface RealtimeDefinitions {}
+
+export type RealtimeName = Extract<keyof RealtimeDefinitions, string>
+
+/** The `schema` of the Realtime Definition `TName`, or the untyped schema for a name the app does not declare. */
+export type RealtimeSchemaOf<TName extends string> = TName extends RealtimeName
+  ? RealtimeDefinitions[TName] extends { schema?: infer TSchema } ? NonNullable<TSchema> : RealtimeSchema
+  : RealtimeSchema
+
+/** The body type that the `key` schema of `TSchema` accepts, or `unknown` without one. */
+export type RealtimeBody<TSchema, TKey extends keyof RealtimeSchema> = TSchema extends { [K in TKey]: StandardSchemaV1<infer TInput, unknown> } ? TInput : unknown
+
 export type RealtimeRegistry = Record<string, () => Promise<{ default: RealtimeDefinition }>>
 
-/** The codes that `requestRealtimeRoom()` returns in `[error, undefined]`. */
+/** The codes that `room.notify()`, `room.refresh()`, and `room.people()` return in `[error, undefined]`. */
+export type RealtimeRoomErrorCode = "REALTIME_ROOM_UNREACHABLE" | "REALTIME_UNAVAILABLE"
+
+/** The codes that `room.request()` returns in `[error, undefined]`. */
 export type RealtimeRoomRequestErrorCode =
   | "REALTIME_ROOM_ABORTED"
   | "REALTIME_ROOM_CROWDED"
@@ -312,6 +343,7 @@ export type RealtimeRoomRequestErrorCode =
   | "REALTIME_ROOM_REFUSED"
   | "REALTIME_ROOM_REQUESTS_OFF"
   | "REALTIME_ROOM_TIMEOUT"
+  | "RUNTIME_DURATION_INVALID"
 
 /**
  * Codes that `save()`, `history.checkpoint()`, and `refresh()` of `useRealtimeTiptap()` return in the `[error, data]` tuple.
@@ -346,5 +378,5 @@ export type RealtimeRequestResult<TData> =
  * and how to enable Realtime.
  */
 export type RealtimeAvailability =
-  | { available: true }
+  | { available: true, driver?: "cloudflare" | "memory" | "postgres" | "redis", durableObjects?: () => unknown }
   | { available: false, host?: string, reason: string, fix: string }

@@ -1,5 +1,5 @@
 import type { EmailCapabilities } from "../../src/capabilities.ts"
-import type { EmailClient, EmailErrorCode } from "../../src/types.ts"
+import type { EmailClient, EmailDefinition, EmailErrorCode } from "../../src/types.ts"
 
 export interface EmailConformanceFailure {
   arm: () => void
@@ -10,7 +10,7 @@ export interface EmailConformanceFailure {
 export interface EmailConformanceHost {
   name: string
   capabilities: EmailCapabilities
-  client: () => EmailClient
+  client: (definition?: Pick<EmailDefinition, "idempotency">) => EmailClient
   delivered: () => number
   failure?: EmailConformanceFailure
 }

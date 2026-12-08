@@ -41,6 +41,7 @@ describe("@vite-hub/auth package contract", () => {
       "authMiddleware",
       "can",
       "checkAuthMember",
+      "checkCaller",
       "createAuthHandler",
       "default",
       "getAuthConsoleForRequest",

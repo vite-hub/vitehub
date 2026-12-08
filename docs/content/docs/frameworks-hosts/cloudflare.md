@@ -16,6 +16,7 @@ host-neutral. Cloudflare details stay in the config and generated output.
 | Blob | R2 bucket named after the app |
 | KV | Workers KV binding `KV` |
 | Database | D1 binding from the Database Definition |
+| Daemon | `ViteHubDaemon` Durable Object, one object for each Daemon. See [Daemon hosts](/docs/daemon/hosts#cloudflare). |
 | Queue | Cloudflare Queues with the app name as prefix |
 | Rate Limit | `VITEHUB_RATE_LIMIT` Durable Object, one exact counter for each key |
 | Sandbox | Cloudflare Sandbox |

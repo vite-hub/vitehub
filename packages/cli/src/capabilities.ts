@@ -50,11 +50,13 @@ function packageReader(primitive: string, specifier = `@vite-hub/${primitive}/ca
 export const capabilityReaders: readonly CapabilityReader[] = [
   packageReader("blob"),
   packageReader("browser"),
+  packageReader("channels"),
   packageReader("database"),
   packageReader("email"),
   packageReader("kv"),
   packageReader("queue"),
   packageReader("rate-limit", undefined, "rateLimitAlgorithmsOf"),
+  packageReader("realtime"),
   packageReader("sandbox"),
   packageReader("sandbox-task", "@vite-hub/sandbox/task/capabilities"),
   packageReader("schedule"),
