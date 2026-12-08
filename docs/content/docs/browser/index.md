@@ -7,7 +7,7 @@ navigation.order: 1
 icon: i-lucide-monitor
 ---
 
-::product-hero{headline="Open and control web pages from server code." tagline="Get HTML with Browser Run or Chromium. Use Browser Run for one-call screenshots and PDFs." hosts="Cloudflare, Node, Docker, Vercel"}
+::product-hero{headline="Open and control web pages from server code." tagline="Get HTML, screenshots, and PDFs with Browser Run or Chromium." hosts="Cloudflare, Node, Docker, Vercel"}
   :landing-demo{name="browser"}
 ::
 
@@ -100,7 +100,7 @@ Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run
   :::
 
   :::product-feature-item{title="Run one-shot page actions" icon="i-lucide-image" to="/docs/browser/server-api#browser-actions"}
-  Call `useBrowser().content()` for HTML on any driver. Markdown, links, screenshots, and PDFs need Browser Run.
+  Call `useBrowser()` for HTML, Markdown, links, screenshots, and PDFs on any driver. Only `json()` needs Browser Run.
   :::
 
   :::product-feature-item{title="Choose a Browser provider" icon="i-lucide-cloud-cog" to="/docs/browser/hosts#drivers"}

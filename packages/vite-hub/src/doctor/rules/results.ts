@@ -5,7 +5,7 @@ import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, numberValue, 
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 
-type HandleKind = "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask"
+type HandleKind = "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient"
 
 const tupleMethods: Record<HandleKind, Set<string>> = {
   kv: new Set(["clear", "delete", "get", "getAndDelete", "getMany", "has", "increment", "list", "set", "setIfAbsent", "setMany"]),
@@ -18,6 +18,7 @@ const tupleMethods: Record<HandleKind, Set<string>> = {
   translations: new Set(["list", "missing", "save"]),
   workflowClient: new Set(["cancel", "get", "pause", "restart", "resume", "sendEvent", "start", "startBatch"]),
   sandboxTask: new Set(["check", "run"]),
+  scheduleClient: new Set(["cancel", "get", "list", "run", "start"]),
 }
 
 const gatewayFactories = new Set(["askWithModel", "cloudflare", "typesafe", "vercel"])
@@ -52,6 +53,7 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
     if (called?.module === "workflow" && called.name === "useWorkflow" && called.path.length === 0) return "workflowClient"
     if (called?.module === "queue" && called.name === "useQueue" && called.path.length === 0) return "queueClient"
     if (called?.module === "sandbox/task" && called.name === "useSandboxTask" && called.path.length === 0) return "sandboxTask"
+    if (called?.module === "schedule" && called.name === "useSchedule" && called.path.length === 0) return "scheduleClient"
   }
   const binding = r.binding(target)
   if (binding && !binding.origin && isNodeType(binding.declaration, "VariableDeclarator") && isIdentifier(binding.declaration.id)) {
@@ -67,7 +69,6 @@ function tupleCall(r: Resolver, call: { callee: unknown }): string | undefined {
   }
   const reference = r.callee(call)
   if (!reference) return
-  if (reference.module === "schedule" && reference.name === "runSchedule" && reference.path.length === 0) return "runSchedule()"
   if (reference.module === "agent/mcp" && reference.name === "callMcpTool" && reference.path.length === 0) return "callMcpTool()"
   if (reference.module === "agent/server" && ["enqueueChannelTask", "cancelChannelTask"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`
   if (reference.module === "agent" && ["runAgent", "streamAgent"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`

@@ -39,7 +39,7 @@ test("the nightly Schedule resets the counter", async () => {
 
   const run = await hub.runSchedule(resetSignups, { scheduledAt: new Date("2026-11-08T00:00:00Z") })
 
-  assert.equal(run.status, "succeeded")
+  assert.equal(run.status, "completed")
   assert.deepEqual(await kv.get("signups"), [undefined, null])
 })
 

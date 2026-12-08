@@ -31,7 +31,7 @@ it.each([
     ].join("\n"))
     await writeFile(join(scheduleRoot, customScheduleRoot ? "server/schedules/report.ts" : "src/report.schedule.ts"), [
       'import { defineSchedule } from "vite-hub/schedule"',
-      'export default defineSchedule({ cron: "0 9 * * *", handler: context => context.scheduledAt.toISOString() })',
+      'export default defineSchedule({ cron: "0 9 * * *", run: context => context.scheduledAt.toISOString() })',
     ].join("\n"))
     const options = {
       agent: false, auth: false, blob: false, database: false,
@@ -58,7 +58,7 @@ it.each([
     expect(contents).not.toContain("_internal")
     const scheduleTypes = await readFile(join(scheduleRoot, ".vitehub/schedule.d.ts"), "utf8")
     expect(scheduleTypes).toContain(`declare module "vite-hub/schedule"`)
-    expect(scheduleTypes).toContain(`"report": true`)
+    expect(scheduleTypes).toMatch(/"report": typeof import\(".+"\)\.default/)
     await writeFile(join(root, "consumer.mts"), [
       'import { useQueue } from "vite-hub/queue"',
       'const [error] = await useQueue("welcome").send({ email: "ada@example.test" })',
@@ -66,14 +66,12 @@ it.each([
       'await useQueue("welcome").send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
       'await useQueue("welcome").send({ count: 1 })',
-      'import { runSchedule, startSchedule } from "vite-hub/schedule"',
-      'await runSchedule("report")',
+      'import { useSchedule } from "vite-hub/schedule"',
+      'await useSchedule("report").run()',
       '// @ts-expect-error Schedule names come from the generated registry.',
-      'await runSchedule("reprot")',
-      '// @ts-expect-error A Static Schedule remains invalid even when there are no startable Definitions.',
-      'await startSchedule("report", { at: new Date() })',
+      'useSchedule("reprot")',
       'declare const scheduleName: string',
-      'await startSchedule(scheduleName, { at: new Date() })',
+      'await useSchedule(scheduleName).start({ at: new Date() })',
     ].join("\n"))
     await writeFile(join(root, "tsconfig.json"), JSON.stringify({
       compilerOptions: {

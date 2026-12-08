@@ -9,7 +9,7 @@ import { createRun } from "../utils/runs"
 export default defineSchedule({
   cron: "0 3 * * *",
   manual: true,
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     const { db } = useDatabase()
     const batch = scheduledAt.toISOString()
     const list = await db.select().from(repositories).orderBy(repositories.addedAt)

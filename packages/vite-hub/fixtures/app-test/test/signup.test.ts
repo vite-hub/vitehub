@@ -66,7 +66,7 @@ test("the nightly Schedule resets the counter", async () => {
 
   const run = await hub.runSchedule(resetSignups, { scheduledAt: new Date("2026-11-08T00:00:00Z") })
 
-  expect(run.status).toBe("succeeded")
+  expect(run.status).toBe("completed")
   expect(await kv.get("signups")).toEqual([undefined, null])
   expect(await kv.get("last-reset")).toEqual([undefined, "2026-11-08T00:00:00.000Z"])
 })
