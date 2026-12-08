@@ -109,7 +109,7 @@ Each materialized Source reports its provider, cache result, revision, duration,
 
 ## Retained folder history
 
-Retained history publishes a full folder and lets you read earlier versions. It needs a Store with `history`, such as the [Blob + Database Store](/docs/workspace/configure#blob-database-store).
+Retained history publishes a full folder and lets you read earlier versions. It needs a Store with `history`, such as the [Blob + Database Store](/docs/workspace/stores#blob-database-store).
 
 ```ts
 import { useWorkspace } from 'vite-hub/workspace'
@@ -214,13 +214,13 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 | `history.refs()` | `[{ name, head }]` for every ref with at least one revision, sorted by name. |
 | `history.open(id)` | Read-only view with `revision`, and these methods, each of which returns `[error, data]`: `list(path?, options?)`, `stat(path)`, and `readFile(path, { encoding? })`. UTF-8 by default. `'binary'` returns `Uint8Array`. On the GitHub Store, `preload(paths)` reads many files in one request first. `lastChanged(paths)` returns a map with `{ id, createdAt }` for confirmed changes on the first-parent history, including deletions. A `null` value means no change. A missing key means the Store could not confirm an answer. |
 | `history.diff({ from?, to })` | `{ from, to, entries }` with each file that was `added`, `modified`, or `removed` from revision `from` to revision `to`, sorted by path. The revisions can be on different refs. A file is modified when its bytes, media type, or retained metadata change. The `before` and `after` entries include `size`, `digest`, `mediaType`, and `metadata` when available. Without `from`, every file of `to` is `added`. |
-| `history.digest(bytes)` | The Store's digest for file bytes: SHA-256, or the Git blob sha on the [GitHub Store](/docs/workspace/configure#github-store). Compare it with the `digest` of entries from `history.open(id).list()`. |
+| `history.digest(bytes)` | The Store's digest for file bytes: SHA-256, or the Git blob sha on the [GitHub Store](/docs/workspace/stores#github-store). Compare it with the `digest` of entries from `history.open(id).list()`. |
 | `history.usage()` | `{ bytes, objects }` of unique file content in committed revisions on every ref. Excludes manifests, Database storage, Blob metadata, and failed uploads. |
 | `history.deleteRef({ ref, ifHead? })` | `true` after deleting the ref, or `false` when the ref does not exist and no `ifHead` was supplied. Only Blob + Database deletes the revisions and their unshared bytes. |
 
 - Read mode has `head`, `list`, `refs`, `open`, `diff`, and `usage`. `commit` needs write mode.
 - `deleteRef` needs write mode and access to the complete Workspace.
-- `capabilities().retainedHistory` on the writable facade tells you if the Store supports history. Stores without it return a `WORKSPACE_OPERATION_UNSUPPORTED` error.
+- On a writable handle, read `ws.capabilities.retainedHistory` to check if the Store supports history. If the Store is not yet known, `ws.capabilities` returns all flags as `false` with a reason. Call `await ws.loadCapabilities()` to load the Definition and get `[error, capabilities]`. History operations on a Store without history return a `WORKSPACE_OPERATION_UNSUPPORTED` error.
 - `history.checkpoint()` and `history.rebase()` work as before and use `main`. A checkpoint does not prove that every Store kept the file bytes.
 - History covers the Store file tree, not live Source responses or a running Session. Empty directories are not part of it.
 - The working tree follows `main`. A commit to `main` replaces staged `fs` writes. Commits to other refs leave them alone.

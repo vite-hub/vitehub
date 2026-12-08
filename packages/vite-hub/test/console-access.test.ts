@@ -443,7 +443,7 @@ describe("generated Console access", () => {
       sources: [{ file: "/server/auth.ts", name: "server/auth.ts", plugins: [], fields: [] }],
       tables: false,
     }
-    const config: { base: string, nitro: { handlers: Array<{ handler: string, meta?: Record<string, unknown>, middleware?: boolean, route: string }> } } = { base, nitro: { handlers: [] } }
+    const config: { base: string, nitro: { baseURL: string, handlers: Array<{ handler: string, meta?: Record<string, unknown>, middleware?: boolean, route: string }> } } = { base, nitro: { baseURL: "/", handlers: [] } }
     const plugin = await generatedPlugin({ console: {}, resolveAuthConfig: () => auth }, "build", config)
     expect(plugin).not.toContain("vite-hub/auth/runtime/server")
     const { authAccessHandlerMeta } = await import("@vite-hub/auth/runtime/server")
@@ -454,7 +454,7 @@ describe("generated Console access", () => {
 
   it("serves development operations with Setup-only navigation", async () => {
     const assets = [{ baseURL: "/public", dir: "/user-owned-assets" }]
-    const config = { base: "/portal/", nitro: { handlers: [], publicAssets: assets } }
+    const config = { base: "/portal/", nitro: { baseURL: "/", handlers: [], publicAssets: assets } }
 
     await expect(generatedPlugin({ rpcOnly: true }, "serve", config)).resolves.toContain('installConsoleAccess({ mode: "local" })')
 
@@ -469,7 +469,7 @@ describe("generated Console access", () => {
     ["/portal/", true, "entry-site-access.js"],
   ] as const)("registers Console routes below %s (Site access: %s)", async (base, siteAccess, file) => {
     const mount = base.replace(/\/$/, "")
-    const config: { base: string, nitro: { handlers: Array<{ handler: string, middleware?: boolean, route: string }>, publicAssets?: Array<{ baseURL?: string }> } } = { base, nitro: { handlers: [] } }
+    const config: { base: string, nitro: { baseURL: string, handlers: Array<{ handler: string, middleware?: boolean, route: string }>, publicAssets?: Array<{ baseURL?: string }> } } = { base, nitro: { baseURL: "/", handlers: [] } }
     await generatedPlugin({ console: {}, comments: siteAccess }, "build", config)
 
     const paths = ["/**", "", "/rpc", "/site"]

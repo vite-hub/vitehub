@@ -10,14 +10,14 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/sandbox/diagnostics",
   codes: {
     SANDBOX_R0020: { ...dynamicError, fix: "Pass the Durable Object binding of the Worker as `namespace`, for example `runtime: { kind: \"cloudflare\", namespace: env.SANDBOX }`." },
-    SANDBOX_R0022: { ...dynamicError, fix: "Check that the Container user can write the parent of the path that the message names. To create missing parents, pass `{ recursive: true }` to `session.files.mkdir()`." },
-    SANDBOX_R0023: { ...dynamicError, fix: "Read the `mkdir` error in the message. Check that the Container user can write the parent directory, or pass `{ recursive: true }` to `session.files.mkdir()` to create missing parents." },
-    SANDBOX_R0024: { ...dynamicError, fix: "Check that the source that the message names exists, and that the Container user can write the destination directory of `session.files.rename()`." },
-    SANDBOX_R0025: { ...dynamicError, fix: "The file exists, but Cloudflare could not read it. Check that the Container user can read the path that the message names, then call `session.files.readFile()` again." },
-    SANDBOX_R0026: { ...dynamicError, fix: "Check that the path that the message names is a file and that the Container user can write its directory. To remove a directory and its contents, pass `{ recursive: true }` to `session.files.rm()`." },
-    SANDBOX_R0027: { ...dynamicError, fix: "Read the `rm` error in the message. To remove a directory that is not empty, pass `{ recursive: true }` to `session.files.rm()`. Check that the Container user can write the parent directory." },
+    SANDBOX_R0022: { ...dynamicError, fix: "Check that the Container user can write the parent of the path that the message names. To create missing parents, pass `{ recursive: true }` to `session.fs.mkdir()`." },
+    SANDBOX_R0023: { ...dynamicError, fix: "Read the `mkdir` error in the message. Check that the Container user can write the parent directory, or pass `{ recursive: true }` to `session.fs.mkdir()` to create missing parents." },
+    SANDBOX_R0024: { ...dynamicError, fix: "Check that the source that the message names exists, and that the Container user can write the destination directory of `session.fs.rename()`." },
+    SANDBOX_R0025: { ...dynamicError, fix: "The file exists, but Cloudflare could not read it. Check that the Container user can read the path that the message names, then call `session.fs.readFile()` again." },
+    SANDBOX_R0026: { ...dynamicError, fix: "Check that the path that the message names is a file and that the Container user can write its directory. To remove a directory and its contents, pass `{ recursive: true }` to `session.fs.rm()`." },
+    SANDBOX_R0027: { ...dynamicError, fix: "Read the `rm` error in the message. To remove a directory that is not empty, pass `{ recursive: true }` to `session.fs.rm()`. Check that the Container user can write the parent directory." },
     SANDBOX_R0028: { ...dynamicError, fix: "Check that the path that the message names is not a directory, and that the Container user can write its parent directory." },
-    SANDBOX_R0029: { ...dynamicError, fix: "Read the `find` error in the message. Pass a directory that exists to `session.files.list()`, and use a Container image that has GNU `find`." },
+    SANDBOX_R0029: { ...dynamicError, fix: "Read the `find` error in the message. Pass a directory that exists to `session.fs.list()`, and use a Container image that has GNU `find`." },
     SANDBOX_R0030: { ...dynamicError, fix: "Give the custom runtime a `name` other than `cloudflare`, `container`, `crabbox`, `trusted-host`, or `vercel`. To use a built-in runtime, pass its name or tagged object, such as `runtime: { kind: \"crabbox\" }`." },
     SANDBOX_R0031: { ...dynamicError, fix: "Set `runtime` to `\"crabbox\"`, `\"trusted-host\"`, or `\"vercel\"`, or to a tagged object such as `{ kind: \"cloudflare\", namespace }`. Check the spelling." },
     SANDBOX_R0032: { ...dynamicError, fix: "Set `runtime` in the Sandbox definition, for example `runtime: \"trusted-host\"`, `runtime: { kind: \"cloudflare\", namespace }`, or a custom runtime object with `name`, `prepare`, and `open`." },
@@ -54,9 +54,8 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_R0063: { ...dynamicError, fix: "Remove the NUL character from the value that the message names." },
     SANDBOX_R0064: { ...dynamicError, fix: "Set `checkout.sha` to the full commit id of 40 or 64 hex characters, for example the output of `git rev-parse HEAD`. A short sha does not work." },
     SANDBOX_R0088: {
-      why: ({ message }: { message: string; retryable: boolean | undefined }) => message,
-      data: ({ retryable }: { message: string; retryable: boolean | undefined }) => ({ retryable }),
-      fix: "Read `error.cause` for the Cloudflare error. If `error.data.retryable` is `true` and the call can safely run twice, retry it. Otherwise, check the Sandbox Durable Object binding and the Container logs in the Cloudflare dashboard.",
+      ...dynamicError,
+      fix: "Read `error.cause` for the Cloudflare error. If `error.retryable` is `true` and the call can safely run twice, retry it. Otherwise, check the Sandbox Durable Object binding and the Container logs in the Cloudflare dashboard.",
     },
     SANDBOX_R0090: { ...dynamicError, fix: "Check the Container logs in the Cloudflare dashboard to find why the Sandbox did not answer in time, then retry the call." },
     SANDBOX_R0091: { ...dynamicError, fix: "Add `cwd` or `checkout` to the Sandbox definition. The `crabbox` runtime needs a working directory." },
@@ -74,7 +73,7 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_R0104: { ...dynamicError, fix: "Check the SSH connection to the Crabbox target. Then open a new Sandbox session, because a session stops when it loses its state lease." },
     SANDBOX_R0105: { ...dynamicError, fix: "The `signal` that you passed to `sandbox.open()` aborted while the session waited for its Crabbox state lease. Do not abort it while the session opens, or pass a reason to `abort(reason)` to see why it stopped." },
     SANDBOX_R0106: { ...dynamicError, fix: "Check the SSH connection to the Crabbox target, then call `session.close()` again to release the state lease." },
-    SANDBOX_R0107: { ...dynamicError, fix: "Rename the files below the listed path whose names contain a tab or a line break, then call `session.files.list()` again." },
+    SANDBOX_R0107: { ...dynamicError, fix: "Rename the files below the listed path whose names contain a tab or a line break, then call `session.fs.list()` again." },
     SANDBOX_R0108: { ...dynamicError, fix: "Update the `crabbox` CLI on the ViteHub host. `crabbox warmup --timing-json` must print a JSON line with `leaseId`." },
     SANDBOX_R0109: { ...dynamicError, fix: "Update the `crabbox` CLI on the ViteHub host. `crabbox tunnel` must print a URL such as `http://127.0.0.1:<port>` on its first line." },
     SANDBOX_R0110: { ...dynamicError, fix: "Read the Crabbox error in the message and `error.cause`. Check that a process in the Sandbox listens on the port, and that `crabbox tunnel` works for the Crabbox target." },
@@ -89,7 +88,7 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_R0119: { ...dynamicError, fix: "Make `checkout.sha` the commit that `checkout.ref` points to on `checkout.remote`. Push the commit, or pass the sha of the current `ref`." },
     SANDBOX_R0120: { ...dynamicError, fix: "Check that `checkout.remote` is a Git URL that the Sandbox can reach, that `checkout.ref` exists there, and that `env` gives Git the credentials for a private remote." },
     SANDBOX_R0121: { ...dynamicError, fix: "Read the Git error in the message. Check that `checkout.remote` is a Git URL that the Sandbox can reach, that `checkout.ref` exists there, and that `env` gives Git the credentials for a private remote." },
-    SANDBOX_R0122: { ...dynamicError, fix: "Remove `cwd` from the Sandbox definition. Use `checkout`, or copy the files into the Sandbox with `session.files.writeFile()`, because this runtime cannot mount a host directory." },
+    SANDBOX_R0122: { ...dynamicError, fix: "Remove `cwd` from the Sandbox definition. Use `checkout`, or copy the files into the Sandbox with `session.fs.writeFile()`, because this runtime cannot mount a host directory." },
     SANDBOX_R0123: { ...dynamicError, fix: "Remove `home.state` from the Sandbox definition, or use the `trusted-host` or `crabbox` runtime with a `stateRoot`. Use `home.files` for files that the Sandbox only reads." },
     SANDBOX_R0124: { ...dynamicError, fix: "Install the command that the requirement names in the Sandbox image or on the target, or remove it from `requires`. `git` is required for `checkout`, and `node` and the package manager for `toolchain`." },
     SANDBOX_R0125: { ...dynamicError, fix: "Open a new session with `sandbox.open()`. Do not use a session after you call `session.close()`." },
@@ -111,8 +110,8 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_R0141: { ...dynamicError, fix: "The `signal` that you passed to the command aborted. Do not abort it while the command must run, or pass a reason to `abort(reason)` to see why it stopped." },
     SANDBOX_R0142: { ...dynamicError, fix: "Install `@vercel/sandbox` in the app, for example `pnpm add @vercel/sandbox`." },
     SANDBOX_R0143: { ...dynamicError, fix: "Add the port to `runtime.ports`, for example `runtime: { kind: \"vercel\", ports: [3000] }`. Vercel exposes only the ports that you declare when it creates the Sandbox." },
-    SANDBOX_R0144: { ...dynamicError, fix: "Read the `rm` error in the message. To remove a directory that is not empty, pass `{ recursive: true }` to `session.files.rm()`." },
-    SANDBOX_R0145: { ...dynamicError, fix: "Read the `find` error in the message. Pass a directory that exists in the Vercel Sandbox to `session.files.list()`." },
+    SANDBOX_R0144: { ...dynamicError, fix: "Read the `rm` error in the message. To remove a directory that is not empty, pass `{ recursive: true }` to `session.fs.rm()`." },
+    SANDBOX_R0145: { ...dynamicError, fix: "Read the `find` error in the message. Pass a directory that exists in the Vercel Sandbox to `session.fs.list()`." },
     SANDBOX_R0146: { ...dynamicError, fix: "Set the `toolchain` option that the message names to `\"project\"` or to an object with only `node`, `packageManager`, or `fallbackNode`, for example `{ node: \"22\", packageManager: \"pnpm@10.2.0\" }`." },
     SANDBOX_R0147: { ...dynamicError, fix: "Add `.node-version`, `.nvmrc`, `devEngines.runtime`, `volta.node`, or `engines.node` to the project, or set `toolchain.node` or `toolchain.fallbackNode`." },
     SANDBOX_R0148: { ...dynamicError, fix: "Make `package.json` of the project valid JSON, and set its `packageManager` or `devEngines.packageManager` to `name@version`, such as `pnpm@10.2.0`." },
@@ -146,7 +145,7 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED: {
       why: ({ detail }: { detail: string }) => `[vitehub] The Sandbox Container failed to start: ${detail}`,
       fix: "Read the Container logs. In `wrangler dev`, Containers need a rootful Docker daemon: rootless Docker cannot bind the Container egress proxy. Use rootful Docker, or run `wrangler dev --enable-containers=false` to start the Worker without Sandbox. In production, check the Container image build and the Containers page of the Cloudflare dashboard. Calls to this Sandbox fail at once for 30 seconds after the failure.",
-      data: ({ detail }: { detail: string }) => ({ detail, retryable: false }),
+      data: ({ detail }: { detail: string }) => ({ detail }),
     },
     SANDBOX_CLOUDFLARE_LOG_STREAM_FAILED: {
       why: ({ detail }: { detail: string }) => `[vitehub] Cloudflare process log stream failed: ${detail}`,
@@ -211,3 +210,8 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
   },
 })
+
+export function withRetryable<T extends object>(error: T, retryable: boolean | undefined): T {
+  if (retryable !== undefined) Object.defineProperty(error, "retryable", { configurable: true, enumerable: false, value: retryable })
+  return error
+}

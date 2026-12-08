@@ -21,7 +21,7 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-async function fetchBuiltServer(root: string, path: string): Promise<Response> {
+async function fetchBuiltServer(root: string, path: string, init?: RequestInit): Promise<Response> {
   const port = await freePort();
   const server = spawn(process.execPath, [join(root, ".output/server/index.mjs")], {
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
@@ -31,7 +31,7 @@ async function fetchBuiltServer(root: string, path: string): Promise<Response> {
     const deadline = Date.now() + 15_000;
     while (true) {
       try {
-        return await fetch(`http://127.0.0.1:${port}${path}`);
+        return await fetch(`http://127.0.0.1:${port}${path}`, init);
       } catch (error) {
         if (Date.now() > deadline) throw error;
         await new Promise((done) => setTimeout(done, 100));
@@ -41,6 +41,34 @@ async function fetchBuiltServer(root: string, path: string): Promise<Response> {
     server.kill();
   }
 }
+
+it.each([
+  { name: "the Vite base", nitroOptions: {}, nitroConfig: undefined },
+  { name: "a root base URL in the Nitro plugin options", nitroOptions: { baseURL: "/" }, nitroConfig: undefined },
+  { name: "a root base URL in nitro.config.ts", nitroOptions: {}, nitroConfig: 'export default { baseURL: "/" }\n' },
+])("serves the page tool routes below a Vite base when Nitro takes $name as its base URL", async ({ nitroOptions, nitroConfig }) => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-nitro-base-build-"));
+  try {
+    await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
+    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
+    await writeFile(join(root, "index.html"), "<main>ok</main>\n");
+    if (nitroConfig) await writeFile(join(root, "nitro.config.ts"), nitroConfig);
+    const { nitro } = (await import("nitro/vite" as string)) as { nitro: (options: object) => unknown };
+    const builder = await createBuilder({
+      base: "/portal/",
+      configFile: false,
+      logLevel: "silent",
+      plugins: [nitro(nitroOptions) as never, vitehub({ host: "node", observability: { browserErrors: true } })],
+      root,
+    });
+    await builder.buildApp();
+    const response = await fetchBuiltServer(root, "/portal/_vitehub/browser-errors", { body: "{}", method: "POST" });
+
+    expect(response.status).toBe(403);
+  } finally {
+    await rm(root, { force: true, recursive: true, maxRetries: 3 });
+  }
+}, 120_000);
 
 describe("Source Collections through the Nitro Vite plugin", () => {
   it("uses the final client base supplied by a later config hook", async () => {

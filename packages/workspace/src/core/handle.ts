@@ -6,9 +6,10 @@ import { isRecord } from "@vite-hub/internal/object"
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { forwardWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { forwardWorkspaceStoreTarget } from "../storage/target.ts"
+import { pendingStoreCapabilities } from "./capabilities.ts"
 import { runWorkspaceResultOperation } from "./request-scope.ts"
 
-import type { ReadFileOptions, ReadFileResult, WorkspaceAssetPath, WorkspaceLookupName, WorkspaceName, WorkspaceRevisionView } from "./types.ts"
+import type { ReadFileOptions, ReadFileResult, WorkspaceAssetPath, WorkspaceCapabilities, WorkspaceLookupName, WorkspaceName, WorkspaceRevisionView } from "./types.ts"
 import type {
   ReadonlyWorkspaceFacade,
   ReadonlyWorkspaceFiles,
@@ -63,9 +64,11 @@ export type WorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
     tools: WorkspaceReadToolSet
   }
 
-/** The handle that `useWorkspace(name, { mode: "write" })` returns. Each async method returns `[error, data]`. `tools` builds Agent tools. */
+/** The handle that `useWorkspace(name, { mode: "write" })` returns. Each async method returns `[error, data]`. `capabilities` tells what the Store can do, and `loadCapabilities()` loads the Workspace to read them. `tools` builds Agent tools. */
 export type WritableWorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
-  ResultMethods<Omit<WritableWorkspaceFiles<Name>, "fs" | "history">> & {
+  ResultMethods<Omit<WritableWorkspaceFiles<Name>, "fs" | "history" | "capabilities" | "storeCapabilities">> & {
+    readonly capabilities: WorkspaceCapabilities
+    loadCapabilities(): Promise<WorkspaceResult<WorkspaceCapabilities>>
     fs: WritableWorkspaceHandleFs<Name>
     history: ResultHistory<WorkspaceHistory>
     tools: WorkspaceWriteToolSet
@@ -148,9 +151,25 @@ function historyResult<THistory extends { open(id: string): Promise<WorkspaceRev
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: WritableWorkspaceFacade<Name>): WritableWorkspaceHandle<Name>
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: ReadonlyWorkspaceFacade<Name>): WorkspaceHandle<Name>
 export function createWorkspaceHandle(facade: ReadonlyWorkspaceFacade | WritableWorkspaceFacade): WorkspaceHandle | WritableWorkspaceHandle {
-  const { fs, history, tools, ...methods } = facade
+  const { fs, history, tools } = facade
+  const methods = Object.fromEntries(Object.keys(facade)
+    .filter(key => key !== "fs" && key !== "history" && key !== "tools" && key !== "capabilities" && key !== "storeCapabilities")
+    .map(key => [key, Reflect.get(facade, key)]))
   // SAFETY: `resultMethods` maps the facade members one to one, so the handle has the shape of the facade with results.
   const handle = { ...resultMethods(methods), fs: resultMethods(fs), history: historyResult(history), tools } as WorkspaceHandle | WritableWorkspaceHandle
+  if ("capabilities" in facade) {
+    const { capabilities } = facade
+    Object.defineProperty(handle, "loadCapabilities", {
+      enumerable: true,
+      value: async () => await workspaceResult(async () => await capabilities()),
+    })
+    Object.defineProperty(handle, "capabilities", {
+      enumerable: true,
+      get() {
+        return ("storeCapabilities" in facade ? facade.storeCapabilities : undefined) ?? pendingStoreCapabilities
+      },
+    })
+  }
   attachWorkspaceSourceRequestExecution(handle.fs, getWorkspaceSourceRequestExecution(fs))
   forwardWorkspaceMetadataTarget(fs, handle.fs)
   forwardWorkspaceStoreTarget(fs, handle.fs)

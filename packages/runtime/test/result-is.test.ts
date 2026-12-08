@@ -66,6 +66,15 @@ it("matches a copy that toResultError makes of a locked diagnostic", () => {
   expect(errors.EXAMPLE_BUSY.is(error)).toBe(true)
 })
 
+it("keeps retryable on a copy that toResultError makes of a locked diagnostic", () => {
+  const diagnostic = Object.freeze(Object.defineProperty(new Diagnostic({ code: "EXAMPLE_BUSY", why: "Busy." }), "retryable", { value: true }))
+  const error = toResultError(diagnostic)
+
+  expect(error).not.toBe(diagnostic)
+  expect(error.retryable).toBe(true)
+  expect(error.toJSON()).not.toHaveProperty("retryable")
+})
+
 it("keeps is out of the enumerable keys and accepts unbound checks", () => {
   expect(Object.keys(errors)).toEqual(["EXAMPLE_NOT_FOUND", "EXAMPLE_BUSY"])
   expect(Object.entries(errors).map(([code]) => code)).toEqual(["EXAMPLE_NOT_FOUND", "EXAMPLE_BUSY"])

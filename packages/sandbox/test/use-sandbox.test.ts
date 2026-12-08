@@ -6,6 +6,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
+import { failed, sandboxErrors } from "../src/errors.ts"
 import { useSandbox } from "../src/index.ts"
 import { setSandboxDriver } from "../src/internal/state.ts"
 import * as drivers from "../src/capabilities.ts"
@@ -35,19 +36,27 @@ describe("useSandbox", () => {
     await sandbox.close()
   })
 
+  it("keeps the retryable flag of the driver on error.retryable", () => {
+    const lost = Object.assign(new Error("Network connection lost."), { retryable: true })
+    const error = failed(sandboxErrors.SANDBOX_COMMAND_FAILED({ cause: new Error("wrapped", { cause: lost }), command: "true" }))
+    expect(error.retryable).toBe(true)
+    expect(error.data).toBeUndefined()
+    expect(failed(sandboxErrors.SANDBOX_COMMAND_FAILED({ cause: new Error("plain"), command: "true" })).retryable).toBeUndefined()
+  })
+
   it("uses the file grammar of the runtime", async () => {
     const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
-    expect(await sandbox.files.writeFile("notes/a.txt", "hello", { recursive: true })).toEqual([undefined, undefined])
-    expect(await sandbox.files.appendFile("notes/a.txt", " world")).toEqual([undefined, undefined])
-    expect(await sandbox.files.readFile("notes/a.txt")).toEqual([undefined, "hello world"])
-    expect((await sandbox.files.stat("notes/a.txt"))[1]).toMatchObject({ path: "notes/a.txt", type: "file" })
-    expect(await sandbox.files.copyFile("notes/a.txt", "notes/b.txt")).toEqual([undefined, undefined])
-    expect(await sandbox.files.rename("notes/b.txt", "notes/c.txt")).toEqual([undefined, undefined])
-    const [, entries] = await sandbox.files.list("notes")
+    expect(await sandbox.fs.writeFile("notes/a.txt", "hello", { recursive: true })).toEqual([undefined, undefined])
+    expect(await sandbox.fs.appendFile("notes/a.txt", " world")).toEqual([undefined, undefined])
+    expect(await sandbox.fs.readFile("notes/a.txt")).toEqual([undefined, "hello world"])
+    expect((await sandbox.fs.stat("notes/a.txt"))[1]).toMatchObject({ path: "notes/a.txt", type: "file" })
+    expect(await sandbox.fs.copyFile("notes/a.txt", "notes/b.txt")).toEqual([undefined, undefined])
+    expect(await sandbox.fs.rename("notes/b.txt", "notes/c.txt")).toEqual([undefined, undefined])
+    const [, entries] = await sandbox.fs.list("notes")
     expect(entries?.map(entry => entry.name).sort()).toEqual(["a.txt", "c.txt"])
-    const [missing] = await sandbox.files.readFile("nope.txt")
+    const [missing] = await sandbox.fs.readFile("nope.txt")
     expect(missing?.code).toBe("SANDBOX_FILE_NOT_FOUND")
-    expect(await sandbox.files.rm("nope.txt", { force: true })).toEqual([undefined, undefined])
+    expect(await sandbox.fs.rm("nope.txt", { force: true })).toEqual([undefined, undefined])
     await sandbox.close()
   })
 
@@ -77,8 +86,8 @@ describe("useSandbox", () => {
 
   it("stats the current directory", async () => {
     const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
-    expect(await sandbox.files.stat(".")).toEqual([undefined, { path: ".", size: 0, type: "directory" }])
-    expect((await sandbox.files.stat("/"))[1]).toMatchObject({ type: "directory" })
+    expect(await sandbox.fs.stat(".")).toEqual([undefined, { path: ".", size: 0, type: "directory" }])
+    expect((await sandbox.fs.stat("/"))[1]).toMatchObject({ type: "directory" })
     await sandbox.close()
   })
 

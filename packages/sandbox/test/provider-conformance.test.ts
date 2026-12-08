@@ -36,23 +36,23 @@ for (const provider of [cloudflareFixture, vercelFixture]) {
       expect(Object.isFrozen(sandbox.plan.executionAuthority.filesystem)).toBe(true);
       expect(session.id).toBe("provider-session");
       expect(session.ports?.values).toEqual(fixture.ports);
-      expect(await session.files.readFile("/home/vitehub/.config/vitehub/config.bin")).toEqual(
+      expect(await session.fs.readFile("/home/vitehub/.config/vitehub/config.bin")).toEqual(
         new Uint8Array([0, 255]),
       );
 
-      await session.files.mkdir("/workspace/nested", { recursive: true });
-      await session.files.writeFile("/workspace/nested/data.bin", new Uint8Array([1, 2, 3]));
-      await session.files.writeFile("/workspace/z.bin", new Uint8Array([5]));
-      await session.files.mkdir("/workspace/excluded/deep", { recursive: true });
-      await session.files.writeFile("/workspace/excluded/deep/private.bin", new Uint8Array([4]));
-      expect(await session.files.exists("/workspace/nested/data.bin")).toBe(true);
-      expect(await session.files.list("/workspace", { recursive: true })).toContainEqual({
+      await session.fs.mkdir("/workspace/nested", { recursive: true });
+      await session.fs.writeFile("/workspace/nested/data.bin", new Uint8Array([1, 2, 3]));
+      await session.fs.writeFile("/workspace/z.bin", new Uint8Array([5]));
+      await session.fs.mkdir("/workspace/excluded/deep", { recursive: true });
+      await session.fs.writeFile("/workspace/excluded/deep/private.bin", new Uint8Array([4]));
+      expect(await session.fs.exists("/workspace/nested/data.bin")).toBe(true);
+      expect(await session.fs.list("/workspace", { recursive: true })).toContainEqual({
         path: "/workspace/nested/data.bin",
         size: 3,
         type: "file",
       });
       const listsBeforeExclusion = fixture.machine.lists.length;
-      const listedWithExclusion = await session.files.list("/workspace", {
+      const listedWithExclusion = await session.fs.list("/workspace", {
         exclude: ["/workspace/excluded"],
         recursive: true,
       });
@@ -69,15 +69,15 @@ for (const provider of [cloudflareFixture, vercelFixture]) {
       );
       const listsBeforeRootExclusion = fixture.machine.lists.length;
       await expect(
-        session.files.list("/workspace", { exclude: ["/"], recursive: true }),
+        session.fs.list("/workspace", { exclude: ["/"], recursive: true }),
       ).resolves.toEqual([]);
       expect(fixture.machine.lists).toHaveLength(listsBeforeRootExclusion);
-      await session.files.rename?.(
+      await session.fs.rename?.(
         "/workspace/nested/data.bin",
         "/workspace/nested/moved.bin",
       );
-      await session.files.rm("/workspace/nested/moved.bin");
-      expect(await session.files.exists("/workspace/nested/moved.bin")).toBe(false);
+      await session.fs.rm("/workspace/nested/moved.bin");
+      expect(await session.fs.exists("/workspace/nested/moved.bin")).toBe(false);
 
       await expect(
         session.exec("probe", [], { cwd: "/workspace/nested", env: { INVOCATION: "ready" } }),
@@ -97,13 +97,13 @@ for (const provider of [cloudflareFixture, vercelFixture]) {
           .resolves.toEqual(new URL("wss://sandbox-4321.sandbox.vercel.test/"));
       }
 
-      await session.files.writeFile("/home/vitehub/stale", new Uint8Array([1]));
-      await session.files.writeFile("/workspace/stale", new Uint8Array([1]));
+      await session.fs.writeFile("/home/vitehub/stale", new Uint8Array([1]));
+      await session.fs.writeFile("/workspace/stale", new Uint8Array([1]));
       await session.close();
       await session.close();
       const reopened = await sandbox.open({ id: "provider-session" });
-      await expect(reopened.files.exists("/home/vitehub/stale")).resolves.toBe(false);
-      await expect(reopened.files.exists("/workspace/stale")).resolves.toBe(false);
+      await expect(reopened.fs.exists("/home/vitehub/stale")).resolves.toBe(false);
+      await expect(reopened.fs.exists("/workspace/stale")).resolves.toBe(false);
       await reopened.close();
       expect(fixture.machine.stops).toBe(2);
       await expect(session.exec("probe")).rejects.toThrow("Sandbox session is closed");
