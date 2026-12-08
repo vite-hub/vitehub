@@ -150,8 +150,10 @@ function historyResult<THistory extends { open(id: string): Promise<WorkspaceRev
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: WritableWorkspaceFacade<Name>): WritableWorkspaceHandle<Name>
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: ReadonlyWorkspaceFacade<Name>): WorkspaceHandle<Name>
 export function createWorkspaceHandle(facade: ReadonlyWorkspaceFacade | WritableWorkspaceFacade): WorkspaceHandle | WritableWorkspaceHandle {
-  const { fs, history, tools, ...rest } = facade
-  const methods = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== "capabilities" && key !== "storeCapabilities"))
+  const { fs, history, tools } = facade
+  const methods = Object.fromEntries(Object.keys(facade)
+    .filter(key => key !== "fs" && key !== "history" && key !== "tools" && key !== "capabilities" && key !== "storeCapabilities")
+    .map(key => [key, Reflect.get(facade, key)]))
   // SAFETY: `resultMethods` maps the facade members one to one, so the handle has the shape of the facade with results.
   const handle = { ...resultMethods(methods), fs: resultMethods(fs), history: historyResult(history), tools } as WorkspaceHandle | WritableWorkspaceHandle
   if ("capabilities" in facade) {
