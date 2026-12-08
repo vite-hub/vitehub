@@ -2,6 +2,7 @@ import { getEventListeners } from "node:events"
 import { setImmediate } from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
+import { ok, testCapabilities } from "./result.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 
 import { cdp } from "../src/controllers/cdp.ts"
@@ -41,7 +42,7 @@ describe("cdp controller", () => {
       kind: "cloudflare-binding",
       sessionId: "provider-session",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "provider", name: "cloudflare" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "provider", name: "cloudflare" },
       sessionId: "public-id",
     })
 
@@ -63,7 +64,7 @@ describe("cdp controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
       sessionId: "public-id",
     })
     socket.readyState = readyState
@@ -96,7 +97,7 @@ describe("cdp controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
       sessionId: "public-id",
     })
 
@@ -131,7 +132,7 @@ describe("cdp controller", () => {
         endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
         kind: "cdp",
       }, {
-        driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+        driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
         sessionId: "public-id",
       })
       const result = expect(connecting).rejects.toMatchObject({
@@ -162,7 +163,7 @@ describe("cdp controller", () => {
         endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
         kind: "cdp",
       }, {
-        driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+        driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
         sessionId: "public-id",
       })
       socket.dispatchEvent(new Event(event))
@@ -202,7 +203,7 @@ describe("cdp controller", () => {
         endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
         kind: "cdp",
       }, {
-        driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+        driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
         sessionId: "public-id",
       })
       socket.readyState = 1
@@ -231,8 +232,9 @@ describe("cdp controller", () => {
     socket.close.mockImplementationOnce(() => { throw failure }).mockImplementationOnce(() => { socket.readyState = 2 })
     const controller = cdp({ connect: async () => socket })
     const providerClose = vi.fn()
-    const session = await createBrowser({
+    const session = await ok(createBrowser({
       driver: {
+        capabilities: testCapabilities({ liveHandoff: true }),
         features: { liveHandoff: true },
         isolation: "provider",
         name: "cloudflare",
@@ -242,12 +244,12 @@ describe("cdp controller", () => {
           id: "provider-session",
         }),
       },
-    }).open()
-    const control = await session.attach(controller)
+    }).open())
+    const control = await ok(session.attach(controller))
 
     await expect(control.release()).rejects.toBe(failure)
     expect(session.inspect().state).toBe("controlled")
-    await expect(session.handoff({ audience: "next-run", mode: "live" })).rejects.toMatchObject({ code: "BROWSER_SESSION_STATE" })
+    await expect(ok(session.handoff({ audience: "next-run", mode: "live" }))).rejects.toMatchObject({ code: "BROWSER_SESSION_STATE" })
     const first = control.release()
     const second = control.release()
     await vi.waitFor(() => expect(socket.close).toHaveBeenCalledTimes(2))
@@ -270,7 +272,7 @@ describe("cdp controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: true }), features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
       sessionId: "public-id",
     })
     socket.readyState = 2
@@ -295,7 +297,7 @@ describe("cdp controller", () => {
       engine: "kitesurf",
       kind: "cloudflare-binding",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "provider", name: "cloudflare" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "provider", name: "cloudflare" },
       sessionId: "public-id",
     })
 
@@ -313,6 +315,7 @@ describe("cdp controller", () => {
       sessionId: "provider-secret",
     }, {
       driver: {
+        capabilities: testCapabilities({ liveHandoff: true }),
         features: { liveHandoff: true },
         isolation: "provider",
         name: "cloudflare",
@@ -348,7 +351,7 @@ describe("cdp controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
       sessionId: "public-id",
     })
 
@@ -372,7 +375,7 @@ describe("cdp controller", () => {
       kind: "cloudflare-binding",
       sessionId: "provider-secret",
     }, {
-      driver: { features: { liveHandoff: true }, isolation: "provider", name: "cloudflare" },
+      driver: { capabilities: testCapabilities({ liveHandoff: true }), features: { liveHandoff: true }, isolation: "provider", name: "cloudflare" },
       sessionId: "public-id",
     })
     const listener = vi.fn()
@@ -396,7 +399,7 @@ describe("cdp controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
       sessionId: "public-id",
     })
     try {
@@ -432,7 +435,7 @@ describe("cdp controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
       sessionId: "public-id",
     })
     const listener = vi.fn()
@@ -452,7 +455,7 @@ describe("cdp controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "trusted-host", name: "local" },
       sessionId: "public-id",
     })
     const first = attached.client.send("Target.getTargets")

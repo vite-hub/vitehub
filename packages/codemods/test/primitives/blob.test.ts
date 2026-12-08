@@ -31,4 +31,18 @@ describe("primitives: blob", () => {
     const planned = planRenames("server/utils/media.ts", code, renames)
     expect(planned?.followUps).toEqual([{ line: 1, message: expect.stringContaining("`responsiveImage` no longer exists in `vite-hub/blob`. Import it from `vite-hub/blob/media`.") }])
   })
+
+  it("renames downloadTimeoutMs and turns the number into a string", () => {
+    const code = [
+      "import { hubBlob } from \"vite-hub/blob/vite\"",
+      "export default [hubBlob({ driver: \"vercel\", downloadTimeoutMs: 5000 })]",
+      "",
+    ].join("\n")
+    const planned = planRenames("vite.config.ts", code, renames)
+    expect(planned?.after).toBe([
+      "import { hubBlob } from \"vite-hub/blob/vite\"",
+      "export default [hubBlob({ driver: \"vercel\", downloadTimeout: \"5s\" })]",
+      "",
+    ].join("\n"))
+  })
 })

@@ -222,7 +222,7 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
     for (const [position, result] of results.entries()) sent.push({ ...result, index: accepted[position]!.index })
   }
   else {
-    const entries = queue.provider === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
+    const entries = queue.driver === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
     if (!entries) return [sendError, undefined]
     for (const [position, entry] of entries.entries()) {
       const index = accepted[position]?.index
