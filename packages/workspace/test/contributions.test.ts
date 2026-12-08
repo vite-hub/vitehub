@@ -372,7 +372,7 @@ describe("hubWorkspace contributions", () => {
     const config = hook<(config: Record<string, unknown>, env: { command: "serve", mode: string }) => Promise<unknown>>(plugin.config)
     const configResolved = hook<(config: Record<string, unknown>) => Promise<void>>(plugin.configResolved)
     const resolveId = hook<(id: string) => string | undefined>(plugin.resolveId)
-    const load = hook<(id: string) => string | undefined>(plugin.load)
+    const load = hook<(id: string) => string | Promise<string> | undefined>(plugin.load)
     const userConfig = { nitro: {}, plugins: [[owner as Plugin]], root }
 
     await config(userConfig, { command: "serve", mode: "development" })
@@ -383,7 +383,7 @@ describe("hubWorkspace contributions", () => {
     await configResolved({ command: "serve", plugins: [plugin, owner], root })
     await expect(readFile(join(root, ".vitehub", "types", "workspace.d.ts"), "utf8")).resolves.toContain("\"content\": true")
     expect(plugin.api.getWorkspaces()).toEqual([{ name: "content" }, { name: "docs" }])
-    expect(load(resolveId("#vitehub-workspace-registry")!)).toContain("import(\"content-owner/workspace\")")
+    await expect(load(resolveId("#vitehub-workspace-registry")!)).resolves.toContain("import(\"content-owner/workspace\")")
 
     const inspect = plugin.vitehub!.inspect as () => Promise<{ definitions: Array<{ list: () => Promise<Array<{ name: string, source: string }>> }> }>
     const inspection = await inspect()
