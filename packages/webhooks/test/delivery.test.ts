@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { verifyWebhook } from "@vite-hub/env"
 import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
-import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../queue/src/providers/local.ts"
+import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../queue/src/drivers/local.ts"
 import { createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 import { defineWebhook, sendWebhook } from "../src/index.ts"
 import {
@@ -27,7 +27,7 @@ import {
 } from "../src/runtime.ts"
 
 import type { IncomingHttpHeaders, Server } from "node:http"
-import type { LocalQueueEngine } from "../../queue/src/providers/local.ts"
+import type { LocalQueueEngine } from "../../queue/src/drivers/local.ts"
 import type { WebhookDefinition } from "../src/index.ts"
 
 declare module "../src/index.ts" {

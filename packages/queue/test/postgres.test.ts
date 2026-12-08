@@ -19,10 +19,10 @@ import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-cli
 import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/internal/runtime/create-client.ts"
 import { isPostgresJsSql } from "../src/internal/postgres-driver.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/providers/postgres.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 
 import type { ChildProcess } from "node:child_process"
-import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/providers/postgres.ts"
+import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/drivers/postgres.ts"
 import type { QueueDefinition, QueueJob, QueueTransaction } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
@@ -992,7 +992,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const web = await startServer("web", { ...env, QUEUE_WORKERS: "false", SEND: "5" })
     expect(web.output()).toContain("Queue uses the postgres driver with workers: false.")
     const listed = JSON.parse(web.output().match(/^list (.+)$/m)![1]!) as { queues: Array<{ name: string, pending: number }>, workers: boolean }
-    expect(listed).toMatchObject({ provider: "postgres", queues: [{ name: queue, pending: 5 }], workers: false })
+    expect(listed).toMatchObject({ driver: "postgres", queues: [{ name: queue, pending: 5 }], workers: false })
 
     await new Promise(resolve => setTimeout(resolve, 1500))
     const runs = () => sql!<{ key: string, worker: string }[]>`select key, worker from ${sql!(runsTable)} order by key`

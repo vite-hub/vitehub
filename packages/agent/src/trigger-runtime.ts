@@ -40,9 +40,9 @@ import type {
   ResolvedAgentTriggerTask,
 } from "./types.ts"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
-import { parseDuration } from "@vite-hub/runtime"
 import { serverVariable } from "./internal/server-variable.ts"
-import { githubHmacSignatureFormat, stripeSignatureToleranceSeconds, verifyViteHubHmacSignature, verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
+import { verifyInboundWebhook } from "@vite-hub/webhooks/verify"
+import type { InboundWebhookSignature } from "@vite-hub/webhooks/verify"
 import { agentChannelTriggerQueue, channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import { agentCapabilityOptions, agentChannelOptions, hasAgentDefinition } from "./internal/agent-definition-options.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
@@ -401,11 +401,6 @@ export function webhookSecretHeader(registration: AgentWebhookRegistrationDefini
   return registration.secretHeader ?? (registration.signature === "bearer" ? "authorization" : undefined)
 }
 
-async function verifyBearerSignature(secret: string, header: string): Promise<boolean> {
-  const match = /^bearer[ \t]+(.+)$/i.exec(header.trim())
-  return await constantTimeEqual(secret, match?.[1] ?? `\0${header}`)
-}
-
 function missingBearerSecretError(registration: AgentWebhookRegistrationDefinition): AgentHttpError {
   return agentHttpError(500, `[vitehub] Channel "${registration.channelId || registration.id || registration.provider}" uses signature "bearer", but its secret resolved to no secret. Set the server variable that secret names, or return false from a secret function to disable verification.`)
 }
@@ -415,29 +410,12 @@ async function sha256(value: string | Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes))
 }
 
-type HmacSignaturePreset = Extract<NonNullable<AgentWebhookRegistrationDefinition["signature"]>, { type: "hmac-sha256" }>
-
-function hmacSignaturePreset(signature: AgentWebhookRegistrationDefinition["signature"]): HmacSignaturePreset | undefined {
-  if (signature === "github") return { type: "hmac-sha256", ...githubHmacSignatureFormat }
-  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "hmac-sha256") return signature
-  return undefined
-}
-
-async function constantTimeEqual(left: string, right: string): Promise<boolean> {
-  const [leftDigest, rightDigest] = await Promise.all([sha256(left), sha256(right)])
-  let diff = leftDigest.length ^ rightDigest.length
-  for (let index = 0; index < Math.max(leftDigest.length, rightDigest.length); index += 1) {
-    diff |= (leftDigest[index] ?? 0) ^ (rightDigest[index] ?? 0)
-  }
-  return diff === 0
-}
-
-function stripeSignatureTolerance(signature: AgentWebhookRegistrationDefinition["signature"]): number | undefined {
-  if (signature === "stripe") return stripeSignatureToleranceSeconds
-  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "stripe") {
-    return signature.tolerance === undefined ? stripeSignatureToleranceSeconds : parseDuration(signature.tolerance, "tolerance") / 1000
-  }
-  return undefined
+function inboundSignature(signature: AgentWebhookRegistrationDefinition["signature"]): InboundWebhookSignature {
+  if (signature === "bearer") return "bearer"
+  if (signature === "github") return "github"
+  if (signature === "stripe") return "stripe"
+  if (typeof signature !== "string" && signature !== undefined && "type" in signature) return signature
+  return "token"
 }
 
 function webhookVerificationError(message: string) {
@@ -555,28 +533,9 @@ export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRunt
       throw webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secretHeader "${registration.secretHeader}" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.`)
     }
     if (headerValue === null) continue
-    if (registration.signature === "bearer") {
-      if (await verifyBearerSignature(resolvedSecret, headerValue)) {
-        return { registration, verified: true }
-      }
-      continue
-    }
-    const stripeTolerance = stripeSignatureTolerance(registration.signature)
-    if (stripeTolerance !== undefined) {
-      const rawBody = await readRawBody()
-      if (await verifyViteHubStripeSignature(resolvedSecret, headerValue, rawBody, { receivedAt: options.receivedAt, toleranceSeconds: stripeTolerance })) {
-        return { registration, verified: true }
-      }
-      continue
-    }
-    const hmacSignature = hmacSignaturePreset(registration.signature)
-    if (hmacSignature) {
-      if (await verifyViteHubHmacSignature(resolvedSecret, headerValue, await readRawBody(), hmacSignature)) {
-        return { registration, verified: true }
-      }
-      continue
-    }
-    if (await constantTimeEqual(resolvedSecret, headerValue)) {
+    const signature = inboundSignature(registration.signature)
+    const rawBody = signature === "bearer" || signature === "token" ? new Uint8Array(0) : await readRawBody()
+    if (await verifyInboundWebhook({ signature, secret: resolvedSecret, header: headerValue, rawBody, receivedAt: options.receivedAt })) {
       return { registration, verified: true }
     }
   }
