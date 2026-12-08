@@ -26,7 +26,7 @@ async function project() {
 
 async function resolvePlugin(root: string, preset: string, options?: Parameters<typeof hubSchedule>[0]) {
   const plugin = hubSchedule(options)
-  const config: Record<string, unknown> = { command: "build", nitro: { preset }, root }
+  const config: Record<string, unknown> = { command: "build", nitro: { preset }, plugins: [{ name: "@vite-hub/workflow/vite" }], root }
   await (plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<void>)(config, { command: "build", mode: "production" })
   await (plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)(config)
   return { config, plugin }
@@ -40,7 +40,6 @@ describe("hubSchedule resources", () => {
     expect(resources).toEqual([
       expect.objectContaining({ definition: "cleanup", host: "cloudflare", kind: "cloudflare-cron", name: "0 4 * * MON,TUE,WED,THU,FRI", owner: "schedule" }),
       expect.objectContaining({ definition: "daily", host: "cloudflare", kind: "cloudflare-cron", name: "0 6,7 * * *", owner: "schedule" }),
-      expect.objectContaining({ definition: "vitehub/started-schedules", host: "cloudflare", kind: "cloudflare-cron", name: "* * * * *", owner: "schedule" }),
     ])
     expect(resources.every(resource => resource.binding === undefined)).toBe(true)
     expect(config).toHaveProperty("nitro.cloudflare.wrangler.triggers.crons", [...new Set(resources.map(resource => resource.name))])

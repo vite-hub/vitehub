@@ -28,7 +28,6 @@ describe("Schedule Console runtime records", () => {
     const reminder = records.find(record => record.id === "definition:reminder")
     expect(reminder).toMatchObject({ cells: { manual: "Disabled", timing: "Started by code" }, runnable: false })
     expect(reminder?.fields).not.toContainEqual({ label: "Manual", value: "Enabled" })
-    expect(records.find(record => record.id === "definition:vitehub/started-schedules")?.runnable).toBe(true)
   })
 
   it("shows the time zone and cron that the process runtime uses, from any expression", async () => {

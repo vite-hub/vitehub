@@ -1,3 +1,5 @@
+import type { Result } from "@vite-hub/runtime"
+
 export type ShellContent = string | Uint8Array
 
 export interface ShellReadFileOptions {
@@ -56,4 +58,19 @@ export interface WritableShellWorkspace extends ReadonlyShellWorkspace {
   writeFile(path: string, content: ShellContent): Promise<unknown>
   mkdir(path: string, options?: ShellMkdirOptions): Promise<void>
   rm(path: string, options?: ShellRmOptions): Promise<void>
+}
+
+/** The `fs` of `useWorkspace(name)` that `useShell()` mounts. Each method returns `[error, data]`. */
+export interface ReadonlyShellWorkspaceHandle {
+  readFile(path: string, options?: ShellReadFileOptions): Promise<Result<string | Uint8Array>>
+  exists(path: string): Promise<Result<boolean>>
+  stat(path: string): Promise<Result<ShellStat>>
+  list(path?: string, options?: ShellListOptions): Promise<Result<ShellEntry[]>>
+}
+
+/** The `fs` of `useWorkspace(name, { mode: "write" })` that `useShell()` mounts. Each method returns `[error, data]`. */
+export interface WritableShellWorkspaceHandle extends ReadonlyShellWorkspaceHandle {
+  writeFile(path: string, content: ShellContent): Promise<Result<unknown>>
+  mkdir(path: string, options?: ShellMkdirOptions): Promise<Result<void>>
+  rm(path: string, options?: ShellRmOptions): Promise<Result<void>>
 }

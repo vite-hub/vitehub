@@ -531,6 +531,19 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(2).fill("VHUB0033"))
   })
 
+  it("reports the removed Rate Limit result types and error codes", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/limited.ts": lines(
+        "import { checkRateLimit, type CheckRateLimitErrorCode, type RateLimitPeekResult } from \"vite-hub/rate-limit\"",
+        "export const limited = async (request: Request) => {",
+        "  const [error] = await checkRateLimit(request, \"api\", { key: \"a\", limit: 1, window: \"1m\" })",
+        "  return error?.code === \"RATE_LIMIT_R0013\" || error?.code === \"RATE_LIMIT_LIMITED\"",
+        "}",
+        "export type { CheckRateLimitErrorCode, RateLimitPeekResult }",
+      ),
+    })).toEqual(Array(3).fill("VHUB0033"))
+  })
+
   it("reports Database exports that moved and number durations", async () => {
     expect(await codes(noRemovedApis, {
       "server/utils/a.ts": lines(
@@ -766,6 +779,39 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("useSandbox(id?")
     expect(text).toContain("@vite-hub/sandbox/drivers/vercel")
     expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
+  })
+
+  it("reports the Workspace rename table", async () => {
+    const files = {
+      "server/workspaces/docs.ts": lines(
+        "import { source } from \"vite-hub/workspace\"",
+        "export const docs = source.github({ repo: \"acme/docs\" })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    expect(JSON.stringify(result.diagnostics)).toContain("`github(options)`")
+  })
+
+  it("reports the removed Workspace files entry and the abortSignal option", async () => {
+    const files = {
+      "server/api/files.ts": lines(
+        "import { useWorkspaceFiles } from \"vite-hub/workspace/files\"",
+        "import { useWorkspace } from \"vite-hub/workspace\"",
+        "export default async () => {",
+        "  const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+        "  const [, session] = await workspace.startSession({ abortSignal: AbortSignal.timeout(1000) })",
+        "  await session.exec(\"ls\", [], { abortSignal: AbortSignal.timeout(1000) })",
+        "  return useWorkspaceFiles",
+        "}",
+        "export const deploy = async (session: SDK) => session.close({ abortSignal: AbortSignal.timeout(1000) })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`vite-hub/workspace/files` no longer exists")
+    expect(text).toContain("`workspace.startSession()` no longer reads `abortSignal`")
+    expect(text).toContain("`session.exec()` no longer reads `abortSignal`")
+    expect(text).not.toContain("`session.close()` no longer reads `abortSignal`")
   })
 
   it("reports the Shell rename table", async () => {

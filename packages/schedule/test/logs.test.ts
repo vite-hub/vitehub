@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
 import { resetScheduleRuntime } from "../src/runtime/state.ts"
-import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { executeSchedule } from "../src/runtime/execute.ts"
 import { executeMatchingStaticSchedules, logScheduleRuntimeError, markLoggedScheduleError, normalizeScheduleRuntimeError } from "../src/runtime/static.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 import { useSchedule } from "../src/schedule.ts"
+import { advanceTo, installInlineStartedSchedules } from "./started-runtime.ts"
 
 import type { ScheduleDefinitionRegistry } from "../src/types.ts"
 
@@ -78,11 +78,11 @@ describe("Schedule runs in logs", () => {
   it("emits an event for a started Schedule run that fails, which the run history also records", async () => {
     const events = evlogStub()
     const failing = defineSchedule({ run: () => { throw new Error("boom") } })
-    installStartedSchedules({ registry: { reminder: async () => failing }, store: createMemoryStartedScheduleStore() })
+    vi.useFakeTimers({ now: new Date("2026-11-08T08:59:00Z") })
+    installInlineStartedSchedules({ reminder: async () => failing })
     const [, schedule] = await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z" })
-    const scheduledAt = new Date("2026-11-08T09:00:00Z")
 
-    await runStartedSchedules({ scheduledAt, waitUntil: () => {} })
+    await advanceTo("2026-11-08T09:00:30Z")
 
     expect(events).toHaveLength(1)
     expect(events[0]!.fields).toEqual({
@@ -168,23 +168,21 @@ describe("Schedule runs in logs", () => {
     expect(events[1]?.fields.schedule).toMatchObject({ op: "record-run", code: "DB_WRITE_FAILED" })
   })
 
-  it("logs a started Schedule that keeps failing at each tick once, until the cause changes", async () => {
+  it("logs a started Schedule whose Definition keeps failing to load once, until the cause changes", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-08T08:59:30Z") })
     const events = evlogStub()
     let load: ScheduleDefinitionRegistry[string] = async () => defineSchedule({ run: () => {} })
-    installStartedSchedules({ registry: { reminder: () => load() }, store: createMemoryStartedScheduleStore() })
-    await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z" })
+    installInlineStartedSchedules({ reminder: () => load() })
+    const [, schedule] = await useSchedule("reminder").start({ cron: "* * * * *" })
     load = async () => { throw Object.assign(new Error("The module failed to load."), { code: "ERR_MODULE_NOT_FOUND" }) }
-    const tick = (minute: number) => {
-      const scheduledAt = new Date(Date.UTC(2026, 10, 8, 9, minute))
-      return runStartedSchedules({ scheduledAt, waitUntil: () => {} })
-    }
 
-    for (const minute of [0, 1, 2]) await tick(minute)
-    expect(events.map(event => event.fields.schedule)).toEqual([{ op: "started", name: "reminder", id: expect.any(String), code: "ERR_MODULE_NOT_FOUND" }])
+    await advanceTo("2026-11-08T09:02:30Z")
+    expect(events.map(event => event.fields.schedule)).toEqual([{ op: "started", name: "reminder", id: schedule!.id, code: "ERR_MODULE_NOT_FOUND" }])
 
     load = async () => { throw new TypeError("registry entry is not a function") }
-    await tick(3)
+    await advanceTo("2026-11-08T09:03:30Z")
     expect(events).toHaveLength(2)
+    await useSchedule("reminder").cancel(schedule!.id)
   })
 
   it("does not log a runtime failure again when a run event has it", () => {

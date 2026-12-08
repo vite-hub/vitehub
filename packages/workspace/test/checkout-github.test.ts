@@ -10,7 +10,7 @@ import { createFakeGitHub, gitBlobSha, textSha } from "./fake-github.ts"
 import { localCheckoutStatus } from "../src/checkout.ts"
 import { workspaceCheckoutFeatures } from "../src/checkout-cli.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { workspaceOperations } from "../src/operations.ts"
 import { githubHeadCacheMs } from "../src/providers/github/history.ts"
 import { createGitHubWorkspaceStore } from "../src/providers/github/store.ts"
@@ -52,7 +52,7 @@ function app(options: { refs?: GitHubWorkspaceRefs, user?: OperationUser | null 
   const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token", root: "content", ...(options.refs ? { refs: options.refs } : {}) }, "content")
   const definition: WorkspaceDefinition = { name: "content", store }
   registerWorkspace("content", { store })
-  const { history } = useWorkspace("content", { definition, mode: "write" })
+  const { history } = useWorkspaceFacade("content", { definition, mode: "write" })
   const calls: string[] = []
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {
     expect(String(url)).toBe(`${remote}/_vitehub/rpc`)

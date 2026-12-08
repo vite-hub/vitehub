@@ -86,9 +86,9 @@ describe("custom Rate Limit drivers", () => {
       reset: () => [undefined, undefined],
     }
     const limiter = createRateLimiter({ driver, limit: 2, window: "1m" })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, remaining: 1 })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ status: "known", used: 1 })
-    await expect(limiter.reset({ key: "user" })).resolves.toEqual({ status: "reset" })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 1 }])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(limiter.reset({ key: "user" })).resolves.toEqual([undefined, undefined])
   })
 
   it("rejects the old null tuples with a fix that names the Result shape", async () => {

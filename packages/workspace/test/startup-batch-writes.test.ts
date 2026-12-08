@@ -331,7 +331,7 @@ it("cleans a partial archive and preserves cancellation instead of falling back"
   })
   const target = join(root, "session")
 
-  await expect(workspace.startSession({ abortSignal: abort.signal, disposableTarget: true, host, target })).rejects.toBe(reason)
+  await expect(workspace.startSession({ signal: abort.signal, disposableTarget: true, host, target })).rejects.toBe(reason)
 
   expect(calls.exec).not.toContain("tar")
   expect(calls.write).toBe(1)

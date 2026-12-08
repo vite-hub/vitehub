@@ -2,18 +2,16 @@ import { createMemoryLeaseStore, createSqlLeaseStore } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
-import { createMemoryStartedScheduleStore } from "../src/runtime/started.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
-import type { ScheduleDefinitionRegistry, ScheduleRunContext, ScheduleRunStore, StartedScheduleStore } from "../src/types.ts"
+import type { ScheduleDefinitionRegistry, ScheduleRunContext, ScheduleRunStore } from "../src/types.ts"
 
 async function startProcess() {
   vi.resetModules()
   const process = await import("../src/runtime/process.ts")
-  const started = await import("../src/runtime/started.ts")
   const execute = await import("../src/runtime/execute.ts")
-  return { execute, process, started }
+  return { execute, process }
 }
 
 type ServerProcess = Awaited<ReturnType<typeof startProcess>>
@@ -46,15 +44,10 @@ interface InstallOptions {
   prefix?: string
   registry: ScheduleDefinitionRegistry
   scheduleRunStore?: ScheduleRunStore
-  startedStore?: StartedScheduleStore
-  startedRegistry?: ScheduleDefinitionRegistry
   timings?: Record<string, { cron: string, timeZone?: string }>
 }
 
 async function install(server: ServerProcess, options: InstallOptions) {
-  if (options.startedStore) {
-    server.started.installStartedSchedules({ registry: options.startedRegistry ?? {}, store: options.startedStore })
-  }
   const controller = await server.process.installProcessScheduleRuntime({
     catchUpMs: options.catchUpMs ?? 0,
     intervalMs: 5,
@@ -346,43 +339,6 @@ describe("Process Runtime on more than one process", () => {
     await sleep(400)
 
     expect(handler).not.toHaveBeenCalled()
-  })
-
-  it("runs each occurrence of a started Schedule once", async () => {
-    const time = clock("2026-11-09T08:00:10.000Z")
-    const leases = createMemoryLeaseStore()
-    const startedStore = createMemoryStartedScheduleStore()
-    await startedStore.put({ createdAt: minute("2026-11-09T07:58:00.000Z"), cron: "* * * * *", id: "ssch_report", name: "report", payload: { to: "ops" } })
-    const calls: Array<{ at: string, payload: unknown }> = []
-    const startedRegistry = {
-      report: async () => defineSchedule({
-        run: async (context: ScheduleRunContext & { payload?: unknown }) => {
-          calls.push({ at: context.scheduledAt.toISOString(), payload: context.payload })
-          await sleep(20)
-        },
-      }),
-    }
-    for (let index = 0; index < 2; index++) {
-      const server = await startProcess()
-      await install(server, {
-        leases,
-        now: time.now,
-        registry: { "vitehub/started-schedules": async () => defineSchedule({ cron: "* * * * *", run: server.started.runStartedSchedules }) },
-        startedRegistry,
-        startedStore,
-      })
-    }
-
-    for (let index = 0; index < 2; index++) {
-      if (index > 0) time.advance(60_000)
-      await vi.waitFor(() => expect(calls).toHaveLength(index + 1))
-      await sleep(100)
-    }
-
-    expect(calls).toEqual([
-      { at: "2026-11-09T08:00:00.000Z", payload: { to: "ops" } },
-      { at: "2026-11-09T08:01:00.000Z", payload: { to: "ops" } },
-    ])
   })
 
   it("runs a manual run once, on the process that gets it", async () => {

@@ -1,4 +1,4 @@
-import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
+import { getViteHubErrorShape, isRuntimeDiagnostic, ViteHubError } from "@vite-hub/runtime"
 import type { ViteHubErrorDetails, ViteHubErrorOptions } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 
@@ -66,10 +66,11 @@ export function workspaceSourceReadOnlyError(path: string, source?: string): Wor
 }
 
 export function isWorkspaceError(value: unknown): boolean {
+  if (isRuntimeDiagnostic(value)) return value.code.startsWith("WORKSPACE_")
   const code = getViteHubErrorShape(value)?.code
   return code === "WORKSPACE_CONFLICT" || code === "WORKSPACE_FAILED" || code === "WORKSPACE_NOT_FOUND" || code === "WORKSPACE_PATH_INVALID" || code === "WORKSPACE_SOURCE_READ_ONLY"
 }
 
 export function isWorkspaceConflict(value: unknown): boolean {
-  return getViteHubErrorShape(value)?.code === "WORKSPACE_CONFLICT"
+  return (isRuntimeDiagnostic(value) ? value.code : getViteHubErrorShape(value)?.code) === "WORKSPACE_CONFLICT"
 }

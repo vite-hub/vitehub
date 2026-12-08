@@ -6,7 +6,7 @@ import { defineSchedule } from "../src/definition.ts"
 import * as root from "../src/index.ts"
 import { useSchedule } from "../src/index.ts"
 import { resetScheduleRuntime } from "../src/runtime/state.ts"
-import { createMemoryStartedScheduleStore, installStartedSchedules } from "../src/runtime/started.ts"
+import { installInlineStartedSchedules } from "./started-runtime.ts"
 
 const handler = vi.fn()
 
@@ -18,7 +18,7 @@ afterEach(() => {
 
 function installReminder() {
   const reminder = defineSchedule({ run: handler })
-  installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
+  installInlineStartedSchedules({ reminder: async () => ({ default: reminder }) })
 }
 
 describe("useSchedule()", () => {

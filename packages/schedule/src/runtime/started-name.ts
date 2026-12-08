@@ -1,2 +1,2 @@
-/** Name of the Schedule that runs due started Schedules each minute. Discovery adds it when a Definition has no `cron`. */
-export const startedSchedulesTickName = "vitehub/started-schedules"
+/** Name of the Workflow that runs the Schedules that code starts with `useSchedule(name).start()`. */
+export const scheduleTimerWorkflowName = "vitehub/schedule-timers"

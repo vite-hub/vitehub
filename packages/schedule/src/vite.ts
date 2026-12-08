@@ -17,7 +17,7 @@ import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
 import { scheduleDeploymentEnv } from "./deployment-env.ts"
 import { collectScheduleContributions } from "./contributions.ts"
-import { assertStaticScheduleCron, discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition } from "./discovery.ts"
+import { assertStaticScheduleCron, discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition, scheduleTimerWorkflowContributions } from "./discovery.ts"
 import { writeScheduleTypes } from "./registry-types.ts"
 import { inspectScheduleDefinitions } from "./inspect.ts"
 import { getVercelSchedulePath } from "./integrations/vercel.ts"
@@ -34,6 +34,7 @@ import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import type { ScheduleCronOverrides, ScheduleTimeZoneCrons, ScheduleWorkflowRuntime } from "./internal/provider-output.ts"
 import type { ViteHubProviderImportContributor } from "@vite-hub/internal/build/vite"
+import type { ContributingPlugin } from "@vite-hub/internal/contributions"
 import type { ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import type { ViteHubInspectionPluginMetadata, ViteHubResourceSummary } from "@vite-hub/internal/inspect"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
@@ -227,6 +228,11 @@ function isScheduleDatabaseOwner(plugin: Plugin): plugin is Plugin & {
     && typeof plugin.api.getDefaultDatabaseName === "function" && typeof plugin.api.whenConfigResolved === "function"
 }
 
+function assertScheduleWorkflowPlugin(plugins: readonly unknown[] | undefined, startable: readonly DiscoveredScheduleDefinition[]): void {
+  if (!startable.length || hasVitePlugin(plugins, "@vite-hub/workflow/vite")) return
+  throw scheduleErrorDiagnostics.SCHEDULE_WORKFLOW_MISSING({ names: startable.map(definition => JSON.stringify(definition.name)).join(", ") })
+}
+
 function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): boolean {
   return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isObject(plugin) && plugin.name === name)
 }
@@ -392,7 +398,6 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   const runDatabase = options.runDatabase
   const memoryRunStore = memoryStores && !runDatabase
   const runStoreFactory = memoryRunStore ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
-  const startedStoreFactory = memoryStores ? "createMemoryStartedScheduleStore" : "createKVStartedScheduleStore"
   return [
     "import { definePlugin } from 'nitro'",
     ...(installInventory ? [`import { setHostScheduleInventory } from ${JSON.stringify(scheduleStateModule)}`] : []),
@@ -419,12 +424,12 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           `import staticScheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.staticRegistryFile))}`,
         ]
       : []),
-    ...(!memoryStores && ((processRuntime && !runDatabase) || options.startedRegistryFile)
+    ...(!memoryStores && processRuntime && !runDatabase
       ? [`import { scheduleKVStorage } from ${JSON.stringify(scheduleKVRuntimeModule)}`]
       : []),
     ...(options.startedRegistryFile
       ? [
-          `import { ${startedStoreFactory}, installStartedSchedules } from ${JSON.stringify(scheduleRuntimeModule)}`,
+          `import { installStartedSchedules } from ${JSON.stringify(scheduleRuntimeModule)}`,
           `import startedScheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.startedRegistryFile))}`,
         ]
       : []),
@@ -442,11 +447,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
       : []),
     ...(options.startedRegistryFile
       ? [
-          "  installStartedSchedules({",
-          `    catchUpMs: ${processRuntime ? processRuntime.catchUpMs ?? defaultCatchUpMs : 0},`,
-          "    registry: startedScheduleRegistry,",
-          `    store: ${startedStoreFactory}(${memoryStores ? "" : `{ ...${JSON.stringify(scheduleStoreOptions)}, kvStore: scheduleKVStorage }`}),`,
-          "  })",
+          "  installStartedSchedules({ registry: startedScheduleRegistry })",
         ]
       : []),
     ...(runDatabase && !processRuntime
@@ -1052,14 +1053,23 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     await writeScheduleTypes(roots.projectRoot, definitions, startable, internalOptions.importBase)
   }
 
-  const plugin: Plugin = {
+  const plugin: Plugin & ContributingPlugin<"workflows"> = {
     name: SCHEDULE_VITE_PLUGIN_NAME,
     enforce: "pre",
+    vitehub: {
+      workflows: async context => scheduleTimerWorkflowContributions({
+        contributions: await collectScheduleContributions(context.plugins, context),
+        rootDir: context.root,
+        ...(context.serverDirs ? { serverDirs: [...context.serverDirs] } : {}),
+        serverRootDir: context.projectRoot,
+      }),
+    },
     async config(config, env) {
       command = env.command
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const roots = resolveSchedulePluginRoots(config.root || process.cwd(), options)
       contributions = await collectPluginScheduleContributions(config.plugins, roots)
+      if (command === "build") assertScheduleWorkflowPlugin(config.plugins, discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot }))
       const definitions = discoverScheduleDefinitions({
         contributions,
         rootDir: roots.viteRoot,

@@ -56,6 +56,17 @@ function ownRuntime(path: string) {
 }
 
 describe("Vite schedule integration", () => {
+  it("fails the build when a Definition without cron has no Workflow plugin to run it", async () => {
+    const root = await temporaryDirectory("vitehub-schedule-workflow-missing-")
+    await mkdir(join(root, "server", "schedules"), { recursive: true })
+    await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => undefined })\n")
+    const config = hookHandler<(config: object, env: object) => Promise<unknown>>(hubSchedule().config)
+
+    await expect(config({ root }, { command: "build", mode: "production" })).rejects.toMatchObject({ code: "SCHEDULE_WORKFLOW_MISSING" })
+    await expect(config({ plugins: [[{ name: "@vite-hub/workflow/vite" }]], root }, { command: "build", mode: "production" })).resolves.not.toThrow()
+    await expect(config({ root }, { command: "serve", mode: "development" })).resolves.not.toThrow()
+  })
+
   it("uses current Definitions to explain unavailable manual runs", async () => {
     const root = await temporaryDirectory("vitehub-schedule-run-diagnostic-")
     const schedules = join(root, "server", "schedules")
@@ -288,7 +299,7 @@ describe("Vite schedule integration", () => {
     await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "provider-registry.d.ts"), "utf8")).resolves.toContain("ScheduleRegistryDefinition")
   })
 
-  it("keeps the started Schedule tick alongside a time-zoned Static Definition", async () => {
+  it("installs started Schedules without a cron tick next to a time-zoned Static Definition", async () => {
     const root = await temporaryDirectory("vitehub-schedule-started-nitro-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "reminder.ts"), [
@@ -299,45 +310,40 @@ describe("Vite schedule integration", () => {
 
     await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
 
-    const userConfig: Record<string, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root }
+    const userConfig: Record<string, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, plugins: [{ name: "@vite-hub/workflow/vite" }], root }
     await (hubSchedule().config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
       userConfig,
       { command: "build", mode: "production" },
     )
 
-    expect(userConfig).toMatchObject({ nitro: { cloudflare: { wrangler: { triggers: { crons: ["0 6,7 * * *", "* * * * *"] } } } } })
+    expect(userConfig).toMatchObject({ nitro: { cloudflare: { wrangler: { triggers: { crons: ["0 6,7 * * *"] } } } } })
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
-    expect(pluginSource).toContain(`import { createKVStartedScheduleStore, installStartedSchedules } from ${JSON.stringify(ownRuntime("runtime"))}`)
-    expect(pluginSource).toContain(`import { scheduleKVStorage } from ${JSON.stringify(ownRuntime("runtime/kv"))}`)
-    expect(pluginSource).toContain("    catchUpMs: 0,")
-    expect(pluginSource).toContain("cloudflare:scheduled")
+    expect(pluginSource).toContain(`import { installStartedSchedules } from ${JSON.stringify(ownRuntime("runtime"))}`)
+    expect(pluginSource).toContain("installStartedSchedules({ registry: startedScheduleRegistry })")
+    expect(pluginSource).not.toContain("StartedScheduleStore")
     expect(pluginSource).toContain('timeZoneCrons: {"daily":"0 6,7 * * *"}')
     await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "started-registry.js"), "utf8")).resolves.toContain("[\"reminder\"]: async () => import(")
     const providerRegistry = await readFile(join(root, ".vitehub", "nitro", "schedule", "provider-registry.js"), "utf8")
-    expect(providerRegistry).toContain("[\"vitehub/started-schedules\"]")
+    expect(providerRegistry).not.toContain("started-schedules")
     expect(providerRegistry).not.toContain("[\"reminder\"]")
   })
 
-  it.each([
-    { retention: "7 days" as const, catchUpMs: 3_600_000, expectedRetention: "7 days" },
-    { retention: undefined, catchUpMs: 3_888_000_000, expectedRetention: "3888000000ms" },
-  ])("wires started Schedules and KV retention of $expectedRetention", async ({ retention, catchUpMs, expectedRetention }) => {
+  it("keeps the run retention of the Process Runtime and adds no started Schedule store", async () => {
     const root = await temporaryDirectory("vitehub-schedule-started-process-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n", "utf8")
 
-    const userConfig: Record<string, unknown> = { root }
-    await (hubSchedule({ retention, runtime: { catchUpMs, driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
+    const userConfig: Record<string, unknown> = { plugins: [{ name: "@vite-hub/workflow/vite" }], root }
+    await (hubSchedule({ retention: "7 days", runtime: { catchUpMs: 3_600_000, driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
       userConfig,
       { command: "build", mode: "production" },
     )
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
-    expect(pluginSource).toContain(`    catchUpMs: ${catchUpMs},`)
-    expect(pluginSource).toContain("store: createKVStartedScheduleStore({ ...{\"prefix\":\"app:schedule\"}, kvStore: scheduleKVStorage }),")
-    expect(pluginSource).toContain(`const scheduleStoreOptions = { ...{\n  "prefix": "app:schedule",\n  "retention": "${expectedRetention}"\n}, kvStore: scheduleKVStorage }`)
-    expect(pluginSource.match(/import \{ scheduleKVStorage \}/g)).toHaveLength(1)
-    await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "static-registry.js"), "utf8")).resolves.toContain("schedule-started/tick.mjs")
+    expect(pluginSource).toContain(`const scheduleStoreOptions = { ...{\n  "prefix": "app:schedule",\n  "retention": "7 days"\n}, kvStore: scheduleKVStorage }`)
+    expect(pluginSource).toContain("installStartedSchedules({ registry: startedScheduleRegistry })")
+    expect(pluginSource).not.toContain("StartedScheduleStore")
+    await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "static-registry.js"), "utf8")).resolves.not.toContain("schedule-started")
   })
 
   it("installs an explicit Process Runtime through generated Nitro wiring", async () => {
