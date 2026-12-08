@@ -181,6 +181,15 @@ describe("blob config", () => {
     })
   })
 
+  it.each([
+    ["a number", 5_000, "RUNTIME_DURATION_INVALID"],
+    ["a timer that is too long", "30d", "BLOB_C0008"],
+  ] as const)("rejects %s as the Vercel Blob download timeout", (_name, downloadTimeout, code) => {
+    const store = { driver: "vercel", downloadTimeout } as never
+    expect(() => normalizeBlobOptions(store)).toThrow(expect.objectContaining({ code }))
+    expect(() => normalizeBlobOptions({ stores: { default: store } })).toThrow(expect.objectContaining({ code }))
+  })
+
   it.each(["single", "named"] as const)("masks an env-backed token in a %s Vercel Blob store", (form) => {
     const store = { driver: "vercel", token: "build-token" } as const
     const config = normalizeBlobOptions(form === "named" ? { stores: { default: store } } : store, {

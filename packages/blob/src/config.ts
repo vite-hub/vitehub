@@ -27,6 +27,7 @@ import type {
 } from "./types.ts"
 import type { BlobImagesOptions } from "./media/types.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
+import { readBlobDownloadTimeout } from "./internal/download-timeout.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
 import { assertSeparateStoreLocations } from "./store-locations.ts"
 
@@ -371,6 +372,7 @@ const inferredBlobStoreOptions: Partial<Record<BlobStoreConfig["driver"], readon
 }
 
 function assertKnownBlobStoreKeys(store: object, driver: BlobStoreConfig["driver"] | undefined, path: string, extra: readonly string[] = [], inferredKeys: readonly string[] = []): void {
+  if (driver === "vercel" && Reflect.get(store, "downloadTimeout") !== undefined) readBlobDownloadTimeout(Reflect.get(store, "downloadTimeout"), `${path}.downloadTimeout`)
   const known = new Set(["driver", "remote", ...extra, ...(driver ? blobDriverOptions[driver] : inferredKeys)])
   const key = Object.keys(store).find(name => !known.has(name) && Reflect.get(store, name) !== undefined)
   if (key === undefined) return

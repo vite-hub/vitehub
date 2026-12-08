@@ -2,12 +2,12 @@ import { BlobError, BlobNotFoundError, BlobPreconditionFailedError, completeMult
 
 import { isPlainObject } from "@vite-hub/internal/object"
 import { readVercelOidcTokenFile } from "@vite-hub/internal/runtime/vercel-oidc"
-import { parseDuration } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
 import { vercelCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { readBlobDownloadTimeout } from "../internal/download-timeout.ts"
 import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 import { blobSizeToBytes } from "../internal/size.ts"
@@ -134,7 +134,7 @@ async function signVercelUpload(options: ResolvedVercelBlobStoreConfig, pathname
 }
 
 export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreConfig): BlobDriverAdapter<ResolvedVercelBlobStoreConfig> {
-  const downloadTimeoutMs = options.downloadTimeout === undefined ? 0 : parseDuration(options.downloadTimeout, "downloadTimeout")
+  const downloadTimeoutMs = options.downloadTimeout === undefined ? 0 : readBlobDownloadTimeout(options.downloadTimeout)
 
   /** The store token, or in a Vercel Daemon the OIDC token of `VERCEL_OIDC_TOKEN_FILE`, which `@vercel/blob` does not read. */
   async function auth(): Promise<{ token?: string, oidcToken?: string }> {
