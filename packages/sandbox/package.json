@@ -101,6 +101,11 @@
       "import": "./dist/task/index.js",
       "default": "./dist/task/index.js"
     },
+    "./task/capabilities": {
+      "types": "./dist/task/capabilities.d.ts",
+      "import": "./dist/task/capabilities.js",
+      "default": "./dist/task/capabilities.js"
+    },
     "./task/vite": {
       "types": "./dist/task/vite.d.ts",
       "import": "./dist/task/vite.js",

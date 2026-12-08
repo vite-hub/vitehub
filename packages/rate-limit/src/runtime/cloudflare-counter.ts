@@ -61,16 +61,16 @@ export class ViteHubRateLimit extends DurableObject<Record<string, unknown>> {
     })
   }
 
-  consume(limit: number, windowMs: number): RateLimitDriverResult {
-    return this.counter.consume(limit, windowMs)
+  consume(limit: number, windowMs: number, cost?: number): RateLimitDriverResult {
+    return this.counter.consume(limit, windowMs, cost)
   }
 
   peek(windowMs: number): ReturnType<RateLimitCounter["peek"]> {
     return this.counter.peek(windowMs)
   }
 
-  refund(windowMs: number, token: string): void {
-    this.counter.refund(windowMs, token)
+  refund(windowMs: number, token: string, cost?: number): void {
+    this.counter.refund(windowMs, token, cost)
   }
 
   reset(windowMs?: number): void {

@@ -37,7 +37,8 @@ function resolveProviderCapabilities(provider: RateLimitManifestProvider): RateL
       : provider === "kv"
         ? kvRateLimitDriver({ storage: { delete: unusedResult, get: unusedResult, increment: async () => [undefined, 0] } })
         : memoryRateLimitDriver()
-  return createRateLimiter({ driver, limit: 1, window: "1m" }).capabilities
+  const { enforcement, rejectedAttempts, scope, windows } = createRateLimiter({ driver, limit: 1, window: "1m" }).capabilities
+  return windows ? { enforcement, rejectedAttempts, scope, windows } : { enforcement, rejectedAttempts, scope }
 }
 
 export function createRateLimitManifest(

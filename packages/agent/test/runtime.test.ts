@@ -6197,7 +6197,7 @@ describe("agent message protocol", () => {
       waitUntil: vi.fn(),
     }, {})).resolves.toMatchObject({ text: "ok" })
 
-    await expect(useWorkspace(workspaceName, { mode: "write" }).diff()).resolves.toMatchObject({ entries: [] })
+    await expect(useWorkspace(workspaceName, { mode: "write" }).diff()).resolves.toMatchObject([undefined, { entries: [] }])
   })
 
   it.each([
@@ -15242,7 +15242,7 @@ describe("agent message protocol", () => {
     })
 
     it("reconstructs Blob and Database tools inside required Workflows", async () => {
-      const blobList = vi.fn(async () => ({ blobs: [{ pathname: "workflow/input.jpg" }] }))
+      const blobList = vi.fn(async () => ({ items: [{ pathname: "workflow/input.jpg" }] }))
       const dbSchema = vi.fn(async () => ({ meals: true }))
       const blobPrimitive = { list: blobList }
       const databasePrimitive = { schema: dbSchema }
@@ -15283,7 +15283,7 @@ describe("agent message protocol", () => {
           status: "completed",
         })
         expect(completedRun.result).toMatchObject({
-          blobs: { blobs: [{ pathname: "workflow/input.jpg" }] },
+          blobs: { items: [{ pathname: "workflow/input.jpg" }] },
           schema: { database: "default", schema: { meals: true } },
         })
         expect(blobList).toHaveBeenCalledWith({ cursor: undefined, folded: undefined, limit: 25, prefix: "workflow/" })

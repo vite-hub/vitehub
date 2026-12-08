@@ -84,7 +84,7 @@ describe("Browser optional peer bundle", () => {
     const files = [
       "../dist/controllers/playwright.js",
       "../dist/internal/chromium.js",
-      "../dist/providers/cloudflare.js",
+      "../dist/drivers/cloudflare.js",
     ]
     const output = (await Promise.all(files.map(file => readFile(new URL(file, import.meta.url), "utf8")))).join("\n")
 

@@ -86,6 +86,7 @@ const integrationMocks = vi.hoisted(() => ({
 vi.mock("@vite-hub/agent/vite", () => ({
   agentRuntimeModule: (entry: string) => `/agent/dist/${entry}.js`,
   discoverAgentDefinitionEntries: integrationMocks.discoverAgentDefinitionEntries,
+  findDiscordGatewayChannel: () => undefined,
   hubAgent: integrationMocks.hubAgent,
 }))
 vi.mock("@vite-hub/internal/build/deno-runtime-packages", () => ({
@@ -1354,7 +1355,7 @@ describe("vitehub", () => {
     )).toMatch(/\/env\/dist\/internal\/server\.js$/)
     expect(await resolveId.call(
       pluginContext,
-      "@vite-hub/schedule/runtime",
+      "@vite-hub/schedule/internal/runtime",
       "\0#vitehub/schedule/registry",
       pluginResolveOptions,
     )).toMatch(/\/schedule\/dist\/runtime\.js$/)

@@ -388,7 +388,7 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
       await (await resolveSyncedWorkspace()).rm(normalizePath(path), options)
     },
     async materializeSources(options) {
-      return await materializeWorkspaceSources(await resolveSyncedWorkspace(options?.abortSignal), options)
+      return await materializeWorkspaceSources(await resolveSyncedWorkspace(options?.signal), options)
     },
     async snapshot(options) {
       return await (await resolveSyncedWorkspace()).snapshot(options)
@@ -647,10 +647,9 @@ export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(nam
   return { mode: "read" as const, workspace, facade }
 }
 
-/** File and history access without constructing Agent tools or bundling a shell. */
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name): ReadonlyWorkspaceFiles<Name>
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFiles<Name>
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceFiles<Name>
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name> {
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name): ReadonlyWorkspaceFiles<Name>
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFiles<Name>
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceFiles<Name>
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name> {
   return createWorkspaceFileRuntime(name, options).facade
 }

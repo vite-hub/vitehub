@@ -1409,7 +1409,7 @@ describe("GitHub workspace store", () => {
         scheduledAt: new Date("2026-05-23T09:00:00.000Z"),
         definition: {
           cron: "0 9 * * *",
-          async handler({ waitUntil }: { waitUntil: (promise: PromiseLike<unknown>) => void }) {
+          async run({ waitUntil }: { waitUntil: (promise: PromiseLike<unknown>) => void }) {
             await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
             waitUntil(new Promise<void>(resolve => setTimeout(resolve, 10)).then(async () => {
               await createWorkspace(definition).writeFile("mirror/deferred.md", "deferred\n");
@@ -1502,6 +1502,33 @@ describe("GitHub workspace store", () => {
       await workspace.snapshot({ name: "save" });
     });
 
+    expect(fake.tree("main").map(entry => entry.path).sort()).toEqual([
+      ".vitehub/workspaces/docs/index.md",
+      ".vitehub/workspaces/docs/saved.md",
+    ]);
+  });
+
+  it("drops staged writes when the request handles a failed Workspace tuple", async () => {
+    seedRemote(".vitehub/workspaces/docs/index.md", "# Index\n");
+    const { useWorkspace } = await import("../src/core/use-tools.ts");
+    const { runWorkspaceRequest } = await import("../src/core/request-scope.ts");
+    const definition: WorkspaceDefinition = {
+      name: "docs",
+      store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },
+      hooks: { "write:after": ({ path }) => { if (path === "draft.md") throw new Error("failed write hook"); } },
+    };
+    const workspace = useWorkspace("docs", { definition, mode: "write" });
+
+    await runWorkspaceRequest(async () => {
+      const [error] = await workspace.fs.writeFile("draft.md", "half done\n");
+      expect(error).toMatchObject({ code: "WORKSPACE_FAILED", why: "failed write hook" });
+      return new Response("handled", { status: 422 });
+    });
+    await runWorkspaceRequest(async () => {
+      expect(await workspace.fs.exists("draft.md")).toEqual([undefined, false]);
+      expect((await workspace.fs.writeFile("saved.md", "saved\n"))[0]).toBeUndefined();
+      expect((await workspace.snapshot({ name: "save" }))[0]).toBeUndefined();
+    });
     expect(fake.tree("main").map(entry => entry.path).sort()).toEqual([
       ".vitehub/workspaces/docs/index.md",
       ".vitehub/workspaces/docs/saved.md",

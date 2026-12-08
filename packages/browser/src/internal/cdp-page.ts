@@ -1,14 +1,17 @@
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
+import { fitsKitesurfViewport, KITESURF_MAX_SIDE, KITESURF_MIN_SIDE } from "./kitesurf.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
 import type { CDPClient } from "../controllers/cdp.ts"
 import type { LocatorSpec } from "./cdp-locator.injected.ts"
 import type {
+  BrowserCookie,
   BrowserLocator,
   BrowserLocatorOptions,
   BrowserLocatorWaitOptions,
@@ -22,6 +25,18 @@ const DEFAULT_TIMEOUT_MS = 30_000
 interface AttachedPage {
   page: BrowserPage
   send<TResult = unknown>(method: string, params?: object): Promise<TResult>
+}
+
+interface CDPCookie {
+  domain: string
+  expires: number
+  httpOnly: boolean
+  name: string
+  path: string
+  sameSite?: "Lax" | "None" | "Strict"
+  secure: boolean
+  session: boolean
+  value: string
 }
 
 interface QueuedPageOperation<TResult> {
@@ -92,7 +107,7 @@ function kitesurfCommandFailureReason(error: unknown): string | undefined {
   return kitesurfDeadSessionReason(text.replace(/^(?:PageScript\.evaluate: |(?:Page\.captureScreenshot failed: getRenderPort failed: )?PageScript )/, ""))
 }
 
-const useChromium = 'Set `browser: { engine: "chromium" }` to use Chromium on Browser Run.'
+const useChromium = (requirement: "fullChromium" | "scale") => `Open the session with \`browser.open({ require: ["${requirement}"] })\` to use Chromium on Browser Run.`
 
 function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) {
   const { type = "png", quality, fullPage = false, scale } = options
@@ -101,20 +116,15 @@ function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) 
   if (quality !== undefined && type === "png") throw invalid("`quality` applies only to JPEG and WebP images.")
   if (quality !== undefined && !(Number.isInteger(quality) && quality >= 0 && quality <= 100)) throw invalid("`quality` must be an integer from 0 to 100.")
   if (scale !== undefined && !(Number.isFinite(scale) && scale > 0)) throw invalid("`scale` must be a number greater than 0.")
-  if (kitesurf && scale !== undefined && scale !== 1) throw invalid(`Kitesurf supports only a screenshot scale of 1. ${useChromium}`)
-  if (kitesurf && quality === 0) throw invalid(`Kitesurf supports screenshot quality from 1 to 100. ${useChromium}`)
+  if (kitesurf && scale !== undefined && scale !== 1) throw invalid(`Kitesurf supports only a screenshot scale of 1. ${useChromium("scale")}`)
+  if (kitesurf && quality === 0) throw invalid(`Kitesurf supports screenshot quality from 1 to 100. ${useChromium("fullChromium")}`)
   return { format: type, fullPage, quality, scale }
 }
 
-const KITESURF_MIN_SIDE = 16
-const KITESURF_MAX_SIDE = 2560
-const KITESURF_MAX_PIXELS = 2560 * 1440
-
 function assertKitesurfViewport({ width, height }: { width: number, height: number }) {
-  const fits = (side: number) => side >= KITESURF_MIN_SIDE && side <= KITESURF_MAX_SIDE
-  if (fits(width) && fits(height) && width * height <= KITESURF_MAX_PIXELS) return
+  if (fitsKitesurfViewport({ width, height })) return
   throw browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({
-    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport. ${useChromium}`,
+    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport, or pass it to \`browser.open({ viewport })\` to use Chromium on Browser Run.`,
   })
 }
 
@@ -133,7 +143,11 @@ const pageSizeExpression = `(() => {
   }
 })()`
 
-function decodeBase64(data: string): Uint8Array {
+function timeoutOf(options: { timeout?: Duration }): number {
+  return options.timeout === undefined ? DEFAULT_TIMEOUT_MS : parseDuration(options.timeout, "timeout")
+}
+
+function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
@@ -148,6 +162,8 @@ class CDPBrowserLocator implements BrowserLocator {
     private readonly queuePageOperation: <TResult>(operation: () => Promise<TResult>) => QueuedPageOperation<TResult>,
     private readonly assertPageUsable: () => void,
     private readonly invalidatePage: (error: Error) => void,
+    private readonly runQueued: <TResult>(operation: string, run: () => Promise<TResult>) => Promise<TResult>,
+    private readonly kitesurf: boolean,
   ) {}
 
   private async evaluate<TResult>(
@@ -188,6 +204,10 @@ class CDPBrowserLocator implements BrowserLocator {
     await this.clickLocator(this.locator)
   }
 
+  async attribute(name: string): Promise<string | null> {
+    return await this.evaluate<string | null>("attribute", name)
+  }
+
   async count(): Promise<number> {
     return await this.evaluate<number>("count")
   }
@@ -196,12 +216,37 @@ class CDPBrowserLocator implements BrowserLocator {
     await this.evaluate("fill", value)
   }
 
+  async hover(): Promise<void> {
+    const operation = `hover over Browser locator ${JSON.stringify(this.locator.selector)}`
+    await this.runQueued(operation, async () => {
+      const point = evaluateResult(await this.send<{ exceptionDetails?: unknown, result?: { value?: { x: number, y: number } } }>("Runtime.evaluate", {
+        expression: locatorExpression("hover", this.locator),
+        returnByValue: true,
+      }), operation)
+      this.assertPageUsable()
+      await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+      if (this.kitesurf) {
+        this.assertPageUsable()
+        const result = await this.send<EvaluateResponse>("Runtime.evaluate", { awaitPromise: true, expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))" })
+        if (result.exceptionDetails) throw browserProviderError("cdp", operation)
+      }
+    })
+  }
+
   async inputValue(): Promise<string> {
     return await this.evaluate<string>("inputValue")
   }
 
+  async select(value: string): Promise<void> {
+    await this.evaluate("select", value)
+  }
+
+  async text(): Promise<string> {
+    return await this.evaluate<string>("text")
+  }
+
   async waitFor(options: BrowserLocatorWaitOptions = {}): Promise<void> {
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const timeoutMs = timeoutOf(options)
     const deadline = Date.now() + timeoutMs
     const operation = `wait for Browser locator ${JSON.stringify(this.locator.selector)}`
     do {
@@ -443,7 +488,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     )
   }
 
-  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>): Promise<TResult> => {
+  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<TResult> => {
     assertPageUsable()
     let expired = false
     let started = false
@@ -454,7 +499,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       return await run()
     })
     return await withBrowserTimeout(queued.promise, () => browserProviderError("cdp", operation), {
-      timeoutMs: DEFAULT_TIMEOUT_MS,
+      timeoutMs,
       onTimeout: (error) => {
         expired = true
         queued.release()
@@ -463,12 +508,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     })
   }
 
-  const evaluatePage = async (expression: string, operation: string) => {
+  const evaluatePage = async (expression: string, operation: string, timeoutMs?: number) => {
     const result = await runQueued(operation, () => send<EvaluateResponse>("Runtime.evaluate", {
       awaitPromise: true,
       expression,
       returnByValue: true,
-    }))
+    }), timeoutMs)
     if (result.exceptionDetails) {
       const { exception, text } = result.exceptionDetails
       const detail = exception?.description ?? text ?? "the page threw"
@@ -536,6 +581,40 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     async setCookies(cookies) {
       await runQueued("set browser cookies", () => send("Network.setCookies", { cookies }))
     },
+    async cookies() {
+      const { cookies } = await runQueued("read browser cookies", async () => {
+        const { result } = await send<{ result?: { value?: string } }>("Runtime.evaluate", { expression: "location.href", returnByValue: true })
+        return await send<{ cookies: CDPCookie[] }>("Network.getCookies", { urls: [result?.value ?? ""] })
+      })
+      return cookies.map(({ expires, name, value, domain, path, httpOnly, sameSite, secure, session }): BrowserCookie => ({
+        domain,
+        name,
+        path,
+        value,
+        ...(session ? {} : { expires }),
+        httpOnly,
+        ...(sameSite ? { sameSite } : {}),
+        secure,
+      }))
+    },
+    async pdf() {
+      const operation = "print the page to PDF"
+      const { data, error } = await runQueued(operation, () => send<{ data: string, error?: string }>("Page.printToPDF", { printBackground: true }))
+      if (error !== undefined) throw browserProviderError("cdp", operation, { cause: error })
+      return decodeBase64(data)
+    },
+    async url() {
+      return await evaluatePageText("location.href", "read the page URL")
+    },
+    async waitForLoad(options = {}) {
+      const deadline = Date.now() + timeoutOf(options)
+      const operation = "wait for the page to load"
+      do {
+        if (await evaluatePage("document.readyState", operation, Math.max(1, deadline - Date.now())) === "complete") return
+        await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))))
+      } while (Date.now() < deadline)
+      throw browserProviderError("cdp", operation)
+    },
     async content() {
       const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""
       return await evaluatePageText(`(${doctype}) + (document.documentElement?.outerHTML ?? "")`, "read the page HTML")
@@ -545,6 +624,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
     async goto(url, options = {}) {
       assertPageUsable()
+      const timeoutMs = timeoutOf(options)
       const operation = `navigate to ${JSON.stringify(url)}`
       let expired = false
       let started = false
@@ -597,7 +677,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       })
       pageQueue = barrier.catch(() => {})
       await withBrowserTimeout(barrier, () => browserProviderError("cdp", operation), {
-        timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeoutMs,
         onTimeout: (error) => {
           expired = true
           controller.abort(error)
@@ -606,7 +686,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       })
     },
     locator(selector: string, options: BrowserLocatorOptions = {}) {
-      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, queuePageOperation, assertPageUsable, invalidatePage)
+      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, queuePageOperation, assertPageUsable, invalidatePage, runQueued, kitesurf)
     },
     async press(key) {
       assertPageUsable()

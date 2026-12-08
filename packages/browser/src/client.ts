@@ -8,13 +8,16 @@ import type {
   BrowserHandoffOptions,
   BrowserDriverSession,
   BrowserDriverOpenOptions,
+  BrowserOpenOptions,
   BrowserSession,
   BrowserSessionInfo,
   BrowserSessionRef,
   BrowserSessionState,
   CreateBrowserOptions,
 } from "./types.ts"
-import type { TraceEvent } from "@vite-hub/runtime"
+import { parseDuration } from "@vite-hub/runtime"
+import type { Duration, TraceEvent } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import {
   browserLiveHandoffUnsupportedError,
@@ -25,7 +28,9 @@ import {
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
 
+export type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 export type {
+  BrowserActionErrorCode,
   BrowserClaimOptions,
   BrowserClient,
   BrowserControl,
@@ -39,6 +44,7 @@ export type {
   BrowserDriver,
   BrowserDriverInfo,
   BrowserDriverOpenOptions,
+  BrowserOpenOptions,
   BrowserDriverSession,
   BrowserExtensions,
   BrowserSession,
@@ -48,6 +54,7 @@ export type {
   CreateBrowserOptions,
 } from "./types.ts"
 export type {
+  BrowserAccessibilityNode,
   BrowserAction,
   BrowserActionInput,
   BrowserContentOptions,
@@ -62,9 +69,12 @@ export type {
   BrowserLocatorWaitOptions,
   BrowserPage,
   BrowserPageGotoOptions,
+  BrowserScrapeResult,
+  BrowserSnapshot,
   BrowserPageOptions,
   BrowserPageSession,
-  BrowserRunResult,
+  BrowserHandle,
+  BrowserActionData,
   BrowserScreenshotOptions,
   BrowserViewport,
 } from "./types.ts"
@@ -330,6 +340,18 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     this.driver = options.driver
   }
 
+  get capabilities() {
+    return this.driver.capabilities
+  }
+
+  private assertCapabilities(idleTimeoutMs: number | undefined, require: BrowserDriverOpenOptions["require"] = []) {
+    const capabilities = this.driver.capabilities
+    if (!capabilities) return
+    if (idleTimeoutMs !== undefined && !capabilities.idleTimeout) throw unsupportedOperation("BROWSER", capabilities, "idleTimeout")
+    const missing = require.find(requirement => !capabilities[requirement])
+    if (missing) throw unsupportedOperation("BROWSER", capabilities, missing)
+  }
+
   async emit(
     name: string,
     session: BrowserSessionImpl<TConnection>,
@@ -342,9 +364,11 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     }))
   }
 
-  async open(options: BrowserDriverOpenOptions = {}): Promise<BrowserSession<TConnection>> {
-    const idleTimeoutMs = options.idleTimeoutMs ?? this.options.policy?.idleTimeoutMs
-    const { extensions, ...rest } = options
+  async open(options: BrowserOpenOptions = {}): Promise<BrowserSession<TConnection>> {
+    const idleTimeout = options.idleTimeout ?? this.options.policy?.idleTimeout
+    const idleTimeoutMs = idleTimeout === undefined ? undefined : parseDuration(idleTimeout, "idleTimeout")
+    this.assertCapabilities(idleTimeoutMs, options.require)
+    const { extensions, require, viewport } = options
     if (extensions !== undefined) assertBrowserExtensions(extensions)
     const loadExtensions = extensions !== undefined && extensions.paths.length > 0
     if (loadExtensions && !this.driver.features.extensions && extensions.required !== false) {
@@ -353,7 +377,8 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
       })
     }
     const providerSession = await this.driver.open({
-      ...rest,
+      ...(require ? { require } : {}),
+      ...(viewport ? { viewport } : {}),
       ...(loadExtensions && this.driver.features.extensions ? { extensions } : {}),
       idleTimeoutMs,
     })
@@ -376,10 +401,11 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     return session
   }
 
-  createHandoff(input: Omit<HandoffRecord<TConnection>, "cleanup" | "expiresAt" | "timer"> & { ttl?: number }): BrowserSessionRef {
-    const ttl = input.ttl ?? this.options.policy?.handoffTtl ?? 60_000
+  createHandoff(input: Omit<HandoffRecord<TConnection>, "cleanup" | "expiresAt" | "timer"> & { ttl?: Duration }): BrowserSessionRef {
+    const ttlInput = input.ttl ?? this.options.policy?.handoffTtl
+    const ttl = ttlInput === undefined ? 60_000 : parseDuration(ttlInput, "ttl")
     if (!Number.isFinite(ttl) || ttl <= 0 || ttl > 2_147_483_647) {
-      throw browserErrorDiagnostics.BROWSER_R0003({ message: "[vitehub:browser] Browser handoff ttl must be a positive number of milliseconds no greater than 2147483647." })
+      throw browserErrorDiagnostics.BROWSER_R0003({ message: "[vitehub:browser] Browser handoff ttl must be greater than zero and no greater than 2147483647ms." })
     }
     const id = randomId("browser_ref")
     const expiresAt = Date.now() + ttl
@@ -474,9 +500,6 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
 }
 
 export function createBrowser<TConnection>(options: CreateBrowserOptions<TConnection>): BrowserClient<TConnection> {
-  if (options && typeof options === "object" && !options.driver && Object.hasOwn(options, "provider")) {
-    throw browserErrorDiagnostics.BROWSER_RENAMED_PROVIDER_KEY()
-  }
   if (!options || typeof options !== "object" || !options.driver) {
     throw browserErrorDiagnostics.BROWSER_R0004({ message: "[vitehub:browser] createBrowser() requires a driver." })
   }

@@ -179,8 +179,8 @@ describe("Netlify Blobs driver", () => {
     const first = await driver.list({ limit: 1 })
     const second = await driver.list({ cursor: first.cursor, limit: 1 })
 
-    expect(first.blobs.map(blob => blob.pathname)).toEqual(["one.txt"])
-    expect(second.blobs.map(blob => blob.pathname)).toEqual(["two.txt"])
+    expect(first.items.map(blob => blob.pathname)).toEqual(["one.txt"])
+    expect(second.items.map(blob => blob.pathname)).toEqual(["two.txt"])
   })
 
   it.each([
@@ -243,7 +243,7 @@ describe("Netlify Blobs driver", () => {
   it("normalizes omitted blob and directory arrays", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })))
 
-    await expect(createDriver(options).list()).resolves.toMatchObject({ blobs: [], hasMore: false })
+    await expect(createDriver(options).list()).resolves.toMatchObject({ cursor: null, folders: [], items: [] })
     expect(store.getMetadata).not.toHaveBeenCalled()
   })
 
@@ -254,9 +254,8 @@ describe("Netlify Blobs driver", () => {
     store.getMetadata.mockResolvedValue({ metadata: {} })
 
     await expect(createDriver(options).list({ folded: true })).resolves.toMatchObject({
-      blobs: [{ pathname: "one.txt", httpEtag: "one" }],
+      items: [{ pathname: "one.txt", etag: "one" }],
       folders: [],
-      hasMore: false,
     })
     expect(store.getMetadata).not.toHaveBeenCalled()
   })
@@ -267,9 +266,8 @@ describe("Netlify Blobs driver", () => {
     }), { status: 200 })))
 
     await expect(createDriver(options).list({ folded: true })).resolves.toMatchObject({
-      blobs: [],
+      items: [],
       folders: ["folder/"],
-      hasMore: false,
     })
     expect(store.getMetadata).not.toHaveBeenCalled()
   })
@@ -279,11 +277,10 @@ describe("Netlify Blobs driver", () => {
     const driver = createDriver(options)
 
     const probe = await driver.list({ folded: true, limit: 0 })
-    expect(probe).toMatchObject({ blobs: [], folders: ["folder/"], hasMore: true })
+    expect(probe).toMatchObject({ items: [], folders: ["folder/"] })
     await expect(driver.list({ cursor: probe.cursor, folded: true, limit: 1 })).resolves.toMatchObject({
-      blobs: [{ pathname: "one.txt" }],
+      items: [{ pathname: "one.txt" }],
       folders: ["folder/"],
-      hasMore: false,
     })
   })
 
@@ -307,7 +304,7 @@ describe("Netlify Blobs driver", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({ cancel }), { status })))
 
     const listing = createDriver(options).list()
-    if (succeeds) await expect(listing).resolves.toMatchObject({ blobs: [] })
+    if (succeeds) await expect(listing).resolves.toMatchObject({ cursor: null, folders: [], items: [] })
     else await expect(listing).rejects.toThrow(`Netlify Blobs list failed with status ${status}.`)
 
     expect(fetch).toHaveBeenCalledOnce()
@@ -366,7 +363,7 @@ describe("Netlify Blobs driver", () => {
     })
     mockListPages({ first: { blobs: [], directories: [] } })
 
-    await expect(createDriver(options).list()).resolves.toMatchObject({ blobs: [] })
+    await expect(createDriver(options).list()).resolves.toMatchObject({ cursor: null, folders: [], items: [] })
     expect(getEnvironmentVariable).not.toHaveBeenCalled()
   })
 
@@ -424,7 +421,7 @@ describe("Netlify Blobs driver", () => {
 
     const result = await createDriver(options).head("external.txt")
 
-    expect(result?.customMetadata).toEqual({ owner: "external-client" })
+    expect(result?.metadata).toEqual({ owner: "external-client" })
   })
 
   it("preserves prototype-named custom metadata from Netlify", async () => {
@@ -435,8 +432,8 @@ describe("Netlify Blobs driver", () => {
 
     const result = await createDriver(options).head("prototype.txt")
 
-    expect(result?.customMetadata).toEqual(JSON.parse('{"__proto__":"kept"}'))
-    expect(Object.hasOwn(result?.customMetadata ?? {}, "__proto__")).toBe(true)
+    expect(result?.metadata).toEqual(JSON.parse('{"__proto__":"kept"}'))
+    expect(Object.hasOwn(result?.metadata ?? {}, "__proto__")).toBe(true)
   })
 
   it("preserves valid reserved-looking fields in direct custom metadata", async () => {
@@ -457,14 +454,12 @@ describe("Netlify Blobs driver", () => {
     const listed = await driver.list()
 
     expect(head).toMatchObject({
-      customMetadata: metadata,
-      httpMetadata: {},
+      metadata: metadata,
       size: 0,
       uploadedAt: new Date(0),
     })
-    expect(listed.blobs[0]).toMatchObject({
-      customMetadata: {},
-      httpMetadata: {},
+    expect(listed.items[0]).toMatchObject({
+      metadata: {},
       size: 7,
       uploadedAt: new Date("2026-08-28T12:34:56.000Z"),
     })
@@ -485,13 +480,12 @@ describe("Netlify Blobs driver", () => {
     const result = await createDriver(options).head("external.txt")
 
     expect(result).toMatchObject({
-      customMetadata: {
+      metadata: {
         customMetadata: "external-custom",
         owner: "vitehub",
         size: "large",
         uploadedAt: "eventually",
       },
-      httpMetadata: {},
       size: 0,
       uploadedAt: new Date(0),
     })
@@ -513,11 +507,10 @@ describe("Netlify Blobs driver", () => {
 
     const result = await createDriver(options).list()
 
-    expect(result.blobs).toEqual([{
+    expect(result.items).toEqual([{
       contentType: undefined,
-      customMetadata: {},
-      httpEtag: "listed-etag",
-      httpMetadata: {},
+      metadata: {},
+      etag: "listed-etag",
       pathname: "legacy.txt",
       size: 42,
       uploadedAt: new Date("2026-08-27T12:34:56.000Z"),
@@ -528,7 +521,7 @@ describe("Netlify Blobs driver", () => {
   it("leaves out the size and upload time that the list answer does not hold", async () => {
     mockListPages({ first: { blobs: [{ etag: "etag", key: "bare.txt" }], directories: [] } })
 
-    const [blob] = (await createDriver(options).list()).blobs
+    const [blob] = (await createDriver(options).list()).items
 
     expect(blob).not.toHaveProperty("size")
     expect(blob?.uploadedAt).toEqual(new Date(0))
@@ -546,9 +539,9 @@ describe("Netlify Blobs driver", () => {
     const first = await driver.list({ folded: true, limit: 1 })
     const second = await driver.list({ cursor: first.cursor, folded: true, limit: 1 })
 
-    expect(first.blobs.map(blob => blob.pathname)).toEqual(["skip.txt"])
+    expect(first.items.map(blob => blob.pathname)).toEqual(["skip.txt"])
     expect(first.folders).toEqual(["skipped/", "folder-only/"])
-    expect(second.blobs.map(blob => blob.pathname)).toEqual(["keep.txt"])
+    expect(second.items.map(blob => blob.pathname)).toEqual(["keep.txt"])
     expect(second.folders).toEqual(["selected/"])
     expect(fetch).toHaveBeenLastCalledWith(
       expect.objectContaining({ searchParams: expect.any(URLSearchParams) }),
@@ -578,7 +571,7 @@ describe("Netlify Blobs driver", () => {
     expect(first.folders).toEqual(["nested/"])
     expect(second.folders).toEqual([])
     expect(third.folders).toEqual([])
-    expect(third.blobs.map(blob => blob.pathname)).toEqual(["three.txt"])
+    expect(third.items.map(blob => blob.pathname)).toEqual(["three.txt"])
   })
 
   it("makes one request for each list page and none for each blob", async () => {
@@ -592,7 +585,7 @@ describe("Netlify Blobs driver", () => {
 
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(store.getMetadata).not.toHaveBeenCalled()
-    expect(result.blobs.map(blob => blob.pathname)).toEqual([...page(0), ...page(40)].map(blob => blob.key))
-    expect(result.blobs[41]).toMatchObject({ httpEtag: "etag-41", size: 41 })
+    expect(result.items.map(blob => blob.pathname)).toEqual([...page(0), ...page(40)].map(blob => blob.key))
+    expect(result.items[41]).toMatchObject({ etag: "etag-41", size: 41 })
   })
 })

@@ -206,7 +206,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 * * * *',
-  async handler() {
+  async run() {
     const event = { id: 'evt_missed', object: 'event', type: 'checkout.session.completed', created: 0, livemode: false, pending_webhooks: 0, data: { object: { id: 'cs_missed' } } }
     const [error, receipt] = await sendChannelTrigger('stripe', 'checkout.session.completed', event)
     if (error) throw error
@@ -258,7 +258,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '*/5 * * * *',
-  async handler() {
+  async run() {
     for (const post of await listMentions()) {
       const [error, received] = await useChannel('custom-feed').receive(post)
       if (error) throw error
@@ -376,7 +376,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 8 * * *',
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     const slack = useChannel('slack')
     const day = scheduledAt.toISOString().slice(0, 10)
     const [threadError] = await slack.send(`Daily report for ${day} is ready.`, {
@@ -468,7 +468,7 @@ export default defineChannel({
 
 | Field | Value |
 | --- | --- |
-| `thread` | The Chat SDK thread ID. Pass it as `recipient` to `useChannel(name).send()` to reply in the thread. |
+| `thread` | The Chat SDK destination ID. Pass it as `recipient` to `useChannel(name).send()`. For a Discord Gateway mention in a guild text channel, this posts to the channel, not as a reply to the message. In an existing Discord thread or DM, it posts there. |
 | `text` | The message text. |
 | `id` | The platform message ID. |
 | `direct` | `true` for a direct message to the bot. |
@@ -476,7 +476,25 @@ export default defineChannel({
 
 To type a handler in another file, import `ChatMention` from `vite-hub/channels/adapters` and `ChannelEvent` from `vite-hub/channels`. Use `ChannelEvent<ChatMention>` for the handler parameter.
 
-ViteHub deduplicates handler calls by message ID. If the handler throws or returns a failed `Result`, ViteHub records the failure and releases its claim. It does not retry the handler. A repeat can run the handler again only if the chat provider and adapter deliver it to ViteHub; they can drop repeats before the handler runs. Keep the handler short and use a Queue for work that needs retries. When an Agent lists the Channel, the `mention` handler answers mentions and direct messages instead of the Agent.
+For a discovered Channel, each mention goes through `useChannel(name).receive()`, which deduplicates messages by ID. With a Queue, the mention runs as a job on the `vitehub-channels` Queue, and a handler that throws or returns a failed `Result` runs again as a Queue retry. Without a Queue, the handler runs at once, and a failure frees the ID, so the next delivery can run it again if the provider and adapter deliver it to ViteHub. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+
+A Channel defined inline in an Agent runs its handler directly. If it fails, ViteHub records the failure and releases its claim, but does not retry the handler.
+
+### Keep the Discord Gateway open
+
+Discord sends messages to bots through its Gateway, a websocket that must stay open. When a `discord()` Channel has an `on.mention` handler, ViteHub turns on Daemons and adds the Daemon `discord-gateway/<channel>`. To receive messages, set `DISCORD_BOT_TOKEN`. To also send with the default `discord()` adapter, install `@chat-adapter/discord` and set `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY` as well.
+
+The Daemon:
+
+- identifies with the `GUILD_MESSAGES` and `DIRECT_MESSAGES` intents and sends heartbeats
+- keeps the session ID and the last accepted sequence number in the Daemon state, so it can resume and replay missed messages; if the Channel rejects a handoff, the Daemon reconnects without advancing past that message
+- connects again after a failure with a backoff of 1 s that doubles up to 60 s
+- keeps one automatic connection per app because the Daemon Lease runs it on one server; only one Discord Channel can have an `on.mention` handler because they share the bot token
+- sends each `MESSAGE_CREATE` that mentions the bot, or that is a direct message to it, to `useChannel(name).receive()`
+
+A message that Discord sends again after a resume runs the handler once. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.
+
+To read message text, turn on the Message Content intent of the bot in the Discord Developer Portal. Without it, Discord sends an empty `content` for a guild message that does not mention the bot.
 
 ## Draw a chat page for a demo
 

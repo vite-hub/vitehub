@@ -1847,7 +1847,7 @@ describe("Workspace Source Resolution", () => {
         exitCode: 0,
         stdout: "portal/app/components/OrderSuggestion.vue:1:Months of Stock (Incl. Order Suggestion)\n",
       })
-      expect(startSession).toHaveBeenCalledWith({ paths: ["portal/app"] })
+      expect(startSession).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), paths: ["portal/app"] })
     }
     finally {
       if (originalPath === undefined) delete process.env.PATH

@@ -16,7 +16,7 @@ import { getWorkspaceHostedStoreLoader, setWorkspaceHostedStoreLoader } from "..
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { ConfigEnv, Connect, Plugin, UserConfig } from "vite"
 
-const runWorkspaceDevCommand = vi.hoisted(() => vi.fn(async (_input?: { abortSignal?: AbortSignal, onProgress?: (event: { id: string, label: string, status: "started" | "completed" }) => void | Promise<void> }) => ({
+const runWorkspaceDevCommand = vi.hoisted(() => vi.fn(async (_input?: { signal?: AbortSignal, onProgress?: (event: { id: string, label: string, status: "started" | "completed" }) => void | Promise<void> }) => ({
   exitCode: 0,
   stderr: "",
   stdout: "ok\n",
@@ -458,7 +458,7 @@ describe("hubWorkspace", () => {
 
     expect(runWorkspaceDevCommand).toHaveBeenCalledWith(expect.objectContaining({
       args: ["test"],
-      abortSignal: expect.any(AbortSignal),
+      signal: expect.any(AbortSignal),
       command: "pnpm",
       definition: expect.objectContaining({
         name: "docs",
@@ -565,8 +565,8 @@ describe("hubWorkspace", () => {
     let closeResponse: (() => void) | undefined
     let commandSignal: AbortSignal | undefined
 
-    runWorkspaceDevCommand.mockImplementationOnce(async (input?: { abortSignal?: AbortSignal }) => {
-      commandSignal = input?.abortSignal
+    runWorkspaceDevCommand.mockImplementationOnce(async (input?: { signal?: AbortSignal }) => {
+      commandSignal = input?.signal
       if (!commandSignal) throw new Error("Missing Workspace Dev abort signal.")
       const aborted = new Promise<void>((resolve) => {
         if (commandSignal?.aborted) resolve()
@@ -1562,10 +1562,11 @@ describe("hubWorkspace", () => {
 
     const registry = (await import(`${pathToFileURL(join(root, ".vitehub", "nitro", "workspace", "registry.js")).href}?t=${Date.now()}`)).default
     const { resetWorkspaceRegistry } = await import("../src/core/registry.ts")
-    const { setWorkspaceRuntimeRegistry, useWorkspace } = await import("../src/runtime.ts")
+    const { setWorkspaceRuntimeRegistry } = await import("../src/runtime.ts")
+    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     setWorkspaceRuntimeRegistry(registry)
     try {
-      const workspace = useWorkspace("sync", { mode: "write" })
+      const workspace = useWorkspaceFacade("sync", { mode: "write" })
       await workspace.sync({ sources: ["colocated"] })
       await expect(workspace.fs.readFile("synced/source.md", { encoding: "utf8" })).resolves.toBe("COLOCATED_SOURCE_SYNC_OK\n")
     }

@@ -73,7 +73,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 8 * * *',
-  handler({ scheduledAt }) {
+  run({ scheduledAt }) {
     console.log(`Daily report for ${scheduledAt.toISOString()}`)
   },
 })
@@ -83,7 +83,7 @@ export default defineSchedule({
 - You can also start the schedule by hand with `vitehub schedule run daily-report`. Set `manual: false` to allow only the cron clock.
 - `scheduledAt` is the time that the run is for, not the time that it started. A run that starts late still gets `08:00`. Use it to know which day the report is for.
 
-In a real app, put your report logic in `handler`. For now, it logs a line to the console.
+In a real app, put your report logic in `run`. For now, it logs a line to the console.
 
 ::
 
@@ -105,18 +105,18 @@ pnpm vitehub schedule run daily-report
 The command prints the run result:
 
 ```txt [output/run.txt]
-succeeded daily-report in 7 ms
+completed daily-report in 7 ms
 Run srun_manual_daily-report_2026-11-07T12:33:04.174Z_manual_mw6dwazy_ug9q6smg
 Scheduled at 2026-11-07T12:33:04.174Z
 ```
 
-The dev server terminal shows the log line from your handler:
+The dev server terminal shows the log line from your `run`:
 
 ```txt [output/dev-server.txt]
 Daily report for 2026-11-07T12:33:04.174Z
 ```
 
-To test a specific date, pass `--at`. The handler receives that timestamp as `scheduledAt`:
+To test a specific date, pass `--at`. `run` receives that timestamp as `scheduledAt`:
 
 ```bash [commands/run-at]
 pnpm vitehub schedule run daily-report --at 2026-01-31T08:00:00Z
@@ -135,8 +135,8 @@ pnpm vitehub schedule runs list daily-report
 
 ```txt [output/runs.txt]
 RUN                                                                         SCHEDULE      STATUS     SCHEDULED AT              ATTEMPTS  ERROR
-srun_manual_daily-report_2026-11-07T12:33:04.174Z_manual_mw6dwazy_ug9q6smg  daily-report  succeeded  2026-11-07T12:33:04.174Z  1         -
-srun_manual_daily-report_2026-01-31T08:00:00.000Z_manual_mw6dwbtr_3xkimura  daily-report  succeeded  2026-01-31T08:00:00.000Z  1         -
+srun_manual_daily-report_2026-11-07T12:33:04.174Z_manual_mw6dwazy_ug9q6smg  daily-report  completed  2026-11-07T12:33:04.174Z  1         -
+srun_manual_daily-report_2026-01-31T08:00:00.000Z_manual_mw6dwbtr_3xkimura  daily-report  completed  2026-01-31T08:00:00.000Z  1         -
 ```
 
 A saved run that throws shows `failed` and its error. Provider cron executions do not create saved runs.

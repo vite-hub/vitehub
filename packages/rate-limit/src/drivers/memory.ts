@@ -1,10 +1,22 @@
-import type { RateLimitDriver, RateLimitDriverInput } from "../types.ts"
+import type { RateLimitAlgorithm, RateLimitDriver, RateLimitDriverInput, RateLimitDriverResult } from "../types.ts"
+import { memoryRateLimitCapabilities, rateLimitAlgorithmsOf } from "../capabilities.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
+interface Hit {
+  at: number
+  cost: number
+  id: number
+}
+
 interface MemoryEntry {
+  algorithm: RateLimitAlgorithm
   count: number
+  expiresAt: number
+  hits: Hit[]
   id: number
   resetAt: number
+  tokens: number
+  updatedAt: number
 }
 
 export interface MemoryRateLimitDriverOptions {
@@ -23,7 +35,31 @@ export interface MemoryRateLimitDriver extends RateLimitDriver {
 const defaultMaxEntries = 100_000
 
 function entryKey(input: RateLimitDriverInput): string {
-  return JSON.stringify([input.name ?? "default", input.windowMs, input.key])
+  return JSON.stringify([input.algorithm, input.name ?? "default", input.windowMs, input.key])
+}
+
+function assertTimestamp(resetAt: number): number {
+  if (!Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15) {
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] Memory Rate Limit window end must be a positive timestamp at most 8640000000000000 milliseconds." })
+  }
+  return resetAt
+}
+
+function seconds(milliseconds: number): number {
+  return Math.max(1, Math.ceil(milliseconds / 1_000))
+}
+
+function slidingUsed(entry: MemoryEntry): number {
+  return entry.hits.reduce((sum, hit) => sum + hit.cost, 0)
+}
+
+function refillTokens(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): void {
+  entry.tokens = Math.min(input.limit, entry.tokens + (timestamp - entry.updatedAt) * input.limit / input.windowMs)
+  entry.updatedAt = timestamp
+}
+
+function tokenResetAt(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): number {
+  return assertTimestamp(Math.ceil(timestamp + (input.limit - entry.tokens) * input.windowMs / input.limit))
 }
 
 export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}): MemoryRateLimitDriver {
@@ -40,13 +76,80 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
     if (timestamp < nextExpiry) return
     nextExpiry = Number.POSITIVE_INFINITY
     for (const [key, entry] of entries) {
-      if (entry.resetAt <= timestamp) entries.delete(key)
-      else nextExpiry = Math.min(nextExpiry, entry.resetAt)
+      if (entry.expiresAt <= timestamp) entries.delete(key)
+      else nextExpiry = Math.min(nextExpiry, entry.expiresAt)
     }
   }
 
+  function track(entry: MemoryEntry, input: RateLimitDriverInput): void {
+    if (input.algorithm === "sliding-window") entry.expiresAt = entry.hits.length ? entry.hits.at(-1)!.at + input.windowMs : 0
+    else entry.expiresAt = entry.resetAt
+    nextExpiry = Math.min(nextExpiry, entry.expiresAt)
+  }
+
+  function create(input: RateLimitDriverInput, timestamp: number): MemoryEntry {
+    nextId += 1
+    const entry: MemoryEntry = { algorithm: input.algorithm, count: 0, expiresAt: 0, hits: [], id: nextId, resetAt: 0, tokens: input.limit, updatedAt: timestamp }
+    if (input.algorithm === "fixed-window") entry.resetAt = assertTimestamp(Math.floor(timestamp / input.windowMs) * input.windowMs + input.windowMs)
+    return entry
+  }
+
+  function consumeFixed(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): RateLimitDriverResult {
+    if (entry.count + input.cost > input.limit) {
+      return { allowed: false, remaining: Math.max(0, input.limit - entry.count), resetAt: entry.resetAt, retryAfter: seconds(entry.resetAt - timestamp), used: entry.count }
+    }
+    entry.count += input.cost
+    return { allowed: true, refundToken: String(entry.id), remaining: input.limit - entry.count, resetAt: entry.resetAt, used: entry.count }
+  }
+
+  function consumeSliding(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): RateLimitDriverResult {
+    entry.hits = entry.hits.filter(hit => hit.at > timestamp - input.windowMs)
+    let used = slidingUsed(entry)
+    if (used + input.cost > input.limit) {
+      let freed = 0
+      let retryAt = timestamp + input.windowMs
+      for (const hit of entry.hits) {
+        freed += hit.cost
+        if (used - freed + input.cost <= input.limit) {
+          retryAt = hit.at + input.windowMs
+          break
+        }
+      }
+      entry.resetAt = assertTimestamp(entry.hits[0]!.at + input.windowMs)
+      return { allowed: false, remaining: Math.max(0, input.limit - used), resetAt: entry.resetAt, retryAfter: seconds(retryAt - timestamp), used }
+    }
+    nextId += 1
+    entry.hits.push({ at: timestamp, cost: input.cost, id: nextId })
+    used += input.cost
+    entry.resetAt = assertTimestamp(entry.hits[0]!.at + input.windowMs)
+    return { allowed: true, refundToken: `${entry.id}:${nextId}`, remaining: input.limit - used, resetAt: entry.resetAt, used }
+  }
+
+  function consumeBucket(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): RateLimitDriverResult {
+    refillTokens(entry, input, timestamp)
+    if (entry.tokens < input.cost) {
+      const wait = (input.cost - entry.tokens) * input.windowMs / input.limit
+      entry.resetAt = tokenResetAt(entry, input, timestamp)
+      return { allowed: false, remaining: Math.floor(entry.tokens), resetAt: entry.resetAt, retryAfter: seconds(wait), used: input.limit - Math.floor(entry.tokens) }
+    }
+    entry.tokens -= input.cost
+    entry.resetAt = tokenResetAt(entry, input, timestamp)
+    const remaining = Math.floor(entry.tokens)
+    return { allowed: true, refundToken: String(entry.id), remaining, resetAt: entry.resetAt, used: input.limit - remaining }
+  }
+
+  function live(input: RateLimitDriverInput, timestamp: number): MemoryEntry | undefined {
+    const entry = entries.get(entryKey(input))
+    if (!entry) return undefined
+    if (input.algorithm === "sliding-window") entry.hits = entry.hits.filter(hit => hit.at > timestamp - input.windowMs)
+    if (input.algorithm === "token-bucket") refillTokens(entry, input, timestamp)
+    return entry.expiresAt > timestamp ? entry : undefined
+  }
+
   return {
+    flags: memoryRateLimitCapabilities,
     capabilities: {
+      algorithms: rateLimitAlgorithmsOf(memoryRateLimitCapabilities),
       enforcement: "strict",
       rejectedAttempts: "not-counted",
       scope: "process",
@@ -59,55 +162,53 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
       const timestamp = now()
       prune(timestamp)
       const key = entryKey(input)
-      const current = entries.get(key)
-      if (!current && entries.size >= maxEntries) {
+      let entry = entries.get(key)
+      if (!entry && entries.size >= maxEntries) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0008({ message: `[vitehub] Memory Rate Limit driver reached maxEntries (${maxEntries}) while active counters remain.` })
       }
-      let entry = current
-      if (!entry || entry.resetAt <= timestamp) {
-        const resetAt = Math.floor(timestamp / input.windowMs) * input.windowMs + input.windowMs
-        if (!Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15) {
-          throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] Memory Rate Limit fixed-window end must be a positive timestamp at most 8640000000000000 milliseconds." })
-        }
-        nextId += 1
-        entry = { count: 0, id: nextId, resetAt }
-      }
-      if (entry.count >= input.limit) {
-        return [undefined, {
-          allowed: false,
-          remaining: 0,
-          resetAt: entry.resetAt,
-          retryAfter: Math.max(1, Math.ceil((entry.resetAt - timestamp) / 1_000)),
-          used: entry.count,
-        }]
-      }
-      entry.count += 1
+      if (!entry || (input.algorithm === "fixed-window" && entry.resetAt <= timestamp)) entry = create(input, timestamp)
+      const result = input.algorithm === "fixed-window"
+        ? consumeFixed(entry, input, timestamp)
+        : input.algorithm === "sliding-window"
+          ? consumeSliding(entry, input, timestamp)
+          : consumeBucket(entry, input, timestamp)
       entries.set(key, entry)
-      nextExpiry = Math.min(nextExpiry, entry.resetAt)
-      return [undefined, {
-        allowed: true,
-        refundToken: String(entry.id),
-        remaining: input.limit - entry.count,
-        resetAt: entry.resetAt,
-        used: entry.count,
-      }]
+      track(entry, input)
+      return [undefined, result]
     },
     peek(input) {
       const timestamp = now()
       prune(timestamp)
-      const key = entryKey(input)
-      const entry = entries.get(key)
-      return [undefined, { resetAt: entry && entry.resetAt > timestamp ? entry.resetAt : undefined, used: entry && entry.resetAt > timestamp ? entry.count : 0 }]
+      const entry = live(input, timestamp)
+      if (!entry) return [undefined, { used: 0 }]
+      if (input.algorithm === "fixed-window") return [undefined, { resetAt: entry.resetAt, used: entry.count }]
+      if (input.algorithm === "sliding-window") {
+        const used = slidingUsed(entry)
+        return [undefined, { remaining: Math.max(0, input.limit - used), resetAt: entry.hits[0]!.at + input.windowMs, used }]
+      }
+      const remaining = Math.floor(entry.tokens)
+      return [undefined, { remaining, resetAt: tokenResetAt(entry, input, timestamp), used: input.limit - remaining }]
     },
     name: "memory",
     refund(input) {
       const entry = entries.get(entryKey(input))
-      if (entry && String(entry.id) === input.token) entry.count -= 1
+      if (!entry) return [undefined, undefined]
+      if (input.algorithm === "fixed-window" && String(entry.id) === input.token) entry.count = Math.max(0, entry.count - input.cost)
+      if (input.algorithm === "token-bucket" && String(entry.id) === input.token) {
+        refillTokens(entry, input, now())
+        entry.tokens = Math.min(input.limit, entry.tokens + input.cost)
+      }
+      if (input.algorithm === "sliding-window") {
+        const [entryId, hitId] = input.token.split(":")
+        if (String(entry.id) === entryId) {
+          entry.hits = entry.hits.filter(hit => String(hit.id) !== hitId)
+          track(entry, input)
+        }
+      }
       return [undefined, undefined]
     },
     reset(input) {
-      const key = entryKey(input)
-      entries.delete(key)
+      entries.delete(entryKey(input))
       return [undefined, undefined]
     },
     size() {

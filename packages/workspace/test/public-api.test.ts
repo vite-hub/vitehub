@@ -6,7 +6,8 @@ import { runInNewContext } from "node:vm"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { resetWorkspaceAssetsRegistry } from "../src/asset-registry.ts"
-import { custom, defineWorkspace, file, useWorkspace } from "../src/index.ts"
+import { custom, defineWorkspace, file } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { registerWorkspace } from "../src/test.ts"
 import { resetWorkspaceRegistry, setWorkspaceRegistry } from "../src/core/registry.ts"
 import { createWorkspaceAssets } from "../src/runtime/assets.ts"
@@ -59,7 +60,7 @@ describe("workspace public API", () => {
     "nested/.git:$I30:$INDEX_ALLOCATION/config",
   ])("rejects reserved aliases through filesystem operations: %s", async (path) => {
     registerWorkspace("reserved-alias", defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace("reserved-alias", { mode: "write" })
+    const workspace = useWorkspaceFacade("reserved-alias", { mode: "write" })
     const invalidPath = { code: "WORKSPACE_PATH_INVALID" }
 
     await expect(workspace.fs.readFile(path)).rejects.toMatchObject(invalidPath)
@@ -74,7 +75,7 @@ describe("workspace public API", () => {
     "rejects Windows traversal and short-name aliases through filesystem operations: %s",
     async (path) => {
       registerWorkspace("windows-alias", defineWorkspace({ store: { driver: "memory" } }))
-      const workspace = useWorkspace("windows-alias", { mode: "write" })
+      const workspace = useWorkspaceFacade("windows-alias", { mode: "write" })
       const invalidPath = { code: "WORKSPACE_PATH_INVALID" }
 
       await expect(workspace.fs.readFile(path)).rejects.toMatchObject(invalidPath)
@@ -101,7 +102,7 @@ describe("workspace public API", () => {
     const workspace = useRuntimeWorkspace("runtime-api", { mode: "write" })
     await workspace.fs.writeFile("data.json", "{}")
 
-    expect(await workspace.fs.readFile("data.json")).toBe("{}")
+    expect(await workspace.fs.readFile("data.json")).toEqual([undefined, "{}"])
   })
 
   it("merges generated agent sources with configured workspace sources", async () => {
@@ -129,7 +130,7 @@ describe("workspace public API", () => {
       }),
     })
 
-    const workspace = useWorkspace("agent", { mode: "write" })
+    const workspace = useWorkspaceFacade("agent", { mode: "write" })
 
     expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Agent\n")
     expect(await workspace.fs.readFile("skills/browser/SKILL.md")).toBe("# Skill\n")
@@ -229,7 +230,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("api", { mode: "write" })
+    const workspace = useWorkspaceFacade("api", { mode: "write" })
     await workspace.fs.writeFile("generated/summary.md", "summary")
 
     expect(await workspace.fs.readFile("README.md")).toBe("# API\n")
@@ -241,8 +242,8 @@ describe("workspace public API", () => {
 
   it("rejects a conditional write after the Workspace file changes", async () => {
     registerWorkspace("conditional-write", defineWorkspace({ store: { driver: "memory" } }))
-    const first = useWorkspace("conditional-write", { mode: "write" })
-    const second = useWorkspace("conditional-write", { mode: "write" })
+    const first = useWorkspaceFacade("conditional-write", { mode: "write" })
+    const second = useWorkspaceFacade("conditional-write", { mode: "write" })
     await first.fs.writeFile("docs/page.md", "first")
     const baseline = await first.fs.stat("docs/page.md")
     await second.fs.writeFile("docs/page.md", "second")
@@ -262,7 +263,7 @@ describe("workspace public API", () => {
       },
       store: { driver: "memory" },
     }))
-    const workspace = useWorkspace("preserved-path", { mode: "write" })
+    const workspace = useWorkspaceFacade("preserved-path", { mode: "write" })
 
     await expect(workspace.fs.writeFile("document.md", "draft", { preservePath: true }))
       .rejects.toThrow("cannot rewrite preserved path")
@@ -282,7 +283,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("materialize-api", { mode: "write" })
+    const workspace = useWorkspaceFacade("materialize-api", { mode: "write" })
     await expect(workspace.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ source: "docs", status: "ready" })],
     })
@@ -296,7 +297,7 @@ describe("workspace public API", () => {
     store.rebase = rebase
     registerWorkspace("history-api", defineWorkspace({ store }))
 
-    const workspace = useWorkspace("history-api", { mode: "write" })
+    const workspace = useWorkspaceFacade("history-api", { mode: "write" })
     const checkpoint = await workspace.history.checkpoint({ message: "docs: save draft" })
     await workspace.history.rebase({ takeRemote: ["docs/page.md"] })
 
@@ -339,9 +340,9 @@ describe("workspace public API", () => {
       store: { driver: "memory" },
     }))
 
-    await useWorkspace("sync-before-read", { mode: "write" }).sync({ sources: ["docs"] })
+    await useWorkspaceFacade("sync-before-read", { mode: "write" }).sync({ sources: ["docs"] })
     expect(load).not.toHaveBeenCalled()
-    await useWorkspace("sync-before-read").fs.list()
+    await useWorkspaceFacade("sync-before-read").fs.list()
     expect(load).toHaveBeenCalledOnce()
   })
 
@@ -349,7 +350,7 @@ describe("workspace public API", () => {
     registerWorkspace("files", defineWorkspace({
       store: { driver: "memory" },
     }))
-    const workspace = useWorkspace("files", { mode: "write" })
+    const workspace = useWorkspaceFacade("files", { mode: "write" })
     await workspace.fs.writeFile("tasks/open.json", "{\"ok\":true}", { mediaType: "application/json" })
 
     const { readWorkspaceFileResponse } = await import("../src/server.ts")
@@ -377,7 +378,7 @@ describe("workspace public API", () => {
     registerWorkspace("fetchable-files", defineWorkspace({
       store: { driver: "memory" },
     }))
-    const workspace = useWorkspace("fetchable-files", { mode: "write" })
+    const workspace = useWorkspaceFacade("fetchable-files", { mode: "write" })
     await workspace.fs.writeFile("data/a.json", "{\"a\":1}")
     await workspace.fs.writeFile("data/nested/b.md", "# B")
     await workspace.fs.writeFile("data/my file.json", "{\"encoded\":true}")
@@ -419,7 +420,7 @@ describe("workspace public API", () => {
     { base: "/api/data", baseURL: "/app", pathname: "/app/api/data/" },
   ])("serves route $base under application base $baseURL", async ({ base, baseURL, pathname }) => {
     registerWorkspace("application-base-files", defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace("application-base-files", { mode: "write" })
+    const workspace = useWorkspaceFacade("application-base-files", { mode: "write" })
     await workspace.fs.writeFile("a.json", "{\"a\":1}")
     await workspace.fs.writeFile("api/data/my file.json", "{\"nested\":true}")
 
@@ -447,7 +448,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("root-file", { mode: "write" })
+    const workspace = useWorkspaceFacade("root-file", { mode: "write" })
 
     expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Instructions\n")
     expect(await workspace.fs.list()).toEqual([
@@ -468,7 +469,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("root-file-mount-options", { mode: "write" })
+    const workspace = useWorkspaceFacade("root-file-mount-options", { mode: "write" })
 
     expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Instructions\n")
     await expect(workspace.fs.exists("instructions/AGENTS.md")).resolves.toBe(false)
@@ -488,7 +489,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("source-root-file")
+    const workspace = useWorkspaceFacade("source-root-file")
 
     expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Agent\n")
     await expect(workspace.fs.exists("instructions/AGENTS.md")).resolves.toBe(false)
@@ -508,7 +509,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("nested-source-file")
+    const workspace = useWorkspaceFacade("nested-source-file")
 
     expect(await workspace.fs.readFile(".agents/summary/AGENTS.md")).toBe("# Summary\n")
     await expect(workspace.fs.exists("AGENTS.md")).resolves.toBe(false)
@@ -539,7 +540,7 @@ describe("workspace public API", () => {
       }),
     })
 
-    const workspace = useWorkspace("support")
+    const workspace = useWorkspaceFacade("support")
 
     expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Support\n")
   })
@@ -566,7 +567,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("rules", { mode: "write" })
+    const workspace = useWorkspaceFacade("rules", { mode: "write" })
 
     await expect(workspace.fs.writeFile("README.md", "# Blocked\n")).rejects.toThrow("does not allow writeFile")
     await expect(workspace.fs.writeFile("generated/result.txt", "ok")).resolves.toBe("generated/result.txt")
@@ -596,7 +597,7 @@ describe("workspace public API", () => {
       },
     }))
 
-    const workspace = useWorkspace("plugin-rules", { mode: "write" })
+    const workspace = useWorkspaceFacade("plugin-rules", { mode: "write" })
 
     await workspace.fs.writeFile("docs/notes.md", "notes")
     await expect(workspace.fs.writeFile("tmp/notes.md", "notes")).rejects.toThrow("does not allow writeFile")
@@ -610,7 +611,7 @@ describe("workspace public API", () => {
       }),
     })
 
-    const workspace = useWorkspace("docs")
+    const workspace = useWorkspaceFacade("docs")
 
     await expect(workspace.fs.readFile("README.md")).resolves.toBe("# Docs\n")
     await expect(workspace.fs.readFile("missing.md" as never)).rejects.toThrow("Workspace file does not exist: missing.md")
@@ -633,10 +634,10 @@ describe("workspace public API", () => {
     registerWorkspace("metadata", defineWorkspace({
       store: { driver: "memory" },
     }))
-    const writable = useWorkspace("metadata", { mode: "write" })
+    const writable = useWorkspaceFacade("metadata", { mode: "write" })
     await writable.setMeta?.("snapshot", { status: "ready" })
 
-    const readonly = useWorkspace("metadata")
+    const readonly = useWorkspaceFacade("metadata")
 
     await expect(readonly.getMeta?.("snapshot")).resolves.toEqual({ status: "ready" })
   })
@@ -657,7 +658,7 @@ describe("workspace public API", () => {
       } as Record<string, ReturnType<typeof custom>>,
     }
 
-    const initial = useWorkspace("snapshot-inspection", { definition })
+    const initial = useWorkspaceFacade("snapshot-inspection", { definition })
     await initial.fs.list("", { recursive: true })
     definition.sources.added = custom({
       materialize: "startup",
@@ -666,7 +667,7 @@ describe("workspace public API", () => {
       async getItem(key) { return { key, content: "# Added\n" } },
     })
 
-    const inspection = useWorkspace("snapshot-inspection", { definition, mode: "read", refresh: false })
+    const inspection = useWorkspaceFacade("snapshot-inspection", { definition, mode: "read", refresh: false })
     await expect(inspection.fs.list("", { recursive: true })).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "AGENTS.md", type: "file" }),
       expect.objectContaining({ path: ".agents/skills/review/SKILL.md", type: "file" }),
@@ -695,7 +696,7 @@ describe("workspace public API", () => {
       }) }),
     })
 
-    const workspace = useWorkspace("docs")
+    const workspace = useWorkspaceFacade("docs")
 
     await expect(workspace.fs.readFile("AGENTS.md")).resolves.toBe("# Instructions\n")
     await expect(workspace.fs.readFile("repo/README.md")).resolves.toBe("# Repo\n")
@@ -716,7 +717,7 @@ describe("workspace public API", () => {
       .mockRejectedValueOnce(new Error("transient definition load failure"))
       .mockResolvedValue({ default: definition })
     setWorkspaceRegistry({ docs: load })
-    const workspace = useWorkspace("docs")
+    const workspace = useWorkspaceFacade("docs")
 
     await expect(workspace.fs.readFile("README.md")).rejects.toThrow("transient definition load failure")
     await expect(workspace.fs.readFile("README.md")).resolves.toBe("# Repo\n")
@@ -742,7 +743,7 @@ describe("workspace public API", () => {
       }) }),
     })
 
-    const workspace = useWorkspace("docs")
+    const workspace = useWorkspaceFacade("docs")
 
     await expect(workspace.fs.search({ limit: 1, pattern: "needle" })).resolves.toHaveLength(1)
   })
@@ -816,7 +817,7 @@ describe("workspace public API", () => {
       rootDir: root,
     }))
 
-    const workspace = useWorkspace("runtime-root", { mode: "write" })
+    const workspace = useWorkspaceFacade("runtime-root", { mode: "write" })
     await workspace.fs.writeFile("notes.md", "runtime")
 
     await expect(readFile(join(configuredRoot, "runtime-root", "notes.md"), "utf8")).resolves.toBe("runtime")
@@ -827,7 +828,7 @@ describe("workspace public API", () => {
       docs: async () => ({ default: defineWorkspace({ store: { driver: "memory" } }) }),
     })
 
-    const workspace = useWorkspace("docs", { mode: "write" })
+    const workspace = useWorkspaceFacade("docs", { mode: "write" })
     await expect(workspace.fs.list()).resolves.toEqual([])
   })
 
@@ -844,7 +845,7 @@ describe("workspace public API", () => {
       }) }),
     })
 
-    const first = useWorkspace("docs", { mode: "write" })
+    const first = useWorkspaceFacade("docs", { mode: "write" })
     expect(await first.fs.readFile("README.md")).toBe("v1\n")
 
     setWorkspaceRegistry({
@@ -859,7 +860,7 @@ describe("workspace public API", () => {
       }) }),
     })
 
-    const second = useWorkspace("docs", { mode: "write" })
+    const second = useWorkspaceFacade("docs", { mode: "write" })
     expect(await second.fs.readFile("README.md")).toBe("v2\n")
   })
 })

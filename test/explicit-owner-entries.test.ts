@@ -55,7 +55,6 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
   "@vite-hub/agent/invocations": ["./d1.ts"],
   "@vite-hub/agent/process": ["./runtime/process.ts"],
   "@vite-hub/agent/state": ["./state/sqlite.ts"],
-  "@vite-hub/blob": ["./media.ts"],
   "@vite-hub/browser": ["./client.ts"],
   "@vite-hub/comments/database/postgres": ["../operations-core/database/postgres.ts"],
   "@vite-hub/comments/rpc": ["./operations-core/rpc.ts"],
@@ -151,11 +150,9 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "markdown",
     "mcpResources",
     "registerWorkspacePlugin",
-    "source",
     "sourceIgnores",
     "url",
     "useWorkspace",
-    "useWorkspaceFiles",
   ],
 }
 

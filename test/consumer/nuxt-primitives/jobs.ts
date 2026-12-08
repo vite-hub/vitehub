@@ -103,7 +103,7 @@ export const jobs: PrimitiveRow[] = [
 
         export default defineSchedule({
           cron: "0 3 1 1 *",
-          async handler({ scheduledAt }) {
+          async run({ scheduledAt }) {
             const [error] = await kv.set(\`primitives:schedule:\${scheduledAt.toISOString()}\`, "ran")
             if (error) throw error
           },
@@ -112,11 +112,11 @@ export const jobs: PrimitiveRow[] = [
       "server/api/primitives/schedule.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
         import { kv } from "vite-hub/kv"
-        import { runSchedule } from "vite-hub/schedule"
+        import { useSchedule } from "vite-hub/schedule"
 
         export default defineEventHandler(async (event) => {
           const scheduledAt = String(getQuery(event).at)
-          const [error, run] = await runSchedule("primitive-report", { scheduledAt })
+          const [error, run] = await useSchedule("primitive-report").run({ scheduledAt })
           if (error) throw error
           const [readError, value] = await kv.get(\`primitives:schedule:\${scheduledAt}\`)
           if (readError) throw readError
@@ -126,7 +126,7 @@ export const jobs: PrimitiveRow[] = [
     },
     async probe({ fetch }) {
       const at = new Date(Date.UTC(2000 + Math.floor(Math.random() * 1000), 0, 1, 3)).toISOString()
-      await expectJson(await fetch(`/api/primitives/schedule?at=${at}`, { method: "POST" }), { status: "succeeded", value: "ran" })
+      await expectJson(await fetch(`/api/primitives/schedule?at=${at}`, { method: "POST" }), { status: "completed", value: "ran" })
     },
   },
   {

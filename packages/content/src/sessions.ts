@@ -1,5 +1,5 @@
 import { ViteHubError } from "@vite-hub/runtime"
-import { resolveWorkspaceStoreTarget, useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -181,7 +181,7 @@ export function createContentSessions(options: {
   function store(): Promise<SessionStore> {
     storePromise ??= (async () => {
       // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
-      const workspace = useWorkspaceFiles(options.workspace as never, { mode: "write" })
+      const workspace = openWorkspaceFiles(options.workspace as never, { mode: "write" })
       const target = await resolveWorkspaceStoreTarget(workspace)
       const database: unknown = target && Reflect.get(Object(target), "database")
       if (database === null || Object(database) !== database) {

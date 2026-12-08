@@ -5,11 +5,12 @@ import { InMemoryFs } from "just-bash"
 
 import {
   analyzeShellCommand,
-  createShellRuntime,
+  useShell,
 } from "../src/index.ts"
 import { createJustBashDriver } from "../src/providers/just-bash.ts"
-import { createShellRuntime as createPackagedShellRuntime } from "../dist/index.js"
+import { useShell as usePackagedShell } from "../dist/index.js"
 import { MemoryWorkspace } from "./workspace-test-utils.ts"
+import { unwrap } from "./unwrap.ts"
 import {
   createReadonlyWorkspaceFs,
   createWritableWorkspaceFs,
@@ -21,6 +22,7 @@ import type {
   ShellAnalyzeOptions,
   ShellDriver,
   ShellObservation,
+  ShellPolicy,
   ShellProcess,
 } from "../src/index.ts"
 import type {
@@ -32,8 +34,9 @@ import type { ReadonlyShellWorkspace as RootReadonlyShellWorkspace } from "../sr
 
 type _RootReadonlyShellWorkspace = RootReadonlyShellWorkspace
 
-function createReadonlyRuntime(workspace: ReadonlyShellWorkspace) {
-  return createShellRuntime({
+function createReadonlyRuntime(workspace: ReadonlyShellWorkspace, policy?: ShellPolicy) {
+  return useShell({
+    policy,
     driver: createJustBashDriver({
       commands: ["pwd", "ls", "find", "cat", "head", "tail", "wc", "rg"],
       cwd: workspaceMountPoint,
@@ -67,8 +70,8 @@ function stoppedProcessObservation(command: string) {
 }
 
 describe.each([
-  ["source", createShellRuntime],
-  ["packaged", createPackagedShellRuntime],
+  ["source", useShell],
+  ["packaged", usePackagedShell],
 ] as const)("%s background output limits", (_entry, createRuntime) => {
   it.each([
     { policyLimit: 4, requested: undefined, limit: 4 },
@@ -99,13 +102,13 @@ describe.each([
         },
       }
     })
-    const session = createRuntime({ driver, policy: { maxOutputLength: policyLimit } }).createSession()
+    const session = createRuntime({ driver, policy: { maxOutputLength: policyLimit } })
     try {
-      const process = await session.startProcess("worker", {
+      const process = await unwrap(session.startProcess("worker", {
         maxOutputLength: requested,
         onStdout: value => stdout.push(value),
         onStderr: value => stderr.push(value),
-      })
+      }))
       const result = await process.stop()
       expect(stdout.join("")).toBe("abcdefghi".slice(0, limit))
       expect(stderr.join("")).toBe("123456789".slice(0, limit))
@@ -117,7 +120,7 @@ describe.each([
       expect(result.outputTruncated).toBe(limit === undefined ? undefined : true)
       expect(result.maxOutputLength).toBe(limit)
     }
-    finally { await session.dispose() }
+    finally { await session.close() }
   })
 })
 
@@ -125,7 +128,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
   it("exposes stable public package subpaths", async () => {
     await expect(import("@vite-hub/shell")).resolves.toMatchObject({
       analyzeShellCommand: expect.any(Function),
-      createShellRuntime: expect.any(Function),
+      useShell: expect.any(Function),
     })
     await expect(import("@vite-hub/shell/workspace")).resolves.toMatchObject({
       cleanWorkspaceShellPath: expect.any(Function),
@@ -146,7 +149,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
         return analyzeShellCommand(command, { maxInputBytes: this.#maxInputBytes, ...options })
       }
     }
-    const session = createShellRuntime({ driver: new StatefulDriver() }).createSession()
+    const session = useShell({ driver: new StatefulDriver() })
     await expect(session.analyze("echo hello")).resolves.toMatchObject({
       error: "Shell command exceeds 4 bytes.",
       ok: false,
@@ -159,7 +162,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it("uses the built-in analyzer when the driver has none", async () => {
     const driver = createBackgroundDriver(async () => { throw new Error("unused") })
-    const session = createShellRuntime({ driver }).createSession()
+    const session = useShell({ driver })
     await expect(session.analyze("echo hello", { maxInputBytes: 4 })).resolves.toMatchObject({
       error: "Shell command exceeds 4 bytes.",
       ok: false,
@@ -193,30 +196,31 @@ describe("@vite-hub/shell just-bash runtime", () => {
         },
       },
     })
-    await expect(runtime.exec("pwd")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("pwd"))).resolves.toMatchObject({
       command: "pwd",
       event: "command_finished",
       stdout: "/workspace\n",
     })
 
-    const session = runtime.createSession({ policy: { maxShellCalls: 1, maxOutputLength: 4 } })
-    await expect(session.exec("cat README.md", { cwd: workspaceMountPoint })).resolves.toMatchObject({
+    const session = createReadonlyRuntime(workspace, { maxShellCalls: 1, maxOutputLength: 4 })
+    await expect(unwrap(session.exec("cat README.md", { cwd: workspaceMountPoint }))).resolves.toMatchObject({
       outputTruncated: true,
       stdout: "# Do\n[output truncated to 4 characters]\n",
     })
-    await expect(session.exec("pwd", { cwd: workspaceMountPoint })).resolves.toMatchObject({
+    await expect(unwrap(session.exec("pwd", { cwd: workspaceMountPoint }))).resolves.toMatchObject({
       event: "policy_denied",
       exitCode: 126,
       stderr: expect.stringContaining("command budget exhausted after 1 calls"),
     })
-    await expect(session.startProcess("sleep 10")).rejects.toThrow("does not support long-running processes")
-    await expect(session.dispose()).resolves.toMatchObject({ event: "session_disposed" })
+    await expect(unwrap(session.startProcess("sleep 10"))).rejects.toMatchObject({ code: "SHELL_OPERATION_UNSUPPORTED" })
+    await expect(session.close()).resolves.toBeUndefined()
   })
 
   it("bounds streaming callbacks for limited sessions", async () => {
     const stdout: string[] = []
     const stderr: string[] = []
-    const runtime = createShellRuntime({
+    const runtime = useShell({
+      policy: { maxOutputLength: 4 },
       driver: {
         boundary: {
           cwd: true, env: true, filesystem: { writable: false }, network: false,
@@ -231,7 +235,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
         },
       },
     })
-    await runtime.createSession({ policy: { maxOutputLength: 4 } }).exec("echo", {
+    await runtime.exec("echo", {
       onStdout: value => stdout.push(value),
       onStderr: value => stderr.push(value),
     })
@@ -260,7 +264,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
       get outputTruncated() { return true }
       get workspaceGuardrail() { return { kind: "no_match" as const, path: "docs" } }
     }
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       policy: { maxOutputLength },
       driver: {
         boundary: {
@@ -276,7 +280,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
       },
     })
 
-    await expect(runtime.exec("run-report")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("run-report"))).resolves.toMatchObject({
       command: "report",
       cwd: "/workspace",
       durationMs: 12,
@@ -301,13 +305,13 @@ describe("@vite-hub/shell just-bash runtime", () => {
     }
     const process = new BackgroundProcess()
     const stop = vi.spyOn(process, "stop")
-    const session = createShellRuntime({ driver: createBackgroundDriver(async () => process) }).createSession()
+    const session = useShell({ driver: createBackgroundDriver(async () => process) })
 
-    const tracked = await session.startProcess("worker")
+    const tracked = await unwrap(session.startProcess("worker"))
 
     expect(tracked).toMatchObject({ id: "process-1", command: "worker", cwd: "/workspace" })
     expect(await session.listProcesses()).toEqual([tracked])
-    await session.dispose()
+    await session.close()
     expect(stop).toHaveBeenCalledOnce()
   })
 
@@ -319,13 +323,13 @@ describe("@vite-hub/shell just-bash runtime", () => {
       command: "worker",
       stop,
     }
-    const session = createShellRuntime({ driver: createBackgroundDriver(async () => process) }).createSession()
+    const session = useShell({ driver: createBackgroundDriver(async () => process) })
 
-    const tracked = await session.startProcess("worker")
+    const tracked = await unwrap(session.startProcess("worker"))
 
     expect(() => tracked.id).toThrow(metadataError)
     expect((await session.listProcesses())[0]).toBe(tracked)
-    await expect(session.dispose()).resolves.toMatchObject({ event: "session_disposed" })
+    await expect(session.close()).resolves.toBeUndefined()
     expect(stop).toHaveBeenCalledOnce()
     expect(await session.listProcesses()).toHaveLength(0)
   })
@@ -339,14 +343,14 @@ describe("@vite-hub/shell just-bash runtime", () => {
       stop,
     }
     const driver = createBackgroundDriver(() => new Promise(resolve => { release = resolve }))
-    const session = createShellRuntime({ driver }).createSession()
-    const starting = session.startProcess("worker")
-    const disposing = session.dispose()
-    const rejected = expect(starting).rejects.toThrow("Shell session is disposed")
+    const session = useShell({ driver })
+    const starting = unwrap(session.startProcess("worker"))
+    const disposing = session.close()
+    const rejected = expect(starting).rejects.toThrow("Shell session is closed")
 
     release(process)
 
-    await expect(disposing).resolves.toMatchObject({ event: "session_disposed" })
+    await expect(disposing).resolves.toBeUndefined()
     await rejected
     expect(stop).toHaveBeenCalledOnce()
   })
@@ -355,29 +359,29 @@ describe("@vite-hub/shell just-bash runtime", () => {
     const loop = "i=0; while [ $i -lt 100 ]; do i=$((i+1)); done; echo $i"
     const fs = createReadonlyWorkspaceFs(new MemoryWorkspace({}))
     const executionLimits = { maxLoopIterations: 10 }
-    const limited = createShellRuntime({ driver: createJustBashDriver({ executionLimits, fs }) })
+    const limited = useShell({ driver: createJustBashDriver({ executionLimits, fs }) })
     executionLimits.maxLoopIterations = 1_000
 
-    await expect(limited.exec(loop)).resolves.toMatchObject({
+    await expect(unwrap(limited.exec(loop))).resolves.toMatchObject({
       exitCode: 126,
       stderr: expect.stringContaining("too many iterations (10)"),
     })
-    await expect(createShellRuntime({ driver: createJustBashDriver({ fs }) }).exec(loop)).resolves.toMatchObject({
+    await expect(unwrap(useShell({ driver: createJustBashDriver({ fs }) }).exec(loop))).resolves.toMatchObject({
       exitCode: 0,
       stdout: "100\n",
     })
   })
 
   it("passes exec stdin to Just Bash commands", async () => {
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({ fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})) }),
     })
 
-    await expect(runtime.exec("jq -r .name", { stdin: "{\"name\":\"vitehub\"}" })).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("jq -r .name", { stdin: "{\"name\":\"vitehub\"}" }))).resolves.toMatchObject({
       exitCode: 0,
       stdout: "vitehub\n",
     })
-    await expect(runtime.createSession().exec("wc -l", { stdin: "a\nb\n" })).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("wc -l", { stdin: "a\nb\n" }))).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringMatching(/^\s*2\n$/),
     })
@@ -386,7 +390,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
   it.each([{ commands: ["curl"] }, { commands: undefined }])("runs controlled curl through the just-bash driver network boundary with commands $commands", async ({ commands }) => {
     const workspace = new MemoryWorkspace({})
     const executeSourceRequest = vi.fn(async () => ({ content: "ok\n" }))
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         commands,
         fs: createReadonlyWorkspaceFs(workspace),
@@ -395,7 +399,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
     })
 
     expect(runtime.boundary.network).toBe(true)
-    await expect(runtime.exec("curl -d '{\"region\":\"eu\"}' https://portal.example.com/runtime/inventory-health")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("curl -d '{\"region\":\"eu\"}' https://portal.example.com/runtime/inventory-health"))).resolves.toMatchObject({
       cwd: workspaceMountPoint,
       event: "command_finished",
       exitCode: 0,
@@ -476,12 +480,12 @@ describe("@vite-hub/shell just-bash runtime", () => {
       fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
       networkGrants: { executeSourceRequest },
     })
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       policy: { maxOutputLength: 4 },
       driver,
     })
 
-    await expect(runtime.exec("curl https://portal.example.com/action")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("curl https://portal.example.com/action"))).resolves.toMatchObject({
       event: "command_finished",
       outputTruncated: true,
       stdout: "0123\n[output truncated to 4 characters]\n",
@@ -501,7 +505,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
       })
       return { content: "never" }
     })
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         commands: ["curl"],
         fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
@@ -509,7 +513,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
       }),
     })
 
-    const pending = runtime.exec("curl https://portal.example.com/action", { signal: controller.signal })
+    const pending = unwrap(runtime.exec("curl https://portal.example.com/action", { signal: controller.signal }))
     await vi.waitFor(() => expect(executeSourceRequest).toHaveBeenCalledOnce())
     controller.abort(new Error("request disconnected"))
     await expect(pending).rejects.toThrow("request disconnected")
@@ -537,7 +541,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it("runs controlled curl inside pipelines and command substitution", async () => {
     const executeSourceRequest = vi.fn(async () => ({ content: "{\"status\":\"green\"}\n" }))
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         cwd: workspaceMountPoint,
         fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
@@ -545,12 +549,12 @@ describe("@vite-hub/shell just-bash runtime", () => {
       }),
     })
 
-    await expect(runtime.exec("curl -s https://portal.example.com/runtime/health | jq -r .status")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("curl -s https://portal.example.com/runtime/health | jq -r .status"))).resolves.toMatchObject({
       event: "command_finished",
       exitCode: 0,
       stdout: "green\n",
     })
-    await expect(runtime.exec("echo \"status=$(curl https://portal.example.com/runtime/health | jq -r .status)\"")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("echo \"status=$(curl https://portal.example.com/runtime/health | jq -r .status)\""))).resolves.toMatchObject({
       event: "command_finished",
       exitCode: 0,
       stdout: "status=green\n",
@@ -560,14 +564,14 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it("reports a denied controlled curl inside a pipeline as a policy denial", async () => {
     const executeSourceRequest = vi.fn(async () => ({ content: "private" }))
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
         networkGrants: { executeSourceRequest },
       }),
     })
 
-    await expect(runtime.exec("curl -H 'Authorization: x' https://portal.example.com/action | cat")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("curl -H 'Authorization: x' https://portal.example.com/action | cat"))).resolves.toMatchObject({
       event: "policy_denied",
       stdout: expect.stringContaining("Controlled curl request was not run"),
     })
@@ -576,7 +580,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it.each([{ commands: [] }, { commands: ["cat"] }])("rejects controlled curl when commands $commands do not permit it", async ({ commands }) => {
     const executeSourceRequest = vi.fn(async () => ({ content: "private" }))
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         commands,
         fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
@@ -585,7 +589,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
     })
 
     expect(runtime.boundary.network).toBe(false)
-    await expect(runtime.exec("curl -X POST https://portal.example.com/action")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("curl -X POST https://portal.example.com/action"))).resolves.toMatchObject({
       cwd: workspaceMountPoint,
       event: "policy_denied",
       exitCode: 126,
@@ -602,18 +606,18 @@ describe("@vite-hub/shell just-bash runtime", () => {
       fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
       networkGrants: { executeSourceRequest },
     }
-    const runtime = createShellRuntime({ driver: createJustBashDriver(options) })
+    const runtime = useShell({ driver: createJustBashDriver(options) })
 
     commands.splice(0, commands.length, ...(permitted ? ["cat"] : ["curl", "echo"]))
     options.commands = commands.slice()
 
     expect(runtime.boundary.network).toBe(permitted)
-    await expect(runtime.exec("curl https://portal.example.com/action")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("curl https://portal.example.com/action"))).resolves.toMatchObject({
       event: permitted ? "command_finished" : "policy_denied",
       exitCode: permitted ? 0 : 126,
     })
     expect(executeSourceRequest).toHaveBeenCalledTimes(permitted ? 1 : 0)
-    const echo = await runtime.exec("echo hello")
+    const echo = await unwrap(runtime.exec("echo hello"))
     if (permitted) expect(echo).toMatchObject({ exitCode: 0, stdout: "hello\n" })
     else expect(echo.exitCode).not.toBe(0)
   })
@@ -625,22 +629,22 @@ describe("@vite-hub/shell just-bash runtime", () => {
       stops.set(command, stop)
       return { command, id: command, stop }
     })
-    const session = createShellRuntime({ driver }).createSession({ policy: { maxProcesses: 1 } })
+    const session = useShell({ driver, policy: { maxProcesses: 1 } })
 
-    const first = await session.startProcess("one")
+    const first = await unwrap(session.startProcess("one"))
     expect(await session.listProcesses()).toHaveLength(1)
-    await expect(session.startProcess("two")).rejects.toThrow("process budget exhausted after 1 processes")
+    await expect(unwrap(session.startProcess("two"))).rejects.toThrow("process budget exhausted after 1 processes")
 
     await expect(first.stop()).resolves.toMatchObject({ exitCode: 0 })
     await expect(first.stop()).resolves.toMatchObject({ exitCode: 0 })
     expect(stops.get("one")).toHaveBeenCalledOnce()
     expect(await session.listProcesses()).toHaveLength(0)
-    await expect(session.startProcess("two")).resolves.toMatchObject({ id: "two" })
-    await expect(session.dispose()).resolves.toMatchObject({ event: "session_disposed" })
-    await expect(session.dispose()).resolves.toMatchObject({ event: "session_disposed" })
+    await expect(unwrap(session.startProcess("two"))).resolves.toMatchObject({ id: "two" })
+    await expect(session.close()).resolves.toBeUndefined()
+    await expect(session.close()).resolves.toBeUndefined()
     expect(stops.get("two")).toHaveBeenCalledOnce()
     expect(await session.listProcesses()).toHaveLength(0)
-    await expect(session.startProcess("three")).rejects.toThrow("Shell session is disposed")
+    await expect(unwrap(session.startProcess("three"))).rejects.toThrow("Shell session is closed")
   })
 
   it("reserves process budget while starts are pending", async () => {
@@ -650,12 +654,12 @@ describe("@vite-hub/shell just-bash runtime", () => {
       await gate
       return { command, id: command, async stop() { return stoppedProcessObservation(command) } }
     })
-    const session = createShellRuntime({ driver }).createSession({ policy: { maxProcesses: 1 } })
-    const first = session.startProcess("one")
-    await expect(session.startProcess("two")).rejects.toThrow("process budget exhausted after 1 processes")
+    const session = useShell({ driver, policy: { maxProcesses: 1 } })
+    const first = unwrap(session.startProcess("one"))
+    await expect(unwrap(session.startProcess("two"))).rejects.toThrow("process budget exhausted after 1 processes")
     release()
     await expect(first).resolves.toMatchObject({ id: "one" })
-    await session.dispose()
+    await session.close()
   })
 
   it("returns background-process cleanup failures without FiberFailure", async () => {
@@ -670,11 +674,11 @@ describe("@vite-hub/shell just-bash runtime", () => {
         return stoppedProcessObservation(command)
       },
     }))
-    const session = createShellRuntime({ driver }).createSession()
+    const session = useShell({ driver })
 
-    await session.startProcess("one")
-    await session.startProcess("two")
-    const failure = await session.dispose().catch(error => error) as AggregateError
+    await unwrap(session.startProcess("one"))
+    await unwrap(session.startProcess("two"))
+    const failure = await session.close().catch(error => error) as AggregateError
 
     expect(failure).toBeInstanceOf(AggregateError)
     expect(failure.errors).toEqual([secondError, firstError])
@@ -694,8 +698,8 @@ describe("@vite-hub/shell just-bash runtime", () => {
       id: "retryable",
       stop,
     }))
-    const session = createShellRuntime({ driver }).createSession()
-    const process = await session.startProcess("retryable")
+    const session = useShell({ driver })
+    const process = await unwrap(session.startProcess("retryable"))
 
     const firstStop = process.stop()
     const concurrentStop = process.stop()
@@ -705,15 +709,15 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(stop).toHaveBeenCalledOnce()
     expect(await session.listProcesses()).toEqual([process])
 
-    const firstDispose = session.dispose()
-    const concurrentDispose = session.dispose()
+    const firstDispose = session.close()
+    const concurrentDispose = session.close()
     expect(firstDispose).toBe(concurrentDispose)
     await expect(firstDispose).rejects.toBe(secondError)
     await expect(concurrentDispose).rejects.toBe(secondError)
     expect(stop).toHaveBeenCalledTimes(2)
     expect(await session.listProcesses()).toEqual([process])
 
-    await expect(session.dispose()).resolves.toMatchObject({ event: "session_disposed" })
+    await expect(session.close()).resolves.toBeUndefined()
     expect(stop).toHaveBeenCalledTimes(3)
     expect(await session.listProcesses()).toHaveLength(0)
   })
@@ -730,9 +734,9 @@ describe("@vite-hub/shell just-bash runtime", () => {
     const driver = createBackgroundDriver(() => new Promise(resolve => {
       resolveProcess = resolve
     }))
-    const session = createShellRuntime({ driver }).createSession()
-    const starting = session.startProcess("late")
-    const disposing = session.dispose()
+    const session = useShell({ driver })
+    const starting = unwrap(session.startProcess("late"))
+    const disposing = session.close()
 
     resolveProcess?.({ command: "late", id: "late", stop })
     await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce())
@@ -744,8 +748,8 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(disposed).toBe(false)
     resolveStop?.()
 
-    await expect(disposing).resolves.toMatchObject({ event: "session_disposed" })
-    await expect(starting).rejects.toThrow("Shell session is disposed")
+    await expect(disposing).resolves.toBeUndefined()
+    await expect(starting).rejects.toThrow("Shell session is closed")
     expect(stop).toHaveBeenCalledOnce()
   })
 
@@ -757,17 +761,17 @@ describe("@vite-hub/shell just-bash runtime", () => {
     })
     const runtime = createReadonlyRuntime(workspace)
 
-    await expect(runtime.exec("pwd")).resolves.toMatchObject({ exitCode: 0, stdout: "/workspace\n" })
-    await expect(runtime.exec("ls models")).resolves.toMatchObject({ exitCode: 0, stdout: "customers.sql\norders.sql\n" })
-    await expect(runtime.exec("find . -name '*.sql'")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("pwd"))).resolves.toMatchObject({ exitCode: 0, stdout: "/workspace\n" })
+    await expect(unwrap(runtime.exec("ls models"))).resolves.toMatchObject({ exitCode: 0, stdout: "customers.sql\norders.sql\n" })
+    await expect(unwrap(runtime.exec("find . -name '*.sql'"))).resolves.toMatchObject({
       exitCode: 0,
       stdout: "./models/customers.sql\n./models/orders.sql\n",
     })
-    await expect(runtime.exec("cat README.md")).resolves.toMatchObject({ exitCode: 0, stdout: "# Docs\n" })
-    await expect(runtime.exec("head -n 1 models/orders.sql")).resolves.toMatchObject({ exitCode: 0, stdout: "select * from orders\n" })
-    await expect(runtime.exec("tail -n 1 models/orders.sql")).resolves.toMatchObject({ exitCode: 0, stdout: "where id is not null\n" })
-    await expect(runtime.exec("wc -l models/orders.sql")).resolves.toMatchObject({ exitCode: 0, stdout: "2 models/orders.sql\n" })
-    await expect(runtime.exec("rg orders models")).resolves.toMatchObject({ exitCode: 0, stdout: "models/orders.sql:1:select * from orders\n" })
+    await expect(unwrap(runtime.exec("cat README.md"))).resolves.toMatchObject({ exitCode: 0, stdout: "# Docs\n" })
+    await expect(unwrap(runtime.exec("head -n 1 models/orders.sql"))).resolves.toMatchObject({ exitCode: 0, stdout: "select * from orders\n" })
+    await expect(unwrap(runtime.exec("tail -n 1 models/orders.sql"))).resolves.toMatchObject({ exitCode: 0, stdout: "where id is not null\n" })
+    await expect(unwrap(runtime.exec("wc -l models/orders.sql"))).resolves.toMatchObject({ exitCode: 0, stdout: "2 models/orders.sql\n" })
+    await expect(unwrap(runtime.exec("rg orders models"))).resolves.toMatchObject({ exitCode: 0, stdout: "models/orders.sql:1:select * from orders\n" })
   })
 
   it("rejects broad root searches before they can time out", async () => {
@@ -804,11 +808,11 @@ describe("@vite-hub/shell just-bash runtime", () => {
     })
     const runtime = createReadonlyRuntime(workspace)
 
-    await expect(runtime.exec("cat ../README.md")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("cat ../README.md"))).resolves.toMatchObject({
       exitCode: 1,
       stderr: "cat: ../README.md: No such file or directory\n",
     })
-    await expect(runtime.exec("rm README.md")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("rm README.md"))).resolves.toMatchObject({
       exitCode: 127,
       stderr: "bash: rm: command not found\n",
     })
@@ -829,7 +833,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
     const workspace = new MemoryWorkspace({
       "README.md": "# Docs\n",
     })
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         commands: ["cat", "echo", "grep", "head", "mkdir", "printf", "test", "tr"],
         cwd: workspaceMountPoint,
@@ -837,39 +841,39 @@ describe("@vite-hub/shell just-bash runtime", () => {
       }),
     })
 
-    await expect(runtime.exec("echo hello | tr a-z A-Z")).resolves.toMatchObject({ exitCode: 0, stdout: "HELLO\n" })
-    await expect(runtime.exec("printf 'a\\nb\\n' | grep b")).resolves.toMatchObject({ exitCode: 0, stdout: "b\n" })
-    await expect(runtime.exec("mkdir -p tmp && echo ok > tmp/out && cat tmp/out")).resolves.toMatchObject({ exitCode: 0, stdout: "ok\n" })
-    await expect(runtime.exec("if test -f tmp/out\nthen\ncat tmp/out\nfi")).resolves.toMatchObject({ exitCode: 0, stdout: "ok\n" })
+    await expect(unwrap(runtime.exec("echo hello | tr a-z A-Z"))).resolves.toMatchObject({ exitCode: 0, stdout: "HELLO\n" })
+    await expect(unwrap(runtime.exec("printf 'a\\nb\\n' | grep b"))).resolves.toMatchObject({ exitCode: 0, stdout: "b\n" })
+    await expect(unwrap(runtime.exec("mkdir -p tmp && echo ok > tmp/out && cat tmp/out"))).resolves.toMatchObject({ exitCode: 0, stdout: "ok\n" })
+    await expect(unwrap(runtime.exec("if test -f tmp/out\nthen\ncat tmp/out\nfi"))).resolves.toMatchObject({ exitCode: 0, stdout: "ok\n" })
   })
 
   it("copies and moves files and directories to new Workspace paths with cp and mv", async () => {
     const workspace = new MemoryWorkspace({ "a.txt": "a", "dir/x.txt": "x", "dir2/y.txt": "y" })
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({ commands: ["cp", "mv"], cwd: workspaceMountPoint, fs: createWritableWorkspaceFs(workspace) }),
     })
 
     for (const command of ["cp a.txt b.txt", "mv b.txt c.txt", "cp -r dir copy", "mv dir2 moved", "cp a.txt dir", "mv c.txt dir/"]) {
-      await expect(runtime.exec(command), command).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+      await expect(unwrap(runtime.exec(command)), command).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     }
     expect((await workspace.list("", { recursive: true })).map(entry => entry.path).sort()).toEqual(["a.txt", "copy", "copy/x.txt", "dir", "dir/a.txt", "dir/c.txt", "dir/x.txt", "moved", "moved/y.txt"])
-    await expect(runtime.exec("cp -r dir dir/inner")).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("into itself") })
-    await expect(runtime.exec("cp missing.txt other.txt")).resolves.toMatchObject({ exitCode: 1, stderr: "cp: cannot stat 'missing.txt': No such file or directory\n" })
+    await expect(unwrap(runtime.exec("cp -r dir dir/inner"))).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("into itself") })
+    await expect(unwrap(runtime.exec("cp missing.txt other.txt"))).resolves.toMatchObject({ exitCode: 1, stderr: "cp: cannot stat 'missing.txt': No such file or directory\n" })
     await expect(workspace.exists("dir/inner")).resolves.toBe(false)
     await expect(workspace.exists("other.txt")).resolves.toBe(false)
   })
 
   it("rejects cp and mv of a file into a missing directory without changing the Workspace", async () => {
     const workspace = new MemoryWorkspace({ "a.txt": "a", "dir/x.txt": "x", "dir2/y.txt": "y" })
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({ commands: ["cp", "mv"], cwd: workspaceMountPoint, fs: createWritableWorkspaceFs(workspace) }),
     })
 
     for (const command of ["cp a.txt missing/", "mv a.txt gone/"]) {
-      await expect(runtime.exec(command), command).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("not a directory") })
+      await expect(unwrap(runtime.exec(command)), command).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("not a directory") })
     }
     for (const command of ["cp -r dir newdir/", "mv dir2 moved/"]) {
-      await expect(runtime.exec(command), command).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+      await expect(unwrap(runtime.exec(command)), command).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     }
     expect((await workspace.list("", { recursive: true })).map(entry => entry.path).sort()).toEqual(["a.txt", "dir", "dir/x.txt", "moved", "moved/y.txt", "newdir", "newdir/x.txt"])
   })
@@ -895,7 +899,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 <root>&b;</root>
 `,
     })
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         commands: ["yq"],
         cwd: workspaceMountPoint,
@@ -903,7 +907,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
       }),
     })
 
-    await expect(runtime.exec("yq -p xml -o json '.' input.xml")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("yq -p xml -o json '.' input.xml"))).resolves.toMatchObject({
       exitCode: 127,
       stderr: expect.stringContaining("yq: command not available in browser environments"),
       stdout: "",
@@ -1023,13 +1027,13 @@ describe("@vite-hub/shell just-bash runtime", () => {
     const readFile = workspace.readFile.bind(workspace)
     const failure = new Error("EIO: temporary read failure")
     vi.spyOn(workspace, "readFile").mockRejectedValue(failure)
-    const shell = createShellRuntime({ driver: createJustBashDriver({
+    const shell = useShell({ driver: createJustBashDriver({
       commands: ["printf"],
       cwd: "/workspace",
       fs: createWritableWorkspaceFs(workspace),
     }) })
 
-    await expect(shell.exec("printf 'new content\\n' >> notes.md")).rejects.toBe(failure)
+    await expect(unwrap(shell.exec("printf 'new content\\n' >> notes.md"))).rejects.toMatchObject({ code: "SHELL_COMMAND_FAILED", cause: failure })
     await expect(readFile("notes.md")).resolves.toBe("saved content\n")
   })
 
@@ -1104,13 +1108,13 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it.each(["> data.bin", ">> data.bin", "| tee data.bin"])("preserves binary command bytes through %s", async (destination) => {
     const workspace = new MemoryWorkspace({})
-    const shell = createShellRuntime({ driver: createJustBashDriver({
+    const shell = useShell({ driver: createJustBashDriver({
       commands: ["printf", "base64", "tee"],
       cwd: "/workspace",
       fs: createWritableWorkspaceFs(workspace),
     }) })
 
-    const result = await shell.exec(`printf '%s' 'AID/' | base64 -d ${destination}`)
+    const result = await unwrap(shell.exec(`printf '%s' 'AID/' | base64 -d ${destination}`))
 
     expect(result.exitCode).toBe(0)
     expect(Array.from(await workspace.readFile("data.bin", { encoding: "binary" }) as Uint8Array)).toEqual([0, 128, 255])
@@ -1229,7 +1233,7 @@ describe("@vite-hub/shell analyzer", () => {
       hasHeredocs: true,
       ok: true,
     })
-    await expect(analyzeShellCommand("echo ok", { timeoutMs: 0 })).resolves.toMatchObject({
+    await expect(analyzeShellCommand("echo ok", { timeout: "0ms" })).resolves.toMatchObject({
       ok: false,
       parser: "sh-syntax",
     })
@@ -1250,12 +1254,12 @@ describe("shell timeout policy", () => {
   }
 
   it.each([
-    { policy: 1_000, requested: undefined, timeout: 1_000 },
-    { policy: 1_000, requested: 60_000, timeout: 1_000 },
-    { policy: 1_000, requested: 200, timeout: 200 },
-    { policy: undefined, requested: 200, timeout: 200 },
+    { policy: "1s", requested: undefined, timeout: 1_000 },
+    { policy: "1s", requested: "1m", timeout: 1_000 },
+    { policy: "1s", requested: "200ms", timeout: 200 },
+    { policy: undefined, requested: "200ms", timeout: 200 },
     { policy: undefined, requested: undefined, timeout: undefined },
-  ])("passes the lower of policy $policy and exec $requested to the driver", async ({ policy, requested, timeout }) => {
+  ] as const)("passes the lower of policy $policy and exec $requested to the driver", async ({ policy, requested, timeout }) => {
     let execTimeout: number | undefined
     let processTimeout: number | undefined
     const driver = timeoutDriver("provider", async (command, options) => {
@@ -1265,14 +1269,14 @@ describe("shell timeout policy", () => {
       processTimeout = options?.timeout
       return { id: "worker", command, async stop() { return stoppedProcessObservation(command) } }
     })
-    const session = createShellRuntime({ driver, policy: { timeout: policy } }).createSession()
+    const session = useShell({ driver, policy: { timeout: policy } })
     try {
-      await session.exec("run", { timeout: requested })
-      await session.startProcess("worker", { timeout: requested })
+      await unwrap(session.exec("run", { timeout: requested }))
+      await unwrap(session.startProcess("worker", { timeout: requested }))
       expect(execTimeout).toBe(timeout)
       expect(processTimeout).toBe(timeout)
     }
-    finally { await session.dispose() }
+    finally { await session.close() }
   })
 
   it("enforces the timeout when the driver declares runtime enforcement", async () => {
@@ -1283,8 +1287,8 @@ describe("shell timeout policy", () => {
         resolve({ command, event: "command_finished", exitCode: 0, stderr: "", stdout: "late" })
       })
     }))
-    const runtime = createShellRuntime({ driver, policy: { timeout: 20 } })
-    await expect(runtime.exec("hang", { cwd: "/workspace", timeout: 60_000 })).resolves.toMatchObject({
+    const runtime = useShell({ driver, policy: { timeout: "20ms" } })
+    await expect(unwrap(runtime.exec("hang", { cwd: "/workspace", timeout: "1m" }))).resolves.toMatchObject({
       command: "hang",
       cwd: "/workspace",
       event: "command_timed_out",
@@ -1300,8 +1304,8 @@ describe("shell timeout policy", () => {
     const driver = timeoutDriver("runtime", (_command, options) => new Promise((_resolve, reject) => {
       options?.signal?.addEventListener("abort", () => reject(new DOMException("Driver aborted", "AbortError")), { once: true })
     }))
-    const runtime = createShellRuntime({ driver, policy: { timeout: 20 } })
-    await expect(runtime.exec("hang")).resolves.toMatchObject({ event: "command_timed_out", timedOut: true })
+    const runtime = useShell({ driver, policy: { timeout: "20ms" } })
+    await expect(unwrap(runtime.exec("hang"))).resolves.toMatchObject({ event: "command_timed_out", timedOut: true })
     await new Promise(resolve => setTimeout(resolve, 0))
   })
 
@@ -1315,11 +1319,11 @@ describe("shell timeout policy", () => {
         return stoppedProcessObservation(command)
       },
     }))
-    const session = createShellRuntime({ driver, policy: { timeout: 20 } }).createSession()
-    await session.startProcess("worker", { timeout: 60_000 })
+    const session = useShell({ driver, policy: { timeout: "20ms" } })
+    await unwrap(session.startProcess("worker", { timeout: "1m" }))
     await vi.waitFor(() => expect(stopped).toBe(1))
     await expect(session.listProcesses()).resolves.toEqual([])
-    await session.dispose()
+    await session.close()
     expect(stopped).toBe(1)
   })
 
@@ -1339,14 +1343,14 @@ describe("shell timeout policy", () => {
           })
         }, { once: true })
       }))
-      const session = createShellRuntime({ driver, policy: { timeout: cancellation === "timeout" ? 10 : 60_000 } }).createSession()
-      const rejected = expect(session.startProcess("worker")).rejects.toThrow(cancellation === "timeout" ? "Shell process start timed out after 10ms" : "Shell session is disposed")
-      if (cancellation === "dispose") await session.dispose()
+      const session = useShell({ driver, policy: { timeout: cancellation === "timeout" ? "10ms" : "1m" } })
+      const rejected = expect(unwrap(session.startProcess("worker"))).rejects.toThrow(cancellation === "timeout" ? "Shell process start timed out after 10ms" : "Shell session is closed")
+      if (cancellation === "dispose") await session.close()
       await rejected
       if (settlement === "resolve") await vi.waitFor(() => expect(stopped).toBe(1))
       else expect(stopped).toBe(0)
       await expect(session.listProcesses()).resolves.toEqual([])
-      await session.dispose()
+      await session.close()
     }
   })
 
@@ -1365,22 +1369,22 @@ describe("shell timeout policy", () => {
         },
       }
     })
-    const session = createShellRuntime({ driver, policy: { timeout: 20 } }).createSession()
+    const session = useShell({ driver, policy: { timeout: "20ms" } })
     const started = Date.now()
-    await expect(session.startProcess("worker", { timeout: 60_000 })).rejects.toThrow("[vitehub] Shell process start timed out after 20ms.")
+    await expect(unwrap(session.startProcess("worker", { timeout: "1m" }))).rejects.toThrow("[vitehub] Shell process start timed out after 20ms.")
     expect(Date.now() - started).toBeLessThan(60)
     expect(startSignal?.aborted).toBe(true)
     await vi.waitFor(() => expect(stopped).toBe(1))
     await expect(session.listProcesses()).resolves.toEqual([])
-    await session.dispose()
+    await session.close()
     expect(stopped).toBe(1)
   })
 
   it("bounds a process startup that never resolves", async () => {
     const driver = timeoutDriver("runtime", async command => ({ command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }), () => new Promise(() => {}))
-    const session = createShellRuntime({ driver, policy: { timeout: 20 } }).createSession()
-    await expect(session.startProcess("worker")).rejects.toThrow("[vitehub] Shell process start timed out after 20ms.")
-    await expect(session.dispose()).resolves.toMatchObject({ event: "session_disposed" })
+    const session = useShell({ driver, policy: { timeout: "20ms" } })
+    await expect(unwrap(session.startProcess("worker"))).rejects.toThrow("[vitehub] Shell process start timed out after 20ms.")
+    await expect(session.close()).resolves.toBeUndefined()
   })
 
   it("does not block disposal on a pending runtime-timed startup", async () => {
@@ -1389,11 +1393,11 @@ describe("shell timeout policy", () => {
       startSignal = options?.signal
       return new Promise(() => {})
     })
-    const session = createShellRuntime({ driver, policy: { timeout: 60_000 } }).createSession()
-    const starting = session.startProcess("worker")
-    const rejected = expect(starting).rejects.toThrow("Shell session is disposed")
+    const session = useShell({ driver, policy: { timeout: "1m" } })
+    const starting = unwrap(session.startProcess("worker"))
+    const rejected = expect(starting).rejects.toThrow("Shell session is closed")
     const started = Date.now()
-    await expect(session.dispose()).resolves.toMatchObject({ event: "session_disposed" })
+    await expect(session.close()).resolves.toBeUndefined()
     expect(Date.now() - started).toBeLessThan(1_000)
     await rejected
     expect(startSignal?.aborted).toBe(true)

@@ -5,7 +5,7 @@ import { docsPanelPages, docsSectionPanels } from "@vite-hub/docs/navigation";
 import { createDocsManifest } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
 import config from "../nuxt.config";
-import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, docsPageRedirects } from "../modules/vitehub-docs/redirects";
+import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, docsPageRedirects, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const docsManifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
@@ -227,10 +227,17 @@ describe("docs product navigation", () => {
     expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]).toBeUndefined();
   });
 
+  it("redirects the old Nitro guide and its raw Markdown", () => {
+    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts/nitro-unjs"]?.redirect.to)
+      .toBe("/docs/frameworks/nitro");
+    expect(workerRawMarkdownRedirects.get("/raw/docs/frameworks-hosts/nitro-unjs.md"))
+      .toBe("/raw/docs/frameworks/nitro.md");
+  });
+
   it("preserves old Choices diagnostic and CLI bookmarks", () => {
     const routeRules = createDocsRedirectRouteRules();
     expect(routeRules["/docs/decisions/diagnostics"]?.redirect.to).toBe("/docs/choices/diagnostics");
-    expect(routeRules["/raw/docs/decisions/diagnostics.md"]?.redirect.to).toBe("/raw/docs/choices/diagnostics.md");
+    expect(workerRawMarkdownRedirects.get("/raw/docs/decisions/diagnostics.md")).toBe("/raw/docs/choices/diagnostics.md");
     for (const path of ["/docs/cli", "/docs/cli/primitives"] as const) {
       expect(docsLegacyFragmentRedirects[path]["run-a-decision"]).toBe("/docs/cli/primitives#run-choices");
     }
@@ -255,7 +262,8 @@ describe("docs product navigation", () => {
       expect(findDocsPage(docsManifest, to), to).not.toBeNull();
       expect(routeRules[from]).toEqual({ redirect: { status: 301, to } });
       expect(routeRules[`${from}/`]).toBeUndefined();
-      expect(routeRules[`/raw${from}.md`]).toEqual({ redirect: { status: 301, to: `/raw${to}.md` } });
+      expect(routeRules[`/raw${from}.md`]).toBeUndefined();
+      expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(`/raw${to}.md`);
     }
   });
 

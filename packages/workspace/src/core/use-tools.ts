@@ -4,6 +4,8 @@ import type { ToolSet } from "ai"
 import { createReadonlyFs, createWorkspaceFileRuntime } from "./use.ts"
 import type { ReadonlyWorkspaceFacade, WritableWorkspaceFacade, UseWorkspaceOptions, WorkspaceFacadeToolOptions, WritableWorkspaceFacadeToolOptions, WorkspaceReadTools, WorkspaceWriteTools } from "./use.ts"
 import type { WorkspaceLookupName } from "./types.ts"
+import { createWorkspaceHandle } from "./handle.ts"
+import type { WorkspaceHandle, WritableWorkspaceHandle } from "./handle.ts"
 
 function toReadOperations(options: WorkspaceFacadeToolOptions | undefined): WorkspaceReadOperations {
   return { list: options?.list, materialize: options?.materialize ?? true, read: options?.read, search: options?.search }
@@ -33,10 +35,10 @@ function emptyTools(): ToolSet {
   return {}
 }
 
-export function useWorkspace<Name extends WorkspaceLookupName>(name: Name): ReadonlyWorkspaceFacade<Name>
-export function useWorkspace<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFacade<Name>
-export function useWorkspace<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceFacade<Name>
-export function useWorkspace<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFacade<Name> | WritableWorkspaceFacade<Name> {
+export function useWorkspaceFacade<Name extends WorkspaceLookupName>(name: Name): ReadonlyWorkspaceFacade<Name>
+export function useWorkspaceFacade<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFacade<Name>
+export function useWorkspaceFacade<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceFacade<Name>
+export function useWorkspaceFacade<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFacade<Name> | WritableWorkspaceFacade<Name> {
   const runtime = createWorkspaceFileRuntime(name, options)
   if (runtime.mode === "write") {
     const createTools = (opts?: WritableWorkspaceFacadeToolOptions) => createWorkspaceTools(runtime.workspace, {
@@ -82,4 +84,17 @@ export function useWorkspace<Name extends WorkspaceLookupName>(name: Name, optio
   tools.inspect = createTools as ReadonlyWorkspaceFacade<Name>["tools"]["inspect"]
   tools.none = emptyTools
   return Object.assign(runtime.facade, { tools })
+}
+
+/**
+ * The handle of a Workspace. Each async method returns `[error, data]` and does not throw. `tools` builds Agent tools.
+ * Pass `{ mode: "write" }` for write methods, `snapshot()`, `diff()`, `sync()`, and `startSession()`.
+ */
+export function useWorkspace<Name extends WorkspaceLookupName>(name: Name): WorkspaceHandle<Name>
+export function useWorkspace<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): WorkspaceHandle<Name>
+export function useWorkspace<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceHandle<Name>
+export function useWorkspace<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): WorkspaceHandle<Name> | WritableWorkspaceHandle<Name> {
+  return options?.mode === "write"
+    ? createWorkspaceHandle(useWorkspaceFacade(name, { ...options, mode: "write" }))
+    : createWorkspaceHandle(useWorkspaceFacade(name, { ...options, mode: "read" }))
 }

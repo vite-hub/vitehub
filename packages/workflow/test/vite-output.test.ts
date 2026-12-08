@@ -852,7 +852,7 @@ it("gives a Schedule function the Vercel Workflow IDs of the flow function on ev
 import { message } from "@app/message"
 export default defineWorkflow({ run: async (_event, step) => await step.do("render", async () => message) })
 `)
-  await writeFile(join(rootDir, "src", "nightly.schedule.ts"), `import { defineSchedule } from "@vite-hub/schedule"\nimport { useWorkflow } from "@vite-hub/workflow"\n\nexport default defineSchedule({\n  cron: "0 3 * * *",\n  handler: async () => {\n    const [error] = await useWorkflow("report").start("Ava")\n    if (error) throw error\n  },\n})\n`)
+  await writeFile(join(rootDir, "src", "nightly.schedule.ts"), `import { defineSchedule } from "@vite-hub/schedule"\nimport { useWorkflow } from "@vite-hub/workflow"\n\nexport default defineSchedule({\n  cron: "0 3 * * *",\n  run: async () => {\n    const [error] = await useWorkflow("report").start("Ava")\n    if (error) throw error\n  },\n})\n`)
 
   const ids = (text: string) => [...new Set(text.match(/(?:workflow|step)\/\/\.\/\.vitehub\/workflow\/vercel-native\/[^"]+?\/\/\w+/g))].sort()
   const build = async () => {

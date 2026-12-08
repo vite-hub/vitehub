@@ -28,6 +28,8 @@ describe("canonical page URLs", () => {
     ["/docs/sandbox/server-api", "/docs/sandbox/tasks"],
     ["/docs/sandbox/server-api/", "/docs/sandbox/tasks"],
     ["/raw/docs/sandbox/server-api.md", "/raw/docs/sandbox/tasks.md"],
+    ["/raw/docs/frameworks-hosts/nuxt.md", "/raw/docs/frameworks/nuxt.md"],
+    ["/raw/docs/frameworks-hosts/nuxt-server-auto-imports.md/", "/raw/docs/frameworks/nuxt-server-auto-imports.md"],
   ])("permanently redirects the renamed page %s", async (from, to) => {
     const app = new H3().use(canonicalUrl);
     const response = await app.request(`https://vitehub.dev${from}?ref=docs`);

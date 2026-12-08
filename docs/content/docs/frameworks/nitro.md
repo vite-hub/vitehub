@@ -59,19 +59,19 @@ You get `{"ok":true}`. Your existing routes answer as before.
 
 ## Match your Nitro preset
 
-ViteHub sets the Nitro preset of each build from its `host`. Without `host`, ViteHub detects the host from the build environment and uses `node` on your computer. It does not read `preset` from `nitro.config.ts`.
+ViteHub sets the Nitro preset of each build from its `host`. If you omit `host`, ViteHub checks `preset` in `nitro.config.ts` before it checks the build environment. If neither names a host, it uses `node`.
 
-If `nitro.config.ts` selects a preset, set the matching `host` in `vitehub()`:
+If you set both `preset` and `host`, they must name the same target:
 
 | `preset` in `nitro.config.ts` | `host` in `vitehub()` |
 | --- | --- |
-| `node-server` | `node`, or leave it out |
+| `node-server` | `node` |
 | `cloudflare-module` | `cloudflare` |
 | `vercel` | `vercel` |
 | `netlify` | `netlify` |
 | `deno-server` or `deno-deploy` | `deno` |
 
-For example, for an app with `preset: "cloudflare-module"`:
+For example, for an app with `preset: "cloudflare-module"`, set `host: "cloudflare"` if you want to name the host in both configs. Set it explicitly if your ViteHub version does not detect the host from `nitro.config.ts`.
 
 ```ts [vite.config.ts]
 import { defineConfig } from "vite"
@@ -83,7 +83,7 @@ export default defineConfig({
 })
 ```
 
-Without the matching `host`, a local build writes Node output. `NITRO_PRESET` or `SERVER_PRESET` for another host fails the build. See [Choose a host](/docs/frameworks-hosts#choose-a-host).
+A preset that names a different host stops the build with [`VITE_HUB_HOST_PRESET_CONFLICT`](/docs/development/diagnostics/vite_hub_host_preset_conflict). See [Choose a host](/docs/frameworks-hosts#choose-a-host) for the full detection order.
 
 ## What ViteHub changes
 
@@ -205,7 +205,9 @@ Your code uses the Runtime Helpers or the stable server handler of each package,
 
 ## Next steps
 
+- Use [Nuxt](/docs/frameworks/nuxt) for the Nuxt module.
 - Save and read a value in [First Server Primitive](/docs/getting-started/first-server-primitive).
 - Use [Runtime and host support](/docs/frameworks-hosts/support-matrix) for the complete matrix.
 - Use [Provider output](/docs/reference/provider-output) for generated Nitro and host files.
+- Use [Import paths](/docs/reference/import-paths) for public imports.
 - Read [ViteHub and Nitro](/docs/compare/nitro) to decide what stays in Nitro.

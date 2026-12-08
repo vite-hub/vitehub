@@ -40,7 +40,7 @@ import { hubRealtime } from "@vite-hub/realtime/vite"
 import { hubSchedule } from "@vite-hub/schedule/vite"
 import { viteHubUIIcons } from "@vite-hub/ui/nuxt"
 import type { ConfigEnv, Plugin, PluginOption, Rolldown, UserConfig } from "vite"
-import type { BlobOptions } from "@vite-hub/blob"
+import type { BlobOptions } from "@vite-hub/blob/types"
 import { getConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { forgetPackageChecks } from "../src/internal/optional-owners.ts"
 
@@ -1345,7 +1345,7 @@ describe("ViteHub Nuxt integration", () => {
     expect(transform).toHaveBeenCalledWith("t`Payment received`", "/server/api/pay.ts", { moduleType: "js", ssr: true })
   })
 
-  it("bundles the Schedule registry for runSchedule() in Nitro-only replay", async () => {
+  it("bundles the Schedule registry for useSchedule() in Nitro-only replay", async () => {
     const configResolved = vi.fn()
     mocks.vitehub.mockReturnValue([{
       name: "@vite-hub/schedule/vite",
@@ -3355,7 +3355,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await mkdir(resolve(definition, ".."), { recursive: true })
     await writeFile(
       definition,
-      `export default defineSchedule({ cron: "0 9 * * *", handler() { throw new Error("The Console must not evaluate Schedule Definitions during discovery.") } })\n`,
+      `export default defineSchedule({ cron: "0 9 * * *", run() { throw new Error("The Console must not evaluate Schedule Definitions during discovery.") } })\n`,
     )
     try {
       const development = createNuxt(true)
@@ -3395,8 +3395,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const replayedDefinition = `${tmp}/vitehub-nuxt/replayed/schedules/inactive.ts`
     await mkdir(resolve(runtimeDefinition, ".."), { recursive: true })
     await mkdir(resolve(replayedDefinition, ".."), { recursive: true })
-    await writeFile(runtimeDefinition, `export default defineSchedule({ cron: "0 9 * * *", handler() {} })\n`)
-    await writeFile(replayedDefinition, `export default defineSchedule({ cron: "0 10 * * *", handler() {} })\n`)
+    await writeFile(runtimeDefinition, `export default defineSchedule({ cron: "0 9 * * *", run() {} })\n`)
+    await writeFile(replayedDefinition, `export default defineSchedule({ cron: "0 10 * * *", run() {} })\n`)
     const development = createNuxt(true, [{
       name: "vite-hub/schedule-replay",
       config(config: UserConfig & { schedule?: { projectRoot?: string } }) {
@@ -5130,7 +5130,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...names("vite-hub/kv", "kv"),
       ...names("vite-hub/queue", "defineQueue", "useQueue"),
       ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"),
-      ...names("vite-hub/schedule", "cancelSchedule", "getSchedule", "listSchedules", "startSchedule"),
+      ...names("vite-hub/schedule", "useSchedule"),
       ...names("vite-hub/source", "useSource"),
     ])
   })

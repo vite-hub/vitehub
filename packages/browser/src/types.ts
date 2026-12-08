@@ -1,7 +1,10 @@
 import type {
+  Duration,
   MaybePromise,
+  Result,
   TraceEvent,
 } from "@vite-hub/runtime"
+import type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 
 export type BrowserEngine = "chromium" | "kitesurf"
 
@@ -17,6 +20,76 @@ export type BrowserAction =
   | "snapshot"
 
 export type BrowserActionInput = string | ({ url?: string } & Record<string, unknown>)
+
+/** One node of the accessibility tree that `accessibilityTree()` returns. */
+export interface BrowserAccessibilityNode {
+  children?: BrowserAccessibilityNode[]
+  name?: string
+  role: string
+}
+
+/** The elements that one selector of `scrape({ elements })` matched. Positions and sizes are in CSS pixels. */
+export interface BrowserScrapeResult {
+  results: Array<{
+    attributes: Array<{ name: string, value: string }>
+    height: number
+    html: string
+    left: number
+    text: string
+    top: number
+    width: number
+  }>
+  selector: string
+}
+
+/** The HTML of the page and a base64 screenshot of it. */
+export interface BrowserSnapshot {
+  content: string
+  screenshot: string
+}
+
+/** The data of each Browser action. */
+export interface BrowserActionData {
+  accessibilityTree: BrowserAccessibilityNode | null
+  content: string
+  json: unknown
+  links: string[]
+  markdown: string
+  pdf: Uint8Array<ArrayBuffer>
+  scrape: BrowserScrapeResult[]
+  screenshot: Uint8Array<ArrayBuffer>
+  snapshot: BrowserSnapshot
+}
+
+/** Why a Browser action returned an error. A driver whose `capabilities.actions` lacks the action returns `BROWSER_OPERATION_UNSUPPORTED`. */
+export type BrowserActionErrorCode = "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED"
+
+/** One Browser action: `[error, data]`, never a throw. */
+export type BrowserActionResult<TAction extends BrowserAction> = Promise<Result<BrowserActionData[TAction], BrowserActionErrorCode>>
+
+/** What `useBrowser()` returns. Each action loads the page at `input` (a URL, or `{ url, ...options }`) and returns `[error, data]`. */
+export interface BrowserHandle {
+  /** What the driver of this build can do, or `undefined` when the build has no Browser driver. */
+  readonly capabilities: BrowserCapabilities | undefined
+  /** The accessibility tree of the page. */
+  accessibilityTree(input: BrowserActionInput): BrowserActionResult<"accessibilityTree">
+  /** The HTML of the page, with the changes that its scripts made. */
+  content(input: BrowserActionInput): BrowserActionResult<"content">
+  /** Data from the page in the shape that `prompt` or `response_format` asks for. */
+  json(input: BrowserActionInput): BrowserActionResult<"json">
+  /** The URLs of the links on the page. */
+  links(input: BrowserActionInput): BrowserActionResult<"links">
+  /** The page as Markdown. */
+  markdown(input: BrowserActionInput): BrowserActionResult<"markdown">
+  /** The page as PDF bytes. */
+  pdf(input: BrowserActionInput): BrowserActionResult<"pdf">
+  /** The elements that `elements` selects. */
+  scrape(input: BrowserActionInput): BrowserActionResult<"scrape">
+  /** The page as image bytes. */
+  screenshot(input: BrowserActionInput): BrowserActionResult<"screenshot">
+  /** The HTML and a screenshot of the page. */
+  snapshot(input: BrowserActionInput): BrowserActionResult<"snapshot">
+}
 
 export interface BrowserContentOptions {
   /** `"html"` returns the rendered HTML. `"markdown"` returns the page as Markdown, for a model or a search index. Default `"html"`. */
@@ -46,6 +119,8 @@ export interface BrowserExtensions {
 export type BrowserIsolation = "process" | "provider" | "trusted-host"
 
 export interface BrowserDriverInfo {
+  /** What the driver can do, from `defineDriverCapabilities()`. `open({ require })` reads it. */
+  capabilities?: BrowserCapabilities
   features: BrowserFeatures
   isolation: BrowserIsolation
   name: string
@@ -55,6 +130,18 @@ export interface BrowserDriverOpenOptions {
   /** Unpacked Chromium extensions to load. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
   idleTimeoutMs?: number
+  /**
+   * The capabilities that the session needs, such as `["liveHandoff"]`. The driver picks a browser that has them, and
+   * `open()` throws `BROWSER_OPERATION_UNSUPPORTED` when the driver cannot.
+   */
+  require?: readonly BrowserRequirement[]
+  /** The page size that the session needs. A Browser Definition passes its `viewport`. */
+  viewport?: BrowserViewport
+}
+
+export interface BrowserOpenOptions extends Omit<BrowserDriverOpenOptions, "idleTimeoutMs"> {
+  /** How long an idle session stays open, such as `"2m"`. Only Cloudflare Browser Run supports it. */
+  idleTimeout?: Duration
 }
 
 export interface BrowserDriverSession<TConnection = unknown> {
@@ -115,7 +202,8 @@ export interface BrowserSessionRef {
 export interface BrowserHandoffOptions {
   audience: string
   mode: "live"
-  ttl?: number
+  /** How long the ref stays valid, such as `"30s"`. Default `"1m"`. */
+  ttl?: Duration
 }
 
 export interface BrowserClaimOptions {
@@ -131,13 +219,15 @@ export interface BrowserSession<TConnection = unknown> {
 }
 
 export interface BrowserClient<TConnection = unknown> {
+  /** What the driver can do, or `undefined` for a driver without capabilities. */
+  readonly capabilities: BrowserCapabilities | undefined
   claim(ref: BrowserSessionRef, options: BrowserClaimOptions): Promise<BrowserSession<TConnection>>
-  open(options?: BrowserDriverOpenOptions): Promise<BrowserSession<TConnection>>
+  open(options?: BrowserOpenOptions): Promise<BrowserSession<TConnection>>
 }
 
 export interface BrowserPolicy {
-  handoffTtl?: number
-  idleTimeoutMs?: number
+  handoffTtl?: Duration
+  idleTimeout?: Duration
 }
 
 export interface CreateBrowserOptions<TConnection> {
@@ -153,29 +243,37 @@ export interface BrowserLocatorOptions {
 
 export interface BrowserLocatorWaitOptions {
   state?: "visible"
-  timeoutMs?: number
+  timeout?: Duration
 }
 
 export interface BrowserLocator {
+  /** Returns the value of an attribute of the first match, or `null` when it has none. */
+  attribute(name: string): Promise<string | null>
   click(): Promise<void>
   count(): Promise<number>
   fill(value: string): Promise<void>
+  /** Moves the pointer over the first match. */
+  hover(): Promise<void>
   inputValue(): Promise<string>
+  /** Picks the option of a `<select>` by its value. */
+  select(value: string): Promise<void>
+  /** Returns the text content of the first match. */
+  text(): Promise<string>
   waitFor(options?: BrowserLocatorWaitOptions): Promise<void>
 }
 
 export interface BrowserPageGotoOptions {
-  timeoutMs?: number
+  timeout?: Duration
 }
 
 export interface BrowserScreenshotOptions {
   /** The image format. Default `"png"`. */
   type?: "jpeg" | "png" | "webp"
-  /** The quality of a `"jpeg"` or `"webp"` image, an integer from 0 to 100 (1 to 100 on Kitesurf). */
+  /** The quality of a `"jpeg"` or `"webp"` image, an integer from 0 to 100. On Cloudflare, `0` needs a session that `require: ["fullChromium"]` opens. */
   quality?: number
   /** Captures the full height of the page, not only the viewport. */
   fullPage?: boolean
-  /** Multiplies the image dimensions. `0.5` halves them. Default `1`, the only scale on Kitesurf. */
+  /** Multiplies the image dimensions. `0.5` halves them. Default `1`. On Cloudflare, open the session with `require: ["scale"]`. */
   scale?: number
 }
 
@@ -202,6 +300,8 @@ export interface BrowserPage {
   addStyle(css: string): Promise<void>
   /** Returns the HTML of the page, with the changes that its scripts made. */
   content(): Promise<string>
+  /** Returns the cookies that the browser sends to the URL of the current page. */
+  cookies(): Promise<BrowserCookie[]>
   /**
    * Runs a function or an expression in the page and returns its JSON value. The function cannot use variables from
    * the server code: pass them as `arg`, which must be JSON.
@@ -211,12 +311,18 @@ export interface BrowserPage {
   evaluate<TArg, TResult>(fn: (arg: TArg) => TResult, arg: TArg): Promise<Awaited<TResult>>
   goto(url: string, options?: BrowserPageGotoOptions): Promise<void>
   locator(selector: string, options?: BrowserLocatorOptions): BrowserLocator
+  /** Returns the page as a PDF, with its backgrounds. */
+  pdf(): Promise<Uint8Array<ArrayBuffer>>
   press(key: string): Promise<void>
   /** Returns the image bytes. Without `fullPage`, the image has the size of the viewport times `scale`. */
-  screenshot(options?: BrowserScreenshotOptions): Promise<Uint8Array>
+  screenshot(options?: BrowserScreenshotOptions): Promise<Uint8Array<ArrayBuffer>>
   /** Sets cookies in the browser. Requests that match a cookie send it, from the next request. */
   setCookies(cookies: BrowserCookie[]): Promise<void>
   title(): Promise<string>
+  /** Returns the URL of the current page, after redirects. */
+  url(): Promise<string>
+  /** Waits until the document has loaded, which a click that starts a navigation can leave pending. */
+  waitForLoad(options?: BrowserPageGotoOptions): Promise<void>
 }
 
 export interface BrowserPageSession {
@@ -228,8 +334,7 @@ export interface BrowserPageSession {
 
 export interface BrowserDefinitionBrowser {
   content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string>
-  open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession>
-  run(action: BrowserAction, input: BrowserActionInput): Promise<Response>
+  open(options?: BrowserOpenOptions): Promise<BrowserPageSession>
 }
 
 export interface BrowserDefinitionContext {
@@ -263,8 +368,6 @@ export interface BrowserDefinition<TInput = unknown, TResult = unknown> extends 
   handler: BrowserDefinitionHandler<TInput, TResult>
 }
 
-export type BrowserRunResult = Response
-
 export type BrowserDefinitionRegistry = Record<
   string,
   BrowserDefinition | (() => Promise<BrowserDefinition | { default?: BrowserDefinition }>)
@@ -286,7 +389,6 @@ export type BrowserHostDriver = "cdp" | "cloudflare" | "local"
 
 export interface BrowserRuntimeConfig {
   binding: string
-  engine: BrowserEngine
   driver?: BrowserHostDriver
   getWorkerEnv?: () => Record<string, unknown> | undefined
   host?: string
