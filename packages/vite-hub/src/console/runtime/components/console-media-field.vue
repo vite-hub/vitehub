@@ -248,6 +248,5 @@ const meta = computed(() => {
   background: var(--foreground);
   display: block;
   height: 100%;
-  transition: width 120ms ease-out;
 }
 </style>
