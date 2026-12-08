@@ -10,7 +10,7 @@ This page covers generated output and the Cloudflare Artifacts Store. A Store ke
 
 ## Compare the Stores
 
-`ws.capabilities` returns these flags for the Store of a writable Workspace. You can read it before the first Workspace call. If the Store is not yet known, every flag is `false` with a reason; read the property again after a Workspace call loads the Definition.
+`ws.capabilities` returns these flags for the Store of a writable Workspace. You can read it before the first Workspace call. If the Store is not yet known, every flag is `false` with a reason; call `await ws.loadCapabilities()` to load the Definition and get `[error, capabilities]`.
 
 | Capability | Local | Memory | GitHub | Cloudflare Artifacts | Vercel Blob | Blob + Database |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -64,10 +64,11 @@ export type WorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
     tools: WorkspaceReadToolSet
   }
 
-/** The handle that `useWorkspace(name, { mode: "write" })` returns. Each async method returns `[error, data]`. `capabilities` tells what the Store can do. `tools` builds Agent tools. */
+/** The handle that `useWorkspace(name, { mode: "write" })` returns. Each async method returns `[error, data]`. `capabilities` tells what the Store can do, and `loadCapabilities()` loads the Workspace to read them. `tools` builds Agent tools. */
 export type WritableWorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
   ResultMethods<Omit<WritableWorkspaceFiles<Name>, "fs" | "history" | "capabilities" | "storeCapabilities">> & {
     readonly capabilities: WorkspaceCapabilities
+    loadCapabilities(): Promise<WorkspaceResult<WorkspaceCapabilities>>
     fs: WritableWorkspaceHandleFs<Name>
     history: ResultHistory<WorkspaceHistory>
     tools: WorkspaceWriteToolSet
@@ -157,6 +158,11 @@ export function createWorkspaceHandle(facade: ReadonlyWorkspaceFacade | Writable
   // SAFETY: `resultMethods` maps the facade members one to one, so the handle has the shape of the facade with results.
   const handle = { ...resultMethods(methods), fs: resultMethods(fs), history: historyResult(history), tools } as WorkspaceHandle | WritableWorkspaceHandle
   if ("capabilities" in facade) {
+    const { capabilities } = facade
+    Object.defineProperty(handle, "loadCapabilities", {
+      enumerable: true,
+      value: async () => await workspaceResult(async () => await capabilities()),
+    })
     Object.defineProperty(handle, "capabilities", {
       enumerable: true,
       get() {

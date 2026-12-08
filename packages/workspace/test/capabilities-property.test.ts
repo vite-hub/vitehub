@@ -33,6 +33,22 @@ it("never throws when the build could not read the Store, and narrows after the 
   expect(ws.capabilities).toBe(memoryStoreCapabilities)
 })
 
+it("loads the Store flags with loadCapabilities() when the build could not read the Store", async () => {
+  setWorkspaceRegistry({ notes: async () => ({ default: { store: { driver: "memory" as const } } }) })
+  const ws = useWorkspace("notes", { mode: "write" })
+
+  await expect(ws.loadCapabilities()).resolves.toEqual([undefined, memoryStoreCapabilities])
+  expect(ws.capabilities).toBe(memoryStoreCapabilities)
+})
+
+it("returns the load failure from loadCapabilities() as a result", async () => {
+  setWorkspaceRegistry({ notes: async () => { throw new Error("broken Definition") } })
+  const [error, capabilities] = await useWorkspace("notes", { mode: "write" }).loadCapabilities()
+
+  expect(capabilities).toBeUndefined()
+  expect(error?.code).toMatch(/^WORKSPACE_/)
+})
+
 it("writes the static Store of each Definition into the generated registry", () => {
   const contents = createWorkspaceVirtualRegistryContents(
     [{ handler: "/app/server/workspaces/docs.ts", name: "docs", path: "/app/server/workspaces/docs.ts" }, { handler: "/app/server/workspaces/notes.ts", name: "notes", path: "/app/server/workspaces/notes.ts" }],

@@ -117,7 +117,7 @@ const unknownStoreCapabilities = defineDriverCapabilities("store", {
   gitAuthor: "The Workspace Store does not declare that it gives an author to Git commits.",
 })
 
-const pendingReason = "ViteHub cannot read this Workspace Store before the Workspace loads. Read `capabilities` again after the first Workspace call."
+const pendingReason = "ViteHub cannot read this Workspace Store before the Workspace loads. Call `loadCapabilities()` to load the Workspace and read the flags of its Store."
 
 export const pendingStoreCapabilities = defineDriverCapabilities("store", {
   persistent: false,
