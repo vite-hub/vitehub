@@ -108,7 +108,7 @@ export function createClientRateLimit(options: ClientRateLimitOptions): (request
       if (decision && cause === undefined) return { allowed: true }
       const limited = limitedDecision(error)
       if (limited) return limited
-      console.error(`[vitehub] ${options.unavailable}, so it counts it in the memory of this process.`, error ?? cause)
+      console.error(`[vitehub] ${options.unavailable}, so it counts it in the memory of this process.`, isObject(error) && "cause" in error ? error.cause : error ?? cause)
     }
     return memory(key, policy)
   }
