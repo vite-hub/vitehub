@@ -42,7 +42,7 @@ export const consoleFeatureOperations = {
   },
   contentOperations: {
     fix: "Add a Content Definition in `server/content.ts`.",
-    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "remove", "render", "resolve", "restore", "revisions", "save", "schedule", "schedules", "schema", "share", "show", "sitemap", "status", "unpin", "unschedule"] },
+    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "remove", "rename", "render", "resolve", "restore", "revisions", "save", "schedule", "schedules", "schema", "share", "show", "sitemap", "status", "unpin", "unschedule"] },
   },
   databaseConsoleOperations: {
     fix: setFeature("database"),
