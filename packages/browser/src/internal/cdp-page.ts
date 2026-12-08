@@ -22,7 +22,6 @@ import type {
 } from "../types.ts"
 
 const DEFAULT_TIMEOUT_MS = 30_000
-const blockedNavigationErrors: ReadonlySet<string> = new Set(["net::ERR_BLOCKED_BY_CLIENT", "net::ERR_EMPTY_RESPONSE", "net::ERR_TUNNEL_CONNECTION_FAILED"])
 
 interface AttachedPage {
   page: BrowserPage
@@ -45,6 +44,8 @@ interface QueuedPageOperation<TResult> {
   promise: Promise<TResult>
   release(): void
 }
+
+const blockedNavigationErrors: ReadonlySet<string> = new Set(["net::ERR_BLOCKED_BY_CLIENT", "net::ERR_EMPTY_RESPONSE", "net::ERR_TUNNEL_CONNECTION_FAILED"])
 
 const namedKeyMetadata: Record<string, { code: string, virtualKeyCode: number }> = {
   ArrowDown: { code: "ArrowDown", virtualKeyCode: 40 },
