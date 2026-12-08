@@ -108,9 +108,9 @@ export default defineEventHandler(async (event) => {
   const { text } = body
   const sandbox = useSandbox()
   try {
-    const [writeError] = await sandbox.files.writeFile('notes.txt', text)
+    const [writeError] = await sandbox.fs.writeFile('notes.txt', text)
     if (writeError) throw writeError
-    const [error, notes] = await sandbox.files.readFile('notes.txt')
+    const [error, notes] = await sandbox.fs.readFile('notes.txt')
     if (error) throw error
     return { notes }
   }

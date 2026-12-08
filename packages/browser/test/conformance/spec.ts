@@ -1,6 +1,7 @@
 import { createServer } from "node:http"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { ok } from "../result.ts"
 
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
 import { createBrowserActions } from "../../src/internal/browser-actions.ts"
@@ -80,8 +81,8 @@ export function defineBrowserConformance(host: BrowserConformanceHost): void {
     const browser = createBrowserActions({ capabilities: host.capabilities, connect: host.connect })
     const withPage = <TResult>(run: (context: { page: BrowserPage, session: BrowserPageSession }) => Promise<TResult>, options: BrowserOpenOptions = {}) => {
       const definition = defineBrowser({
-        async handler(_input: undefined, { browser }) {
-          const session = await browser.open({ ...host.open, ...options })
+        async run(_input: undefined, { browser }) {
+          const session = await ok(browser.open({ ...host.open, ...options }))
           return await run({ page: session.page, session })
         },
       })
@@ -116,7 +117,7 @@ export function defineBrowserConformance(host: BrowserConformanceHost): void {
 
     defineCapabilityConformance({
       capabilities: host.capabilities,
-      facts: ["fullChromium", "idleTimeout", "liveHandoff", "scale"],
+      facts: ["extensions", "fullChromium", "idleTimeout", "liveHandoff", "scale"],
       operations: {},
       primitive: "BROWSER",
     })
@@ -310,11 +311,11 @@ export function defineBrowserConformance(host: BrowserConformanceHost): void {
 
     it("inspects a session with the same fields on every driver", () => withPage(async ({ session }) => {
       const info = session.inspect()
-      expect(Object.keys(info).sort()).toEqual(expect.arrayContaining(["features", "id", "provider", "state"]))
+      expect(Object.keys(info).sort()).toEqual(expect.arrayContaining(["driver", "features", "id", "state"]))
       expect(info).toMatchObject({
         features: { liveHandoff: expect.any(Boolean) },
         id: session.id,
-        provider: host.driver,
+        driver: host.driver,
         state: expect.any(String),
       })
     }))

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path"
 import { loadConfigFromFile } from "vite"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -196,6 +196,7 @@ export function hubSync(options: HubSyncOptions = {}): Plugin & { vitehub: { dat
         const { mount } = viteHubPageToolsBase(config)
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addHandler({ handler, lazy: false, route: `${mount}${syncRouteBase}/**` })
+        addViteHubRouteBaseModule(kit, config)
         Reflect.set(config, "nitro", kit.config)
         await installStandaloneOperationRpc(config, env?.command ?? "build", imports.operations)
       },

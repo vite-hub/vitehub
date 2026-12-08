@@ -6,7 +6,7 @@ navigation.order: 4
 icon: i-lucide-files
 ---
 
-`sandbox.files` has the file grammar that Workspace and Shell share. Each method returns `[error, data]`. A relative path starts at the working folder of the Sandbox. A path that does not exist returns `SANDBOX_FILE_NOT_FOUND`, and a failed driver returns `SANDBOX_FILE_FAILED`.
+`sandbox.fs` has the file grammar that Workspace and Shell share. Each method returns `[error, data]`. A relative path starts at the working folder of the Sandbox. A path that does not exist returns `SANDBOX_FILE_NOT_FOUND`, and a failed driver returns `SANDBOX_FILE_FAILED`.
 
 | Method | Returns |
 | --- | --- |
@@ -31,9 +31,9 @@ import { useSandbox } from 'vite-hub/sandbox'
 export async function readReport(id: string) {
   const sandbox = useSandbox(id)
   try {
-    const [error, text] = await sandbox.files.readFile('report.json')
+    const [error, text] = await sandbox.fs.readFile('report.json')
     if (error) throw error
-    const [binaryError, bytes] = await sandbox.files.readFile('report.png', { encoding: 'binary' })
+    const [binaryError, bytes] = await sandbox.fs.readFile('report.png', { encoding: 'binary' })
     if (binaryError) throw binaryError
     return { report: JSON.parse(text), image: bytes.byteLength }
   }
@@ -53,9 +53,9 @@ import { useSandbox } from 'vite-hub/sandbox'
 export async function upload(id: string, body: ReadableStream<Uint8Array>) {
   const sandbox = useSandbox(id)
   try {
-    const [textError] = await sandbox.files.writeFile('src/index.ts', 'export default 1', { recursive: true })
+    const [textError] = await sandbox.fs.writeFile('src/index.ts', 'export default 1', { recursive: true })
     if (textError) throw textError
-    const [streamError] = await sandbox.files.writeFile('data/upload.bin', body, { recursive: true })
+    const [streamError] = await sandbox.fs.writeFile('data/upload.bin', body, { recursive: true })
     if (streamError) throw streamError
   }
   finally {
@@ -73,7 +73,7 @@ import { useSandbox } from 'vite-hub/sandbox'
 
 export async function copyOut(id: string): Promise<Response> {
   const sandbox = useSandbox(id)
-  const [error, stream] = await sandbox.files.readFile('out/archive.tar', { encoding: 'stream' })
+  const [error, stream] = await sandbox.fs.readFile('out/archive.tar', { encoding: 'stream' })
   if (error) {
     await sandbox.close()
     throw error
@@ -120,11 +120,11 @@ import { useSandbox } from 'vite-hub/sandbox'
 export async function tidy(id: string) {
   const sandbox = useSandbox(id)
   try {
-    const [error, entries] = await sandbox.files.list('.', { recursive: true })
+    const [error, entries] = await sandbox.fs.list('.', { recursive: true })
     if (error) throw error
     const logs = entries.filter(entry => entry.type === 'file' && entry.name.endsWith('.log'))
-    for (const log of logs) await sandbox.files.rm(log.path, { force: true })
-    await sandbox.files.rename('dist', 'release')
+    for (const log of logs) await sandbox.fs.rm(log.path, { force: true })
+    await sandbox.fs.rename('dist', 'release')
     return logs.length
   }
   finally {
@@ -142,11 +142,11 @@ import { useSandbox } from 'vite-hub/sandbox'
 
 export async function keepNotes() {
   const first = useSandbox('review-985', { driver: 'vercel' })
-  await first.files.writeFile('notes.txt', 'step 1 done')
+  await first.fs.writeFile('notes.txt', 'step 1 done')
   await first.close()
 
   const again = useSandbox('review-985', { driver: 'vercel' })
-  const [error, notes] = await again.files.readFile('notes.txt')
+  const [error, notes] = await again.fs.readFile('notes.txt')
   await again.destroy()
   if (error) throw error
   return notes
