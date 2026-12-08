@@ -62,7 +62,7 @@ Run history goes to KV when it is configured, to the `vitehub_schedule_kv` table
 
 When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`. Each Schedule that code starts with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code) is one Workflow instance. A one-time Schedule sleeps until `at` and then runs. A cron Schedule runs the occurrences of a 6-hour window, then starts the instance of the next window. The host adds no cron tick and no KV store for started Schedules.
 
-Started Schedules need [Workflow](/docs/workflow). Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`. Without it, the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). The `details` and `list` rows of the table above say what `get()` and `list()` return on each host. Check `useSchedule(name).capabilities` in code.
+Started Schedules need [Workflow](/docs/workflows). Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`. Without it, the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). The `details` and `list` rows of the table above say what `get()` and `list()` return on each host. Check `useSchedule(name).capabilities` in code.
 
 ## Provider output
 

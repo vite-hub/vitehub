@@ -68,7 +68,7 @@ Each method returns `[error, data]` and does not throw. A one-time Schedule ends
 
 ### How started Schedules run
 
-When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`. Each started Schedule is one instance of it, on the [Workflow](/docs/workflow) driver of the host. Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`. Without it, a build that has a Definition without `cron` fails with `SCHEDULE_WORKFLOW_MISSING`.
+When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`. Each started Schedule is one instance of it, on the [Workflow](/docs/workflows) driver of the host. Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`. Without it, a build that has a Definition without `cron` fails with `SCHEDULE_WORKFLOW_MISSING`.
 
 - A one-time Schedule sleeps until `at`, runs once, and then ends.
 - A cron Schedule runs the cron minutes of a 6-hour window, then starts the instance of the next window, `<id>-<window>`. `cancel(id)` stops the instance of the current window.
