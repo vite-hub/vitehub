@@ -6,7 +6,7 @@ import { inspect } from "node:util"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { hostBrowserDriver } from "../src/internal/host-driver.ts"
-import { cdpBrowser } from "../src/providers/cdp.ts"
+import { cdpBrowser } from "../src/drivers/cdp.ts"
 
 import type { IncomingHttpHeaders, Server } from "node:http"
 import type { Duplex } from "node:stream"

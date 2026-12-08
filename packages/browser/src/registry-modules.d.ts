@@ -23,5 +23,5 @@ declare module "#vitehub/browser/chromium" {
 }
 
 declare module "#vitehub/browser/local" {
-  export const localBrowser: typeof import("./providers/local.ts").localBrowser
+  export const localBrowser: typeof import("./drivers/local.ts").localBrowser
 }
