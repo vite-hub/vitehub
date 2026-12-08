@@ -12,8 +12,8 @@ import { getHostingProvider, resolveHostPreset } from "@vite-hub/internal/hostin
 
 import { createWorkspaceDefinitionLoader, loadDiscoveredWorkspaceDefinition, resolveWorkspaceDefinitionModule } from "../../build/assets.ts"
 import { collectWorkspaceContributions } from "../../build/contributions.ts"
-import { createWorkspaceRegistryContents, discoverViteWorkspaceDefinitions } from "../../build/discovery.ts"
-import { initializeWorkspaceAssetRegistry, refreshWorkspaceBuildState, syncWorkspaceBuildAssets } from "../../build/integration.ts"
+import { contributedWorkspaceSource, createWorkspaceRegistryContents, createWorkspaceVirtualRegistryContents, discoverViteWorkspaceDefinitions } from "../../build/discovery.ts"
+import { initializeWorkspaceAssetRegistry, refreshWorkspaceManifest, syncWorkspaceBuildAssets } from "../../build/integration.ts"
 import { workspaceSuffixPattern } from "../../build/workspace-config.ts"
 import { createWorkspaceCliContributor } from "../../cli.ts"
 import { normalizeWorkspaceOptions } from "../../config.ts"
@@ -30,13 +30,13 @@ import type { AliasOptions, HmrContext, Plugin, ResolvedConfig, UserConfig, Vite
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { CloudflareProviderDeploymentOutputStateReader, ProviderDeploymentOutputWriter } from "@vite-hub/internal/build/deployment-output"
 import type { CollectedWorkspaceContribution } from "../../build/contributions.ts"
-import type { DiscoveredWorkspaceDefinition } from "../../build/discovery.ts"
+import type { DiscoveredWorkspaceDefinition, StaticWorkspaceStores } from "../../build/discovery.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import type { WorkspaceBuildState } from "../../build/integration.ts"
 import type { ResolvedWorkspaceModuleOptions, WorkspaceDefinitionInput, WorkspaceOptions } from "../../core/types.ts"
 import type { WorkspaceDevTokenOptions } from "../../server.ts"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
+import type { Expression, ScannedModule } from "@vite-hub/internal/build/scan-module"
 import { workspaceErrorDiagnostics } from "../../error-diagnostics.ts"
 import { isObject } from "@vite-hub/internal/object"
 
@@ -77,28 +77,6 @@ async function readSourceModule(file: string): Promise<{ file: string, source: s
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     }
   }
-}
-
-interface BabelNode {
-  arguments?: BabelNode[]
-  callee?: BabelNode
-  computed?: boolean
-  declaration?: BabelNode
-  expression?: BabelNode
-  imported?: BabelNode
-  key?: { name?: unknown, type?: string, value?: unknown }
-  kind?: string
-  name?: string
-  properties?: BabelNode[]
-  source?: BabelNode
-  type?: string
-  value?: BabelNode | unknown
-}
-
-interface BabelNodePath {
-  node: BabelNode
-  parentPath?: BabelNodePath
-  scope: { getBinding: (name: string) => { path: BabelNodePath } | undefined }
 }
 
 function vercelFunctionRuntimePackages() {
@@ -146,87 +124,88 @@ function resolveOwnedCloudflareArtifacts(
   })
 }
 
-function unwrapBabelExpression(node: BabelNode | undefined): BabelNode | undefined {
-  if (node?.type === "TSAsExpression" || node?.type === "TSSatisfiesExpression" || node?.type === "TSTypeAssertion") {
-    return unwrapBabelExpression(node.expression)
-  }
-  return node
+function callsWorkspaceImport(node: Expression | undefined, module: ScannedModule, name: string, entry = ""): boolean {
+  if (node?.type !== "CallExpression" || node.callee.type !== "Identifier") return false
+  const localName = node.callee.name
+  return module.program.body.some(statement => statement.type === "ImportDeclaration"
+    && statement.importKind !== "type"
+    && (statement.source.value === `@vite-hub/workspace${entry}` || statement.source.value === `vite-hub/workspace${entry}`)
+    && statement.specifiers.some(specifier => specifier.type === "ImportSpecifier"
+      && specifier.importKind !== "type"
+      && specifier.imported.type === "Identifier"
+      && specifier.imported.name === name
+      && specifier.local.name === localName))
 }
 
-function babelCallsWorkspaceImport(node: BabelNode | undefined, path: BabelNodePath, name: string, entry = ""): boolean {
-  if (node?.type !== "CallExpression" || node.callee?.type !== "Identifier" || !node.callee.name) return false
-  const binding = path.scope.getBinding(node.callee.name)?.path
-  return binding?.node.type === "ImportSpecifier"
-    && binding.node.imported?.name === name
-    && [
-      `@vite-hub/workspace${entry}`,
-      `vite-hub/workspace${entry}`,
-    ].includes(String(binding.parentPath?.node.source?.value))
-}
-
-function babelStaticObjectProperties(node: BabelNode | undefined): BabelNode[] | undefined {
-  if (node?.type !== "ObjectExpression") return
-  if (node.properties?.some(property => property.type === "SpreadElement" || property.computed || (property.key?.name ?? property.key?.value) === "__proto__")) return
-  return node.properties
-}
+type StaticWorkspaceStoreSource = { driver?: string, usage?: "default" | "implicit" }
 
 async function readStaticWorkspaceStore(
   file: string,
-  loader: ReturnType<typeof createWorkspaceDefinitionLoader>,
   exportedName = "default",
-): Promise<{ driver?: string, usage?: "default" | "implicit" } | undefined> {
+): Promise<StaticWorkspaceStoreSource | undefined> {
   if (exportedName !== "default") return
   const loaded = await readSourceModule(file)
   if (!loaded) return
-  let staticStore: Awaited<ReturnType<typeof readStaticWorkspaceStore>>
-  loader.transform({
-    filename: loaded.file,
-    jsx: extname(loaded.file).endsWith("x"),
-    source: loaded.source,
-    ts: /\.[cm]?tsx?$/.test(loaded.file),
-    babel: {
-      plugins: [() => ({
-        visitor: {
-          ExportDefaultDeclaration(path: BabelNodePath) {
-            let definition = unwrapBabelExpression(path.node.declaration)
-            if (babelCallsWorkspaceImport(definition, path, "defineWorkspace") && definition?.arguments?.length === 1) {
-              definition = unwrapBabelExpression(definition.arguments[0])
-            }
-            const properties = babelStaticObjectProperties(definition)
-            if (!properties) return
-            const storeProperty = properties.findLast(property => (property.key?.name ?? property.key?.value) === "store")
-            if (!storeProperty) {
-              staticStore = { usage: "default" }
-              return
-            }
-            if (storeProperty.type !== "ObjectProperty") return
-            // SAFETY: An ObjectProperty's value is an expression node.
-            const store = unwrapBabelExpression(storeProperty.value as BabelNode)
-            if (babelCallsWorkspaceImport(store, path, "createBlobDatabaseWorkspaceStore", "/blob-database")) {
-              staticStore = {}
-              return
-            }
-            const storeProperties = babelStaticObjectProperties(store)
-            if (!storeProperties) return
-            if (storeProperties.length === 0) {
-              staticStore = { usage: "implicit" }
-              return
-            }
-            const readFile = storeProperties.findLast(property => (property.key?.name ?? property.key?.value) === "readFile")
-            if (readFile) {
-              if (readFile.type === "ObjectMethod" && readFile.kind === "method") staticStore = {}
-              return
-            }
-            const driver = storeProperties.findLast(property => (property.key?.name ?? property.key?.value) === "driver")
-            // SAFETY: An ObjectProperty's value is an expression node.
-            const driverValue = driver?.type === "ObjectProperty" ? unwrapBabelExpression(driver.value as BabelNode) : undefined
-            if (driverValue?.type === "StringLiteral" && typeof driverValue.value === "string") staticStore = { driver: driverValue.value }
-          },
-        },
-      })],
-    },
-  })
-  return staticStore
+  const { argumentExpression, defaultExportExpression, objectProperties, scanModuleText } = await import("@vite-hub/internal/build/scan-module")
+  const module = scanModuleText(loaded.source, loaded.file)
+  if (module.errors.length) return
+
+  function staticProperties(node: Expression | undefined) {
+    if (node?.type !== "ObjectExpression") return
+    const properties = objectProperties(node)
+    if (properties.some(({ key, computed }) => key === undefined || computed || key === "__proto__")) return
+    return properties
+  }
+
+  let definition = defaultExportExpression(module)
+  if (definition?.type === "CallExpression" && definition.arguments.length === 1 && callsWorkspaceImport(definition, module, "defineWorkspace")) {
+    definition = argumentExpression(definition.arguments[0])
+  }
+  const properties = staticProperties(definition)
+  if (!properties) return
+  const storeProperty = properties.findLast(({ key }) => key === "store")
+  if (!storeProperty) return { usage: "default" }
+  if (storeProperty.node.type !== "Property" || storeProperty.node.kind !== "init" || storeProperty.node.method) return
+
+  const store = storeProperty.value
+  if (callsWorkspaceImport(store, module, "createBlobDatabaseWorkspaceStore", "/blob-database")) return {}
+  const storeProperties = staticProperties(store)
+  if (!storeProperties) return
+  if (!storeProperties.length) return { usage: "implicit" }
+  const readFileProperty = storeProperties.findLast(({ key }) => key === "readFile")
+  if (readFileProperty) {
+    if (readFileProperty.node.type === "Property" && readFileProperty.node.method) return {}
+    return
+  }
+  const driver = storeProperties.findLast(({ key }) => key === "driver")?.value
+  if (driver?.type === "Literal" && typeof driver.value === "string") return { driver: driver.value }
+}
+
+async function readStaticWorkspaceStores(
+  definitions: DiscoveredWorkspaceDefinition[],
+  rootDir: string,
+  overrides?: Map<string, ResolvedWorkspaceModuleOptions>,
+  dev?: { aliases?: Record<string, string> },
+): Promise<StaticWorkspaceStores> {
+  const loader = createWorkspaceDefinitionLoader(rootDir, dev?.aliases)
+  const stores = new Map<string, { driver?: string } | null>()
+  for (const definition of definitions) {
+    const override = overrides?.get(definition.name)
+    if (override) {
+      stores.set(definition.name, { driver: override.store.driver })
+      continue
+    }
+    const store = await readStaticWorkspaceStore(resolveWorkspaceDefinitionModule(loader, definition, rootDir), definition.export)
+    if (store?.usage === "default") stores.set(definition.name, null)
+    else if (store?.usage === "implicit") stores.set(definition.name, {})
+    else if (store?.driver) stores.set(definition.name, { driver: store.driver })
+    else if (!store && dev && definition.source !== contributedWorkspaceSource) {
+      const loaded = await loadDiscoveredWorkspaceDefinition(loader, definition, rootDir).catch(() => undefined)
+      const configured = loaded?.store
+      if (configured && !isWorkspaceStore(configured) && configured.driver === "database") stores.set(definition.name, { driver: "database" })
+    }
+  }
+  return stores
 }
 
 async function resolveDefinitionCloudflareArtifactsConfigs(
@@ -251,7 +230,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       loaded = commonJsLoaded.default ?? loaded
     }
     catch (error) {
-      const store = await readStaticWorkspaceStore(definitionFile, loader, definition.export)
+      const store = await readStaticWorkspaceStore(definitionFile, definition.export)
       if (!store || store.driver === "cloudflare") {
         throw workspaceErrorDiagnostics.WORKSPACE_B0005({
           cause: error,
@@ -260,10 +239,10 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       }
       options.storeUsage?.add("unknown")
       if (store.usage) options.storeUsage?.add(store.usage)
-      if (store.driver === "github") options.storeUsage?.add("github")
+      if (store.driver === "github" || store.driver === "database") options.storeUsage?.add(store.driver)
       continue
     }
-    if (options.storeUsage && !await readStaticWorkspaceStore(definitionFile, loader, definition.export)) {
+    if (options.storeUsage && !await readStaticWorkspaceStore(definitionFile, definition.export)) {
       options.storeUsage.add("unknown")
     }
     const workspace = normalizeWorkspaceDefinition(definition.name, loaded)
@@ -447,24 +426,26 @@ function workspaceDefinitionLoaderAliases(aliases: AliasOptions): Record<string,
   ))
 }
 
-type HostedWorkspaceStoreDriver = "cloudflare" | "github" | "vercel"
+type HostedWorkspaceStoreDriver = "cloudflare" | "database" | "github" | "vercel"
 
 const hostedWorkspaceStoreDrivers: readonly HostedWorkspaceStoreDriver[] = ["cloudflare", "github", "vercel"]
 
 type WorkspaceDefinitionStoreUsage = Set<HostedWorkspaceStoreDriver | "default" | "implicit" | "unknown">
 
 function isHostedWorkspaceStore(store: ResolvedWorkspaceModuleOptions["store"]): store is Extract<ResolvedWorkspaceModuleOptions["store"], { driver: HostedWorkspaceStoreDriver }> {
-  return store.driver === "cloudflare" || store.driver === "github" || store.driver === "vercel"
+  return store.driver === "cloudflare" || store.driver === "database" || store.driver === "github" || store.driver === "vercel"
 }
 
 function resolveNitroHostedStoreProviders(
   config: false | ResolvedWorkspaceModuleOptions,
   definitionCount: number,
   storeUsage: WorkspaceDefinitionStoreUsage | undefined,
+  stores: StaticWorkspaceStores,
 ): Set<HostedWorkspaceStoreDriver> {
   const configProvider = config && isHostedWorkspaceStore(config.store) ? config.store.driver : undefined
-  if (!storeUsage) return new Set(configProvider || definitionCount > 0 ? hostedWorkspaceStoreDrivers : [])
-  if (storeUsage.has("unknown")) return new Set(hostedWorkspaceStoreDrivers)
+  const database: HostedWorkspaceStoreDriver[] = [...stores.values()].some(store => store?.driver === "database") ? ["database"] : []
+  if (!storeUsage) return new Set(configProvider || definitionCount > 0 ? [...hostedWorkspaceStoreDrivers, ...database] : [])
+  if (storeUsage.has("unknown")) return new Set([...hostedWorkspaceStoreDrivers, ...database, ...storeUsage.has("database") ? ["database" as const] : []])
   const providers = new Set<HostedWorkspaceStoreDriver>(configProvider ? [configProvider] : [])
   for (const usage of storeUsage) {
     if (usage === "unknown" || usage === "implicit") continue
@@ -735,9 +716,19 @@ function runtimeWorkspaceConfig(
 
 const hostedStoreInstallers: Record<HostedWorkspaceStoreDriver, { entry: string, name: string }> = {
   "cloudflare": { entry: "hosted", name: "installHostedCloudflareArtifactsWorkspaceStore" },
+  "database": { entry: "hosted-database", name: "installHostedDatabaseWorkspaceStore" },
   "github": { entry: "hosted", name: "installHostedGitHubWorkspaceStore" },
   "vercel": { entry: "hosted-vercel-blob", name: "installHostedVercelBlobWorkspaceRuntime" },
 }
+
+const hostedStoreConfigurers: Record<HostedWorkspaceStoreDriver, { entry: string, name: string }> = {
+  "cloudflare": { entry: "hosted", name: "configureHostedWorkspaceRuntime" },
+  "database": { entry: "hosted-database", name: "configureHostedDatabaseWorkspaceRuntime" },
+  "github": { entry: "hosted", name: "configureHostedWorkspaceRuntime" },
+  "vercel": { entry: "hosted-vercel-blob", name: "configureHostedVercelBlobWorkspaceRuntime" },
+}
+
+const installableWorkspaceStoreDrivers: readonly HostedWorkspaceStoreDriver[] = [...hostedWorkspaceStoreDrivers, "database"]
 
 function renderNitroWorkspacePlugin(
   config: false | ResolvedWorkspaceModuleOptions,
@@ -746,15 +737,11 @@ function renderNitroWorkspacePlugin(
   cloudflareRuntime: boolean,
 ): string {
   const runtimeImport = ownModule(import.meta.url, "runtime/registry")
-  const hostedConfig = config && isHostedWorkspaceStore(config.store) ? config : undefined
-  const isVercelBlobStore = hostedConfig?.store.driver === "vercel"
-  const configure = hostedConfig
-    ? isVercelBlobStore
-      ? { entry: "hosted-vercel-blob", name: "configureHostedVercelBlobWorkspaceRuntime" }
-      : { entry: "hosted", name: "configureHostedWorkspaceRuntime" }
-    : undefined
-  const installers = hostedWorkspaceStoreDrivers
-    .filter(driver => hostedStores.has(driver) && driver !== hostedConfig?.store.driver)
+  const hostedDriver = config && isHostedWorkspaceStore(config.store) ? config.store.driver : undefined
+  const hostedConfig = hostedDriver ? config : undefined
+  const configure = hostedDriver ? hostedStoreConfigurers[hostedDriver] : undefined
+  const installers = installableWorkspaceStoreDrivers
+    .filter(driver => hostedStores.has(driver) && driver !== hostedDriver)
     .map(driver => hostedStoreInstallers[driver])
   const importsByEntry = new Map<string, string[]>()
   for (const { entry, name } of [...(configure ? [configure] : []), ...installers]) {
@@ -798,11 +785,13 @@ async function writeNitroWorkspacePlugin(
   cloudflareRuntime = false,
   definitionOverrides?: Map<string, ResolvedWorkspaceModuleOptions>,
   storeUsage?: WorkspaceDefinitionStoreUsage,
+  aliases?: Record<string, string>,
 ): Promise<void> {
   const pluginFile = resolve(root, generatedNitroWorkspacePlugin)
   const registryFile = resolve(root, generatedNitroWorkspaceRegistry)
   const runtimeConfig = runtimeWorkspaceConfig(config, options, cloudflareRuntime)
-  await writeFileIfChanged(registryFile, createWorkspaceRegistryContents(registryFile, definitions, definitionOverrides))
+  const stores = await readStaticWorkspaceStores(definitions, root, definitionOverrides, storeUsage ? undefined : { aliases })
+  await writeFileIfChanged(registryFile, createWorkspaceRegistryContents(registryFile, definitions, definitionOverrides, false, stores))
   const durabilityRegistryFile = resolve(root, generatedNitroWorkspaceDurabilityRegistry)
   await writeFileIfChanged(durabilityRegistryFile, createWorkspaceRegistryContents(durabilityRegistryFile, definitions, definitionOverrides, true))
   const fallbackFile = resolve(root, generatedNitroWorkspaceDurabilityFallback)
@@ -820,7 +809,7 @@ async function writeNitroWorkspacePlugin(
     renderNitroWorkspacePlugin(
       runtimeConfig,
       moduleImportSpecifier(pluginFile, registryFile),
-      resolveNitroHostedStoreProviders(runtimeConfig, definitions.length, storeUsage),
+      resolveNitroHostedStoreProviders(runtimeConfig, definitions.length, storeUsage, stores),
       cloudflareRuntime,
     ),
   )
@@ -854,7 +843,7 @@ export async function createWorkspaceNitroConfig(options: WorkspaceNitroConfigOp
   })
   const runtimeConfig = shouldConfigureRuntime(workspaceOptions, normalized) ? normalized : false
   const cloudflareRuntime = cloudflareArtifactsConfigs.length > 0 || getHostingProvider(hosting) === "cloudflare"
-  await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, workspaceOptions, definitions, cloudflareRuntime, definitionOverrides, storeUsage)
+  await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, workspaceOptions, definitions, cloudflareRuntime, definitionOverrides, storeUsage, options.aliases)
   const nitro = mergeNitroWorkspaceConfig(options.nitro, roots.projectRoot, options.command !== "build")
   if (options.command === "build") configureNitroWorkspaceAssets(nitro, roots.projectRoot)
   for (const config of cloudflareArtifactsConfigs) configureCloudflareArtifacts(nitro, config)
@@ -914,8 +903,8 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
   let projectRoot: string | undefined
   let viteRoot: string | undefined
   let assetsRegistryFile: string | undefined
-  let manifest: WorkspaceBuildState["manifest"] = { workspaces: [] }
-  let registryContents = "export default {}\n"
+  let manifest: Awaited<ReturnType<typeof refreshWorkspaceManifest>> = { workspaces: [] }
+  let loadRegistry = async () => "export default {}\n"
   let server: ViteDevServer | undefined
   let serverDirs: string[] | undefined
   let contributions: CollectedWorkspaceContribution[] = []
@@ -925,9 +914,8 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
 
   async function refreshManifest(roots: WorkspacePluginRoots) {
     const definitions = discoverDefinitions(roots, serverDirs, contributions)
-    const state = await refreshWorkspaceBuildState(roots.projectRoot, definitions)
-    manifest = state.manifest
-    registryContents = state.registryContents
+    manifest = await refreshWorkspaceManifest(roots.projectRoot, definitions)
+    loadRegistry = async () => createWorkspaceVirtualRegistryContents(definitions, await readStaticWorkspaceStores(definitions, roots.projectRoot))
   }
 
   function invalidateVirtualWorkspaceModules() {
@@ -1016,7 +1004,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
           reportViteHubHint({ ...config, command: "build", root: roots.viteRoot }, workspaceErrorDiagnostics.WORKSPACE_STORE_IN_WORKER_MEMORY())
         }
         const usesCloudflareRuntime = hasArtifacts || getHostingProvider(resolvedHosting) === "cloudflare"
-        await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, runtimeOptions, definitions, usesCloudflareRuntime, definitionOverrides, storeUsage)
+        await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, runtimeOptions, definitions, usesCloudflareRuntime, definitionOverrides, storeUsage, aliases)
         const nitro = mergeNitroWorkspaceConfig((config as ViteConfigWithWorkspaceNitro).nitro, roots.projectRoot, env?.command === "serve")
         if (env?.command === "build") configureNitroWorkspaceAssets(nitro, roots.projectRoot)
         for (const artifactConfig of artifacts) configureCloudflareArtifacts(nitro, artifactConfig)
@@ -1242,7 +1230,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
     load: {
       filter: { id: new RegExp(`${WORKSPACE_LOAD_ID_PATTERN.source}|/vitehub-grants(?:-[\\w-]+)?\\.js$`) },
       handler(id) {
-        if (id === RESOLVED_WORKSPACE_REGISTRY_ID) return registryContents
+        if (id === RESOLVED_WORKSPACE_REGISTRY_ID) return loadRegistry()
         if (id === RESOLVED_WORKSPACES_ID) {
           return `export const workspaces = ${JSON.stringify(manifest.workspaces)};\nexport default { workspaces };\n`
         }

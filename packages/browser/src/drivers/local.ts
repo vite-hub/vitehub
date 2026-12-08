@@ -8,6 +8,7 @@ import { basename, join, resolve } from "node:path"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { localBrowserCapabilities } from "../internal/capabilities.ts"
 import { confirmLocalExtensions } from "../internal/local-extensions.ts"
 import { browserProviderError } from "../errors.ts"
@@ -313,7 +314,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
       const optional = openOptions.extensions?.required === false
       if (paths.length && headlessShell.test(basename(executablePath))) {
         if (optional) paths.length = 0
-        else throw browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({ reason: `${JSON.stringify(executablePath)} is the Chromium headless shell, which cannot load extensions.` })
+        else throw unsupportedOperation("BROWSER", localBrowserCapabilities, "extensions", "The configured Chromium is the headless shell, which cannot load extensions. Set `executablePath` to a full Chromium.")
       }
       const extensions = paths.length
         ? [`--disable-extensions-except=${paths.join(",")}`, `--load-extension=${paths.join(",")}`]
@@ -366,7 +367,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
         if (child) await stopProcess(child).catch(() => {})
         if (profile) await removeProfile(profile).catch(() => {})
         const code = getViteHubErrorShape(error)?.code
-        if (code === "BROWSER_EXTENSIONS_UNSUPPORTED") {
+        if (code === "BROWSER_OPERATION_UNSUPPORTED") {
           if (optional) return await driver.open({ ...openOptions, extensions: undefined })
           throw error
         }

@@ -57,7 +57,7 @@ export default defineEventHandler(async () => {
   });
 
   try {
-    await sandbox.files.writeFile("workspace/.vitehub/sandbox-check.txt", "Sandbox is ready\n");
+    await sandbox.fs.writeFile("workspace/.vitehub/sandbox-check.txt", "Sandbox is ready\n");
     const [error, result] = await sandbox.exec(
       "node",
       ["-e", "process.stdout.write(require('fs').readFileSync('.vitehub/sandbox-check.txt', 'utf8'))"],

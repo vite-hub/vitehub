@@ -93,6 +93,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/ui/markdown-editor", markdownEditorPeers],
   ["@vite-hub/workspace/blob-database", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/blob-database/postgres", { "drizzle-orm": "both" }],
+  ["@vite-hub/workspace/internal/runtime/hosted-database", { "drizzle-orm": "runtime" }],
   ["vite-hub", { "vite": "both" }],
   ["vite-hub/channels/adapters", { "@vite-hub/agent": "both" }],
   ["vite-hub/agent/invocations/drizzle", { "drizzle-orm": "both" }],

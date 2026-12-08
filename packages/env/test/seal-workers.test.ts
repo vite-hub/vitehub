@@ -21,7 +21,7 @@ async function bundleWorker(): Promise<string> {
         async fetch(request, env) {
           const { action, purpose, sealed, value } = await request.json()
           return await runWithCloudflareEnv(env, async () => {
-            if (action === "seal") return Response.json({ sealed: await seal(purpose, value, { ttl: 60 }) })
+            if (action === "seal") return Response.json({ sealed: await seal(purpose, value, { ttl: "1m" }) })
             const [error, data] = await unseal(purpose, sealed)
             return Response.json({ code: error?.code, data })
           })
@@ -78,7 +78,7 @@ describe("seal across Node and Workers", () => {
     vi.stubEnv("VITEHUB_SECRET", root)
     const value = { userId: "u_1", note: "Café 🌍" }
 
-    const fromNode = await seal("app:upload", value, { ttl: 60 })
+    const fromNode = await seal("app:upload", value, { ttl: "1m" })
     expect(await call({ action: "unseal", purpose: "app:upload", sealed: fromNode })).toEqual({ data: value })
 
     const { sealed: fromWorkers } = await call({ action: "seal", purpose: "app:upload", value })

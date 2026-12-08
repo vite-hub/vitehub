@@ -21,7 +21,7 @@ afterEach(async () => {
 function localHost(): WorkspaceSessionHost {
   return {
     executionAuthority: unknownExecutionAuthority,
-    files: {
+    fs: {
       async exists(path) {
         return await stat(path).then(() => true, () => false)
       },
@@ -99,10 +99,10 @@ describe("hosted Workspace Sessions on a disposable target", () => {
     await writeFile(join(root, "scratch.txt"), "agent file\n")
     const workspaceRead = vi.spyOn(docs, "readFile")
     const hostCalls = [
-      vi.spyOn(host.files, "list"),
-      vi.spyOn(host.files, "readFile"),
-      vi.spyOn(host.files, "rm"),
-      vi.spyOn(host.files, "writeFile"),
+      vi.spyOn(host.fs, "list"),
+      vi.spyOn(host.fs, "readFile"),
+      vi.spyOn(host.fs, "rm"),
+      vi.spyOn(host.fs, "writeFile"),
     ]
 
     await session.close()
@@ -143,9 +143,9 @@ describe("hosted Workspace Sessions on a disposable target", () => {
     const docs = await docsWorkspace()
     const host = localHost()
     const root = await target()
-    const write = host.files.writeFile.bind(host.files)
+    const write = host.fs.writeFile.bind(host.fs)
     let writes = 0
-    host.files.writeFile = async (path, content, options) => {
+    host.fs.writeFile = async (path, content, options) => {
       if (++writes === 2) throw new Error("host write failed")
       await write(path, content, options)
     }
@@ -174,8 +174,8 @@ describe("hosted Workspace Session baselines", () => {
     const host = localHost()
     const root = await target()
     if (omitSize) {
-      const list = host.files.list
-      host.files.list = async (path, options) => (await list(path, options)).map(entry => {
+      const list = host.fs.list
+      host.fs.list = async (path, options) => (await list(path, options)).map(entry => {
         const { size: _size, ...withoutSize } = entry
         return withoutSize
       })
@@ -203,7 +203,7 @@ describe("hosted Workspace Session baselines", () => {
   it("captures copied files and detects later Session edits", async () => {
     const docs = await docsWorkspace()
     const host = localHost()
-    const read = vi.spyOn(host.files, "readFile")
+    const read = vi.spyOn(host.fs, "readFile")
     const root = await target()
 
     const session = await docs.startSession({ host, target: root })

@@ -63,10 +63,10 @@ vi.mock("../src/server.ts", async (importOriginal) => {
 
 const tempDirs: string[] = []
 
-function idHook(hook: unknown): (id: string) => string | undefined {
+function idHook<Result = string>(hook: unknown): (id: string) => Result | undefined {
   const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  return handler as (id: string) => string | undefined
+  return handler as (id: string) => Result | undefined
 }
 
 let registryCopies = 0
@@ -329,7 +329,7 @@ describe("hubWorkspace", () => {
     const environmentHook = plugin.configEnvironment as (name: string, environment: { consumer: "client" | "server", resolve?: { dedupe?: string[], noExternal?: string[] } }, env: { command: string }) => unknown
     const configEnvironment = (name: string, environment: { consumer: "client" | "server", resolve?: { dedupe?: string[], noExternal?: string[] } }) => environmentHook(name, environment, { command: "build" })
     const resolveId = idHook(plugin.resolveId)
-    const load = idHook(plugin.load)
+    const load = idHook<string | Promise<string>>(plugin.load)
 
     await configResolved({ root } as never)
 
@@ -378,8 +378,9 @@ describe("hubWorkspace", () => {
     const docsId = resolveId("#vitehub/workspaces/docs")!
     expect(load(docsId)).toContain('"entries":[]')
     const registryId = resolveId("#vitehub-workspace-registry")!
-    await expect(registryKeys(load(registryId)!, root)).resolves.toEqual(["docs"])
-    expect(load(registryId)).toContain("sourceRootDir")
+    const registry = (await load(registryId))!
+    await expect(registryKeys(registry, root)).resolves.toEqual(["docs"])
+    expect(registry).toContain("sourceRootDir")
   })
 
   it.each(["agent", "connections", "runtime", "workspace"])("keeps installed %s modules native in Nitro dev through the load filter", async (name) => {
@@ -636,23 +637,28 @@ describe("hubWorkspace", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-server-"))
     tempDirs.push(root)
     await mkdir(join(root, "server", "workspaces", "tasks"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "tasks", "config.ts"), [
+    const definitionFile = join(root, "server", "workspaces", "tasks", "config.ts")
+    const definition = [
       `import { defineWorkspace } from "@vite-hub/workspace"`,
       `export default defineWorkspace({ store: { driver: "memory" } })`,
       ``,
-    ].join("\n"))
+    ].join("\n")
+    await writeFile(definitionFile, definition)
 
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace()
     const configResolved = plugin.configResolved as (config: { root: string }) => Promise<void>
     const resolveId = idHook(plugin.resolveId)
-    const load = idHook(plugin.load)
+    const load = idHook<string | Promise<string>>(plugin.load)
 
     await configResolved({ root } as never)
 
     await expect(readFile(join(root, ".vitehub", "types", "workspace.d.ts"), "utf8")).resolves.toContain('"tasks": true')
-    await expect(registryKeys(load(resolveId("#vitehub-workspace-registry")!)!, root)).resolves.toEqual(["tasks"])
     expect(load(resolveId("#vitehub/workspaces")!)).toContain('"tasks"')
+    await writeFile(definitionFile, definition.replace('"memory"', '"local"'))
+    const registry = (await load(resolveId("#vitehub-workspace-registry")!))!
+    expect(registry).toContain('{ store: {"driver":"local"} }')
+    await expect(registryKeys(registry, root)).resolves.toEqual(["tasks"])
   })
 
   it("loads server workspace configs that import generated Env modules during build asset sync", async () => {
@@ -723,7 +729,7 @@ describe("hubWorkspace", () => {
     ) => Promise<{ nitro?: { plugins?: string[] } }>
     const configResolved = plugin.configResolved as (config: { command: "serve", root: string }) => Promise<void>
     const resolveId = idHook(plugin.resolveId)
-    const load = idHook(plugin.load)
+    const load = idHook<string | Promise<string>>(plugin.load)
 
     await expect(config({ nitro: {}, root: appRoot }, { command: "serve", mode: "development" })).resolves.toMatchObject({
       nitro: {
@@ -734,7 +740,7 @@ describe("hubWorkspace", () => {
 
     await expect(readFile(join(root, ".vitehub", "types", "workspace.d.ts"), "utf8")).resolves.toContain('"mirror": true')
     await expect(readFile(join(appRoot, ".vitehub", "types", "workspace.d.ts"), "utf8")).rejects.toThrow()
-    await expect(registryKeys(load(resolveId("#vitehub-workspace-registry")!)!, root)).resolves.toEqual(["mirror"])
+    await expect(registryKeys((await load(resolveId("#vitehub-workspace-registry")!))!, root)).resolves.toEqual(["mirror"])
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "workspace", "plugin.ts"), "utf8")
     const registrySource = await readFile(join(root, ".vitehub", "nitro", "workspace", "registry.js"), "utf8")
@@ -892,6 +898,17 @@ describe("hubWorkspace", () => {
 
       expect(pluginSource).toContain(`import { installHostedVercelBlobWorkspaceRuntime } from ${JSON.stringify(ownModule(import.meta.url, "hosted-vercel-blob"))}`)
       expect(pluginSource).not.toContain(`from ${JSON.stringify(ownModule(import.meta.url, "hosted"))}`)
+    })
+
+    it("installs the database Store only for a definition that selects it, and writes its static Store into the registry", async () => {
+      const root = await createViteRoot()
+      const pluginSource = await buildPlugin({
+        notes: `import { defineWorkspace as workspace } from "@vite-hub/workspace"\nexport default workspace({ store: { driver: "database" as const, database: "history" } })\n`,
+      }, root)
+
+      expect(pluginSource).toContain(`import { installHostedDatabaseWorkspaceStore } from ${JSON.stringify(ownModule(import.meta.url, "hosted-database"))}`)
+      const registry = (await import(pathToFileURL(join(root, ".vitehub", "nitro", "workspace", "registry.js")).href)).default
+      expect(registry.notes.store).toEqual({ driver: "database" })
     })
 
     it("installs every hosted store when the build cannot load a definition", async () => {
@@ -1521,6 +1538,21 @@ describe("hubWorkspace", () => {
     expect(pluginSource).not.toContain("from 'nitro'")
   })
 
+  it("installs the database Store in Nitro dev when the Definition exports a variable", async () => {
+    const root = await createViteRoot()
+    await writeFile(join(root, "src", "notes.workspace.ts"), [
+      `import { defineWorkspace } from "@vite-hub/workspace"`,
+      `const notes = defineWorkspace({ store: { driver: "database" } })`,
+      `export default notes`,
+    ].join("\n"))
+    const { createWorkspaceNitroConfig } = await import("../src/vite.ts")
+
+    await createWorkspaceNitroConfig({ viteRoot: root, command: "serve", hosting: "node-server" })
+
+    const pluginSource = await readFile(join(root, ".vitehub/nitro/workspace/plugin.ts"), "utf8")
+    expect(pluginSource).toContain("installHostedDatabaseWorkspaceStore()")
+  })
+
   it("activates standalone Nitro Cloudflare bindings from the provided environment", async () => {
     const root = await createViteRoot()
     const { createWorkspaceNitroConfig } = await import("../src/vite.ts")
@@ -1889,35 +1921,24 @@ describe("hubWorkspace", () => {
   it("does not inspect source during Provider Output when Definitions load", async () => {
     const root = await createViteRoot()
     await writeFile(join(root, "src", "docs.workspace.ts"), `export default { store: { driver: "memory" } }\n`)
-    const assets = await import("../src/build/assets.ts")
-    const createLoader = assets.createWorkspaceDefinitionLoader
-    const transform = vi.fn()
-    const createLoaderSpy = vi.spyOn(assets, "createWorkspaceDefinitionLoader").mockImplementation((...args) => {
-      const loader = createLoader(...args)
-      const originalTransform = loader.transform
-      loader.transform = (options) => {
-        transform(options.filename)
-        return originalTransform(options)
-      }
-      return loader
-    })
+    const scanner = await import("@vite-hub/internal/build/scan-module")
+    const scan = vi.spyOn(scanner, "scanModuleText")
     try {
       const { hubWorkspace } = await import("../src/vite.ts")
       const plugin = hubWorkspace({ assets: false })
       const config = await mergedConfigHook(plugin.config)({ root, plugins: [{ name: "nitro:main" }] }, { command: "build", mode: "production" })
       const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
       const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
-      expect(transform).toHaveBeenCalled()
-      transform.mockClear()
-
       await configResolved({ ...config, command: "build", root })
+      expect(scan).toHaveBeenCalled()
       await prepareWorkspaceProviderOutput(plugin)
+      scan.mockClear()
       await closeBundle.handler()
 
-      expect(transform).not.toHaveBeenCalled()
+      expect(scan).not.toHaveBeenCalled()
     }
     finally {
-      createLoaderSpy.mockRestore()
+      scan.mockRestore()
     }
   })
 

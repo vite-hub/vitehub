@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { findDefaultExportCall, objectProperties, scanModule, staticValue } from "@vite-hub/internal/build/scan-module"
 import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -12,6 +12,7 @@ import { installStandaloneOperationRpc, publishStandaloneOperationServer } from 
 import { formsDiagnostics } from "./errors.ts"
 import { formsTableNames } from "./table-names.ts"
 
+import type { DatabaseContributionContext } from "@vite-hub/database/vite"
 import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { Plugin, UserConfig } from "vite"
 
@@ -155,6 +156,7 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
 }
 
 interface FormsDatabaseContext {
+  database?: DatabaseContributionContext["database"]
   plugins?: readonly unknown[]
   projectRoot?: string
   root?: string
@@ -168,7 +170,7 @@ async function readDefaultDialect(context: FormsDatabaseContext, root: string, s
   const rootDir = context.rootDir ?? root
   const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
   const dirs = (context.serverDirs ?? serverDirs)?.slice()
-  const definitions = discoverDatabaseDefinitions(rootDir, { contributions, serverDirs: dirs })
+  const definitions = discoverDatabaseDefinitions(rootDir, { contributions, options: context.database, serverDirs: dirs })
   const resolution = resolveDefaultDatabase(definitions.map(definition => definition.name))
   const target = resolution.status === "resolved" ? definitions.find(definition => definition.name === resolution.name) : undefined
   return target ? readDatabaseDefinitionDialect(target.handler) : "sqlite"
@@ -232,6 +234,7 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
         const { mount } = viteHubPageToolsBase(config)
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addHandler({ handler, lazy: false, route: `${mount}${formsRoute}/**` })
+        addViteHubRouteBaseModule(kit, config)
         kit.addPlugin(plugin)
         Reflect.set(config, "nitro", kit.config)
         await installStandaloneOperationRpc(config, env?.command ?? "build", imports.operations)

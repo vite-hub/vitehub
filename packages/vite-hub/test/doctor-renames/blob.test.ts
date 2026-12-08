@@ -48,4 +48,17 @@ describe("vitehub/no-removed-apis: blob", () => {
     expect(text).toContain("Read `items` instead of `blobs`")
     expect(text).toContain("Rename `customMetadata` to `metadata`")
   })
+
+  it("reports downloadTimeoutMs and a number download timeout", async () => {
+    const files = {
+      "vite.config.ts": lines(
+        "import { hubBlob } from \"vite-hub/blob/vite\"",
+        "export const old = hubBlob({ driver: \"vercel\", downloadTimeoutMs: 5000 })",
+        "export const number = hubBlob({ driver: \"vercel\", downloadTimeout: 5000 })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Rename `downloadTimeoutMs` to `downloadTimeout`")
+    expect(text).toContain("`hubBlob()` no longer takes the number 5000")
+  })
 })

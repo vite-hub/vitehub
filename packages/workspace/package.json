@@ -65,11 +65,6 @@
       "import": "./dist/checkout.js",
       "default": "./dist/checkout.js"
     },
-    "./cloudflare": {
-      "types": "./dist/cloudflare.d.ts",
-      "import": "./dist/cloudflare.js",
-      "default": "./dist/cloudflare.js"
-    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
@@ -135,6 +130,11 @@
       "types": "./dist/hosted.d.ts",
       "import": "./dist/hosted.js",
       "default": "./dist/hosted.js"
+    },
+    "./internal/runtime/hosted-database": {
+      "types": "./dist/hosted-database.d.ts",
+      "import": "./dist/hosted-database.js",
+      "default": "./dist/hosted-database.js"
     },
     "./internal/runtime/hosted-vercel-blob": {
       "types": "./dist/hosted-vercel-blob.d.ts",

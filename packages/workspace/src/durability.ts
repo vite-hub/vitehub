@@ -91,7 +91,9 @@ export function workspaceDefinitionsDurability(
   return (entries.length ? entries : [["default", {}] as const]).flatMap(([name, input]) => {
     const definition = normalizeWorkspaceDefinition(name, input)
     const store = resolveWorkspaceDefinitionStore(definition, config, { env: context.env, hosting: context.env.VITEHUB_HOST })
-    const blobDatabase = readBlobDatabaseSources(store)
+    const blobDatabase = store && !isWorkspaceStore(store) && store.driver === "database"
+      ? { blob: store.blob, database: store.database }
+      : readBlobDatabaseSources(store)
     const report = workspaceDurability(blobDatabase ? { blobDatabase } : isWorkspaceStore(store) ? { custom: true } : {
       driver: store?.driver,
       root: store && "root" in store && typeof store.root === "string" ? store.root : config ? `${config.root}/${name}` : undefined,

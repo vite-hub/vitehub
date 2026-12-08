@@ -132,7 +132,7 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
 
   it.each([false, true])("captures late providers through vitehub() with Agents enabled: %s", async agent => {
     const root = await createApp({ "src/build.sandbox-task.ts": sandboxTask })
-    await resolveConfig({ root, configFile: false, logLevel: "silent", plugins: [vitehub({ agent, host: "node", blob: { driver: "vercel" }, sandboxTask: { driver: "vercel" } })] }, "build")
+    await resolveConfig({ root, configFile: false, logLevel: "silent", plugins: [vitehub({ agent, host: "node", blob: { driver: "vercel" }, sandbox: { tasks: { driver: "vercel" } } })] }, "build")
     const generated = await readFile(join(root, ".vitehub/env/server.mjs"), "utf8")
     expect(generated).toContain("BLOB_READ_WRITE_TOKEN")
     expect(generated).toContain("VITE_SANDBOX_TOKEN")
@@ -143,7 +143,7 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
     roots.push(root)
     await writeFile(join(app, "build.sandbox-task.ts"), sandboxTask)
     const { nitroConfig, nuxt } = createNuxt(app, false)
-    await viteHubNuxt({ host: "node", blob: { driver: "vercel" }, sandboxTask: { driver: "vercel" } }, nuxt)
+    await viteHubNuxt({ host: "node", blob: { driver: "vercel" }, sandbox: { tasks: { driver: "vercel" } } }, nuxt)
     await nitroConfig()
     const generated = await readFile(join(app, ".vitehub/env/server.mjs"), "utf8")
     expect(generated).toContain("BLOB_READ_WRITE_TOKEN")
