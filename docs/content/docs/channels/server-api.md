@@ -120,7 +120,7 @@ Queue caps each retry delay at one hour. For a longer interval, set the Queue re
 
 ## Receive webhooks
 
-A Channel with `webhook()` or `stripe()` receives webhooks at `/_vitehub/channels/<name>`, and at `path` when you set it. ViteHub checks the signature, stores the delivery, drops a delivery whose ID it already has, and runs the target of the event. Inbound Channels run on the Agent webhook route. Such a Channel file turns it on, so install `@vite-hub/agent` and add no option. With `agent: false`, the build fails with [`CHANNELS_WEBHOOK_HOST_OFF`](/docs/channels/diagnostics/channels_webhook_host_off).
+A Channel with `webhook()` or `stripe()` receives webhooks at `/_vitehub/channels/<name>`, and at `path` when you set it. ViteHub checks the signature, stores the delivery, drops a delivery whose ID it already has, and runs the target of the event. Without `@vite-hub/agent`, Channels serves the route: it checks the signature through Webhooks and gives the event to `useChannel(name).receive()`, which keeps the delivery ID in the Database and retries a handler that throws on the `vitehub-channels` Queue. A bad signature answers 401 with [`CHANNEL_WEBHOOK_UNVERIFIED`](/docs/channels/diagnostics/channel_webhook_unverified), and a delivery that the provider should send again answers 503. With `@vite-hub/agent`, the Agent webhook route serves the Channel and adds triggers and Agent State. Custom routes call `handleChannelWebhook(name, request)` from `vite-hub/channels/server`.
 
 ```ts [server/queues/fulfil.ts]
 import type { StripeEvent } from 'vite-hub/channels/adapters'

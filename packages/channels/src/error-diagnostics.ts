@@ -56,6 +56,18 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
     },
+    CHANNEL_WEBHOOK_INVALID_BODY: {
+      why: ({ channel }: { channel: string }) => `Channel "${channel}" received a webhook whose body is not JSON.`,
+      fix: "Send a JSON body, or a GitHub form body with a JSON `payload` field. Read `error.cause` for the parse error.",
+    },
+    CHANNEL_WEBHOOK_SECRET_UNSET: {
+      why: ({ channel }: { channel: string }) => `The webhook of Channel "${channel}" has a \`secret\`, but it resolved to no value.`,
+      fix: "Set the server variable that `secret` names, or make the `secret` function return the value. Only `secret: false` accepts requests without verification.",
+    },
+    CHANNEL_WEBHOOK_UNVERIFIED: {
+      why: ({ channel, header }: { channel: string, header: string }) => `Channel "${channel}" received a webhook whose \`${header}\` header does not match its secret.`,
+      fix: "Check that the provider signs with the secret that the server variable holds, and that `signature` matches the provider. During a secret rotation, set the variable to both secrets, separated by a comma.",
+    },
     CHANNEL_TRIGGER_FAILED: {
       why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
       fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
@@ -129,9 +141,9 @@ export const channelsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass a nonempty Channel name to `useChannel()`, such as `useChannel(\"alerts\")`.",
     },
-    CHANNELS_WEBHOOK_HOST_OFF: {
-      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" receives webhooks, and the Agent package that serves them is off.`,
-      fix: "Remove `agent: false` from `vitehub()`: a Channel file that receives webhooks turns the webhook host on. Outside `vitehub()`, add `hubAgent()` from `@vite-hub/agent/vite` next to `hubChannels()`.",
+    CHANNELS_ROUTE_UNREADABLE: {
+      ...dynamicError,
+      fix: "Write `path` and `aliases` of the adapter as string literals, or `const` values in the same module that hold string literals. ViteHub reads them from the source without running the module.",
     },
   },
 })
