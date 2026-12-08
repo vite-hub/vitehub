@@ -156,6 +156,11 @@ export interface EmailDriverContext {
   signal?: AbortSignal
 }
 
+export interface EmailDriverBatchContext extends EmailDriverContext {
+  /** Report an item as soon as its outcome is known, even if the driver must send more requests. */
+  onSettled?: (index: number, outcome: EmailDriverResult) => void
+}
+
 export interface EmailDriver {
   readonly name: string
   /** What the driver can do. A driver without it is treated as one that supports every option. */
@@ -165,7 +170,7 @@ export interface EmailDriver {
   /** The most messages that one `sendBatch()` call takes. Without it, one call takes all of them. */
   readonly batchSize?: number
   /** Sends many messages in one request. Without it, `email.sendBatch()` sends them one by one. */
-  sendBatch?: (messages: readonly EmailMessage[], context: EmailDriverContext) => MaybePromise<EmailDriverBatchResult>
+  sendBatch?: (messages: readonly EmailMessage[], context: EmailDriverBatchContext) => MaybePromise<EmailDriverBatchResult>
 }
 
 export type EmailDriverFactory = () => MaybePromise<EmailDriver>

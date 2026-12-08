@@ -81,6 +81,21 @@ it("renders a template with its data and sends it through the dev outbox", async
   expect(message?.html).toContain("<p>Your trial is active.</p>")
 })
 
+it("does not start any deliveries after the batch deadline has expired", async () => {
+  const { email, emailOutboxRuntimeId } = await loadDevEmail()
+  const result = await email.sendBatch([
+    { ...envelope, subject: "Plain", text: "Hello" },
+    { ...envelope, template: "welcome", data: { trial: true, user: { name: "Ada" } } },
+  ], { timeout: "0ms" })
+
+  expect(result.created).toEqual([])
+  expect(result.errors).toMatchObject([
+    { index: 0, error: { code: "EMAIL_TIMEOUT" } },
+    { index: 1, error: { code: "EMAIL_TIMEOUT" } },
+  ])
+  expect(listEmailOutbox(emailOutboxRuntimeId).messages).toEqual([])
+})
+
 it("returns EMAIL_TEMPLATE_RENDER_FAILED when the data does not fit the template", async () => {
   const { email, emailOutboxRuntimeId } = await loadDevEmail()
 

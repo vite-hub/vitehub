@@ -50,6 +50,23 @@ it("sends a message with an attachment or a delay on its own, and keeps the orde
   expect(batches).toBe(before + 1)
 })
 
+it("keeps a confirmed standalone delivery when the native batch is cancelled", async () => {
+  const controller = new AbortController()
+  const fetch = vi.fn(async (url: string | URL | Request) => {
+    if (!String(url).endsWith("/emails/batch")) return Response.json({ id: "re_single" })
+    controller.abort()
+    return await new Promise<Response>(() => undefined)
+  })
+  const client = createEmail({ driver: resend({ apiKey: "re_test", fetch }) })
+  const base = { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.com" }
+
+  const result = await client.sendBatch([base, { ...base, delay: "1h" }], { signal: controller.signal })
+
+  expect(result.created).toEqual([{ driver: "resend", id: "re_single", index: 1 }])
+  expect(result.errors).toMatchObject([{ index: 0, error: { code: "EMAIL_PROVIDER_FAILED" } }])
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
 it("returns the item errors that Resend reports", async () => {
   const client = createEmail({ driver: resend({ apiKey: "re_test", fetch: async () => Response.json({ data: [{ id: "re_a" }], errors: [{ index: 1, message: "Invalid to." }] }) }) })
   const base = { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.com" }

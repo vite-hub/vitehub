@@ -16,6 +16,7 @@ import { parseDelay } from "@vite-hub/runtime/duration";
 import type {
   EmailAttachment,
   EmailDriver,
+  EmailDriverBatchContext,
   EmailDriverBatchResult,
   EmailDriverContext,
   EmailDriverResult,
@@ -412,47 +413,49 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
 
   async function sendBatch(
     messages: readonly EmailMessage[],
-    context: EmailDriverContext,
+    context: EmailDriverBatchContext,
   ): Promise<EmailDriverBatchResult> {
     const result: EmailDriverBatchResult = { created: [], errors: [] };
+    const settle = (index: number, outcome: EmailDriverResult) => {
+      const [error, sent] = outcome;
+      if (error) result.errors.push({ error, index });
+      else result.created.push({ index, result: sent });
+      context.onSettled?.(index, outcome);
+    };
     const eligible: { index: number; payload: Record<string, unknown> }[] = [];
     for (const [index, original] of messages.entries()) {
       try {
         const message = applyUnsubscribe(original, "resend");
         if (message.attachments?.length || message.delay !== undefined || message.idempotencyKey !== undefined) {
-          const [error, sent] = await send(message, context);
-          if (error) result.errors.push({ error, index });
-          else result.created.push({ index, result: sent });
+          settle(index, await send(message, context));
           continue;
         }
         validateAttachments("resend", message);
         eligible.push({ index, payload: payload(message) });
       } catch (cause) {
-        result.errors.push({
-          error: isEmailProviderError(cause)
-            ? cause
-            : emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", { cause }),
-          index,
-        });
+        const error = isEmailProviderError(cause)
+          ? cause
+          : emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", { cause });
+        settle(index, [error, undefined]);
       }
     }
     for (let start = 0; start < eligible.length; start += BATCH_SIZE) {
       const chunk = eligible.slice(start, start + BATCH_SIZE);
       const posted = await postBatch(chunk.map((item) => item.payload), context);
       if ("failure" in posted) {
-        for (const item of chunk) result.errors.push({ error: posted.failure, index: item.index });
+        for (const item of chunk) settle(item.index, [posted.failure, undefined]);
         continue;
       }
       let next = 0;
       for (const [position, item] of chunk.entries()) {
         const rejected = posted.errors.get(position);
         if (rejected !== undefined) {
-          result.errors.push({ error: emailProviderError("resend", "PROVIDER", rejected), index: item.index });
+          settle(item.index, [emailProviderError("resend", "PROVIDER", rejected), undefined]);
           continue;
         }
         const id = posted.ids[next++];
-        if (id) result.created.push({ index: item.index, result: { at: new Date(), driver: "resend", id } });
-        else result.errors.push({ error: emailProviderError("resend", "PROVIDER", "Resend returned no message id."), index: item.index });
+        if (id) settle(item.index, [undefined, { at: new Date(), driver: "resend", id }]);
+        else settle(item.index, [emailProviderError("resend", "PROVIDER", "Resend returned no message id."), undefined]);
       }
     }
     return result;

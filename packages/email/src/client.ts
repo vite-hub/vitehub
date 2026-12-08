@@ -150,7 +150,10 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
     const stored = key !== undefined && !native.idempotencyKey && store !== undefined
     const outgoing = { ...message }
     if (stored) delete outgoing.idempotencyKey
-    const run = async () => await driver.send(applyUnsubscribe(outgoing, driver.name), { attempt: 1, driver: driver.name, meta: {}, signal })
+    const run = async () => {
+      signal?.throwIfAborted()
+      return await driver.send(applyUnsubscribe(outgoing, driver.name), { attempt: 1, driver: driver.name, meta: {}, signal })
+    }
     if (!stored) return await run()
     let failure: EmailProviderError | undefined
     try {
@@ -219,7 +222,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
       let driverName = "unknown"
       let delivering = false
       try {
-        await runWithSendOptions(sendOptions, timeout, () => driverName, () => !delivering, async (signal) => {
+        await runWithSendOptions(sendOptions, timeout, () => driverName, () => !delivering, async (signal, checkDeadline) => {
           const { driver, native } = await resolve(signal)
           driverName = driver.name
           const batched: number[] = []
@@ -231,8 +234,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
             else single.push(index)
           })
           await driver.initialize?.()
-          signal?.throwIfAborted()
-          delivering = true
+          checkDeadline()
           const prepared: { index: number, message: EmailMessage }[] = []
           for (const index of batched) {
             try {
@@ -245,15 +247,27 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
           if (driver.sendBatch) {
             const size = driver.batchSize ?? Math.max(1, prepared.length)
             for (let start = 0; start < prepared.length; start += size) {
-              signal?.throwIfAborted()
               const chunk = prepared.slice(start, start + size)
-              const result = await driver.sendBatch(chunk.map(item => item.message), { attempt: 1, driver: driver.name, meta: {}, signal })
-              for (const item of result.created) settle(chunk[item.index]!.index, toOutcome(driver.name, [undefined, item.result]))
-              for (const item of result.errors) settle(chunk[item.index]!.index, [sendError(item.error, driver.name), undefined])
+              checkDeadline()
+              delivering = true
+              const onSettled = (index: number, outcome: EmailDriverResult) => {
+                const original = chunk[index]!.index
+                if (!signal?.aborted && !settled.has(original)) settle(original, toOutcome(driver.name, outcome))
+              }
+              const result = await driver.sendBatch(chunk.map(item => item.message), {
+                attempt: 1,
+                driver: driver.name,
+                meta: {},
+                onSettled,
+                signal,
+              })
+              for (const item of result.created) onSettled(item.index, [undefined, item.result])
+              for (const item of result.errors) onSettled(item.index, [item.error, undefined])
             }
           }
           for (const index of single) {
-            signal?.throwIfAborted()
+            checkDeadline()
+            delivering = true
             try {
               settle(index, toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal)))
             }
