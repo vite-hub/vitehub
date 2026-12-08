@@ -642,6 +642,7 @@ export interface WorkspaceRebaseOptions {
 }
 
 export interface WorkspaceStore {
+  readonly capabilities?: WorkspaceCapabilities
   [replaceStorePath]?(replacement: WorkspaceReplacement): Promise<void>
   history?: WorkspaceStoreHistory
   readFile(path: string): Promise<WorkspaceFile | undefined>
@@ -1040,15 +1041,27 @@ export interface ResolvedWorkspaceModuleOptions {
   store: Exclude<WorkspaceStoreOptions, WorkspaceStore>
 }
 
-export interface WorkspaceCapabilities {
-  conditionalWrites: boolean
-  retainedHistory?: boolean
+/** What a Workspace Store can do. Each `false` flag has a reason in `vitehub inspect capabilities`. */
+export type WorkspaceCapabilities = {
+  /** The files stay after the process ends. */
+  readonly persistent: boolean
+  /** `history` keeps revisions that a later call can open. */
+  readonly retainedHistory: boolean
+  /** `writeFile()` can check the digest of the file that it replaces. */
+  readonly conditionalWrites: boolean
+  /** `history.deleteRef()` removes a ref. */
+  readonly deleteRef: boolean
+  /** `history.usage()` counts the bytes and objects that revisions keep. */
+  readonly revisionStats: boolean
+  /** A revision has a Git author that the Store gives to the commit. */
+  readonly gitAuthor: boolean
 }
 
 export interface Workspace {
   name: string
   history: WorkspaceRetainedHistory
-  capabilities?(): Promise<WorkspaceCapabilities>
+  capabilities(): Promise<WorkspaceCapabilities>
+  readonly storeCapabilities?: WorkspaceCapabilities
   sync(options: WorkspaceSyncOptions): Promise<WorkspaceSourceSyncResult>
   materializeSources?(options?: WorkspaceMaterializeSourcesOptions): Promise<WorkspaceMaterializeSourcesResult>
   getMeta?(key: string): Promise<unknown>

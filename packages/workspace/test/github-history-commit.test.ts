@@ -432,7 +432,7 @@ describe("GitHub history commit", () => {
 
     const scoped = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, selectedWorkspaceScope: { all: false, name: "posts", paths: ["posts/a.md"] } })
     const requestCount = fake.requests.length
-    await expect(scoped.workspace.history.pullRequests!({ headPrefix: "private/" })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(scoped.workspace.history.pullRequests!({ headPrefix: "private/" })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
     expect(fake.requests).toHaveLength(requestCount)
   })
 

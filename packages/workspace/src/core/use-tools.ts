@@ -16,10 +16,10 @@ function toWriteOperations(options: WritableWorkspaceFacadeToolOptions | undefin
     ...toReadOperations(options),
     write: {
       appendFile: options?.appendFile !== false,
-      copyPath: options?.copyPath !== false,
+      copyFile: options?.copyFile !== false,
       deletePath: options?.deletePath !== false,
       makeDir: options?.makeDir !== false,
-      movePath: options?.movePath !== false,
+      rename: options?.rename !== false,
       writeFile: options?.writeFile !== false,
     },
   }

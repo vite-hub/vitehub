@@ -182,8 +182,8 @@ export interface WritableWorkspaceFs<Name extends WorkspaceLookupName = Workspac
   search(query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]>
   mkdir(path: WorkspaceWritablePath<Name>, options?: MkdirOptions): Promise<void>
   rm(path: WorkspaceWritablePath<Name>, options?: RmOptions): Promise<void>
-  movePath(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
-  copyPath(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
+  rename(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
+  copyFile(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
 }
 
 export interface ReadonlyWorkspaceFiles<Name extends WorkspaceLookupName = WorkspaceName> {
@@ -197,7 +197,7 @@ export interface ReadonlyWorkspaceFacade<Name extends WorkspaceLookupName = Work
 }
 
 export interface WorkspaceHistory extends History<WorkspaceSnapshot>, WorkspaceRetainedHistory {
-  /** Throws `WORKSPACE_R0069` when the Store cannot delete refs. */
+  /** Returns `WORKSPACE_OPERATION_UNSUPPORTED` when the Store cannot delete refs. */
   deleteRef(options: WorkspaceHistoryDeleteRefOptions): Promise<boolean>
   rebase(options?: WorkspaceRebaseOptions): Promise<void>
 }
@@ -324,7 +324,7 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
         if (!history?.openPullRequest) throw workspaceError("[vitehub] This Workspace Store cannot open pull requests.")
         return await history.openPullRequest(options)
       },
-      deleteRef: async options => await deleteWorkspaceHistoryRef((await resolveWorkspace()).history, options),
+      deleteRef: async options => await deleteWorkspaceHistoryRef(await resolveWorkspace(), options),
       head: async options => await requireWorkspaceHistory(await resolveWorkspace()).head(options),
       list: async options => await requireWorkspaceHistory(await resolveWorkspace()).list(options),
       refs: async () => await requireWorkspaceHistory(await resolveWorkspace()).refs(),
@@ -341,8 +341,7 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
       },
     },
     async capabilities() {
-      const resolved = await resolveWorkspace()
-      return await resolved.capabilities?.() ?? { conditionalWrites: false }
+      return await (await resolveWorkspace()).capabilities()
     },
     async sync(options) {
       const resolved = await resolveWorkspace()
@@ -443,12 +442,12 @@ function createWritableFs<Name extends WorkspaceLookupName>(name: Name, workspac
     }),
     mkdir: async (path, options) => await workspace.mkdir(normalizePath(path), options),
     rm: async (path, options) => await workspace.rm(normalizePath(path), options),
-    movePath: async (from, to, options) => {
+    rename: async (from, to, options) => {
       const source = normalizePath(from)
       await copyWorkspacePath(workspace, source, normalizePath(to), options?.overwrite)
       await workspace.rm(source, { recursive: true, force: true })
     },
-    copyPath: async (from, to, options) => await copyWorkspacePath(workspace, normalizePath(from), normalizePath(to), options?.overwrite),
+    copyFile: async (from, to, options) => await copyWorkspacePath(workspace, normalizePath(from), normalizePath(to), options?.overwrite),
   }, getWorkspaceSourceRequestExecution(workspace))
   attachWorkspaceReplacement(fs, requireWorkspaceReplacement(workspace))
   return fs
@@ -612,7 +611,7 @@ export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(nam
       fs: createWritableFs(name, workspace),
       history: {
         ...workspace.history,
-        deleteRef: async options => await deleteWorkspaceHistoryRef(workspace.history, options),
+        deleteRef: async options => await deleteWorkspaceHistoryRef(workspace, options),
         checkpoint: async options => await workspace.snapshot({ name: options?.message, ...(options?.author ? { author: options.author } : {}) }),
         rebase: async options => await workspace.rebase(options),
       },
