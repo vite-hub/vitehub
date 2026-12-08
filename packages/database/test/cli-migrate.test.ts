@@ -1834,6 +1834,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0009_drop_admin_plugin_columns.sql",
       "0010_cli_account_wide_keys.sql",
       "0011_member_apps.sql",
+      "0012_invitation_apps.sql",
     ]
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir

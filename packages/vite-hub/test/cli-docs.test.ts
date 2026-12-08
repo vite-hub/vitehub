@@ -38,14 +38,14 @@ const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const cliReference = join(repoRoot, "docs/content/docs/cli/index.md");
 const evalFixtureRoot = join(repoRoot, "packages/agent/test/fixtures");
 
-function daemonPlugin(): unknown {
+async function daemonPlugin() {
   const root = mkdtempSync(join(tmpdir(), "vitehub-cli-docs-daemon-"));
   mkdirSync(join(root, "server/daemons"), { recursive: true });
   writeFileSync(join(root, "server/daemons/reader.ts"), "export default { run() {} }\n");
   const plugin = hubDaemon();
   const config = plugin.config;
   if (!config || typeof config !== "object" || !("handler" in config)) throw new TypeError("Expected the Daemon config hook.");
-  Reflect.apply(config.handler, {}, [{ root }, { command: "serve", mode: "development" }]);
+  await Reflect.apply(config.handler, {}, [{ root }, { command: "serve", mode: "development" }]);
   return plugin;
 }
 
@@ -101,7 +101,7 @@ describe("CLI documentation contract", () => {
       { vitehub: { cli: database } },
       { vitehub: { cli: createContentCliContributor() } },
       { vitehub: { cli: createCmsCliContributor() } },
-      daemonPlugin(),
+      await daemonPlugin(),
       hubEnv(),
       hubI18n({ locales: ["en", "es"] }),
       emailPlugin,

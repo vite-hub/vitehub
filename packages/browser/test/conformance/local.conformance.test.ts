@@ -7,6 +7,9 @@ const client = createBrowser({ driver: localBrowser({ sandbox: false, startupTim
 
 defineBrowserConformance({
   capabilities: localBrowserCapabilities,
+  async client() {
+    return client
+  },
   async connect() {
     return { client, kind: "page" }
   },

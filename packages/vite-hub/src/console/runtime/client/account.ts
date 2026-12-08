@@ -188,7 +188,7 @@ export async function loadConsoleTeam(): Promise<ConsoleTeamDetails> {
   const team = shownTeam()
   const [{ members }, invitations] = await Promise.all([
     consoleOperation("members.list", { team }),
-    consoleOperation("invitations.list", { team }).then(
+    consoleOperation("invitations.list", { team, includeExpired: true }).then(
       ({ invitations }) => invitations,
       (error: unknown) => {
         if (error instanceof ConsoleRequestError && error.status === 403) return []
@@ -204,7 +204,7 @@ export async function loadConsoleTeam(): Promise<ConsoleTeamDetails> {
       user: { id: member.userId, name: member.name, email: member.email ?? "", image: member.image },
     })),
     invitations: invitations
-      .filter(invitation => invitation.status === "pending" && new Date(invitation.expiresAt).getTime() > Date.now())
+      .filter(invitation => invitation.status === "pending")
       .map(invitation => ({ id: invitation.id, email: invitation.invitee, role: invitation.role, expiresAt: invitation.expiresAt, link: invitation.link })),
   }
 }
@@ -221,6 +221,47 @@ export async function renameConsoleTeam(name: string): Promise<void> {
   const trimmed = name.replace(/\s+/g, " ").trim()
   if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a team name.")
   await consoleOperation("teams.update", { team: shownTeam(), name: trimmed })
+}
+
+/** A team of the person, with the logo and the roles that `teams.list` returns. */
+export interface ConsoleTeamEntry {
+  id: string
+  name: string
+  slug: string
+  logo: string | null
+  roles: string[]
+}
+
+export async function listConsoleTeams(): Promise<ConsoleTeamEntry[]> {
+  return (await consoleOperation("teams.list", {})).teams
+}
+
+/** Set the logo of the active team. An empty address removes the logo. */
+export async function setConsoleTeamLogo(logoUrl: string): Promise<void> {
+  const trimmed = logoUrl.trim()
+  if (trimmed && !trimmed.startsWith("https://")) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "The logo address must start with https://.")
+  await consoleOperation("teams.update", { team: shownTeam(), logoUrl: trimmed || null })
+}
+
+/** Delete the active team. The Console refuses a team with apps and a personal team. The session then opens `next`. */
+export async function deleteConsoleTeam(teamId: string, next?: string): Promise<void> {
+  await consoleOperation("teams.delete", { team: teamId, confirm: true })
+  if (next) await switchConsoleTeam(next)
+}
+
+export async function updateConsoleMemberRole(memberId: string, role: "owner" | "admin" | "member"): Promise<void> {
+  await consoleOperation("members.update", { team: shownTeam(), id: memberId, role })
+}
+
+/** Give a pending invitation a new expiry. The answer has the link to send again. */
+export async function resendConsoleInvitation(invitationId: string): Promise<string> {
+  const { invitation } = await consoleOperation("invitations.resend", { team: shownTeam(), id: invitationId })
+  return invitation.link
+}
+
+/** Move an app of the active team to another team of the person. */
+export async function moveConsoleAccountProject(id: string, to: string): Promise<{ to: { id: string, name: string } }> {
+  return await consoleOperation("apps.move", { team: shownTeam(), id, to, confirm: true })
 }
 
 /**

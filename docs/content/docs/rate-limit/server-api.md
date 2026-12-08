@@ -99,6 +99,20 @@ export default defineEventHandler(async (event) => {
 
 With `failure: 'allow'`, an unavailable driver returns a decision with `cause` set to the driver error. Use `toResponse(error)` to send a Result error with its HTTP status, including for requests that accept HTML. `requireRateLimit()` throws H3 HTTP errors. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
 
+## Weigh a request and pick an algorithm
+
+`cost` sets how many requests one call uses. Use it when a call does more work than the rest, such as an export of 20 pages. A call with a cost above `limit` is always refused. `cost` is a runtime value, so it can change for each call. The Cloudflare binding decides with the count before the call, so a call can pass the limit by up to its cost.
+
+```ts fragment
+const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100, window: '1h' })
+```
+
+`algorithm` sets how the Rate Limit counts. The default is `fixed-window`. With `sliding-window`, a burst at the end of one window does not pass again at the start of the next. With `token-bucket`, a client can burst up to `limit`, then continues at `limit` requests for each `window`. `memory` counts all three. `kv` counts `fixed-window` and `sliding-window`, where its sliding window is an estimate from two counters. The Durable Object and the Cloudflare binding count `fixed-window`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
+
+```ts fragment
+const [error] = await checkRateLimit(event, 'search', { algorithm: 'sliding-window', limit: 30, window: '1m' })
+```
+
 ## Give back a request
 
 `requireRateLimit()` returns the decision of an allowed request, and `checkRateLimit()` returns it in its Result. `decision.refund()` gives back that request, for example when the work that the request paid for failed:

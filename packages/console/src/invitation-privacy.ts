@@ -14,10 +14,14 @@ export function invitationLogin(id: string): string | undefined {
   return /^gh\.([a-z\d-]+)\./u.exec(id)?.[1]
 }
 
-function publicInvitation(value: unknown): unknown {
-  if (!isRecord(value) || typeof value.id !== "string" || typeof value.email !== "string") return value
+function redactedInvitation(value: unknown) {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.email !== "string") return
   const login = invitationLogin(value.id)
-  return login ? { ...value, email: `@${login}` } : value
+  if (login) return { ...value, email: `@${login}` }
+}
+
+function publicInvitations(values: unknown[]) {
+  return values.map(value => redactedInvitation(value) ?? value)
 }
 
 export function keepInvitationEmailPrivate(): BetterAuthPlugin {
@@ -53,12 +57,12 @@ export function keepInvitationEmailPrivate(): BetterAuthPlugin {
       matcher: ctx => ctx.path?.startsWith("/organization/") ?? false,
       handler: createAuthMiddleware(async (ctx) => {
         const result: unknown = ctx.context.returned
-        if (Array.isArray(result)) return ctx.json(result.map(publicInvitation))
+        if (Array.isArray(result)) return ctx.json(publicInvitations(result))
         if (!isRecord(result)) return
-        if (Array.isArray(result.invitations)) return ctx.json({ ...result, invitations: result.invitations.map(publicInvitation) })
-        if (isRecord(result.invitation)) return ctx.json({ ...result, invitation: publicInvitation(result.invitation) })
-        const visible = publicInvitation(result)
-        if (isRecord(visible) && visible !== result) return ctx.json(visible)
+        if (Array.isArray(result.invitations)) return ctx.json({ ...result, invitations: publicInvitations(result.invitations) })
+        if (isRecord(result.invitation)) return ctx.json({ ...result, invitation: redactedInvitation(result.invitation) ?? result.invitation })
+        const visible = redactedInvitation(result)
+        if (visible) return ctx.json(visible)
       }),
     }] },
   }
