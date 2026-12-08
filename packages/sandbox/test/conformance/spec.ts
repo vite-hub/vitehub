@@ -59,8 +59,8 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
         execStdin: async () => await within(async sandbox => await sandbox.exec("cat", [], { stdin: "input" })),
         ports: async () => await within(async sandbox => await sandbox.expose(host.port)),
         rename: async () => await within(async (sandbox) => {
-          await sandbox.files.writeFile("from.txt", "moved")
-          return await sandbox.files.rename("from.txt", "to.txt")
+          await sandbox.fs.writeFile("from.txt", "moved")
+          return await sandbox.fs.rename("from.txt", "to.txt")
         }),
         fetch: async () => await within(async sandbox => await sandbox.fetch(host.port, new Request("http://sandbox.test/"))),
         status: async () => await within(async sandbox => await sandbox.status()),
@@ -135,13 +135,13 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
     it("writes text and bytes and reads them back", async () => {
       await within(async (sandbox) => {
         const bytes = new Uint8Array([0, 1, 127, 128, 255])
-        expect(await sandbox.files.writeFile("nested/text.txt", "text", { recursive: true })).toEqual([undefined, undefined])
-        expect(await sandbox.files.appendFile("nested/text.txt", " more")).toEqual([undefined, undefined])
-        expect(await sandbox.files.writeFile("bytes.bin", bytes)).toEqual([undefined, undefined])
-        expect(await sandbox.files.readFile("nested/text.txt")).toEqual([undefined, "text more"])
-        expect(await sandbox.files.readFile("bytes.bin", { encoding: "binary" })).toEqual([undefined, bytes])
-        expect(await sandbox.files.copyFile("bytes.bin", "copy.bin")).toEqual([undefined, undefined])
-        expect(await sandbox.files.readFile("copy.bin", { encoding: "binary" })).toEqual([undefined, bytes])
+        expect(await sandbox.fs.writeFile("nested/text.txt", "text", { recursive: true })).toEqual([undefined, undefined])
+        expect(await sandbox.fs.appendFile("nested/text.txt", " more")).toEqual([undefined, undefined])
+        expect(await sandbox.fs.writeFile("bytes.bin", bytes)).toEqual([undefined, undefined])
+        expect(await sandbox.fs.readFile("nested/text.txt")).toEqual([undefined, "text more"])
+        expect(await sandbox.fs.readFile("bytes.bin", { encoding: "binary" })).toEqual([undefined, bytes])
+        expect(await sandbox.fs.copyFile("bytes.bin", "copy.bin")).toEqual([undefined, undefined])
+        expect(await sandbox.fs.readFile("copy.bin", { encoding: "binary" })).toEqual([undefined, bytes])
       })
     })
 
@@ -156,9 +156,9 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
             controller.enqueue(chunk)
           },
         })
-        expect(await sandbox.files.writeFile("streams/big.bin", source, { recursive: true })).toEqual([undefined, undefined])
-        expect(await sandbox.files.stat("streams/big.bin")).toEqual([undefined, { path: "streams/big.bin", size: chunk.length * chunks, type: "file" }])
-        const [error, stream] = await sandbox.files.readFile("streams/big.bin", { encoding: "stream" })
+        expect(await sandbox.fs.writeFile("streams/big.bin", source, { recursive: true })).toEqual([undefined, undefined])
+        expect(await sandbox.fs.stat("streams/big.bin")).toEqual([undefined, { path: "streams/big.bin", size: chunk.length * chunks, type: "file" }])
+        const [error, stream] = await sandbox.fs.readFile("streams/big.bin", { encoding: "stream" })
         expect(error).toBeUndefined()
         let size = 0
         let reads = 0
@@ -170,24 +170,24 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
           reads++
         }
         expect({ reads: reads > 1, same, size }).toEqual({ reads: true, same: true, size: chunk.length * chunks })
-        const [missing] = await sandbox.files.readFile("streams/missing.bin", { encoding: "stream" })
+        const [missing] = await sandbox.fs.readFile("streams/missing.bin", { encoding: "stream" })
         expect(missing?.code).toBe("SANDBOX_FILE_NOT_FOUND")
       })
     })
 
     it("lists, stats, and removes files", async () => {
       await within(async (sandbox) => {
-        await sandbox.files.writeFile("listed.txt", "four")
-        expect(await sandbox.files.stat("listed.txt")).toEqual([undefined, { path: "listed.txt", size: 4, type: "file" }])
-        const [listError, entries] = await sandbox.files.list(".")
+        await sandbox.fs.writeFile("listed.txt", "four")
+        expect(await sandbox.fs.stat("listed.txt")).toEqual([undefined, { path: "listed.txt", size: 4, type: "file" }])
+        const [listError, entries] = await sandbox.fs.list(".")
         expect(listError).toBeUndefined()
         expect(entries?.map(entry => entry.name)).toContain("listed.txt")
-        expect(await sandbox.files.exists("listed.txt")).toEqual([undefined, true])
-        expect(await sandbox.files.rm("listed.txt")).toEqual([undefined, undefined])
-        expect(await sandbox.files.exists("listed.txt")).toEqual([undefined, false])
-        const [error] = await sandbox.files.readFile("listed.txt")
+        expect(await sandbox.fs.exists("listed.txt")).toEqual([undefined, true])
+        expect(await sandbox.fs.rm("listed.txt")).toEqual([undefined, undefined])
+        expect(await sandbox.fs.exists("listed.txt")).toEqual([undefined, false])
+        const [error] = await sandbox.fs.readFile("listed.txt")
         expect(error?.code).toBe("SANDBOX_FILE_NOT_FOUND")
-        const [statError] = await sandbox.files.stat("listed.txt")
+        const [statError] = await sandbox.fs.stat("listed.txt")
         expect(statError?.code).toBe("SANDBOX_FILE_NOT_FOUND")
       })
     })
@@ -195,8 +195,8 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
     it("shares one folder between commands and files", async () => {
       await within(async (sandbox) => {
         await sandbox.exec("sh", ["-c", "printf made > made.txt"])
-        expect(await sandbox.files.readFile("made.txt")).toEqual([undefined, "made"])
-        await sandbox.files.writeFile("written.txt", "written")
+        expect(await sandbox.fs.readFile("made.txt")).toEqual([undefined, "made"])
+        await sandbox.fs.writeFile("written.txt", "written")
         const [, result] = await sandbox.exec("cat", ["written.txt"])
         expect(result?.stdout).toBe("written")
       })
@@ -275,16 +275,16 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
     it.runIf(host.capabilities.resume)("keeps a Sandbox with an id after close and resumes it", async () => {
       const id = `resume-${randomUUID()}`
       const first = open({}, id)
-      expect(await first.files.writeFile("kept.txt", "kept")).toEqual([undefined, undefined])
+      expect(await first.fs.writeFile("kept.txt", "kept")).toEqual([undefined, undefined])
       await first.close()
       const second = open({}, id)
-      expect(await second.files.readFile("kept.txt")).toEqual([undefined, "kept"])
+      expect(await second.fs.readFile("kept.txt")).toEqual([undefined, "kept"])
       expect(await second.destroy()).toEqual([undefined, undefined])
       const [closed] = await second.exec("true")
       expect(closed?.code).toBe("SANDBOX_CLOSED")
       const third = open({}, id)
       try {
-        const [missing] = await third.files.readFile("kept.txt")
+        const [missing] = await third.fs.readFile("kept.txt")
         expect(missing?.code).toBe("SANDBOX_FILE_NOT_FOUND")
       }
       finally {
@@ -301,13 +301,13 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
 
     it.runIf(host.capabilities.snapshot)("starts a new Sandbox from a snapshot", async () => {
       const [saveError, saved] = await within(async (sandbox) => {
-        await sandbox.files.writeFile("saved.txt", "saved")
+        await sandbox.fs.writeFile("saved.txt", "saved")
         return await sandbox.snapshot({ expiration: "1d" })
       })
       expect(saveError).toBeUndefined()
       expect(host.snapshotExpirations?.().at(-1)).toBe(86_400_000)
       await within(async (sandbox) => {
-        expect(await sandbox.files.readFile("saved.txt")).toEqual([undefined, "saved"])
+        expect(await sandbox.fs.readFile("saved.txt")).toEqual([undefined, "saved"])
       }, { snapshot: saved!.id })
     })
 

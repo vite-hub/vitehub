@@ -135,7 +135,7 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : `The Workspace \`store.driver\` ${driver} is not a Workspace Store driver.`,
       fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
         ? `Set \`store: { driver: "${renamed}" }\`.`
-        : "Set `store.driver` to \"local\", \"memory\", \"github\", \"cloudflare\", or \"vercel\", or pass a Store object.",
+        : "Set `store.driver` to \"local\", \"memory\", \"database\", \"github\", \"cloudflare\", or \"vercel\", or pass a Store object.",
     },
     // History errors.
     WORKSPACE_DEFAULT_REF_DELETE: {
