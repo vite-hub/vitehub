@@ -2932,11 +2932,6 @@ async function runChatMention(
   delivery: AgentChannelDeliveryTracker | undefined,
   state: { keyPrefix: string, state: StateAdapter },
 ): Promise<void> {
-  const key = `${state.keyPrefix}on:mention:${channel}:${thread.id}:${message.id}`
-  if (!await state.state.setIfNotExists(key, true, chatMessageMentionRetentionMs)) {
-    if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "duplicate" })
-    return
-  }
   const data: ChatMention = {
     author: { id: message.author.userId, isBot: message.author.isBot === true, name: message.author.userName },
     direct: thread.isDM,
