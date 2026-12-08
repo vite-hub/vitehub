@@ -157,4 +157,14 @@ describe("readKnownChannelAdapter", () => {
     expect(await read("import { bluesky } from 'vite-hub/channels/adapters'\nexport default { adapter: process.env.CHANNEL_DRIVER === 'bluesky' ? bluesky({ connection: 'bluesky' }) : { kind: 'log', send() { return {} } } }\n")).toBeUndefined()
     expect(await read("import { stripe, webhook } from 'vite-hub/channels/adapters'\nexport default { adapter: [stripe(), webhook({ secret: false })] }\n")).toBeUndefined()
   })
+
+  it("only reads the adapter on the exported definition", async () => {
+    const imports = "import { bluesky } from 'vite-hub/channels/adapters'\n"
+    expect(await read(`${imports}function otherChannel(bluesky) { return { adapter: bluesky() } }\nexport default { 'adapter': fallback }`)).toBeUndefined()
+    expect(await read(`${imports}export default enabled ? { adapter: bluesky({ connection: 'feed' }) } : fallback`)).toBeUndefined()
+    expect(await read(`${imports}export default { adapter: bluesky({ connection: 'feed' }), ...options }`)).toBeUndefined()
+    expect(await read(`${imports}export default { adapter: bluesky({ connection: 'feed' }), ['adapter']: fallback }`)).toBeUndefined()
+    expect(await read(`${imports}function wrap(options) { return fallback }\nexport default wrap({ adapter: bluesky({ connection: 'feed' }) })`)).toBeUndefined()
+    expect(await read(`${imports}const other = { adapter: fallback }\nexport default { 'adapter': bluesky({ connection: 'feed' }) }`)).toBe("bluesky")
+  })
 })

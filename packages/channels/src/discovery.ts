@@ -1,5 +1,5 @@
 
-import { objectProperties, scanModuleText, scanSourceFile, staticString, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, defaultExportExpression, objectProperties, scanModuleText, scanSourceFile, staticString, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { readSourceText } from "@vite-hub/internal/source-files"
 import {
   createSuffixDefinitionSource,
@@ -114,48 +114,51 @@ export function isOutboundChannelSource(source: string, file: string): boolean {
   return value.type === "CallExpression" || (!nonDefinitionTypes.has(value.type) && canBeChannelDefinitionObject(value))
 }
 
-const channelModules = new Set(["vite-hub/channels/adapters", "@vite-hub/channels/adapters", "@vite-hub/agent/channels"])
+const definitionModules = new Set(["vite-hub/channels", "@vite-hub/channels"])
+const adapterModules = new Set(["vite-hub/channels/adapters", "@vite-hub/channels/adapters"])
 
 function isKnownAdapter(name: string | undefined): name is KnownChannelAdapter {
   return name === "bluesky" || name === "stripe" || name === "webhook"
 }
 
-/**
- * The built-in adapter that a Channel module calls, such as `webhook()` imported from `vite-hub/channels/adapters`, or
- * `undefined` when the module calls none or more than one. Their flags do not depend on the options, so the build can
- * give them before the Channel loads.
- */
+/** Reads the built-in adapter of a Channel exported as an object literal or a direct `defineChannel()` call. */
 export function readKnownChannelAdapter(file: string): KnownChannelAdapter | undefined {
   const module = scanSourceFile(file)
   if (module.errors.length) return undefined
-  const names = new Map<string, string>()
-  const namespaces = new Set<string>()
+  const names = new Map<string, { name: string, source: string }>()
+  const namespaces = new Map<string, string>()
   for (const statement of module.program.body) {
-    if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !channelModules.has(statement.source.value)) continue
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    const source = statement.source.value
     for (const specifier of statement.specifiers) {
-      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name)
-      if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type") names.set(specifier.local.name, exportName(specifier.imported))
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.set(specifier.local.name, source)
+      if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type") names.set(specifier.local.name, { name: exportName(specifier.imported), source })
     }
   }
-  const found = new Set<KnownChannelAdapter>()
-  let adapterProperties = 0
-  const knownAdapterOf = (call: CallExpression): KnownChannelAdapter | undefined => {
+  const importedFactory = (call: CallExpression, modules: ReadonlySet<string>): string | undefined => {
     const callee = unwrapExpression(call.callee)
-    const name = callee.type === "Identifier"
-      ? names.get(callee.name)
-      : callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)
-        ? callee.computed ? staticString(callee.property) : callee.property.type === "Identifier" ? callee.property.name : undefined
-        : undefined
+    if (callee.type === "Identifier") {
+      const imported = names.get(callee.name)
+      return imported && modules.has(imported.source) ? imported.name : undefined
+    }
+    if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier") return
+    const source = namespaces.get(callee.object.name)
+    if (!source || !modules.has(source)) return
+    return callee.computed ? staticString(callee.property) : callee.property.type === "Identifier" ? callee.property.name : undefined
+  }
+
+  const exported = defaultExportExpression(module)
+  const options = exported?.type === "CallExpression" && importedFactory(exported, definitionModules) === "defineChannel"
+    ? argumentExpression(exported.arguments[0])
+    : exported
+  if (options?.type !== "ObjectExpression") return
+  for (const { key, value, node } of objectProperties(options).reverse()) {
+    if (key === undefined) return
+    if (key !== "adapter") continue
+    if (node.type !== "Property" || node.kind !== "init" || value?.type !== "CallExpression") return
+    const name = importedFactory(value, adapterModules)
     return isKnownAdapter(name) ? name : undefined
   }
-  walk(module.program, (node) => {
-    if (node.type !== "Property" || node.computed || node.key.type !== "Identifier" || node.key.name !== "adapter") return
-    adapterProperties += 1
-    const known = node.value.type === "CallExpression" ? knownAdapterOf(node.value) : undefined
-    if (known) found.add(known)
-  })
-  const [only] = found
-  return adapterProperties === 1 && found.size === 1 ? only : undefined
 }
 
 function discoverServerChannels(scanDirs: string[]): DiscoveredChannelDefinition[] {

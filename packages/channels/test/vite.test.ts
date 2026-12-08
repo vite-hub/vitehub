@@ -48,6 +48,7 @@ describe("hubChannels", () => {
     const root = await createTempProject()
     const definition = await writeChannel(root, "server/channels/alerts.ts")
     await writeChannel(root, "server/channels/hook.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default { adapter: bluesky({ connection: 'bluesky' }) }\n")
+    await writeChannel(root, "server/channels/dynamic.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default process.env.USE_BLUESKY ? { adapter: bluesky({ connection: 'bluesky' }) } : { adapter: { kind: 'fixture', send: async () => ({}) } }\n")
     const plugin = hubChannels()
     const inlineConfig = {
       configFile: false as const,

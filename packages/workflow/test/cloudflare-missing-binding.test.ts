@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 
+import { cloudflareCapabilities, inlineWorkflowCapabilities } from "../src/capabilities.ts"
+import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
 import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
 import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
@@ -39,7 +41,23 @@ it("reads capabilities without the binding outside a development server", () => 
   vi.stubEnv("NODE_ENV", "production")
   cloudflareWorkerWithoutBinding()
 
-  expect(() => useWorkflow("welcome").capabilities).not.toThrow()
+  expect(useWorkflow("welcome").capabilities).toBe(cloudflareCapabilities)
+})
+
+it("reads the generated recovery binding instead of the custom binding in development", () => {
+  enableWorkflowDevRuns()
+  const name = "vitehub-agent-invocation-recovery-welcome"
+  const load = vi.fn(async () => { throw new Error("must not load the definition") })
+  setWorkflowRuntimeConfig({ binding: "WORKFLOW_CUSTOM", driver: "cloudflare" })
+  setWorkflowRuntimeRegistry({ [name]: Object.assign(load, { internalAgentInvocationRecovery: true as const }) })
+  const binding = { createBatch: vi.fn(), get: vi.fn() }
+
+  enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: { WORKFLOW_CUSTOM: binding } } } } })
+  expect(useWorkflow(name).capabilities).toBe(inlineWorkflowCapabilities)
+
+  enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: { [getCloudflareWorkflowBindingName(name)]: binding } } } } })
+  expect(useWorkflow(name).capabilities).toBe(cloudflareCapabilities)
+  expect(load).not.toHaveBeenCalled()
 })
 
 it("runs the Workflow inline without the binding on a development server", async () => {
