@@ -4,17 +4,21 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
 import { createBrowserActions } from "../../src/internal/browser-actions.ts"
+import { defineBrowser, executeBrowserDefinition } from "../../src/runtime.ts"
 
 import type { AddressInfo } from "node:net"
 import type { Server } from "node:http"
 import type { BrowserCapabilities } from "../../src/capabilities.ts"
 import type { BrowserActionSource } from "../../src/internal/browser-actions.ts"
-import type { BrowserAction, BrowserHandle } from "../../src/types.ts"
+import type { PlaywrightBrowserConnection } from "../../src/internal/connections.ts"
+import type { BrowserAction, BrowserClient, BrowserHandle, BrowserOpenOptions, BrowserPage, BrowserPageSession } from "../../src/types.ts"
 
 export interface BrowserConformanceHost {
   driver: string
   capabilities: BrowserCapabilities
+  client: () => Promise<BrowserClient<PlaywrightBrowserConnection>>
   connect: BrowserActionSource["connect"]
+  open?: BrowserOpenOptions
   skip?: string
   teardown?: () => Promise<void>
 }
@@ -31,6 +35,17 @@ const pages: Record<string, string> = {
 <a href="https://example.com/out">Out</a>
 <button type="button">Go</button>
 </body></html>`,
+  "/form": `<!doctype html>
+<html><head><title>Form</title></head><body>
+<input id="name" type="text">
+<button id="go" type="button" onclick="document.getElementById('out').textContent = 'clicked'">Go</button>
+<p id="out"></p>
+<select id="pick"><option value="a">A</option><option value="b">B</option></select>
+<a id="link" href="/next" data-kind="nav">Next</a>
+<div style="height:2400px"></div>
+</body></html>`,
+  "/init": `<!doctype html>
+<html><head><title>Init</title><script>document.documentElement.dataset.seen = String(window.initRan === true)</script></head><body></body></html>`,
   "/late": `<!doctype html>
 <html><head><title>Late</title></head><body>
 <script>setTimeout(() => { const node = document.createElement("p"); node.id = "late"; node.textContent = "Arrived"; document.body.append(node) }, 300)</script>
@@ -62,10 +77,25 @@ export function defineBrowserConformance(host: BrowserConformanceHost): void {
     let server: Server
     let origin = ""
     const browser = createBrowserActions({ capabilities: host.capabilities, connect: host.connect })
+    const withPage = <TResult>(run: (context: { page: BrowserPage, session: BrowserPageSession }) => Promise<TResult>, options: BrowserOpenOptions = {}) => {
+      const definition = defineBrowser({
+        async handler(_input: undefined, { browser }) {
+          const session = await browser.open({ ...host.open, ...options })
+          return await run({ page: session.page, session })
+        },
+      })
+      return host.client().then(client => executeBrowserDefinition(definition, undefined, { client }))
+    }
     const supports = (action: BrowserAction) => host.capabilities.actions.includes(action)
 
     beforeAll(async () => {
       server = createServer((request, response) => {
+        if (request.url === "/hang") return
+        if (request.url === "/cookie") {
+          response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+          response.end(`<!doctype html><title>Cookie</title><p id="cookie">${request.headers.cookie ?? ""}</p>`)
+          return
+        }
         const body = pages[request.url ?? "/"]
         response.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" })
         response.end(body ?? "Not found")
@@ -74,6 +104,7 @@ export function defineBrowserConformance(host: BrowserConformanceHost): void {
       origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     })
     afterAll(async () => {
+      server.closeAllConnections()
       await new Promise<void>(resolve => server.close(() => resolve()))
       await host.teardown?.()
     })
@@ -180,5 +211,75 @@ export function defineBrowserConformance(host: BrowserConformanceHost): void {
       expect(html).toBeUndefined()
       expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED" })
     })
+
+    it("opens a page, loads a URL and reads the title, HTML and a script result", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/`)
+      expect(await page.title()).toBe("Conformance")
+      expect(await page.content()).toContain("<h1>Conformance page</h1>")
+      expect(await page.evaluate("1 + 1")).toBe(2)
+      expect(await page.evaluate((value: number) => value * 2, 21)).toBe(42)
+    }))
+
+    it("clicks, fills, counts and waits for elements, and presses keys", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/form`)
+      expect(await page.locator("option").count()).toBe(2)
+      await page.locator("#go").click()
+      expect(await page.evaluate("document.getElementById('out').textContent")).toBe("clicked")
+      await page.locator("#name").fill("Ada")
+      expect(await page.locator("#name").inputValue()).toBe("Ada")
+      await page.locator("#name").click()
+      await page.press("!")
+      expect(await page.locator("#name").inputValue()).toBe("Ada!")
+      await page.goto(`${origin}/late`)
+      await page.locator("#late").waitFor()
+      expect(await page.locator("#late").count()).toBe(1)
+    }))
+
+    it("takes screenshots in the viewport size, in JPEG, and for the full page", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/form`)
+      expect(pngSize(await page.screenshot())).toEqual({ height: 600, width: 800 })
+      const jpeg = await page.screenshot({ quality: 50, type: "jpeg" })
+      expect([jpeg[0], jpeg[1]]).toEqual([0xFF, 0xD8])
+      expect(pngSize(await page.screenshot({ fullPage: true })).height).toBeGreaterThan(2400)
+    }, { viewport: { height: 600, width: 800 } }))
+
+    it.skipIf(!host.capabilities.scale)("scales a screenshot", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/form`)
+      expect(pngSize(await page.screenshot({ scale: 0.5 }))).toEqual({ height: 300, width: 400 })
+    }, { viewport: { height: 600, width: 800 } }))
+
+    it("sends a cookie from setCookies with the next request", () => withPage(async ({ page }) => {
+      await page.setCookies([{ name: "consent", value: "yes", url: origin }])
+      await page.goto(`${origin}/cookie`)
+      expect(await page.evaluate("document.getElementById('cookie').textContent")).toBe("consent=yes")
+    }))
+
+    it("runs an init script before the scripts of the page", () => withPage(async ({ page }) => {
+      await page.addInitScript(() => Object.assign(globalThis, { initRan: true }))
+      await page.goto(`${origin}/init`)
+      expect(await page.evaluate("document.documentElement.dataset.seen")).toBe("true")
+    }))
+
+    it("marks the page invalid after a goto timeout", () => withPage(async ({ page }) => {
+      await expect(page.goto(`${origin}/hang`, { timeout: "500ms" })).rejects.toBeInstanceOf(Error)
+      await expect(page.title()).rejects.toBeInstanceOf(Error)
+    }))
+
+    it("closes a session once, also for parallel and repeated calls", () => withPage(async ({ session }) => {
+      await Promise.all([session.close(), session.close()])
+      await session.close()
+      expect(session.inspect().state).toBe("closed")
+    }))
+
+    it("inspects a session with the same fields on every driver", () => withPage(async ({ session }) => {
+      const info = session.inspect()
+      expect(Object.keys(info).sort()).toEqual(expect.arrayContaining(["features", "id", "provider", "state"]))
+      expect(info).toMatchObject({
+        features: { liveHandoff: expect.any(Boolean) },
+        id: session.id,
+        provider: host.driver,
+        state: expect.any(String),
+      })
+    }))
   })
 }
