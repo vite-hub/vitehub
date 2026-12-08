@@ -317,7 +317,7 @@ const codes = {
   },
   CONNECTIONS_CLI_MANAGEMENT_OFF: {
     why: ({ origin }: { origin: string }): string => `${origin} does not serve the Connections management route. A production build mounts it only when the ViteHub config sets \`connections.management\`.`,
-    fix: "Set `connections: { management: { actor: './server/connections-auth.ts' } }` in the ViteHub config, then build and deploy again. The actor module default-exports `(request: Request) => request.headers.get('authorization') === `Bearer ${process.env.ACCESS_TOKEN}` ? 'user:owner' : undefined`.",
+    fix: "Set `connections: { management: { actor: './server/connections-actor.ts' } }` in the ViteHub config, then build and deploy again. Use a session-based actor such as the signed-in admin example at https://vitehub.dev/docs/connections/server-api#management-routes. Pass an authorized manager's session cookie with `--cookie` or `VITEHUB_CONNECTIONS_COOKIE`.",
   },
   CONNECTIONS_CLI_REQUEST_FAILED: {
     why: ({ problem }: { problem: string }): string => problem,
