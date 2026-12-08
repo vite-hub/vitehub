@@ -9,6 +9,7 @@ import { browserUnavailableError } from "./availability.ts"
 import { missingProvider } from "./internal/host-provider.ts"
 import { cdp } from "./controllers/cdp.ts"
 import { browserHandle, readBrowserContent } from "./actions.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { attachCDPPage } from "./internal/cdp-page.ts"
 import { resolveConfiguredClient } from "./internal/configured-client.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
@@ -16,6 +17,7 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import type {
   BrowserActionInput,
+  BrowserActionResult,
   BrowserContentOptions,
   BrowserClient,
   BrowserControl,
@@ -119,8 +121,12 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     private readonly extensions?: BrowserExtensions,
   ) {}
 
-  content(input: BrowserActionInput, options?: BrowserContentOptions) {
-    return readBrowserContent(input, options)
+  async content(input: BrowserActionInput, options?: BrowserContentOptions): BrowserActionResult<"content"> {
+    const capabilities = browserHandle.capabilities
+    if (this.pageOptions.network === "public" && capabilities) {
+      return [unsupportedOperation("BROWSER", capabilities, "actions", "`browser.content()` loads the page outside the Browser Session, so it cannot enforce `network: \"public\"`. Use `browser.open()` and `page.goto(url)`."), undefined]
+    }
+    return await readBrowserContent(input, options)
   }
 
   open(options?: BrowserOpenOptions): BrowserSessionResult<BrowserPageSession> {
@@ -130,7 +136,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   private async openSession(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
     const viewport = options?.viewport ?? this.pageOptions.viewport
-    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options }
+    const require = this.pageOptions.network === "public" ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
+    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options, ...(require ? { require } : {}) }
     const [openError, providerSession] = await (this.options.client ?? await resolveConfiguredClient()).open(openOptions)
     if (openError) throw openError
     let control: BrowserControl<CDPClient> | undefined
@@ -208,7 +215,7 @@ function readBrowserDefinition(name: string, loaded: unknown): BrowserDefinition
   return definition
 }
 
-const browserDefinitionKeys: ReadonlySet<string> = new Set(["extensions", "run", "userAgent", "viewport"])
+const browserDefinitionKeys: ReadonlySet<string> = new Set(["extensions", "network", "run", "userAgent", "viewport"])
 
 function invalidDefinition(reason: string) {
   return browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({ reason })
@@ -219,7 +226,7 @@ function isViewportSize(value: unknown): boolean {
 }
 
 /**
- * Defines a Browser task from one object: `defineBrowser({ run, viewport, userAgent, extensions })`. `run`
+ * Defines a Browser task from one object: `defineBrowser({ run, viewport, userAgent, network, extensions })`. `run`
  * receives `(input, { browser })`. The other options apply to each page that `browser.open()` opens.
  */
 export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
@@ -230,12 +237,15 @@ export function defineBrowser<TInput = unknown, TResult = unknown>(definition: B
   if (!Object.hasOwn(definition, "run") || typeof definition.run !== "function") {
     throw invalidDefinition("`defineBrowser()` needs a `run` function.")
   }
-  const { extensions, viewport, userAgent } = definition
+  const { extensions, network, viewport, userAgent } = definition
   if (viewport !== undefined && !(isRecord(viewport) && isViewportSize(viewport.width) && isViewportSize(viewport.height))) {
     throw invalidDefinition("`viewport` must have an integer `width` and `height` from 1 to 10000.")
   }
   if (userAgent !== undefined && (typeof userAgent !== "string" || !userAgent.trim())) {
     throw invalidDefinition("`userAgent` must be a non-empty string.")
+  }
+  if (network !== undefined && network !== "any" && network !== "public") {
+    throw invalidDefinition("`network` must be `\"public\"` or `\"any\"`.")
   }
   if (extensions !== undefined) assertBrowserExtensions(extensions)
   return definition
@@ -248,7 +258,7 @@ export async function executeBrowserDefinition<TInput, TResult>(
 ): Promise<TResult> {
   const browser = new BrowserDefinitionBrowserImpl(
     options,
-    { viewport: definition.viewport, userAgent: definition.userAgent },
+    { network: definition.network, userAgent: definition.userAgent, viewport: definition.viewport },
     definition.extensions,
   )
   let result: TResult

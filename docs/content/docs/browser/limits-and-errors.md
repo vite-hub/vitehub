@@ -1,6 +1,6 @@
 ---
 title: Browser limits and errors
-description: Browser action timeouts, live handoff limits, driver capabilities, and checks before production.
+description: Browser action timeouts, live handoff limits, driver capabilities, the network policy, and checks before production.
 navigation.title: Limits and errors
 navigation.order: 7
 icon: i-lucide-circle-alert
@@ -19,12 +19,47 @@ icon: i-lucide-circle-alert
 
 See [Browser diagnostics](/docs/browser/diagnostics) for driver errors and fixes.
 
+## Network policy
+
+When a user gives the URL, set `network: 'public'` on the Definition. Each page that `browser.open()` opens then loads only `http:` and `https:` URLs on the public internet:
+
+```ts [server/browsers/capture.ts]
+import { defineBrowser } from 'vite-hub/browser'
+
+export default defineBrowser({
+  network: 'public',
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    await session.page.goto(input.url)
+    return { url: await session.page.url(), image: await session.page.screenshot() }
+  },
+})
+```
+
+The policy blocks the page URL, each redirect, and each request of the page, its frames, and its dedicated workers, when the host is a local name such as `localhost`, or a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/runtime/public-fetch). `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, or frame fails in the page, as an ad blocker does.
+
+| Driver | What the policy checks |
+| --- | --- |
+| Local Chromium | The URL of each request. On Node, also each address that DNS returns for the host, before the request continues. |
+| Remote CDP | The same checks, made by your server. The remote browser resolves names on its own network, so a name that is public for your server can still be private for the browser. Limit the network of the browser service too. |
+| Cloudflare Browser Run | The URL of each request. Workers cannot read DNS answers, so a public name that resolves to a private address is not blocked by ViteHub. The session uses Chromium, because Kitesurf cannot intercept requests. |
+
+The policy does not cover:
+
+- DNS rebinding. Chromium resolves the name again after the check, so a name whose answer changes between the check and the connection can reach a private address. On Node, limit the network of the browser process if this matters.
+- WebSocket connections, service workers, and new windows that the page opens.
+- `browser.content()`. With `network: 'public'`, it returns `BROWSER_OPERATION_UNSUPPORTED`. Use `browser.open()` and `page.goto()`.
+- `useBrowser()` actions. They have no network policy.
+
+A CDP client that connects to Kitesurf throws `BROWSER_NETWORK_UNSUPPORTED` instead of opening an unguarded page.
+
 ## Production checks
 
 Run browser automation only from trusted server code. A session can see logged-in pages, cookies, screenshots, network responses, and private UI.
 
 > [!WARNING]
-> When a request gives the URL, checking only the first URL is not enough. Check the protocol, host, and resolved address of every request, including redirects and subresources, or limit network access at the provider. Treat the page as untrusted input.
+> When a request gives the URL, checking only the first URL is not enough. Set [`network: 'public'`](#network-policy), which checks every request, including redirects and subresources, and limit network access at the provider for what it does not cover. Treat the page as untrusted input.
 
 Do not log provider session ids, CDP endpoints, cookies, authorization headers, or raw handoff refs. Screenshots and downloads are user data: apply your artifact storage, retention, and approval rules.
 

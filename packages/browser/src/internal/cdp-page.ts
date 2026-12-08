@@ -3,6 +3,7 @@ import type { Duration } from "@vite-hub/runtime"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
+import { blockedBrowserUrl, guardPublicNetwork } from "./network-guard.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
 import { fitsKitesurfViewport, KITESURF_MAX_SIDE, KITESURF_MIN_SIDE } from "./kitesurf.ts"
@@ -261,7 +262,11 @@ class CDPBrowserLocator implements BrowserLocator {
 /** Controls the page target that the connection names, else the first page target of the browser, or a new one. */
 export async function attachCDPPage(client: CDPClient, options: BrowserPageOptions = {}): Promise<AttachedPage> {
   const kitesurf = client.engine === "kitesurf"
+  const { network } = options
   if (kitesurf && options.viewport) assertKitesurfViewport(options.viewport)
+  if (kitesurf && network === "public") {
+    throw browserErrorDiagnostics.BROWSER_NETWORK_UNSUPPORTED({ reason: "Kitesurf cannot intercept the requests of a page, so it cannot enforce `network: \"public\"`." })
+  }
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
@@ -374,6 +379,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   }
   if (options.userAgent) {
     await setup(send("Emulation.setUserAgentOverride", { userAgent: options.userAgent }), "set the browser page user agent")
+  }
+  let lastBlocked: { reason: string, url: string } | undefined
+  if (network === "public") {
+    await setup(guardPublicNetwork(client, sessionId, (url, reason) => {
+      lastBlocked = { reason, url }
+    }), "intercept the requests of the browser page")
   }
 
   client.on("Inspector.targetCrashed", (_params, eventSessionId) => {
@@ -654,8 +665,14 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
         })
         signal.addEventListener("abort", abortLoad, { once: true })
         try {
+          if (network === "public") {
+            const reason = await blockedBrowserUrl(url)
+            if (reason) throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED({ reason, url })
+            lastBlocked = undefined
+          }
           const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(signal, "Page.navigate", { url })
           if (navigation.errorText) {
+            if (lastBlocked && navigation.errorText === "net::ERR_BLOCKED_BY_CLIENT") throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId
