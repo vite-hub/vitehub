@@ -21,17 +21,44 @@ export type BrowserAction =
 
 export type BrowserActionInput = string | ({ url?: string } & Record<string, unknown>)
 
+/** One node of the accessibility tree that `accessibilityTree()` returns. */
+export interface BrowserAccessibilityNode {
+  children?: BrowserAccessibilityNode[]
+  name?: string
+  role: string
+}
+
+/** The elements that one selector of `scrape({ elements })` matched. Positions and sizes are in CSS pixels. */
+export interface BrowserScrapeResult {
+  results: Array<{
+    attributes: Array<{ name: string, value: string }>
+    height: number
+    html: string
+    left: number
+    text: string
+    top: number
+    width: number
+  }>
+  selector: string
+}
+
+/** The HTML of the page and a base64 screenshot of it. */
+export interface BrowserSnapshot {
+  content: string
+  screenshot: string
+}
+
 /** The data of each Browser action. */
 export interface BrowserActionData {
-  accessibilityTree: unknown
+  accessibilityTree: BrowserAccessibilityNode | null
   content: string
   json: unknown
   links: string[]
   markdown: string
   pdf: Uint8Array<ArrayBuffer>
-  scrape: unknown
+  scrape: BrowserScrapeResult[]
   screenshot: Uint8Array<ArrayBuffer>
-  snapshot: unknown
+  snapshot: BrowserSnapshot
 }
 
 /** Why a Browser action returned an error. A driver whose `capabilities.actions` lacks the action returns `BROWSER_OPERATION_UNSUPPORTED`. */

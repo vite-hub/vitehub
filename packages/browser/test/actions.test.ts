@@ -28,16 +28,16 @@ afterEach(() => {
 })
 
 describe("Browser Run actions", () => {
-  it.each(["local", "cdp"])("refuses Markdown on the %s driver with its capabilities", async (driver) => {
+  it.each(["local", "cdp"])("refuses json on the %s driver with its capabilities", async (driver) => {
     runtimeConfig.driver = driver
-    const [error, markdown] = await runBrowserContent("https://example.com", { format: "markdown" })
-    expect(markdown).toBeUndefined()
+    const [error, data] = await useBrowser().json({ prompt: "Read the title", url: "https://example.com" })
+    expect(data).toBeUndefined()
     expect(error).toMatchObject({
       code: "BROWSER_OPERATION_UNSUPPORTED",
       data: { driver, operation: "actions", reason: expect.stringContaining("Browser Run") },
       status: 501,
     })
-    expect(useBrowser().capabilities).toMatchObject({ actions: ["content"] })
+    expect(useBrowser().capabilities?.actions).toEqual(["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"])
   })
 
   it("reports the CDP capabilities when BROWSER_CDP_URL replaces the local driver", () => {
@@ -51,10 +51,19 @@ describe("Browser Run actions", () => {
     expect(useBrowser().capabilities).toMatchObject({ actions: expect.arrayContaining(["markdown", "pdf"]), liveHandoff: true })
   })
 
-  it.each(["waitForSelector", "authenticate", "rejectRequestPattern"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
+  it.each(["authenticate", "rejectRequestPattern", "gotoOptions"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
     runtimeConfig.driver = "local"
     const [error] = await runBrowserContent({ url: "https://example.com", [key]: {} })
     expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
+  })
+
+  it.each([
+    ["viewport", { width: 800, height: 600, deviceScaleFactor: 2 }],
+    ["elements", [{ selector: "h1", timeout: 100 }]],
+  ])("rejects a Browser Run key inside the portable %s option", async (key, value) => {
+    runtimeConfig.driver = "local"
+    const [error] = await useBrowser().scrape({ url: "https://example.com", elements: [{ selector: "h1" }], [key]: value })
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" } })
   })
 
   it("keeps actionable setup diagnostics in action errors", async () => {
@@ -62,7 +71,7 @@ describe("Browser Run actions", () => {
     runtimeConfig.driver = "cdp"
     const [screenshotError, screenshot] = await useBrowser().screenshot("https://example.com")
     expect(screenshot).toBeUndefined()
-    expect(screenshotError).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { driver: "cdp", operation: "actions" } })
+    expect(screenshotError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED" } })
     const [contentError] = await useBrowser().content("https://example.com")
     expect(contentError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED", details: { fix: expect.stringContaining("BROWSER_CDP_URL") } } })
     const [error] = await runBrowserContent("https://example.com")
@@ -229,6 +238,23 @@ describe("Browser Run actions", () => {
 
     await expect(useBrowser().links("https://example.com")).resolves.toEqual([undefined, ["https://example.com/a", "https://example.com/b"]])
     expect(quickAction).toHaveBeenCalledWith("links", { url: "https://example.com" })
+  })
+
+  it("returns the root node of the Browser Run accessibility tree, or null when no node matches", async () => {
+    const node = { role: "RootWebArea", name: "Example", children: [{ role: "heading", name: "Hello" }] }
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result: { accessibilityTree: node } }) } }
+    await expect(useBrowser().accessibilityTree("https://example.com")).resolves.toEqual([undefined, node])
+
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result: { accessibilityTree: null } }) } }
+    await expect(useBrowser().accessibilityTree({ url: "https://example.com", root: "#missing" })).resolves.toEqual([undefined, null])
+  })
+
+  it("returns an error when a snapshot misses the content or the screenshot", async () => {
+    const result = { content: "<html></html>", markdown: "# Hi" }
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result }) } }
+    const [error, snapshot] = await useBrowser().snapshot({ url: "https://example.com", formats: ["content", "markdown"] })
+    expect(snapshot).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: result })
   })
 
   it("returns a failed JSON body of a binary action as an error", async () => {

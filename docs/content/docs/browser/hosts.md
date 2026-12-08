@@ -41,7 +41,7 @@ Chromium runs in its own sandbox. A root process, the default in Docker, runs wi
 
 If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket. For `cdpBrowser()`, pass the `token` option.
 
-Off Cloudflare, `runBrowserContent()` accepts a URL or `{ url, timeout }` and returns the page HTML. The optional `timeout` is a navigation timeout in milliseconds. Browser Run options such as `waitForSelector`, and other quick actions such as `screenshot`, fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. Open a session with `browser.open()` for those steps.
+Off Cloudflare, `useBrowser()` runs every action except `json` in a page session. `json()` asks a model for the data, so it needs Browser Run and returns `BROWSER_OPERATION_UNSUPPORTED` on the other drivers. An action accepts the portable options `timeout`, `viewport`, `userAgent`, `waitForSelector`, `screenshotOptions`, and `elements`. Other Browser Run options fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. See [Browser actions](/docs/browser/server-api#browser-actions).
 
 ## Cloudflare
 
