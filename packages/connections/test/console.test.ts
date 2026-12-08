@@ -5,7 +5,7 @@ import { connectionsConsoleSection } from "../src/console.ts"
 import { defineConnection } from "../src/definition.ts"
 import { createConnectionsHandler } from "../src/http.ts"
 import { connectionsOperations } from "../src/operations.ts"
-import { setConnectionsRuntime } from "../src/runtime/state.ts"
+import { setConnectionsRuntimeConfig } from "../src/runtime/state.ts"
 import { ACCESS_TOKEN, createStore, createTestRuntime, mailConnection, REFRESH_TOKEN } from "./helpers.ts"
 
 import type { OperationContext } from "@vite-hub/internal/operations"
@@ -33,12 +33,12 @@ function productionHandler(test: TestRuntime) {
 }
 
 describe("Connections in the Console", () => {
-  afterEach(() => setConnectionsRuntime(undefined))
+  afterEach(() => setConnectionsRuntimeConfig(undefined))
 
   it("shows a failed fallback's error code without exposing the key", async () => {
     const invalidKey = "key with spaces"
     const provider = (fallback: () => string | undefined) => apiKey({ fallback, origins: ["https://api.example.com"] })
-    setConnectionsRuntime({
+    setConnectionsRuntimeConfig({
       definitions: {
         invalid: defineConnection({ provider: provider(() => invalidKey) }),
         unset: defineConnection({ provider: provider(() => undefined) }),
@@ -55,7 +55,7 @@ describe("Connections in the Console", () => {
 
   it("connects through the app's callback without an app session", async () => {
     const test = createTestRuntime()
-    setConnectionsRuntime({ definitions: { mail: mailConnection() }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+    setConnectionsRuntimeConfig({ definitions: { mail: mailConnection() }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
     const started = await operation("connections.connect")({ name: "mail" }, consoleCall()) as { url: string }
     const authorize = new URL(started.url)
     expect(authorize.origin + authorize.pathname).toBe("https://auth.example.com/authorize")
@@ -93,7 +93,7 @@ describe("Connections in the Console", () => {
 
   it("revokes as the Console user", async () => {
     const test = createTestRuntime()
-    setConnectionsRuntime({ definitions: { mail: mailConnection() }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+    setConnectionsRuntimeConfig({ definitions: { mail: mailConnection() }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
     const { state } = await test.runtime.authorize({ actor: "user:u1", name: "mail", redirectUri: `${app}/_vitehub/connections/callback`, via: "console" })
     test.provider.tokenResponses.push({ body: { access_token: ACCESS_TOKEN, id_token: "account-1", refresh_token: REFRESH_TOKEN, token_type: "Bearer" } })
     await test.runtime.complete({ code: "code-1", state })
