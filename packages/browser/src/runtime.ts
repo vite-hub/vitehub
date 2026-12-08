@@ -136,8 +136,9 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   private async openSession(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
     const viewport = options?.viewport ?? this.pageOptions.viewport
-    const require = this.pageOptions.network === "public" ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
-    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options, ...(require ? { require } : {}) }
+    const network: "public" | undefined = this.pageOptions.network === "public" || options?.network === "public" ? "public" : undefined
+    const require = network ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
+    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options, ...(network ? { network } : {}), ...(require ? { require } : {}) }
     const [openError, providerSession] = await (this.options.client ?? await resolveConfiguredClient()).open(openOptions)
     if (openError) throw openError
     let control: BrowserControl<CDPClient> | undefined
@@ -150,7 +151,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
       )
       if (attachError) throw attachError
       control = attached
-      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(viewport ? { viewport } : {}) })
+      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(network ? { network } : {}), ...(viewport ? { viewport } : {}) })
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)
       this.sessions.push(session)

@@ -107,6 +107,7 @@ export function createCloudflareBrowser(
         },
         connection,
         id: acquired.sessionId,
+        ...(openOptions.network === "public" ? { networkEnforcement: "requests" as const } : {}),
       }
     },
   }

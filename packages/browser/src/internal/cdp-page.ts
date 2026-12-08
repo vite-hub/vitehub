@@ -22,6 +22,7 @@ import type {
 } from "../types.ts"
 
 const DEFAULT_TIMEOUT_MS = 30_000
+const blockedNavigationErrors: ReadonlySet<string> = new Set(["net::ERR_BLOCKED_BY_CLIENT", "net::ERR_EMPTY_RESPONSE", "net::ERR_TUNNEL_CONNECTION_FAILED"])
 
 interface AttachedPage {
   page: BrowserPage
@@ -391,6 +392,9 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       invalidatePage(error)
       pageStopped.abort(error)
     }), "intercept the requests of the browser page")
+    client.onNetworkBlocked?.((block) => {
+      lastBlocked = block
+    })
     assertPageUsable()
   }
 
@@ -679,7 +683,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           }
           const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(signal, "Page.navigate", { url })
           if (navigation.errorText) {
-            if (lastBlocked && navigation.errorText === "net::ERR_BLOCKED_BY_CLIENT") throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
+            if (lastBlocked && blockedNavigationErrors.has(navigation.errorText)) throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId

@@ -41,6 +41,7 @@ export type {
   BrowserFeatures,
   BrowserHandoffOptions,
   BrowserIsolation,
+  BrowserNetworkEnforcement,
   BrowserPolicy,
   BrowserDriver,
   BrowserDriverInfo,
@@ -165,6 +166,7 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
       expiresAt: toDate(this.providerSession.expiresAt),
       features: { ...this.features },
       id: this.id,
+      ...(this.providerSession.networkEnforcement ? { networkEnforcement: this.providerSession.networkEnforcement } : {}),
       state: this.state,
     }
   }
@@ -383,13 +385,15 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     const idleTimeout = options.idleTimeout ?? this.options.policy?.idleTimeout
     const idleTimeoutMs = idleTimeout === undefined ? undefined : parseDuration(idleTimeout, "idleTimeout")
     this.assertCapabilities(idleTimeoutMs, options.require)
-    const { extensions, require, viewport } = options
+    const { extensions, network, require, viewport } = options
+    if (network === "public" && this.capabilities.publicNetwork.length === 0) throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork")
     if (extensions !== undefined) assertBrowserExtensions(extensions)
     const loadExtensions = extensions !== undefined && extensions.paths.length > 0
     if (loadExtensions && !this.capabilities.extensions && extensions.required !== false) {
       throw unsupportedOperation("BROWSER", this.capabilities, "extensions", `The "${this.driver.name}" Browser driver cannot load Chromium extensions. Pass \`extensions: { required: false }\` to open without them.`)
     }
     const providerSession = await this.driver.open({
+      ...(network ? { network } : {}),
       ...(require ? { require } : {}),
       ...(viewport ? { viewport } : {}),
       ...(loadExtensions && this.capabilities.extensions ? { extensions } : {}),

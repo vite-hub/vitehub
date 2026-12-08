@@ -4,7 +4,7 @@ import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
-import { cdpBrowserCapabilities } from "../internal/capabilities.ts"
+import { cdpBrowserCapabilities, cdpRequestCheckBrowserCapabilities } from "../internal/capabilities.ts"
 import { attachManagedCDP } from "../internal/connections.ts"
 import { withBrowserTimeout } from "../internal/timeout.ts"
 
@@ -20,6 +20,13 @@ export interface CDPBrowserOptions {
   url: string
   /** A bearer token for the Chromium. ViteHub sends it as `Authorization: Bearer` on the HTTP and WebSocket requests. */
   token?: string
+  /**
+   * Accepts `network: "public"` with checks of request URLs only. ViteHub did not start this browser, so it cannot
+   * check the connections that the browser opens: DNS rebinding, WebSockets, service workers, and new windows are not
+   * checked. Set it only when the network of the browser service has no route to private addresses. Without it,
+   * `network: "public"` returns `BROWSER_OPERATION_UNSUPPORTED`.
+   */
+  publicNetwork?: "requests"
 }
 
 function readUrl(value: unknown): URL {
@@ -134,9 +141,12 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
   const base = readUrl(options?.url)
   const http = base.protocol === "http:" || base.protocol === "https:"
   const headers = readTokenHeaders(options.token)
+  if (options.publicNetwork !== undefined && options.publicNetwork !== "requests") {
+    throw browserErrorDiagnostics.BROWSER_CDP_PUBLIC_NETWORK_INVALID()
+  }
   let nextSession = 0
   return {
-    capabilities: cdpBrowserCapabilities,
+    capabilities: options.publicNetwork ? cdpRequestCheckBrowserCapabilities : cdpBrowserCapabilities,
     features: {
       liveHandoff: false,
     },
@@ -185,6 +195,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
             },
             connection: { [attachManagedCDP]: () => leasePage(client, targetId), endpoint, ...(headers ? { headers } : {}), kind: "cdp", preferredTargetId: targetId },
             id,
+            ...(openOptions.network === "public" ? { networkEnforcement: "requests" as const } : {}),
           }
         }
         catch (error) {

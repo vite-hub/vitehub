@@ -80,7 +80,7 @@ Calling `checkExampleDomain()` through a server route, Queue, or Workflow return
 { "found": true }
 ```
 
-This example uses a fixed public URL. If a request supplies the destination, do not rely on validating only the initial URL. Enforce protocol, host, and resolved-address policy for every browser network request, including redirects and subresources, or restrict browser egress at the provider or network boundary. A browser can send requests to every destination its provider can reach, and the returned page is untrusted input.
+This example uses a fixed public URL. If a request supplies the destination, do not rely on validating only the initial URL. Set `network: "public"` (see below), and restrict browser egress at the provider or network boundary for what the driver does not check. A browser can send requests to every destination its provider can reach, and the returned page is untrusted input.
 
 ViteHub writes the Cloudflare Browser binding and required compatibility fields to generated Provider Output. In Cloudflare dev on Node, Browser Definitions can use local Chromium. To call the hosted Browser Run service in Miniflare or local Wrangler, configure `browser: { remote: true }`. This uses a Cloudflare account and network access.
 
@@ -138,7 +138,15 @@ export default defineBrowser({
 
 `viewport` and `userAgent` next to `run` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. Browser Run opens a Kitesurf session by default. Pass `browser.open({ require: ["scale"] })` for screenshot scale other than `1`, and `require: ["fullChromium"]` for JPEG or WebP quality `0` or pages with heavy scripts. A viewport larger than 2560 × 1440 pixels or an `idleTimeout` also opens a Chromium session.
 
-`network: "public"` next to `run` blocks the page URL, each redirect, and requests from the page and its frames to a local name or a non-public address. `page.goto()` throws `BROWSER_NETWORK_BLOCKED` for a blocked page or redirect. On Node, the policy also blocks requests when DNS verification fails. Browser Run checks URLs only and opens Chromium, because Kitesurf cannot intercept requests. If the browser cannot intercept a child target, such as a dedicated worker in Chromium, ViteHub does not resume it and page steps fail with `BROWSER_NETWORK_UNSUPPORTED`. The policy does not cover DNS rebinding, WebSockets, service workers, new windows, or `browser.content()`, which returns `BROWSER_OPERATION_UNSUPPORTED` with the policy. See the docs page "Browser limits and errors".
+`network: "public"` next to `run` blocks the page, each redirect, and each request to a local name or a non-public address, with the same list as `publicFetch()`. `page.goto()` throws `BROWSER_NETWORK_BLOCKED` for a blocked page or redirect. `capabilities.publicNetwork` says how the driver enforces it:
+
+| Driver | `publicNetwork` | Enforcement |
+| --- | --- | --- |
+| `localBrowser()` (Node, Docker, dev) | `connections` | Chromium starts behind an egress proxy on `127.0.0.1`. The proxy resolves each host, checks each address, and connects to the checked address, for HTTP, HTTPS, and WebSockets. This covers DNS rebinding, workers, service workers, and new windows. Chromium resolves no names itself, and WebRTC over UDP and QUIC are off. |
+| `cdpBrowser()` (Vercel, sidecars, browser services) | Empty | `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED`. With `BROWSER_CDP_PUBLIC_NETWORK=requests` or `cdpBrowser({ publicNetwork: "requests" })`, it checks request URLs only and misses DNS rebinding, WebSockets, service workers, and new windows. |
+| `cloudflareBrowser()` | `requests` | Request URLs only, with no DNS check, in Chromium, because Kitesurf cannot intercept requests. The browser runs on the network of Cloudflare, so it cannot reach the private network of your servers. |
+
+`browser.content()` returns `BROWSER_OPERATION_UNSUPPORTED` with the policy, and `useBrowser()` actions have no policy. See the docs page "Browser limits and errors".
 
 `extensions: { paths, required }` next to `run` loads unpacked extensions in local Chromium or Chrome for Testing. Do not use commas in extension paths. If the driver cannot confirm that all requested extensions loaded, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED`. With `required: false`, the local driver can open without them, and `session.inspect().features.extensions` is `false`. A build for an unsupported host warns when it finds `extensions` directly in the Definition object.
 
