@@ -159,9 +159,9 @@ An event without a target answers 200 with `{ accepted: false, reason }`, so the
 | `id` | `(payload, request) => id`. The delivery ID that drops repeats. Defaults to the SHA-256 of the body. |
 | `path`, `aliases` | More routes. String literals, because ViteHub reads them without running the module. |
 | `kind` | The provider name in logs and the Console. Defaults to `'webhook'`. |
-| `stateScope`, `durableState`, `ackTimeout` | Delivery State options. `ackTimeout` is a duration, such as `"10s"`, or `false`. They need `@vite-hub/agent`. Without it, the build fails with `CHANNELS_WEBHOOK_NEEDS_AGENT`. See [Triggers](/docs/agents/triggers). |
+| `stateScope`, `durableState`, `ackTimeout` | Delivery State options. `ackTimeout` is a duration, such as `"10s"`, or `false`. They need `@vite-hub/agent`. Without it, the build rejects options it can read from source with `CHANNELS_WEBHOOK_NEEDS_AGENT`. If the options are only available at runtime, the standalone host answers 500 with the same code. See [Triggers](/docs/agents/triggers). |
 
-`stripe({ secret, path, tolerance })` is `webhook()` with the `stripe` signature, the event type as the event name, and the event ID as the delivery ID. `secret` defaults to `'STRIPE_WEBHOOK_SECRET'`, and `tolerance`, the maximum age of the signed timestamp, to `'5m'`.
+`stripe({ secret, path, tolerance, stateScope })` is `webhook()` with the `stripe` signature, the event type as the event name, and the event ID as the delivery ID. `secret` defaults to `'STRIPE_WEBHOOK_SECRET'`, and `tolerance`, the maximum age of the signed timestamp, to `'5m'`. `stateScope` needs `@vite-hub/agent`.
 
 ### Choose the delivery rules with a trigger
 

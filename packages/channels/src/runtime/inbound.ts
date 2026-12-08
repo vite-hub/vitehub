@@ -1,6 +1,6 @@
-import { checkInboundWebhook } from "@vite-hub/webhooks/verify"
+import { checkInboundWebhook, inboundWebhookHeader, resolveInboundWebhookSecrets } from "@vite-hub/webhooks/verify"
 
-import { channelErrors } from "../error-diagnostics.ts"
+import { agentHostOptions, channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 import { loadChannelDefinition, useChannel } from "./state.ts"
 
 import type { ResultError } from "@vite-hub/runtime"
@@ -10,7 +10,7 @@ function receivesWebhooks<TAdapter>(adapter: TAdapter | undefined): adapter is T
   return typeof adapter === "object" && adapter !== null && "webhook" in adapter
 }
 
-function errorResponse(error: ResultError<string>, status: number): Response {
+function errorResponse(error: Pick<ResultError<string>, "code" | "message">, status: number): Response {
   return Response.json({ accepted: false, ok: false, error: { code: error.code, message: error.message } }, { status })
 }
 
@@ -30,9 +30,10 @@ async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
  * Serves one inbound webhook of the Channel `name`: it checks the signature through `@vite-hub/webhooks`, reads the
  * event name and delivery ID, and gives the event to `useChannel(name).receive()`. That stores the delivery ID, so a
  * retry of the same delivery is a `duplicate`, and the `vitehub-channels` Queue retries the `on` handler when it throws.
- * It answers 401 for a bad signature and 503 when the provider should send the delivery again.
+ * It answers 401 for a bad signature and 503 when the provider should send the delivery again. Routes that advertise
+ * their own access check set `requireSignature` so unsigned deliveries are never dispatched through them.
  */
-export async function handleChannelWebhook(name: string, request: Request): Promise<Response> {
+export async function handleChannelWebhook(name: string, request: Request, options: { requireSignature?: boolean } = {}): Promise<Response> {
   const receivedAt = Date.now()
   const definition = await loadChannelDefinition(name)
   const adapter = definition?.adapter
@@ -43,7 +44,14 @@ export async function handleChannelWebhook(name: string, request: Request): Prom
   const check = await checkInboundWebhook([webhook], request, { context: undefined, rawBody, receivedAt, requireHeader: true })
   if (!check.verified) {
     if (check.reason === "secret-unset") return errorResponse(channelErrors.CHANNEL_WEBHOOK_SECRET_UNSET({ channel: name }), 500)
-    return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: check.header ?? webhook.header ?? "signature" }), 401)
+    return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: check.header ?? inboundWebhookHeader(webhook) ?? "signature" }), 401)
+  }
+  if (options.requireSignature && await resolveInboundWebhookSecrets(webhook.secret, undefined) === false) {
+    return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: inboundWebhookHeader(webhook) ?? "signature" }), 401)
+  }
+  const agentOptions = agentHostOptions.filter(option => webhook[option] !== undefined)
+  if (agentOptions.length) {
+    return errorResponse(channelsErrorDiagnostics.CHANNELS_WEBHOOK_NEEDS_AGENT({ channel: name, options: agentOptions.map(option => `\`${option}\``).join(" and ") }), 500)
   }
   const text = new TextDecoder().decode(rawBody)
   let payload: unknown

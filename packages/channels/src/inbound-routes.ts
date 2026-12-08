@@ -4,7 +4,7 @@ import { argumentExpression, objectProperties, scanSourceFile, staticString, unw
 import { discoverServerChannelModules, mergeDefinitions } from "@vite-hub/internal/definition-catalog"
 
 import { discoverChannelDefinitions } from "./discovery.ts"
-import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
+import { agentHostOptions, channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { Expression, Node } from "@vite-hub/internal/build/scan-module"
 
@@ -12,7 +12,7 @@ import type { Expression, Node } from "@vite-hub/internal/build/scan-module"
 export interface InboundChannel {
   /** The options of the adapter that only the Agent host honors, such as `durableState` and `ackTimeout`. */
   agentOptions: string[]
-  /** Whether every request to the routes must pass a signature check: the adapter sets no `secret` or a literal one. */
+  /** Whether route registration can require a signature without changing the configured secret behavior. */
   checksSignature: boolean
   /**
    * Whether the Channel needs the Discord Gateway: its adapter is `discord()` and `on` has a `mention` handler. ViteHub
@@ -48,8 +48,6 @@ function routeError(file: string, message: string): Error {
 }
 
 type ChannelRoutes = Omit<InboundChannel, "handler" | "name">
-
-const agentHostOptions = ["ackTimeout", "durableState"]
 
 function readChannelRoutes(file: string, name: string): ChannelRoutes | undefined {
   const module = scanSourceFile(file)
@@ -118,6 +116,11 @@ function readChannelRoutes(file: string, name: string): ChannelRoutes | undefine
     }
   }
 
+  function hasKnownProperties(node: Expression | undefined): boolean {
+    const object = resolveValue(node)
+    return object?.type === "ObjectExpression" && objectProperties(object).every(member => member.key !== undefined && member.key !== "__proto__")
+  }
+
   function isCall(callee: Node, locals: Set<string>, namespaceNames: Set<string>, names: Set<string>): boolean {
     if (callee.type === "Identifier") return locals.has(callee.name)
     if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier" || !namespaceNames.has(callee.object.name)) return false
@@ -168,7 +171,9 @@ function readChannelRoutes(file: string, name: string): ChannelRoutes | undefine
       paths.push(...(path === undefined ? [] : [path]), ...aliases)
     }
     const secret = webhookAdapter ? property(adapterOptions, "secret") : undefined
-    const checksSignature = webhookAdapter && (secret === undefined || staticString(secret) !== undefined)
+    const checksSignature = webhookAdapter && hasKnownProperties(options)
+      && (adapter.arguments.length === 0 || hasKnownProperties(adapterOptions))
+      && (secret === undefined || staticString(secret) !== undefined)
     const agentOptions = webhookAdapter ? agentHostOptions.filter(option => property(adapterOptions, option) !== undefined) : []
     return { agentOptions, checksSignature, gateway, inbound: webhookAdapter || chatHandlers, paths: [...new Set(paths)], webhook: webhookAdapter }
   }

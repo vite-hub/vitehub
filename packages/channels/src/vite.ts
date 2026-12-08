@@ -79,11 +79,11 @@ export function renderChannelsQueue(queueImport: string, serverImport: string): 
 }
 
 /** The generated Nitro handler that serves the webhook routes of one Channel when no Agent hosts them. */
-export function renderChannelWebhookHandler(name: string, serverImport: string): string {
+export function renderChannelWebhookHandler(name: string, serverImport: string, requireSignature = false): string {
   return [
     `import { handleChannelWebhook } from ${JSON.stringify(serverImport)}`,
     "",
-    `export default event => handleChannelWebhook(${JSON.stringify(name)}, event.req)`,
+    `export default event => handleChannelWebhook(${JSON.stringify(name)}, event.req${requireSignature ? ", { requireSignature: true }" : ""})`,
     "",
   ].join("\n")
 }
@@ -132,7 +132,7 @@ async function configureNitroChannels(
   for (const channel of webhookChannels) {
     if (channel.agentOptions.length) throw channelsErrorDiagnostics.CHANNELS_WEBHOOK_NEEDS_AGENT({ channel: channel.name, options: channel.agentOptions.map(option => `\`${option}\``).join(" and ") })
     const handler = resolve(generatedDir, `webhook-${sanitizeDefinitionFilename(channel.name)}.mjs`)
-    await writeFileIfChanged(handler, renderChannelWebhookHandler(channel.name, serverImport))
+    await writeFileIfChanged(handler, renderChannelWebhookHandler(channel.name, serverImport, channel.checksSignature))
     for (const route of channel.paths) {
       const owner = owners.get(route)
       if (owner !== undefined && owner !== channel.name) throw channelsErrorDiagnostics.CHANNELS_ROUTE_TAKEN({ route, first: owner, second: channel.name })

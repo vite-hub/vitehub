@@ -1,6 +1,8 @@
 import { defineErrors } from "@vite-hub/runtime"
 import { defineDiagnostics } from "nostics"
 
+export const agentHostOptions = ["ackTimeout", "durableState", "stateScope"] as const
+
 export const channelErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/channels/diagnostics",
   codes: {
