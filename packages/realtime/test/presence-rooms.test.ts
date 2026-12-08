@@ -13,7 +13,7 @@ async function reseeded(definition: string, id: string): Promise<boolean | strin
 }
 
 
-const runtime = vi.hoisted(() => ({ available: true, noticeBase: "/portal" }))
+const runtime = vi.hoisted(() => ({ available: true, routeBase: "/portal" }))
 vi.mock("#vitehub/realtime/availability", () => ({ default: runtime }))
 
 function presenceDefinition() {
@@ -135,7 +135,7 @@ describe("rooms of a definition without a document", () => {
     expect(grace.notices).toEqual(["changed"])
   })
 
-  it("sends a server notice through the Durable Object", async () => {
+  it("reaches the Durable Object below the app base for every room call", async () => {
     const sql = new FakeSql()
     const server = createTestServer(presenceDefinition(), { durable: sql })
     const page = await server.connect("drops/abc")
@@ -152,9 +152,14 @@ describe("rooms of a definition without a document", () => {
       }),
     }
 
-    await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("drops/abc").notify({ type: "threads" }))
+    const room = useRealtime("docs").room("drops/abc")
+    await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.notify({ type: "threads" }))
 
     expect(page.notices).toEqual([{ type: "threads" }])
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.people())).resolves.toEqual([undefined, []])
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.refresh())).resolves.toEqual([undefined, { reseeded: false }])
+    const [requestError] = await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.request({}, { wait: "0ms" }))
+    expect(requestError?.code).toBe("REALTIME_ROOM_REQUESTS_OFF")
   })
 
   it("notifies only the listed user rooms on Node", async () => {

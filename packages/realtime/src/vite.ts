@@ -212,7 +212,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
   let inspectionContributed: DiscoveredRealtimeDefinition[] = []
   let hasRoomDriver = false
   let availableDriver: RealtimeContributionContext["driver"] | undefined
-  let noticeBase = ""
+  let routeBase = ""
   const databaseImport = options.databaseImport ?? "@vite-hub/database/runtime/registry"
   let databasePlugin: DatabaseVitePlugin | undefined
   let handlerFiles: (Parameters<typeof renderNodeFiles>[0] & { postgres: boolean }) | undefined
@@ -361,9 +361,8 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       nitro.features = { ...nitro.features, websocket: true }
       if (build) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), configureNitro]
       const kit = createNitroServerKit(nitro)
-      const { mount } = viteHubPageToolsBase(config)
-      const { base: nitroBase } = viteHubPageToolsBase({ base: nitro.baseURL ?? process.env.NITRO_APP_BASE_URL })
-      noticeBase = `${nitroBase}${mount}`
+      const { base, mount } = viteHubPageToolsBase(config)
+      routeBase = base
       kit.addHandler({ handler: handlerFile, lazy: !nodeDriver, meta: { ...ownAccessRouteMeta }, route: `${mount}/_vitehub/realtime/**` })
       if (durablePlugin) kit.addPlugin(durablePlugin)
       if (busPlugin) kit.addPlugin(busPlugin)
@@ -385,7 +384,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       handler(id) {
         if (id === resolvedRealtimeAvailabilityId) {
           if (!hasRoomDriver) return `export default ${JSON.stringify(unavailable)}\n`
-          const base = noticeBase ? `, noticeBase: ${JSON.stringify(noticeBase)}` : ""
+          const base = routeBase ? `, routeBase: ${JSON.stringify(routeBase)}` : ""
           if (availableDriver === "cloudflare") {
             return `import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject${base} }\n`
           }

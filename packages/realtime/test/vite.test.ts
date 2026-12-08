@@ -141,7 +141,7 @@ describe("hubRealtime", () => {
     })
     const plugins = (config.nitro as { plugins?: string[] }).plugins ?? []
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe('import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject, noticeBase: "/wiki" }\n')
+    expect(hookHandler(plugin.load)(id)).toBe('import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject, routeBase: "/wiki" }\n')
     const durable = plugins.find(file => file.endsWith("durable-object.mjs"))
     expect(durable).toBeDefined()
     const { readFile } = await import("node:fs/promises")

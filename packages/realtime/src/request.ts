@@ -167,10 +167,10 @@ export function localNotifiers(): Set<WeakRef<LocalNotify>> {
   return notifyScope[localNotifyKey]
 }
 
-export function durableRoomRequest(binding: RealtimeDurableObjectNamespace, definition: string, documentId: string, query: string, init: RequestInit, base = ""): Promise<Response> {
+export function durableRoomRequest(binding: RealtimeDurableObjectNamespace, definition: string, documentId: string, query: string, init: RequestInit): Promise<Response> {
   const room = documentId.split("/").map(encodeURIComponent).join("/")
   return binding.get(binding.idFromName(durableRoomsInstance)).fetch(new Request(
-    `https://vitehub.internal${base}${routePrefix}${encodeURIComponent(definition)}/${room}?${query}`,
+    `https://vitehub.internal${runtime.routeBase ?? ""}${routePrefix}${encodeURIComponent(definition)}/${room}?${query}`,
     { method: "POST", ...init, headers: { [internalRequestHeader]: "1", "content-type": "application/json", ...init.headers } },
   ))
 }
@@ -180,7 +180,7 @@ export async function notifyRooms(definition: string, documentId: string, body: 
   if (binding) {
     let response: Response
     try {
-      response = await durableRoomRequest(binding, definition, documentId, "notice=1", { body: JSON.stringify({ body, ...(user !== undefined ? { user } : {}) }) }, runtime.noticeBase)
+      response = await durableRoomRequest(binding, definition, documentId, "notice=1", { body: JSON.stringify({ body, ...(user !== undefined ? { user } : {}) }) })
     }
     catch (error) {
       return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "notify" }), undefined]
