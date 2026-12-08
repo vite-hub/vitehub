@@ -372,7 +372,7 @@ describe("CDP page", () => {
     const { page } = await attachCDPPage(fake.client)
     fake.send.mockClear()
 
-    await expect(page.goto("https://example.com/", { waitUntil: "networkidle0" } as Parameters<typeof page.goto>[1])).rejects.toMatchObject({
+    await expect(page.goto("https://example.com/", { waitUntil: "networkidle0" } as unknown as Parameters<typeof page.goto>[1])).rejects.toMatchObject({
       code: "BROWSER_GOTO_OPTIONS_INVALID",
     })
     expect(fake.send).not.toHaveBeenCalledWith("Page.navigate", expect.anything(), expect.anything())

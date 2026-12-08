@@ -140,7 +140,7 @@ export default defineBrowser({
 - `viewport` sets the page size in CSS pixels. A screenshot without `fullPage` has this size, here 1280 by 800.
 - `scale: 0.5` gives half the width and half the height, here 640 by 400.
 - `quality` is an integer from 0 to 100, for JPEG and WebP only. The default `type` is `'png'`.
-- `waitUntil: 'networkidle'` waits for the requests that scripts start after the load event, such as a cookie banner or late content. A page that never stops its requests, such as one with polling, reaches the `timeout`. Kitesurf stops waiting for an idle network 5 seconds after load.
+- `waitUntil: 'networkidle'` also waits for the network idle signal of the browser, so most requests that scripts start, such as a cookie banner or late content, are done. This signal is best effort. Chromium can send it before a request that a load handler starts. Kitesurf counts a fetch as done when its headers arrive, and stops waiting 5 seconds after load. When the result needs specific content, also wait for it with `page.locator(selector).waitFor()`. A page that never stops its requests, such as one with polling, reaches the `timeout`.
 - `addInitScript()` runs in each document that loads after the call, before the scripts of the page. It does not run in the current document, so call it before `goto()`.
 - `addStyle()` changes the current document only. A `Content-Security-Policy` of the page does not block it.
 - `evaluate()` and `addInitScript()` send the function source to the page. The function cannot use server variables: pass a JSON value as the second argument, as in `page.evaluate(selector => document.querySelectorAll(selector).length, 'img')`.
