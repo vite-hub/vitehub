@@ -97,8 +97,11 @@ export interface CheckInboundWebhookOptions<TContext> {
   rawBody?: Uint8Array
   /** When the request first arrived, in milliseconds. Defaults to now. */
   receivedAt?: number
-  /** Rejects a request that carries no header of any source. Without it, such a request passes unchecked. */
-  requireHeader?: boolean
+  /**
+   * Lets a request pass unchecked when it carries no header of any source, and calls a custom verifier even when its
+   * `header` is missing. Without it, such a request fails with the reason of the first source.
+   */
+  allowUnsigned?: boolean
 }
 
 function isVerifier<TContext>(signature: InboundWebhookSource<TContext>["signature"]): signature is InboundWebhookVerifier<TContext> {
@@ -175,7 +178,7 @@ export async function checkInboundWebhook<TContext, TSource extends InboundWebho
     const value = header === undefined ? null : request.headers.get(header)
     return value !== null || isVerifier(source.signature) ? [{ header, source, value }] : []
   })
-  if (!targeted.length) return options.requireHeader ? await checkWithoutHeaders(sources, context) : { verified: true }
+  if (!targeted.length) return options.allowUnsigned ? { verified: true } : await checkWithoutHeaders(sources, context)
 
   let body: Promise<Uint8Array> | undefined
   const readRawBody = async (): Promise<Uint8Array<ArrayBuffer>> => {
@@ -191,6 +194,7 @@ export async function checkInboundWebhook<TContext, TSource extends InboundWebho
     const { signature } = source
     if (isVerifier(signature)) {
       if (secrets === undefined && source.secret !== undefined) return rejected("secret-unset", source, header)
+      if (header !== undefined && value === null && !options.allowUnsigned) return rejected("header-missing", source, header)
       for (const secret of secrets ?? [""]) {
         const rawBody = await readRawBody()
         if (await signature.verify({ context, header: value ?? "", rawBody, request: request.method === "GET" || request.method === "HEAD" ? request : new Request(request, { body: Uint8Array.from(rawBody), method: request.method }), secret })) return { verified: true, source }

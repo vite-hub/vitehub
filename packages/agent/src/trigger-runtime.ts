@@ -452,7 +452,7 @@ export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRunt
     context: verificationContext,
     ...(options.rawBody === undefined ? {} : { rawBody: options.rawBody }),
     ...(options.receivedAt === undefined ? {} : { receivedAt: options.receivedAt }),
-    ...(options.requireSecretHeader ? { requireHeader: true } : {}),
+    ...(options.requireSecretHeader ? {} : { allowUnsigned: true }),
   })
   if (!result.verified) throw webhookRejectionError(result.reason, result.source?.registration, result.header)
   return result.source ? { registration: result.source.registration, verified: true } : { verified: true }

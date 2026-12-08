@@ -41,7 +41,7 @@ export async function handleChannelWebhook(name: string, request: Request, optio
   if (request.method !== "POST") return Response.json({ accepted: false, ok: false, reason: "webhooks use POST" }, { status: 405, headers: { allow: "POST" } })
   const { webhook } = adapter
   const rawBody = new Uint8Array(await request.clone().arrayBuffer())
-  const check = await checkInboundWebhook([webhook], request, { context: undefined, rawBody, receivedAt, requireHeader: true })
+  const check = await checkInboundWebhook([webhook], request, { context: undefined, rawBody, receivedAt })
   if (!check.verified) {
     if (check.reason === "secret-unset") return errorResponse(channelErrors.CHANNEL_WEBHOOK_SECRET_UNSET({ channel: name }), 500)
     return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: check.header ?? inboundWebhookHeader(webhook) ?? "signature" }), 401)
