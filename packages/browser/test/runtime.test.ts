@@ -607,7 +607,7 @@ describe("Browser Definitions", () => {
     } as unknown as BrowserClient
 
     await executeBrowserDefinition(defineBrowser({ run: async (_input, { browser }) => {
-      void ok(browser.open())
+      void browser.open()
     } }), undefined, { client: settledClient(client) })
 
     finishAcquire()
