@@ -305,6 +305,14 @@ export const landingPrimitives = [
     icon: "i-vitehub-schedule",
   },
   {
+    id: "daemon",
+    name: "Daemon",
+    description: "Long-running work",
+    text: "Keep one process running",
+    to: "/docs/daemon",
+    icon: "i-vitehub-daemon",
+  },
+  {
     id: "workspace",
     name: "Workspace",
     description: "Persistent file trees",
@@ -511,7 +519,7 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
-  { label: "Background work", ids: ["queue", "workflow", "schedule", "webhooks", "email"] },
+  { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks", "email"] },
   { label: "Users and access", ids: ["auth", "connections", "rate-limit", "forms"] },
   { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
   { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
