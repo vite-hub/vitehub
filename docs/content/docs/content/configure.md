@@ -51,7 +51,7 @@ Use a collection when people or Agents edit content at runtime. A collection sto
 
 ### Store the collection
 
-Collections need a Workspace with retained history. Without a top-level `workspace`, `collections` use the default store, which the [CMS](/docs/cms) package sets up at build time. `vitehub add content` installs it. The build reads `server/content.ts` without running it. It turns on Workspace, Database, and Blob, adds a `content` Workspace on the [Blob + Database Store](/docs/workspace/configure#blob-database-store), and adds the history tables and the [Editing together](/docs/content/editing-together) `contentSessionsSchema` table to your Database (the implicit `default` Database if you define none).
+Collections need a Workspace with retained history. Without a top-level `workspace`, `collections` use the default store, which the [CMS](/docs/cms) package sets up at build time. `vitehub add content` installs it. The build reads `server/content.ts` without running it. It turns on Workspace, Database, and Blob, adds a `content` Workspace on the [Blob + Database Store](/docs/workspace/stores#blob-database-store), and adds the history tables and the [Editing together](/docs/content/editing-together) `contentSessionsSchema` table to your Database (the implicit `default` Database if you define none).
 
 ```ts [server/content.ts]
 import { defineContent } from 'vite-hub/content'

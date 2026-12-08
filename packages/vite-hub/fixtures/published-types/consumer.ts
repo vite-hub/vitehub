@@ -24,7 +24,6 @@ import * as markdownTemplate from "vite-hub/markdown-template"
 import viteHubNuxtModule from "vite-hub/nuxt"
 import * as scheduleOs from "vite-hub/schedule/os"
 import * as justBashShell from "vite-hub/shell/providers/just-bash"
-import * as cloudflareWorkspace from "vite-hub/workspace/cloudflare"
 import * as workspaceLoader from "vite-hub/workspace/loader"
 import * as workspaceServer from "vite-hub/workspace/server"
 
@@ -45,7 +44,6 @@ export const appFacingModules = [
   markdownTemplate,
   scheduleOs,
   justBashShell,
-  cloudflareWorkspace,
   workspaceLoader,
   workspaceServer,
 ]

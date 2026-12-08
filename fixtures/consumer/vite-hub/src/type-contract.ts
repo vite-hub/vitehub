@@ -18,7 +18,6 @@ import { requireRateLimit } from "vite-hub/rate-limit"
 import * as justBashShell from "vite-hub/shell/providers/just-bash"
 import { defineWorkflow } from "vite-hub/workflow"
 import { defineWorkspace } from "vite-hub/workspace"
-import * as cloudflareWorkspace from "vite-hub/workspace/cloudflare"
 import * as workspaceLoader from "vite-hub/workspace/loader"
 import * as workspaceServer from "vite-hub/workspace/server"
 
@@ -38,7 +37,6 @@ export const contract = {
     authAgent,
     markdownTemplate,
     justBashShell,
-    cloudflareWorkspace,
     workspaceLoader,
     workspaceServer,
   ],

@@ -287,9 +287,9 @@ describe("Cloudflare Artifacts workspace store", () => {
       },
     })
 
-    const { configureCloudflareWorkspaceRuntime } = await import("../src/cloudflare.ts")
+    const { configureHostedWorkspaceRuntime } = await import("../src/hosted.ts")
     const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
-    configureCloudflareWorkspaceRuntime({
+    configureHostedWorkspaceRuntime({
       env: {
         VITEHUB_WORKSPACE_ARTIFACTS_NAMESPACE: "tasks",
       },
@@ -327,9 +327,9 @@ describe("Cloudflare Artifacts workspace store", () => {
     setActiveCloudflareEnv({ VITEHUB_GITHUB_TOKEN: "fallback-token" })
     vi.stubGlobal("fetch", fake.fetch)
 
-    const { configureCloudflareWorkspaceRuntime } = await import("../src/cloudflare.ts")
+    const { configureHostedWorkspaceRuntime } = await import("../src/hosted.ts")
     const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
-    configureCloudflareWorkspaceRuntime({
+    configureHostedWorkspaceRuntime({
       store: { branch: "main", driver: "github", repo: "onmax/repo", root: "mirror", token: "explicit-token" },
     })
     setWorkspaceRegistry({ mirror: async () => ({ default: defineWorkspace({}) }) })

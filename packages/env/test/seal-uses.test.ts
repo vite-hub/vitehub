@@ -76,7 +76,7 @@ describe("seal with uses", () => {
   it("returns ENV_SEAL_EXPIRED after the ttl, and deletes the row", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     const { client, db } = (await sharedDatabase())()
-    const link = await seal("app:share", "hello", { uses: 5, ttl: 60, db })
+    const link = await seal("app:share", "hello", { uses: 5, ttl: "1m", db })
     vi.setSystemTime(Date.now() + 61_000)
     const [error] = await unseal("app:share", link, { db })
     expect(error?.code).toBe("ENV_SEAL_EXPIRED")
@@ -85,7 +85,7 @@ describe("seal with uses", () => {
 
   it("keeps only an id, the uses, and the expiry in the database", async () => {
     const { client, db } = (await sharedDatabase())()
-    await seal("app:share", { token: "sk_live_secret_value" }, { uses: 2, ttl: 60, db })
+    await seal("app:share", { token: "sk_live_secret_value" }, { uses: 2, ttl: "1m", db })
     const { columns, rows } = await client.execute("SELECT * FROM vitehub_env_seal_uses")
     expect(columns).toEqual(["id", "uses", "expires_at"])
     expect(rows).toHaveLength(1)
@@ -108,7 +108,7 @@ describe("seal with uses", () => {
     ["the ciphertext", 50],
   ])("returns ENV_SEAL_INVALID when %s changes and keeps the use", async (_part, index) => {
     const { db } = (await sharedDatabase())()
-    const link = await seal("app:share", { role: "member" }, { uses: 1, ttl: 60, db })
+    const link = await seal("app:share", { role: "member" }, { uses: 1, ttl: "1m", db })
     expect((await unseal("app:share", flip(link, index), { db }))[0]?.code).toBe("ENV_SEAL_INVALID")
     expect(await unseal("app:share", link, { db })).toEqual([undefined, { role: "member" }])
   })
