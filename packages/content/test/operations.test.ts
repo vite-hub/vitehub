@@ -15,6 +15,26 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
+it("passes the invoking Actor unchanged to the Content policy", async () => {
+  const actor = { id: "editor", meta: { team: "docs" } }
+  const editors = new WeakSet<object>([actor])
+  const workspace = await historyWorkspace(cleanup)
+  const content = defineContent({
+    authorize: ({ actor }) => actor !== undefined && editors.has(actor),
+    workspace,
+    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const result = await runOperation(registry, "content.collections", {}, {
+    access: { mode: "agent", sections: "all" }, actor, surface: "agent", user: null,
+  })
+  expect(result).toMatchObject({ ok: true, value: { collections: [{ name: "posts" }] } })
+})
+
 it.each([[undefined, 409], [412, 412]])("reports a custom Store conflict with status %s as %s", async (status, expected) => {
   const conflict = new ViteHubError("WORKSPACE_CONFLICT", "Another publish moved the head.")
   if (status !== undefined) Object.assign(conflict, { status })
