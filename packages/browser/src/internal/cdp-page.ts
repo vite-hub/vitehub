@@ -1,6 +1,11 @@
+import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
+
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
+import { fitsKitesurfViewport, KITESURF_MAX_SIDE, KITESURF_MIN_SIDE } from "./kitesurf.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
 import type { CDPClient } from "../controllers/cdp.ts"
@@ -76,7 +81,20 @@ function pageScript(script: string | ((arg: never) => unknown), arg: unknown): s
   return `${callable}(${JSON.stringify(arg) ?? ""})`
 }
 
-const useChromium = 'Set `browser: { engine: "chromium" }` to use Chromium on Browser Run.'
+function kitesurfDeadSessionReason(text: string): string | undefined {
+  return /^session is dead \((.+)\)$/.exec(text)?.[1]
+}
+
+function kitesurfCommandFailureReason(error: unknown): string | undefined {
+  const shape = getViteHubErrorShape(error)
+  const text = shape?.code === "BROWSER_PROVIDER_ERROR" && shape.details?.provider === "cdp"
+    ? shape.details.operation
+    : isNativeError(error) ? error.message : error
+  if (typeof text !== "string") return
+  return kitesurfDeadSessionReason(text.replace(/^(?:PageScript\.evaluate: |(?:Page\.captureScreenshot failed: getRenderPort failed: )?PageScript )/, ""))
+}
+
+const useChromium = (requirement: "fullChromium" | "scale") => `Open the session with \`browser.open({ require: ["${requirement}"] })\` to use Chromium on Browser Run.`
 
 function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) {
   const { type = "png", quality, fullPage = false, scale } = options
@@ -85,20 +103,15 @@ function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) 
   if (quality !== undefined && type === "png") throw invalid("`quality` applies only to JPEG and WebP images.")
   if (quality !== undefined && !(Number.isInteger(quality) && quality >= 0 && quality <= 100)) throw invalid("`quality` must be an integer from 0 to 100.")
   if (scale !== undefined && !(Number.isFinite(scale) && scale > 0)) throw invalid("`scale` must be a number greater than 0.")
-  if (kitesurf && scale !== undefined && scale !== 1) throw invalid(`Kitesurf supports only a screenshot scale of 1. ${useChromium}`)
-  if (kitesurf && quality === 0) throw invalid(`Kitesurf supports screenshot quality from 1 to 100. ${useChromium}`)
+  if (kitesurf && scale !== undefined && scale !== 1) throw invalid(`Kitesurf supports only a screenshot scale of 1. ${useChromium("scale")}`)
+  if (kitesurf && quality === 0) throw invalid(`Kitesurf supports screenshot quality from 1 to 100. ${useChromium("fullChromium")}`)
   return { format: type, fullPage, quality, scale }
 }
 
-const KITESURF_MIN_SIDE = 16
-const KITESURF_MAX_SIDE = 2560
-const KITESURF_MAX_PIXELS = 2560 * 1440
-
 function assertKitesurfViewport({ width, height }: { width: number, height: number }) {
-  const fits = (side: number) => side >= KITESURF_MIN_SIDE && side <= KITESURF_MAX_SIDE
-  if (fits(width) && fits(height) && width * height <= KITESURF_MAX_PIXELS) return
+  if (fitsKitesurfViewport({ width, height })) return
   throw browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({
-    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport. ${useChromium}`,
+    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport, or pass it to \`browser.open({ viewport })\` to use Chromium on Browser Run.`,
   })
 }
 
@@ -117,7 +130,11 @@ const pageSizeExpression = `(() => {
   }
 })()`
 
-function decodeBase64(data: string): Uint8Array {
+function timeoutOf(options: { timeout?: Duration }): number {
+  return options.timeout === undefined ? DEFAULT_TIMEOUT_MS : parseDuration(options.timeout, "timeout")
+}
+
+function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
@@ -185,7 +202,7 @@ class CDPBrowserLocator implements BrowserLocator {
   }
 
   async waitFor(options: BrowserLocatorWaitOptions = {}): Promise<void> {
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const timeoutMs = timeoutOf(options)
     const deadline = Date.now() + timeoutMs
     const operation = `wait for Browser locator ${JSON.stringify(this.locator.selector)}`
     do {
@@ -229,7 +246,43 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   }), "attach to the browser page target")
   if (!attached.sessionId) throw browserProviderError("cdp", "attach to the browser page target")
   const sessionId = attached.sessionId
-  const send = <TResult>(method: string, params: object = {}) => client.send<TResult>(method, params, sessionId)
+  let pageFailure: unknown
+  const assertPageUsable = () => {
+    if (pageFailure) throw pageFailure
+  }
+  const invalidatePage = (error: Error) => {
+    pageFailure ??= error
+  }
+  let crashFailure: Error | undefined
+  const crashed = new AbortController()
+  const crashPage = (reason?: string) => {
+    if (crashFailure) return crashFailure
+    crashFailure = browserErrorDiagnostics.BROWSER_PAGE_CRASHED({ engine: kitesurf ? "kitesurf" : "chromium", reason })
+    pageFailure = crashFailure
+    crashed.abort(crashFailure)
+    return crashFailure
+  }
+  const checkCommand = async <TResponse extends EvaluateResponse & { errorText?: string }>(method: string, sendCommand: () => Promise<TResponse>): Promise<TResponse> => {
+    const response = await sendCommand().catch((error: unknown) => {
+      const reason = kitesurf ? kitesurfCommandFailureReason(error) : undefined
+      throw reason ? crashPage(reason) : error
+    })
+    if (kitesurf) {
+      let reason: string | undefined
+      if (method === "Runtime.evaluate") {
+        const description = response?.exceptionDetails?.exception?.description
+        const prefix = "PageScript.evaluate: "
+        if (typeof description === "string" && description.startsWith(prefix)) {
+          reason = kitesurfDeadSessionReason(description.slice(prefix.length))
+        }
+      }
+      else if (method === "Page.navigate" && typeof response?.errorText === "string") {
+        reason = kitesurfDeadSessionReason(response.errorText)
+      }
+      if (reason) throw crashPage(reason)
+    }
+    return response
+  }
   const sendWithSignal = <TResult>(signal: AbortSignal, method: string, params: object = {}) => {
     if (signal.aborted) return Promise.reject(signal.reason ?? browserProviderError("cdp", `cancel ${method} after timeout`))
     return new Promise<TResult>((resolve, reject) => {
@@ -242,7 +295,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       }
       const cleanup = () => signal.removeEventListener("abort", onAbort)
       signal.addEventListener("abort", onAbort, { once: true })
-      send<TResult>(method, params).then(
+      checkCommand(method, () => client.send<TResult & EvaluateResponse & { errorText?: string }>(method, params, sessionId)).then(
         value => {
           if (settled) return
           settled = true
@@ -258,6 +311,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       )
     })
   }
+  const send = <TResult>(method: string, params?: object) => sendWithSignal<TResult>(crashed.signal, method, params)
   await setup(send("Page.enable"), "enable the browser page")
   await setup(send("Page.setLifecycleEventsEnabled", { enabled: true }), "enable browser page lifecycle events")
   const frameTree = await setup(
@@ -278,13 +332,9 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     await setup(send("Emulation.setUserAgentOverride", { userAgent: options.userAgent }), "set the browser page user agent")
   }
 
-  let pageFailure: unknown
-  const assertPageUsable = () => {
-    if (pageFailure) throw pageFailure
-  }
-  const invalidatePage = (error: Error) => {
-    pageFailure ??= error
-  }
+  client.on("Inspector.targetCrashed", (_params, eventSessionId) => {
+    if (eventSessionId === sessionId) crashPage()
+  })
   let pageQueue = Promise.resolve()
   const queuePageOperation = <TResult>(operation: () => Promise<TResult>) => {
     let release = () => {}
@@ -374,7 +424,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       assertPageUsable()
       if (clickFailure) throw clickFailure
       started = true
-      await runClick(locator, controller.signal)
+      await runClick(locator, AbortSignal.any([controller.signal, crashed.signal]))
     })
     pageQueue = barrier.catch(() => {})
     return withBrowserTimeout(
@@ -422,7 +472,8 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     }))
     if (result.exceptionDetails) {
       const { exception, text } = result.exceptionDetails
-      throw browserProviderError("cdp", `${operation} (${exception?.description ?? text ?? "the page threw"})`)
+      const detail = exception?.description ?? text ?? "the page threw"
+      throw browserProviderError("cdp", `${operation} (${detail})`)
     }
     return result.result?.value
   }
@@ -451,6 +502,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
     evaluate,
     async screenshot(options = {}) {
+      assertPageUsable()
       const { format, fullPage, quality, scale } = screenshotParams(options, kitesurf)
       const { data } = await runQueued("take a page screenshot", async () => {
         let bounds: ScreenshotBounds | undefined
@@ -494,10 +546,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
     async goto(url, options = {}) {
       assertPageUsable()
+      const timeoutMs = timeoutOf(options)
       const operation = `navigate to ${JSON.stringify(url)}`
       let expired = false
       let started = false
       const controller = new AbortController()
+      const signal = AbortSignal.any([controller.signal, crashed.signal])
       const barrier = pageQueue.then(async () => {
         if (expired) return
         assertPageUsable()
@@ -512,7 +566,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           rejectLoad = reject
         })
         const abortLoad = () => {
-          if (waitingForLoad) rejectLoad?.(controller.signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout"))
+          if (waitingForLoad) rejectLoad?.(signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout"))
         }
         const stopLoad = client.on("Page.lifecycleEvent", (params, eventSessionId) => {
           const event = params as { loaderId?: unknown, name?: unknown }
@@ -520,15 +574,15 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           loadedLoaderIds.add(event.loaderId)
           if (event.loaderId === navigationLoaderId) resolveLoad()
         })
-        controller.signal.addEventListener("abort", abortLoad, { once: true })
+        signal.addEventListener("abort", abortLoad, { once: true })
         try {
-          const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(controller.signal, "Page.navigate", { url })
+          const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(signal, "Page.navigate", { url })
           if (navigation.errorText) {
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId
           if (navigationLoaderId && !loadedLoaderIds.has(navigationLoaderId)) {
-            if (controller.signal.aborted) throw controller.signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
+            if (signal.aborted) throw signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
             waitingForLoad = true
             try {
               await loaded
@@ -539,13 +593,13 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           }
         }
         finally {
-          controller.signal.removeEventListener("abort", abortLoad)
+          signal.removeEventListener("abort", abortLoad)
           stopLoad()
         }
       })
       pageQueue = barrier.catch(() => {})
       await withBrowserTimeout(barrier, () => browserProviderError("cdp", operation), {
-        timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeoutMs,
         onTimeout: (error) => {
           expired = true
           controller.abort(error)

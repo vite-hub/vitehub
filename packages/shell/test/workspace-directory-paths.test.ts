@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { createShellRuntime } from "../src/index.ts"
+import { useShell } from "../src/index.ts"
 import { createJustBashDriver } from "../src/providers/just-bash.ts"
 import { createWritableWorkspaceFs, workspaceMountPoint } from "../src/workspace/index.ts"
 import { MemoryWorkspace } from "./workspace-test-utils.ts"
+import { unwrap } from "./unwrap.ts"
 
 class DirectoryWorkspace extends MemoryWorkspace {
   override stat(path: string) {
@@ -42,7 +43,7 @@ describe("Workspace directory paths", () => {
   })
 
   it("lists a directory with a trailing slash through Just Bash", async () => {
-    const runtime = createShellRuntime({
+    const runtime = useShell({
       driver: createJustBashDriver({
         commands: ["ls"],
         cwd: workspaceMountPoint,
@@ -50,7 +51,7 @@ describe("Workspace directory paths", () => {
       }),
     })
 
-    const result = await runtime.exec("ls models/")
+    const result = await unwrap(runtime.exec("ls models/"))
 
     expect(result.exitCode).toBe(0)
     expect(result.stderr).toBe("")

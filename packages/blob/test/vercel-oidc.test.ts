@@ -21,7 +21,7 @@ it("authenticates the published Vercel driver with OIDC without a read-write tok
   vi.stubGlobal("fetch", fetchImpl)
   const driver = createDriver({ access: "public", driver: "vercel" })
 
-  await expect(driver.list({})).resolves.toMatchObject({ blobs: [], hasMore: false })
+  await expect(driver.list({})).resolves.toMatchObject({ cursor: null, folders: [], items: [] })
 
   expect(fetchImpl).toHaveBeenCalledOnce()
   const headers = new Headers(fetchImpl.mock.calls[0]![1]?.headers)

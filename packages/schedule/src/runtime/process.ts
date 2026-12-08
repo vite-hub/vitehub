@@ -11,11 +11,9 @@ import { createProcessWakeDriver, DEFAULT_CATCH_UP_MS } from "../internal/proces
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { createScheduleError } from "../errors.ts"
 import { createOccurrenceClaims } from "./claims.ts"
-import { scheduleIdempotencyKey } from "./date.ts"
 import { isScheduleDue } from "./due.ts"
 import { executeStaticSchedule, toRunId } from "./execute.ts"
 import { markLoggedScheduleError } from "./static.ts"
-import { runStartedSchedules } from "./started.ts"
 import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeRegistry, registerProcessScheduleDefinitions, setProcessScheduleRuntimeInstallation, setScheduleOccurrenceClaims, setScheduleRunStore, setScheduleRuntimeRegistry } from "./state.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
@@ -82,8 +80,8 @@ interface StaticScheduleEntry extends ProcessScheduleTiming {
 function isStaticScheduleDefinition(value: unknown): value is CronScheduleDefinition {
   return isObject(value)
     && Object.hasOwn(value, "cron")
-    && Object.hasOwn(value, "handler")
-    && typeof value.handler === "function"
+    && Object.hasOwn(value, "run")
+    && typeof value.run === "function"
 }
 
 function unwrapDefinition(loaded: unknown): CronScheduleDefinition | undefined {
@@ -222,17 +220,6 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
           throw createScheduleError("SCHEDULE_NOT_DUE")
         }
         const definition = await entry.definition()
-        if (definition.handler === runStartedSchedules) {
-          await runStartedSchedules({
-            id: `tick_${input.scheduledAt.toISOString()}`,
-            idempotencyKey: scheduleIdempotencyKey(entry.name, input.scheduledAt),
-            scheduledAt: input.scheduledAt,
-            scheduleId: entry.name,
-            target: entry.name,
-            waitUntil,
-          })
-          return
-        }
         const runId = toRunId("static", entry.name, input.scheduledAt)
         let logged = false
         try {
@@ -273,7 +260,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
           if (!isScheduleDue(cron, scheduledAt)) continue
           const run = await options.scheduleRunStore.getRun(toRunId("static", entry.name, scheduledAt))
           if (!run) continue
-          if (run.status !== "pending" && run.status !== "running") continue
+          if (run.status !== "queued" && run.status !== "running") continue
           held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
         }
       }

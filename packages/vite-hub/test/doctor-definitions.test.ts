@@ -10,14 +10,14 @@ import {
   queuePayloadOptions,
   validChannel,
   validScheduleCron,
-  workflowStepNames,
+  workflowStepFiles,
 } from "../src/doctor/rules/definitions.ts"
 import { codes, doctorTestTimeout, projectCodes } from "./doctor-helpers.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
 
-const queue = 'import { defineQueue } from "vite-hub/queue"\nexport default defineQueue({ handler: async () => {} })\n'
-const workflow = 'import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow({ handler: async () => {} })\n'
+const queue = 'import { defineQueue } from "vite-hub/queue"\nexport default defineQueue({ run: async () => {} })\n'
+const workflow = 'import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow({ run: async () => {} })\n'
 
 describe("vitehub/known-definition-names", () => {
   const definitions = {
@@ -30,12 +30,12 @@ describe("vitehub/known-definition-names", () => {
     expect(await projectCodes(knownDefinitionNames, {
       ...definitions,
       "server/api/send.post.ts": [
-        'import { sendQueue, deferQueue } from "vite-hub/queue"',
-        'import { startWorkflow } from "@vite-hub/workflow"',
+        'import { useQueue } from "vite-hub/queue"',
+        'import { useWorkflow } from "@vite-hub/workflow"',
         "export default async () => {",
-        '  await sendQueue("welcom-email", {})',
-        '  deferQueue("digest", {})',
-        '  await startWorkflow("onbaord", {})',
+        '  await useQueue("welcom-email").send({})',
+        '  useQueue("digest").defer({})',
+        '  await useWorkflow("onbaord").start({})',
         "}",
       ].join("\n"),
     })).toEqual(["VHUB0013", "VHUB0013", "VHUB0013"])
@@ -45,13 +45,13 @@ describe("vitehub/known-definition-names", () => {
     expect(await projectCodes(knownDefinitionNames, {
       ...definitions,
       "server/api/send.post.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
-        'import { startWorkflow } from "vite-hub/workflow"',
+        'import { useQueue } from "vite-hub/queue"',
+        'import { useWorkflow } from "vite-hub/workflow"',
         'import { useChannel } from "vite-hub/channels/server"',
         "export default async (name: string) => {",
-        '  await sendQueue("welcome-email", {})',
-        "  await sendQueue(name, {})",
-        '  await startWorkflow("onboard", {})',
+        '  await useQueue("welcome-email").send({})',
+        "  await useQueue(name).send({})",
+        '  await useWorkflow("onboard").start({})',
         '  await useChannel("alerts").send("hi", {})',
         "}",
       ].join("\n"),
@@ -63,21 +63,20 @@ describe("vitehub/known-definition-names", () => {
       ...definitions,
       "scripts/smoke.ts": [
         'import { agentWorkflow, defineAgent } from "vite-hub/agent"',
-        'import { getWorkflowRun } from "vite-hub/workflow"',
+        'import { useWorkflow } from "vite-hub/workflow"',
         'export const agent = defineAgent({ runtime: agentWorkflow("inline-agent") })',
-        'export const run = await getWorkflowRun("inline-agent", "run-1")',
+        'export const run = await useWorkflow("inline-agent").get("run-1")',
       ].join("\n"),
     })).toEqual([])
   })
 })
 
 describe("vitehub/definition-default-export", () => {
-  it("reports discovered files and workflow steps without a default export", async () => {
+  it("reports discovered files without a default export", async () => {
     expect(await projectCodes(definitionDefaultExport, {
       "server/queues/welcome-email.ts": queue,
       "server/queues/utils.ts": "export function format() {}\n",
-      "server/workflows/onboard/index.ts": workflow,
-      "server/workflows/onboard/01.create-user.ts": "export async function createUser() {}\n",
+      "server/workflows/onboard/index.ts": "export const onboard = 1\n",
     })).toEqual(["VHUB0014", "VHUB0014"])
   })
 
@@ -87,7 +86,6 @@ describe("vitehub/definition-default-export", () => {
       "server/queues/digest.ts": 'export { default } from "../utils/digest-queue"\n',
       "server/utils/digest-queue.ts": queue,
       "server/workflows/onboard/index.ts": workflow,
-      "server/workflows/onboard/01.create-user.ts": "export default async function createUser() {}\n",
     })).toEqual([])
   })
 })
@@ -96,7 +94,7 @@ describe("vitehub/definition-location", () => {
   it("reports Definitions outside the discovered locations", async () => {
     expect(await projectCodes(definitionLocation, {
       "server/queues/welcome-email.ts": queue,
-      "server/utils/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n',
+      "server/utils/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run: async () => {} })\n',
       "server/utils/digest.ts": queue,
       "server/lib/triage.agent.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
     })).toEqual(["VHUB0015", "VHUB0015", "VHUB0015"])
@@ -105,7 +103,7 @@ describe("vitehub/definition-location", () => {
   it("accepts discovered Definitions and shared base Agents", async () => {
     expect(await projectCodes(definitionLocation, {
       "server/queues/welcome-email.ts": queue,
-      "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n',
+      "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run: async () => {} })\n',
       "server/agents/support.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
       "server/utils/base-agent.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
       "server/utils/email-queue.ts": queue,
@@ -118,23 +116,24 @@ describe("vitehub/queue-payload-options", () => {
   it("reports enqueue options inside the payload", async () => {
     expect(await codes(queuePayloadOptions, {
       "server/api/a.ts": [
-        'import { sendQueue, dynamicQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export async function send(email: string) {",
-        '  await sendQueue("welcome-email", { payload: { email }, delay: "1m" })',
-        '  dynamicQueue.defer("welcome-email", { payload: { email }, idempotencyKey: email })',
+        '  await useQueue("welcome-email").send({ payload: { email }, delay: "1m" })',
+        '  const queue = useQueue("welcome-email")',
+        "  queue.defer({ payload: { email }, idempotencyKey: email })",
         "}",
       ].join("\n"),
     })).toEqual(["VHUB0016", "VHUB0016"])
   })
 
-  it("accepts options as the third argument and a payload field named payload", async () => {
+  it("accepts options as the second argument and a payload field named payload", async () => {
     expect(await codes(queuePayloadOptions, {
       "server/api/a.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export async function send(email: string) {",
-        '  await sendQueue("welcome-email", { email }, { delay: "1m" })',
-        '  await sendQueue("audit", { payload: { email }, region: "eu" })',
-        '  await sendQueue("audit", { payload: { email } }, { delay: "1s" })',
+        '  await useQueue("welcome-email").send({ email }, { delay: "1m" })',
+        '  await useQueue("audit").send({ payload: { email }, region: "eu" })',
+        '  await useQueue("audit").send({ payload: { email } }, { delay: "1s" })',
         "}",
       ].join("\n"),
     })).toEqual([])
@@ -145,19 +144,24 @@ describe("vitehub/no-module-scope-dispatch", () => {
   it("reports dispatch calls at module scope", async () => {
     expect(await codes(noModuleScopeDispatch, {
       "server/plugins/warmup.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
-        'import { deferWorkflow } from "vite-hub/workflow"',
-        'await sendQueue("warmup", {})',
-        'deferWorkflow("sync", {})',
+        'import { useQueue } from "vite-hub/queue"',
+        'import { useWorkflow } from "vite-hub/workflow"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
+        'await useQueue("warmup").send({})',
+        'const queue = useQueue("warmup")',
+        "queue.sendBatch([])",
+        'useWorkflow("sync").defer({})',
+        'await useSandboxTask("warmup").run({})',
       ].join("\n"),
-    })).toEqual(["VHUB0017", "VHUB0017"])
+    })).toEqual(["VHUB0017", "VHUB0017", "VHUB0017", "VHUB0017"])
   })
 
   it("accepts dispatch calls in handlers and test files, and a useQueue() client at module scope", async () => {
     expect(await codes(noModuleScopeDispatch, {
-      "server/api/a.ts": 'import { sendQueue } from "vite-hub/queue"\nexport default defineEventHandler(async () => { await sendQueue("warmup", {}) })\n',
-      "server/queues/a.test.ts": 'import { sendQueue } from "vite-hub/queue"\nawait sendQueue("warmup", {})\n',
+      "server/api/a.ts": 'import { useQueue } from "vite-hub/queue"\nexport default defineEventHandler(async () => { await useQueue("warmup").send({}) })\n',
+      "server/queues/a.test.ts": 'import { useQueue } from "vite-hub/queue"\nawait useQueue("warmup").send({})\n',
       "server/utils/welcome.ts": 'import { useQueue } from "vite-hub/queue"\nexport const welcome = useQueue("welcome")\n',
+      "server/utils/notes.ts": 'import { useSandboxTask } from "vite-hub/sandbox/task"\nexport const notes = useSandboxTask("release-notes")\n',
     })).toEqual([])
   })
 })
@@ -166,14 +170,15 @@ describe("vitehub/no-destructure-non-tuples", () => {
   it("reports tuple destructuring of values", async () => {
     expect(await codes(noDestructureNonTuples, {
       "server/api/a.ts": [
-        'import { deferWorkflow } from "vite-hub/workflow"',
-        'import { dynamicQueue, useQueue } from "vite-hub/queue"',
+        'import { useWorkflow } from "vite-hub/workflow"',
+        'import { useQueue } from "vite-hub/queue"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         "export async function run() {",
-        '  const [deferred] = await deferWorkflow("onboard", {})',
+        '  const [workflowError, workflow] = useWorkflow("onboard")',
         '  const [error, queue] = useQueue("welcome-email")',
         '  const [awaitedError, awaited] = await useQueue("welcome-email")',
-        '  const [dynamicError, dynamic] = dynamicQueue.use("welcome-email")',
-        "  return { deferred, error, queue, awaitedError, awaited, dynamicError, dynamic }",
+        '  const [taskError, task] = useSandboxTask("resize")',
+        "  return { workflowError, workflow, error, queue, awaitedError, awaited, taskError, task }",
         "}",
       ].join("\n"),
     })).toEqual(Array(4).fill("VHUB0018"))
@@ -196,15 +201,15 @@ describe("vitehub/no-destructure-non-tuples", () => {
     })).toEqual([])
   })
 
-  it("accepts the tuple form of startWorkflow, runSandboxTask, and runAgent", async () => {
+  it("accepts the tuple form of a Workflow client, a Sandbox Task handle, and runAgent", async () => {
     expect(await codes(noDestructureNonTuples, {
       "server/api/a.ts": [
-        'import { startWorkflow } from "vite-hub/workflow"',
-        'import { runSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useWorkflow } from "vite-hub/workflow"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         'import { runAgent } from "vite-hub/agent"',
         "export async function run(agent, options) {",
-        '  const [startError, run] = await startWorkflow("onboard", {})',
-        '  const [taskError, output] = await runSandboxTask("resize", {})',
+        '  const [startError, run] = await useWorkflow("onboard").start({})',
+        '  const [taskError, output] = await useSandboxTask("resize").run({})',
         '  const [error, answer] = await runAgent(agent, { prompt: "hi" })',
         '  const [failure, result] = await runAgent(agent, { prompt: "hi" }, { runtimeContext: options.runtimeContext })',
         '  const [unknown, value] = await runAgent(agent, { prompt: "hi" }, options)',
@@ -215,32 +220,22 @@ describe("vitehub/no-destructure-non-tuples", () => {
   })
 })
 
-describe("vitehub/workflow-step-names", () => {
-  const steps = {
-    "server/workflows/onboard/01.create-user.ts": "export default async function () {}\n",
-    "server/workflows/onboard/02-send-welcome.ts": "export default async function () {}\n",
-  }
+describe("vitehub/workflow-step-files", () => {
+  const index = 'import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow({ run: async (event, step) => step.do("create user", async () => event.payload) })\n'
 
-  it("reports unknown steps and colliding step files", async () => {
-    expect(await projectCodes(workflowStepNames, {
-      ...steps,
-      "server/workflows/onboard/index.ts": 'import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow({ handler: async ({ payload, steps }) => { const user = await steps.createUser(payload); return await steps.sendWelcomeEmail(user) } })\n',
-    })).toEqual(["VHUB0020"])
-    expect(await projectCodes(workflowStepNames, {
-      ...steps,
-      "server/workflows/onboard/03.create-user.ts": "export default async function () {}\n",
-      "server/workflows/onboard/index.ts": 'import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow({ handler: async ({ payload, steps }) => steps.createUser(payload) })\n',
-    })).toEqual(["VHUB0020"])
+  it("reports each numbered step file", async () => {
+    expect(await projectCodes(workflowStepFiles, {
+      "server/workflows/onboard/01.create-user.ts": "export default async function () {}\n",
+      "server/workflows/onboard/02-send-welcome.ts": "export default async function () {}\n",
+      "server/workflows/onboard/index.ts": index,
+    })).toEqual(["VHUB0020", "VHUB0020"])
   })
 
-  it("accepts steps that match their files", async () => {
-    expect(await projectCodes(workflowStepNames, {
-      ...steps,
-      "server/workflows/onboard/index.ts": [
-        'import { defineWorkflow, getWorkflowRun } from "vite-hub/workflow"',
-        "export default defineWorkflow({ handler: async ({ payload, steps }) => { const user = await steps.createUser(payload); return await steps.sendWelcome(user) } })",
-        'export async function stepCount(id) { const run = await getWorkflowRun("onboard", id); return run.steps.length }',
-      ].join("\n"),
+  it("accepts a folder Workflow with other files", async () => {
+    expect(await projectCodes(workflowStepFiles, {
+      "server/workflows/onboard/index.ts": index,
+      "server/workflows/onboard/helpers.ts": "export const welcome = 1\n",
+      "server/workflows/onboard.ts": index,
     })).toEqual([])
   })
 })
@@ -248,38 +243,38 @@ describe("vitehub/workflow-step-names", () => {
 describe("vitehub/valid-schedule-cron", () => {
   it("reports out-of-range values, bad steps, and backwards ranges", async () => {
     expect(await codes(validScheduleCron, {
-      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "60 8 * * *", handler: async () => {} })\n',
-      "server/schedules/d.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/0 5-2 * 13 *", handler: async () => {} })\n',
+      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "60 8 * * *", run: async () => {} })\n',
+      "server/schedules/d.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/0 5-2 * 13 *", run: async () => {} })\n',
     })).toEqual(["VHUB0021", "VHUB0021"])
   })
 
   it("accepts portable cron expressions", async () => {
     expect(await codes(validScheduleCron, {
-      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/15 0-23 * 1,6 *", handler: async () => {} })\n',
-      "server/schedules/b.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * 1-5", handler: async () => {} })\n',
-      "server/schedules/c.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * MON", handler: async () => {} })\n',
-      "server/schedules/e.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 0 1 * 1", handler: async () => {} })\n',
+      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/15 0-23 * 1,6 *", run: async () => {} })\n',
+      "server/schedules/b.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * 1-5", run: async () => {} })\n',
+      "server/schedules/c.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * MON", run: async () => {} })\n',
+      "server/schedules/e.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 0 1 * 1", run: async () => {} })\n',
     })).toEqual([])
   })
 })
 
 describe("vitehub/manual-schedule-run", () => {
   const schedules = {
-    "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n',
-    "server/schedules/backfill.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", manual: false, handler: async () => {} })\n',
+    "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run: async () => {} })\n',
+    "server/schedules/backfill.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", manual: false, run: async () => {} })\n',
   }
 
   it("reports a manual run of a Schedule with manual: false", async () => {
     expect(await projectCodes(manualScheduleRun, {
       ...schedules,
-      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => runSchedule("backfill"))\n',
+      "server/api/run.post.ts": 'import { useSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => useSchedule("backfill").run())\n',
     })).toEqual(["VHUB0022"])
   })
 
   it("accepts a manual run of a Schedule with cron that does not set manual", async () => {
     expect(await projectCodes(manualScheduleRun, {
       ...schedules,
-      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => runSchedule("report"))\n',
+      "server/api/run.post.ts": 'import { useSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => useSchedule("report").run())\n',
     })).toEqual([])
   })
 })
@@ -292,7 +287,7 @@ describe("vitehub/valid-channel", () => {
     })).toEqual(["VHUB0023", "VHUB0023"])
   })
 
-  it("accepts handlers and triggers on any adapter", async () => {
+  it("accepts webhook, receive, and chat handlers and chat triggers", async () => {
     expect(await codes(validChannel, {
       "server/channels/a.ts": 'import { defineChannel } from "vite-hub/channels"\nimport { stripe } from "vite-hub/channels/adapters"\nexport default defineChannel({ adapter: stripe(), on: { "invoice.paid": event => event } })\n',
       "server/channels/b.ts": 'import { defineChannel } from "vite-hub/channels"\nimport { teams } from "vite-hub/channels/adapters"\nimport { defineChannelTrigger } from "vite-hub/channels"\nexport default defineChannel({ adapter: teams(), on: { digest: defineChannelTrigger({ invoke: () => new Response(null) }) } })\n',
@@ -305,16 +300,17 @@ describe("vitehub/valid-channel", () => {
 })
 
 describe("second review regressions", () => {
-  it("accepts locally registered Workflows", async () => {
+  it("accepts the Workflow name of an inline Agent", async () => {
     expect(await projectCodes(knownDefinitionNames, {
       "server/workflows/onboard.ts": workflow,
       "server/api/inline.post.ts": [
-        'import { createWorkflow, startWorkflow } from "vite-hub/workflow"',
-        'import { runSchedule } from "vite-hub/schedule"',
-        'createWorkflow("inline", async () => {})',
+        'import { agentWorkflow, defineAgent } from "vite-hub/agent"',
+        'import { useWorkflow } from "vite-hub/workflow"',
+        'import { useSchedule } from "vite-hub/schedule"',
+        'defineAgent({ runtime: agentWorkflow("inline") })',
         "export default defineEventHandler(async () => {",
-        '  await startWorkflow("inline", {})',
-        '  await runSchedule("custom")',
+        '  await useWorkflow("inline").start({})',
+        '  await useSchedule("custom").run()',
         "})",
       ].join("\n"),
     })).toEqual([])
@@ -327,26 +323,15 @@ describe("second review regressions", () => {
     }, "nuxt")).toEqual([])
   })
 
-  it("does not read a destructured Workflow Run as the steps argument", async () => {
-    expect(await projectCodes(workflowStepNames, {
-      "server/workflows/onboard/01.create-user.ts": "export default async function () {}\n",
-      "server/workflows/onboard/index.ts": [
-        'import { defineWorkflow, getWorkflowRun } from "vite-hub/workflow"',
-        'export default defineWorkflow({ handler: async ({ payload, steps }) => steps.createUser(payload) })',
-        'export async function stepNames(id) { const { steps } = await getWorkflowRun("onboard", id); return steps?.map(step => step.name) }',
-      ].join("\n"),
-    })).toEqual([])
-  })
-
   it("reads static template literals as names", async () => {
     expect(await codes(validScheduleCron, {
-      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: `90 * * * *`, handler: async () => {} })\n',
+      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: `90 * * * *`, run: async () => {} })\n',
     })).toEqual(["VHUB0021"])
   })
 
-  it("accepts the tuple form of runSchedule()", async () => {
+  it("accepts the tuple form of useSchedule(name).run()", async () => {
     const result = await codes(noDestructureNonTuples, {
-      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(async () => { const [error, run] = await runSchedule("digest") })\n',
+      "server/api/run.post.ts": 'import { useSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(async () => { const [error, run] = await useSchedule("digest").run() })\n',
     })
     expect(result).toEqual([])
   })
@@ -359,27 +344,6 @@ describe("pullfrog review regressions", () => {
     })).toEqual([])
   })
 
-  it("reports colliding and empty step names in a folder Workflow without index.ts", async () => {
-    expect(await projectCodes(workflowStepNames, {
-      "server/workflows/import/01.read.ts": "export default async function () {}\n",
-      "server/workflows/import/02-read.ts": "export default async function () {}\n",
-      "server/workflows/import/03-.ts": "export default async function () {}\n",
-      "server/workflows/import/04.write.ts": "export default async function () {}\n",
-    })).toEqual(["VHUB0020", "VHUB0020", "VHUB0020"])
-  })
-})
-
-describe("third review regressions", () => {
-  it("accepts a Workflow registered with the createWorkflow() object form", async () => {
-    expect(await projectCodes(knownDefinitionNames, {
-      "server/workflows/onboard.ts": workflow,
-      "server/api/inline.post.ts": [
-        'import { createWorkflow, startWorkflow } from "vite-hub/workflow"',
-        'createWorkflow({ name: "inline", handler: async () => {} })',
-        'export default defineEventHandler(async () => { await startWorkflow("inline", {}) })',
-      ].join("\n"),
-    })).toEqual([])
-  })
 })
 
 describe("TypeScript parameter properties", () => {
@@ -387,56 +351,12 @@ describe("TypeScript parameter properties", () => {
     expect(await projectCodes(knownDefinitionNames, {
       "server/queues/welcome.ts": queue,
       "server/utils/mailer.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export class Mailer {",
-        '  constructor(private sendQueue: (name: string) => void) { sendQueue("local") }',
+        '  constructor(private useQueue: (name: string) => void) { useQueue("local") }',
         "}",
-        'export const send = () => sendQueue("welcome", {})',
+        'export const send = () => useQueue("welcome").send({})',
       ].join("\n"),
     })).toEqual([])
-  })
-})
-
-describe("folder Workflow handler steps", () => {
-  it("checks only the steps argument of the Workflow handler", async () => {
-    expect(await projectCodes(workflowStepNames, {
-      "server/workflows/onboard/01.create-user.ts": "export default async function () {}\n",
-      "server/workflows/onboard/index.ts": [
-        'import { defineWorkflow } from "vite-hub/workflow"',
-        "export function stepNames(run) { return run.steps?.map(step => step.name) }",
-        "export function count(steps) { return steps.length }",
-        "export default defineWorkflow({ handler: async ({ payload, ...ctx }) => { await ctx.steps.createUser(payload); return ctx.steps.sendWelcome() } })",
-      ].join("\n"),
-    })).toEqual(["VHUB0020"])
-  })
-})
-
-describe("Workflow payload data named steps", () => {
-  it("does not read payload.steps as the step runner", async () => {
-    expect(await projectCodes(workflowStepNames, {
-      "server/workflows/onboard/01.create-user.ts": "export default async function () {}\n",
-      "server/workflows/onboard/index.ts": [
-        'import { defineWorkflow } from "vite-hub/workflow"',
-        "export default defineWorkflow({ handler: async ({ payload, steps: run }) => { payload.steps.map(x => x); return run.createUser(payload) } })",
-      ].join("\n"),
-    })).toEqual([])
-    expect(await projectCodes(workflowStepNames, {
-      "server/workflows/onboard/01.create-user.ts": "export default async function () {}\n",
-      "server/workflows/onboard/index.ts": [
-        'import { defineWorkflow } from "vite-hub/workflow"',
-        "export default defineWorkflow({ handler: async ({ payload, steps: run }) => run.sendWelcome(payload) })",
-      ].join("\n"),
-    })).toEqual(["VHUB0020"])
-  })
-})
-
-describe("named Workflow handlers", () => {
-  it("checks the steps of a handler passed to defineWorkflow() by name", async () => {
-    for (const handler of ["async function onboard(ctx) { await ctx.steps.unknown() }", "const onboard = async ({ steps }) => steps.unknown()"]) {
-      expect(await projectCodes(workflowStepNames, {
-        "server/workflows/onboard/01.create-user.ts": "export default async function () {}\n",
-        "server/workflows/onboard/index.ts": ['import { defineWorkflow } from "vite-hub/workflow"', handler, "export default defineWorkflow({ handler: onboard })"].join("\n"),
-      })).toEqual(["VHUB0020"])
-    }
   })
 })

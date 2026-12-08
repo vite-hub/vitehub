@@ -121,11 +121,11 @@ export const heroJobs: readonly {
     path: "server/api/welcome.post.ts",
     code: [
       'import { defineEventHandler, readBody } from "vite-hub/server"',
-      'import { sendQueue } from "vite-hub/queue"',
+      'import { useQueue } from "vite-hub/queue"',
       "",
       "export default defineEventHandler(async (event) => {",
       "  const payload = await readBody<{ email: string }>(event)",
-      '  const [error, result] = await sendQueue("welcome-email", payload)',
+      '  const [error, result] = await useQueue("welcome-email").send(payload)',
       "  if (error) throw error",
       "  return result",
       "})",

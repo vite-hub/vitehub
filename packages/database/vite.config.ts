@@ -46,6 +46,10 @@ export default defineConfig({
       },
     }],
     entry: [
+      "src/capabilities.ts",
+      "src/cloudflare.ts",
+      "src/postgres.ts",
+      "src/schedule-storage.ts",
       "src/durability.ts",
       "src/index.ts",
       "src/cli.ts",

@@ -6,8 +6,10 @@ import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-
 import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { createScheduleError } from "../errors.ts"
-import { parseScheduledAt, scheduleIdempotencyKey, validateScheduledAt } from "./date.ts"
+import { resolveAttemptPolicy, runAttempts } from "./attempts.ts"
+import { parseScheduledAt, validateScheduledAt } from "./date.ts"
 import { logScheduleRun } from "./log.ts"
+import { normalizeRunSource, toRunId } from "./run-id.ts"
 import { markLoggedScheduleError, normalizeScheduleRuntimeError } from "./static.ts"
 import { getScheduleRunStore } from "./state.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
@@ -20,6 +22,7 @@ interface ExecuteScheduleOptions {
   definition: ScheduleDefinition
   oneShot?: boolean
   onExecution?: () => void
+  payload?: unknown
   onRunLogged?: () => void
   runStore?: ScheduleRunStore
   runIdSuffix?: string
@@ -41,22 +44,17 @@ interface ExecuteStaticScheduleOptions {
   waitUntil?: (promise: PromiseLike<unknown>) => void
 }
 
-export interface RunScheduleOptions {
+export interface RunScheduleOptions<TPayload = unknown> {
   /**
    * The time the handler receives as `scheduledAt`, as if the cron fired then. A string is an ISO 8601 date-time with a
    * time zone, such as `"2026-01-31T23:59:00Z"`. Defaults to now. The run records this time.
    */
   scheduledAt?: Date | string
+  /** The payload that `run` gets. A Definition with `schema` checks it first. */
+  payload?: TPayload
 }
 
-function normalizeRunSource(source: ExecuteScheduleOptions["source"]): NonNullable<ExecuteScheduleOptions["source"]> {
-  return source ?? "direct"
-}
-
-/** Returns the Schedule Run id for one scheduled occurrence, with an optional unique suffix. */
-export function toRunId(source: ExecuteScheduleOptions["source"], scheduleId: string, scheduledAt: Date, runIdSuffix?: string): string {
-  return `srun_${normalizeRunSource(source)}_${encodeURIComponent(scheduleId)}_${scheduledAt.toISOString()}${runIdSuffix ? `_${runIdSuffix}` : ""}`
-}
+export { normalizeRunSource, toRunId } from "./run-id.ts"
 
 export { isScheduleDate, validateScheduledAt } from "./date.ts"
 
@@ -103,7 +101,7 @@ async function createOrGetRun(options: Omit<ExecuteScheduleOptions, "definition"
     id,
     scheduleId: options.scheduleId,
     scheduledAt: options.scheduledAt,
-    status: "pending" as const,
+    status: "queued" as const,
     target: options.target,
     updatedAt: now,
   }
@@ -123,7 +121,7 @@ async function createOrGetRun(options: Omit<ExecuteScheduleOptions, "definition"
   }
 }
 
-async function startAttempt(run: ScheduleRunRecord, store: ScheduleRunStore = getScheduleRunStore()): Promise<ScheduleRunAttemptRecord> {
+async function startAttempt(run: ScheduleRunRecord, attemptCount: number, store: ScheduleRunStore = getScheduleRunStore()): Promise<ScheduleRunAttemptRecord> {
   const now = new Date()
   const attempt = await store.createAttempt({
     createdAt: now,
@@ -134,7 +132,7 @@ async function startAttempt(run: ScheduleRunRecord, store: ScheduleRunStore = ge
     updatedAt: now,
   })
   await store.updateRun(run.id, {
-    attemptCount: run.attemptCount + 1,
+    attemptCount,
     startedAt: run.startedAt ?? now,
     status: "running",
     updatedAt: now,
@@ -142,19 +140,13 @@ async function startAttempt(run: ScheduleRunRecord, store: ScheduleRunStore = ge
   return attempt
 }
 
-function toHandlerContext(
-  run: ScheduleRunRecord,
-  attempt: ScheduleRunAttemptRecord,
-  waitUntil: (promise: PromiseLike<unknown>) => void,
-): ScheduleRunContext {
+function toRunContext(run: ScheduleRunRecord, attempt: number, payload: unknown, signal: AbortSignal, waitUntil: (promise: PromiseLike<unknown>) => void): ScheduleRunContext {
   return {
-    attemptId: attempt.id,
+    attempt,
     id: run.id,
-    idempotencyKey: scheduleIdempotencyKey(run.scheduleId, run.scheduledAt),
-    runId: run.id,
-    scheduleId: run.scheduleId,
+    payload,
     scheduledAt: run.scheduledAt,
-    target: run.target,
+    signal,
     waitUntil,
   }
 }
@@ -163,13 +155,13 @@ async function completeRun(run: ScheduleRunRecord, attempt: ScheduleRunAttemptRe
   const now = new Date()
   await store.updateAttempt(attempt.id, {
     completedAt: now,
-    status: "succeeded",
+    status: "completed",
     updatedAt: now,
   })
   return requireUpdatedRun(await store.updateRun(run.id, {
     completedAt: now,
     response,
-    status: "succeeded",
+    status: "completed",
     updatedAt: now,
   }))
 }
@@ -215,14 +207,15 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
 
   const runStore = options.runStore ?? getScheduleRunStore()
   if (!created) {
-    if (!options.claimed || run.status === "succeeded" || run.status === "failed") {
+    if (!options.claimed || run.status === "completed" || run.status === "failed") {
       options.onExecution?.()
       return run
     }
     await failStoppedAttempts(run, runStore)
   }
 
-  const attempt = await startAttempt(run, runStore)
+  const firstAttempt = run.attemptCount + 1
+  let attempt = await startAttempt(run, firstAttempt, runStore)
   options.onExecution?.()
   const runLog = {
     name: run.target,
@@ -230,7 +223,7 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
     runId: run.id,
     source: normalizeRunSource(options.source),
     scheduledAt: run.scheduledAt,
-    attempt: run.attemptCount + 1,
+    attempt: firstAttempt,
   }
   const waitUntil = options.waitUntil ? { waitUntil: (promise: Promise<unknown>) => options.waitUntil?.(promise) } : {}
   const recordRun = async (write: () => Promise<ScheduleRunRecord>) => {
@@ -244,12 +237,21 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
   }
   const startedAt = performance.now()
   let response: ScheduleRunRecord["response"]
+  const policy = resolveAttemptPolicy(options.definition)
   try {
-    const value = await runInRunScopes(() => runWithScheduleWaitUntil(
-      waitUntil => options.definition.handler(toHandlerContext(run, attempt, waitUntil)),
-      options.waitUntil,
-    ))
-    response = await serializeResponse(toResponse(value))
+    response = await runAttempts(policy, async ({ attempt: number, signal }) => {
+      const value = await runInRunScopes(() => runWithScheduleWaitUntil(
+        waitUntil => options.definition.run(toRunContext(run, firstAttempt + number - 1, options.payload, signal, waitUntil)),
+        options.waitUntil,
+      ))
+      return await serializeResponse(toResponse(value))
+    }, async (_number, error, final) => {
+      if (final) return
+      const now = new Date()
+      await runStore.updateAttempt(attempt.id, { completedAt: now, error: toRunError(error), status: "failed", updatedAt: now })
+    }, async (number) => {
+      if (number > 1) attempt = await startAttempt(run, firstAttempt + number - 1, runStore)
+    })
   }
   catch (error) {
     const logged = logScheduleRun(runLog, startedAt, "failure", { error: normalizeScheduleRuntimeError(error), ...waitUntil })
@@ -277,21 +279,20 @@ export async function executeStaticSchedule(options: ExecuteStaticScheduleOption
   })
 }
 
-function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition {
+function isScheduleDefinition(value: unknown, cron: boolean): value is ScheduleDefinition {
   return isObjectRecord(value)
-    && Object.hasOwn(value, "handler")
-    && typeof value.handler === "function"
-    && Object.hasOwn(value, "cron")
-    && typeof value.cron === "string"
+    && Object.hasOwn(value, "run")
+    && typeof value.run === "function"
+    && (!cron || (Object.hasOwn(value, "cron") && typeof value.cron === "string"))
 }
 
-export async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry): Promise<ScheduleDefinition | undefined> {
+export async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry, cron = true): Promise<ScheduleDefinition | undefined> {
   const entry = Object.hasOwn(registry, name) ? registry[name] : undefined
   const loaded: unknown = typeof entry === "function" ? await entry() : undefined
   const record = isObjectRecord(loaded) ? loaded : undefined
-  const definition = record && isStaticScheduleDefinition(record)
+  const definition = record && isScheduleDefinition(record, cron)
     ? record
-    : record && Object.hasOwn(record, "default") && isStaticScheduleDefinition(record.default)
+    : record && Object.hasOwn(record, "default") && isScheduleDefinition(record.default, cron)
       ? record.default
       : undefined
   return definition
@@ -308,10 +309,11 @@ export async function resolveManualSchedule(registry: ScheduleDefinitionRegistry
   return definition
 }
 
-export function executeManualSchedule(definition: ScheduleDefinition, name: string, scheduledAt: Date): Promise<ScheduleRunRecord> {
+export function executeManualSchedule(definition: ScheduleDefinition, name: string, scheduledAt: Date, payload?: unknown): Promise<ScheduleRunRecord> {
   return executeSchedule({
     captureHandlerFailure: true,
     definition,
+    ...(payload === undefined ? {} : { payload }),
     runIdSuffix: randomId("manual"),
     scheduleId: name,
     scheduledAt,

@@ -82,10 +82,7 @@ describe("reserved Source metadata validation", () => {
 afterEach(async () => {
   permissionsFixture.root = ""
   vi.clearAllMocks()
-  await Promise.all(tempDirs.splice(0).flatMap(path => [
-    path,
-    `${path}.meta.json`,
-  ]).map(path => rm(path, { recursive: true, force: true })))
+  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
 
 describe("local workspace store", () => {
@@ -373,7 +370,7 @@ describe("local workspace store", () => {
     const root = tempDirs.at(-1)!
     await store.writeFile("missing", { path: "missing", content: "existing", mediaType: "text/custom", metadata: { source: "docs" } })
     await rm(`${root}/missing`)
-    await expect(store.rm("missing", { recursive })).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(store.rm("missing", { recursive })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
     expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
     const restarted = createLocalWorkspaceStore(root)
     await expect(restarted.stat("missing")).resolves.toBeUndefined()
@@ -1847,6 +1844,25 @@ describe("local workspace store", () => {
     ]))
   })
 
+  it("reads file metadata written before repeated separators were collapsed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(root)
+    const path = "notes/one.txt"
+    const legacyPath = "notes//one.txt"
+    const attributes = { mediaType: "text/plain", metadata: { owner: "notes" } }
+    const sidecar = `${metadataRoot(root)}/${path}/metadata.json`
+    await createLocalWorkspaceStore(root).writeFile(path, { path, content: "hello", ...attributes })
+    await writeFile(sidecar, JSON.stringify({ path: legacyPath, ...attributes }))
+
+    const reopened = createLocalWorkspaceStore(root)
+    await expect(reopened.readFile(path)).resolves.toMatchObject({ path, content: new TextEncoder().encode("hello"), ...attributes })
+    await expect(reopened.stat(path)).resolves.toMatchObject({ path, ...attributes })
+    await expect(reopened.list("notes")).resolves.toEqual([expect.objectContaining({ path, ...attributes })])
+
+    await writeFile(sidecar, JSON.stringify({ path: "notes//other.txt", ...attributes }))
+    await expect(createLocalWorkspaceStore(root).readFile(path)).rejects.toMatchObject({ code: "WORKSPACE_FAILED" })
+  })
+
   it.each([undefined, { source: "old" }])("refreshes cached attributes after another Store writes: %j", async (metadata) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
     tempDirs.push(root)
@@ -2031,16 +2047,98 @@ describe("local workspace store", () => {
     tempDirs.push(root)
     const store = createLocalWorkspaceStore(root)
     const metadata = { status: "updating", files: 1 }
-    const metaPath = `${root}.meta.json`
+    const metaPath = join(root, ".vitehub", "metadata.json")
 
     vi.mocked(writeFile).mockClear()
     await store.setMeta?.("source:airtable:snapshot", metadata)
 
     const writePath = String(vi.mocked(writeFile).mock.calls[0]?.[0])
     expect(writePath).not.toBe(metaPath)
-    expect(writePath).toMatch(/\.meta\.json\.[^.]+\.tmp$/)
+    expect(writePath).toMatch(/\/\.vitehub\/metadata\.json\.[^.]+\.tmp$/)
     await expect(readFile(metaPath, "utf8")).resolves.toContain("source:airtable:snapshot")
     await expect(store.getMeta?.("source:airtable:snapshot")).resolves.toEqual(metadata)
+  })
+
+  it.each([false, true])("moves metadata from beside the root once when two Stores open it together, cross-device %s", async (crossDevice) => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(directory)
+    const root = join(directory, "workspace")
+    const legacyPath = `${root}.meta.json`
+    await mkdir(root)
+    await writeFile(legacyPath, JSON.stringify({ ready: "persisted" }))
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    vi.mocked(rename).mockClear()
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (crossDevice && from === legacyPath) throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" })
+      await actual.rename(from, to)
+    })
+    try {
+      const first = createLocalWorkspaceStore(root)
+      const second = createLocalWorkspaceStore(root)
+      await expect(Promise.all([
+        first.getMeta!("ready"),
+        second.getMeta!("ready"),
+        first.setMeta!("first", 1),
+        second.setMeta!("second", 2),
+      ])).resolves.toEqual(["persisted", "persisted", undefined, undefined])
+    }
+    finally {
+      vi.mocked(rename).mockImplementation(actual.rename)
+    }
+    expect(vi.mocked(rename).mock.calls.filter(([from]) => from === legacyPath)).toHaveLength(1)
+    expect(vi.mocked(copyFile).mock.calls.filter(([from]) => from === legacyPath)).toHaveLength(crossDevice ? 1 : 0)
+    expect(await readdir(directory)).toEqual(["workspace"])
+    expect(JSON.parse(await readFile(join(root, ".vitehub", "metadata.json"), "utf8"))).toEqual({ ready: "persisted", first: 1, second: 2 })
+    await expect(createLocalWorkspaceStore(root).getMeta!("second")).resolves.toBe(2)
+  })
+
+  it("leaves a sibling Store directory at the legacy metadata path untouched", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(directory)
+    const root = join(directory, "workspace")
+    const sibling = createLocalWorkspaceStore(`${root}.meta.json`)
+    await sibling.writeFile("notes.txt", { path: "notes.txt", content: "keep me" })
+
+    const store = createLocalWorkspaceStore(root)
+    await expect(store.getMeta!("ready")).resolves.toBeUndefined()
+    await store.setMeta!("ready", true)
+    await expect(readFile(join(`${root}.meta.json`, "notes.txt"), "utf8")).resolves.toBe("keep me")
+  })
+
+  it.skipIf(process.platform === "win32")("does not migrate a symlink at the legacy metadata path", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(directory)
+    const root = join(directory, "workspace")
+    const target = join(directory, "unrelated.json")
+    await writeFile(target, JSON.stringify({ ready: "unrelated" }))
+    await symlink(target, `${root}.meta.json`)
+
+    const store = createLocalWorkspaceStore(root)
+    await expect(store.getMeta!("ready")).resolves.toBeUndefined()
+    await store.setMeta!("ready", true)
+    expect((await lstat(`${root}.meta.json`)).isSymbolicLink()).toBe(true)
+    await expect(readFile(target, "utf8")).resolves.toBe(JSON.stringify({ ready: "unrelated" }))
+  })
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("copies legacy metadata from a read-only parent", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(directory)
+    const root = join(directory, "workspace")
+    const legacy = `${root}.meta.json`
+    const contents = JSON.stringify({ ready: "persisted" })
+    await mkdir(root)
+    await writeFile(legacy, contents)
+    await chmod(directory, 0o500)
+    try {
+      const store = createLocalWorkspaceStore(root)
+      await expect(store.getMeta!("ready")).resolves.toBe("persisted")
+      await store.setMeta!("ready", "updated")
+      await expect(createLocalWorkspaceStore(root).getMeta!("ready")).resolves.toBe("updated")
+      await expect(readFile(legacy, "utf8")).resolves.toBe(contents)
+    }
+    finally {
+      await chmod(directory, 0o700)
+    }
   })
 
   it("writes streamed files without buffering through fs.writeFile", async () => {

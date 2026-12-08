@@ -127,7 +127,7 @@ import type { StripeEvent } from 'vite-hub/channels/adapters'
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<StripeEvent>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log('fulfil', payload.data.object.id)
   },
 })
@@ -136,12 +136,12 @@ export default defineQueue<StripeEvent>({
 ```ts [server/channels/stripe.ts] fragment
 import { defineChannel } from 'vite-hub/channels'
 import { stripe } from 'vite-hub/channels/adapters'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineChannel({
   adapter: stripe(),
   on: {
-    'checkout.session.completed': event => sendQueue('fulfil', event.data),
+    'checkout.session.completed': event => useQueue('fulfil').send(event.data),
   },
 })
 ```
@@ -206,7 +206,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 * * * *',
-  async handler() {
+  async run() {
     const event = { id: 'evt_missed', object: 'event', type: 'checkout.session.completed', created: 0, livemode: false, pending_webhooks: 0, data: { object: { id: 'cs_missed' } } }
     const [error, receipt] = await sendChannelTrigger('stripe', 'checkout.session.completed', event)
     if (error) throw error
@@ -229,38 +229,38 @@ Use plain JSON values for `data` with or without a Queue. For example, use an IS
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ uri: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log('reply to', payload.uri)
   },
 })
 ```
 
-```ts [server/channels/bluesky.ts]
+```ts [server/channels/custom-feed.ts]
 import { defineChannel } from 'vite-hub/channels'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 interface Post { uri: string, text: string }
 
 export default defineChannel({
   adapter: {
-    kind: 'bluesky',
+    kind: 'custom-feed',
     receive: (post: Post) => post.text.includes('@bot') ? { name: 'mention', id: post.uri, data: post } : undefined,
   },
   on: {
-    mention: event => sendQueue('reply', { uri: event.data.uri }),
+    mention: event => useQueue('reply').send({ uri: event.data.uri }),
   },
 })
 ```
 
-```ts [server/schedules/mentions.ts] fragment
+```ts [server/schedules/custom-feed.ts] fragment
 import { useChannel } from 'vite-hub/channels/server'
 import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '*/5 * * * *',
-  async handler() {
+  async run() {
     for (const post of await listMentions()) {
-      const [error, received] = await useChannel('bluesky').receive(post)
+      const [error, received] = await useChannel('custom-feed').receive(post)
       if (error) throw error
       console.log(received.status, received.id)
     }
@@ -268,7 +268,7 @@ export default defineSchedule({
 })
 ```
 
-`receive()` returns `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `status` is:
+`receive()` never throws. It returns a tuple, like `send()`: `[undefined, { channel, id, name, status }]` or `[error, undefined]`. Check `error` first, as in the Schedule above. After the check, `received` is set. `id` and `name` are not set when the adapter skipped the event. `error.code` is `CHANNEL_INVALID_RECEIVE`, `CHANNEL_RECEIVE_FAILED`, `CHANNEL_RECEIVE_IN_PROGRESS`, `CHANNEL_DEFINITION_FAILED`, or `CHANNEL_STORE_FAILED`. `status` is:
 
 - `queued`: the `vitehub-channels` Queue runs the handler. A handler that throws or returns a failed `Result` runs again with the Queue retries. `vitehub()` adds this Queue when the app has Queue enabled and discovers a Channel.
 - `handled`: the app has no Queue, so the handler ran in the call. A handler that throws returns `CHANNEL_RECEIVE_FAILED` and frees the event ID, so the next `receive()` of the event runs it again.
@@ -276,6 +276,60 @@ export default defineSchedule({
 - `ignored`: the adapter skipped the event, or no `on` handler takes its name.
 
 The event IDs live with the send keys: in `vitehub_idempotency_keys` of the app Database for one year, or in process memory without a Database. The webhook route has its own delivery IDs, so a webhook and a `receive()` of the same event both run the handler. Use one of them for each event.
+
+## Post to Bluesky and read mentions
+
+`bluesky()` is the adapter for a Connection with the `bluesky()` provider from `@vite-hub/connections/bluesky`. The Connection signs in with an app password and refreshes the session. The adapter builds the post record, so you do not install `@atproto/api`. Install `@vite-hub/connections` next to `@vite-hub/channels`.
+
+```ts [server/channels/bluesky.ts]
+import { bluesky } from 'vite-hub/channels/adapters'
+import { defineChannel } from 'vite-hub/channels'
+import { useQueue } from 'vite-hub/queue'
+
+export default defineChannel({
+  adapter: bluesky({ connection: 'bluesky', replyTo: { dids: ['did:plc:owner'] } }),
+  on: { mention: event => useQueue('reply').send(event.data) },
+})
+```
+
+`send()` takes text, or `{ text, card, images, labels, reply }`. It returns the post URI as the receipt `id`.
+
+| Field | Value |
+| --- | --- |
+| `text` | At most 300 graphemes and 3,000 UTF-8 bytes. A link that starts with `https://` becomes a link facet, and `@handle.domain` becomes a mention facet with the DID that the PDS resolves. A handle that does not resolve stays plain text. Tags and links without a scheme are plain text. |
+| `card` | A link card: `{ uri, title, description?, thumb? }`. `thumb` is a `Blob` of at most 1 MB that the adapter uploads. |
+| `images` | Up to 4 `{ data, alt, aspectRatio? }`. Each `data` is a `Blob` of at most 1 MB, and each image needs `alt` text. Use `card` or `images`, not both. |
+| `labels` | Self labels: `porn`, `sexual`, `nudity`, or `graphic-media`. |
+| `reply` | `{ root, parent }`, each `{ uri, cid }`. A `mention` event has the pair in `event.data.reply`. |
+
+```ts [server/queues/reply.ts] fragment
+const [error] = await useChannel('bluesky').send({
+  text: 'Scan result: https://vitehub.dev/report',
+  card: { uri: 'https://vitehub.dev/report', title: 'Report', thumb: await fetchThumb() },
+  reply: event.data.reply,
+})
+```
+
+Anyone can mention a public account. Set `replyTo: { dids }` and the adapter refuses a reply whose parent post is from another DID. `send()` then returns `CHANNEL_SEND_FAILED` with `error.cause.code` set to `BLUESKY_REPLY_NOT_ALLOWED`, before it calls the PDS. `dids` is a list or a function that reads it. An empty list refuses every reply. Without `replyTo`, replies go to anyone.
+
+`receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`.
+
+```ts [server/daemons/firehose.ts] fragment
+await useChannel('bluesky').receive(event)
+```
+
+`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. Without a cursor, it reads only the newest page. With a cursor, it also reads from five minutes before that cursor to catch late mentions. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
+
+Save the cursor only after a successful pull. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Keep the old cursor and try a larger `limit` (up to 100 per page).
+
+```ts [server/schedules/mentions.ts] fragment
+const cursor = await kv.get('bluesky:cursor')
+const [error, pulled] = await useChannel('bluesky').pull({ cursor })
+if (error) throw error
+await kv.set('bluesky:cursor', pulled.cursor)
+```
+
+The Connection actor needs `read` and `write` access to `bsky.notification.listNotifications`, `atproto.repo.createRecord`, `atproto.repo.uploadBlob`, and `atproto.identity.resolveHandle`. Pass `actor` to `bluesky()` for a Schedule or Queue actor.
 
 ## Send through a chat adapter
 
@@ -322,7 +376,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 8 * * *',
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     const slack = useChannel('slack')
     const day = scheduledAt.toISOString().slice(0, 10)
     const [threadError] = await slack.send(`Daily report for ${day} is ready.`, {
@@ -385,11 +439,13 @@ ViteHub stores roots and receipts in KV under the channel name, such as `teams:`
 
 A chat Channel with an `on: { mention }` handler answers the messages to the bot with code. No model runs and no Agent Definition is needed. The `mention` handler runs for each message that mentions the bot, and for each direct message to it. The Channel serves its webhook route at `/_vitehub/channels/<name>` without an Agent, and in `vite dev` the Channel simulator sends to it.
 
+This example sends each mention to a `scan` Queue:
+
 ```ts [server/queues/scan.ts]
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ thread: string, text: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log('scan', payload.thread, payload.text)
   },
 })
@@ -398,12 +454,12 @@ export default defineQueue<{ thread: string, text: string }>({
 ```ts [server/channels/discord.ts]
 import { discord } from 'vite-hub/channels/adapters'
 import { defineChannel } from 'vite-hub/channels'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineChannel({
   adapter: discord(),
   on: {
-    mention: event => sendQueue('scan', { thread: event.data.thread, text: event.data.text }),
+    mention: event => useQueue('scan').send({ thread: event.data.thread, text: event.data.text }),
   },
 })
 ```
@@ -418,7 +474,11 @@ export default defineChannel({
 | `direct` | `true` for a direct message to the bot. |
 | `author` | `{ id, name, isBot }` of the sender. |
 
-The handler runs once per message ID. Each mention goes through `useChannel(name).receive()`. With a Queue, the mention runs as a job on the `vitehub-channels` Queue, and a handler that throws or returns a failed `Result` runs again as a Queue retry. Without a Queue, the handler runs at once, and a failure frees the ID, so the next delivery of the message runs it again. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+To type a handler in another file, import `ChatMention` from `vite-hub/channels/adapters` and `ChannelEvent` from `vite-hub/channels`. Use `ChannelEvent<ChatMention>` for the handler parameter.
+
+For a discovered Channel, each mention goes through `useChannel(name).receive()`, which deduplicates messages by ID. With a Queue, the mention runs as a job on the `vitehub-channels` Queue, and a handler that throws or returns a failed `Result` runs again as a Queue retry. Without a Queue, the handler runs at once, and a failure frees the ID, so the next delivery can run it again if the provider and adapter deliver it to ViteHub. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+
+A Channel defined inline in an Agent runs its handler directly. If it fails, ViteHub records the failure and releases its claim, but does not retry the handler.
 
 ### Keep the Discord Gateway open
 
@@ -485,7 +545,7 @@ The page uses no logo, font, or asset of the chat app and loads nothing from the
 
 ## Errors
 
-`send()` and `receive()` return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
+`send()`, `receive()`, and `pull()` return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
 
 ### CHANNEL_DEFINITION_FAILED
 
@@ -498,6 +558,10 @@ The text is empty, the options are not an object, or the adapter has no `send`, 
 ### CHANNEL_INVALID_RECEIVE
 
 The adapter could not read the event, the event has no `name` or `id` or lacks JSON-safe `data`, or its `on` target is a trigger. `error.why` names the problem.
+
+### CHANNEL_PULL_FAILED
+
+The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`. `pull()` returns `CHANNEL_INVALID_RECEIVE` for an adapter without `pull()`.
 
 ### CHANNEL_RECEIVE_FAILED
 

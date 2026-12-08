@@ -16,7 +16,7 @@ Keep `on.mention` on one Discord Channel. Route events to other handlers or Queu
 ```diff [server/channels/sales.ts]
  export default defineChannel({
    adapter: discord(),
--  on: { mention: event => sendQueue("sales", event.data) },
+-  on: { mention: event => useQueue("sales").send(event.data) },
  })
 ```
 

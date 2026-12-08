@@ -163,9 +163,40 @@ export default defineChannel({
 
 ```ts fragment
 const [error, received] = await useChannel("bluesky").receive(post);
+if (error) throw error;
+console.log(received.status, received.id);
 ```
 
+`receive()` never throws. It returns a `ChannelReceiveOutcome` tuple: `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `id` and `name` are not set when the adapter skipped the event.
+
 The Channel runs the `on` handler once per event ID. The IDs live with the send keys, so with a Database every server shares them. When the app has a Queue, `hubChannels()` contributes the `vitehub-channels` Queue: `receive()` returns `status: "queued"`, and a handler that throws or returns a failed `Result` runs again with the Queue retries. Without a Queue, the handler runs in the call and returns `status: "handled"`; a throw returns `CHANNEL_RECEIVE_FAILED` and frees the event ID. A repeat returns `status: "duplicate"`, and an event without a handler returns `status: "ignored"`. `createChannel(name, definition, { enqueue })` sends each event to another Queue; its handler calls `runChannelEvent(job)` from `@vite-hub/channels/server`.
+
+## Post to Bluesky and read mentions
+
+`bluesky({ connection })` from `@vite-hub/channels/adapters` posts and reads mentions through a Connection with the `bluesky()` provider of `@vite-hub/connections`. Install both packages.
+
+```ts
+// server/channels/bluesky.ts
+import { defineChannel } from "@vite-hub/channels";
+import { bluesky } from "@vite-hub/channels/adapters";
+
+export default defineChannel({
+  adapter: bluesky({ connection: "bluesky", replyTo: { dids: ["did:plc:owner"] } }),
+  on: { mention: (event) => console.log(event.id, event.data.text) },
+});
+```
+
+`send()` takes text or `{ text, card, images, labels, reply }`. `card` is a link card with a `thumb` of at most 1 MB. `images` are up to 4 `{ data, alt }` of at most 1 MB each. `labels` are `porn`, `sexual`, `nudity`, or `graphic-media`. `reply` is `{ root, parent }`, and a `mention` event has it in `event.data.reply`. The record equals the one that `@atproto/api` builds. Text is at most 300 graphemes and 3,000 UTF-8 bytes. A link with `https://` and an `@handle.domain` mention become facets; tags and links without a scheme stay plain text.
+
+`replyTo: { dids }` refuses a reply to a post of any other DID, before it calls the PDS. `send()` returns `CHANNEL_SEND_FAILED` with `error.cause.code` `BLUESKY_REPLY_NOT_ALLOWED`. Anyone can mention a public account, so set it when the Channel answers mentions.
+
+`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
+
+```ts fragment
+const [error, pulled] = await useChannel("bluesky").pull({ cursor });
+```
+
+Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_INVALID_RECEIVE` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.
 
 ## Draw a chat page for a demo
 
@@ -192,7 +223,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 ## Understand delivery and security limits
 
-Use plain JSON values for `data` in both inline and queued events. Use an ISO string instead of a `Date`, for example. `receive()` returns `CHANNEL_INVALID_RECEIVE` for an unreadable event or data that JSON would lose or change, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
+Use plain JSON values for `data` in both inline and queued events. Use an ISO string instead of a `Date`, for example. `receive()` and `pull()` return `CHANNEL_INVALID_RECEIVE` for an unreadable event or data that JSON would lose or change, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
 
 `send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `CHANNEL_STORE_FAILED` means the key or lease store failed before delivery. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
 

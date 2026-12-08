@@ -1,6 +1,3 @@
-import { is } from "drizzle-orm"
-import { PgDatabase } from "drizzle-orm/pg-core"
-
 import { clientAddressKey, createClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
@@ -42,9 +39,10 @@ export interface FormsRuntimeOptions {
   /** The Standard Context of a request, from `getStandardContext()`: the client address in `runtime`, and `waitUntil`. */
   context?: (request: Request) => { runtime?: { clientAddress?: string, cloudflare?: object }, waitUntil?: (promise: Promise<unknown>) => void }
   /**
-   * `checkRateLimit` of ViteHub Rate Limit. The generated handler passes it when Rate Limit counts in a KV store that
-   * every server process shares. Forms then counts each form and address under the Rate Limit name `forms`. Without
-   * it, or when the store does not answer, Forms counts in the memory of this process.
+   * `checkRateLimit` of ViteHub Rate Limit, or `useDatabaseRateLimit()` of the Database. The generated handler passes
+   * the first when Rate Limit counts in a KV store that every server process shares, else the second when the app has a
+   * Database. Forms then counts each form and address under the name `forms`. Without it, or when the store does not
+   * answer, Forms counts in the memory of this process.
    */
   rateLimit?: FormsSharedRateLimit
 }
@@ -66,10 +64,8 @@ const emptyFormsStore: FormsStore = {
 
 function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
   async function withStore<T>(run: (store: FormsStore) => Promise<T>, fallback: T): Promise<T> {
-    const db = database()
-    if (is(db, PgDatabase)) return fallback
     try {
-      return await run(createDrizzleFormsStore(db))
+      return await run(createDrizzleFormsStore(database))
     }
     catch (error) {
       if (isFormsDiagnostic(error) && error.code === "FORMS_TABLES_MISSING") return fallback

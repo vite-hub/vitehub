@@ -36,9 +36,9 @@ export interface RunScheduleTestOptions {
 export interface ViteHubTest {
   /** Messages that `email.send()` accepted during the current test. No provider runs. */
   readonly emails: readonly TestEmailMessage[]
-  /** Jobs that `sendQueue()`, `deferQueue()`, and Queue clients sent during the current test. No handler runs. */
+  /** Jobs that `useQueue(name).send()`, `sendBatch()`, and `defer()` sent during the current test. No handler runs. */
   readonly jobs: readonly ViteHubTestJob[]
-  /** Runs that `startWorkflow()`, `deferWorkflow()`, and Workflow handles started during the current test. No handler runs. */
+  /** Runs that `useWorkflow(name).start()`, `startBatch()` and `defer()` started during the current test. No `run` function runs. */
   readonly workflows: readonly ViteHubTestWorkflowRun[]
   /**
    * Sends one webhook delivery to a Channel of an Agent, as the provider would, and waits for the work that it starts.
@@ -79,7 +79,7 @@ export function setupViteHubTest(options: ViteHubTestOptions = {}): ViteHubTest 
       return await deliverChannel(agent as Parameters<typeof deliverChannel>[0], channel, body, options)
     },
     async runSchedule(definition, options = {}) {
-      const { createMemoryScheduleRunStore, executeSchedule } = await import("@vite-hub/schedule/runtime")
+      const { createMemoryScheduleRunStore, executeSchedule } = await import("@vite-hub/schedule/internal/runtime")
       const name = options.name ?? "schedule"
       const runIdSuffix = `test${++scheduleRuns}`
       return await executeSchedule({

@@ -63,6 +63,11 @@
       "import": "./dist/env.js",
       "default": "./dist/env.js"
     },
+    "./renames": {
+      "types": "./dist/renames/index.d.ts",
+      "import": "./dist/renames/index.js",
+      "default": "./dist/renames/index.js"
+    },
     "./hints": {
       "types": "./dist/hints.d.ts",
       "import": "./dist/hints.js",
@@ -303,6 +308,11 @@
       "import": "./dist/runtime/page-account.js",
       "default": "./dist/runtime/page-account.js"
     },
+    "./runtime/page-actions": {
+      "types": "./dist/runtime/page-actions.d.ts",
+      "import": "./dist/runtime/page-actions.js",
+      "default": "./dist/runtime/page-actions.js"
+    },
     "./runtime/page-pill": {
       "types": "./dist/runtime/page-pill.d.ts",
       "import": "./dist/runtime/page-pill.js",
@@ -417,6 +427,11 @@
       "types": "./dist/build/bundle-options.d.ts",
       "import": "./dist/build/bundle-options.js",
       "default": "./dist/build/bundle-options.js"
+    },
+    "./build/content-storage": {
+      "types": "./dist/build/content-storage.d.ts",
+      "import": "./dist/build/content-storage.js",
+      "default": "./dist/build/content-storage.js"
     },
     "./build/esbuild": {
       "types": "./dist/build/esbuild.d.ts",

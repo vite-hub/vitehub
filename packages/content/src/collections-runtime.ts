@@ -420,7 +420,7 @@ export interface ContentPublishResult {
   /** The new `published` revision, or null when nothing differed from the draft. With a pull request: the commit on its branch. */
   revision: ContentRevision | null
   documents: ContentPublishedDocument[]
-  /** Set when the cms preset publishes with `publish: 'pr'`: the documents reach `published` when this pull request merges. */
+  /** Set when the GitHub store publishes with `publish: 'pr'`: the documents reach `published` when this pull request merges. */
   pullRequest?: ContentPullRequest
   /** `true` while `pullRequest` is open. `onPublish()` listeners run when `published` changes, not now. */
   pending?: true
@@ -653,6 +653,8 @@ export type ContentHistorySource = ComarkContentSource & { readonly loadedRevisi
 
 export interface ContentCollectionsOptions {
   workspace: string
+  /** The app set no `workspace`, so the Workspace comes from the default store that `@vite-hub/cms` adds. */
+  defaultStore?: boolean
   collections: Record<string, ContentCollectionDefinition>
   /** The ref that `get()` and `list()` read without `ref`: `draft` inside a preview request, otherwise `published`. */
   defaultRef?: () => ContentRef
@@ -825,7 +827,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       registerWorkspaceKV(contentKV())
       // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
       const workspace = useWorkspaceFiles(workspaceName as never, { mode: "write" })
-      const capabilities = await workspace.capabilities()
+      const capabilities = await workspace.capabilities().catch((error: unknown) => {
+        if (options.defaultStore && error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND" && error.message.includes("is not registered")) {
+          throw contentErrorDiagnostics.CONTENT_COLLECTIONS_WORKSPACE_MISSING({ workspace: workspaceName })
+        }
+        throw error
+      })
       if (!capabilities.retainedHistory) {
         throw contentErrorDiagnostics.CONTENT_R0007({
           message: `[vitehub] Content collections need retained history, but Workspace ${JSON.stringify(workspaceName)} has none. Use the Blob + Database Store for this Workspace.`,

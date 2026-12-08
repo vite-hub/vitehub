@@ -41,18 +41,18 @@ describe("filesystem content hash snapshots", () => {
     const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-cache-"))
     directories.push(base)
     const driver = createDriver({ base, driver: "fs" })
-    await driver.put("photo", "first", { contentType: "text/plain", customMetadata: { version: "first" } })
+    await driver.put("photo", "first", { contentType: "text/plain", metadata: { version: "first" } })
     await fs.rm(join(sidecarFolder(base, "photo"), "hash.json"))
     vi.mocked(writeFile).mockImplementationOnce(async (...args) => {
-      await driver.put("photo", "later", { contentType: "text/html", customMetadata: { version: "later" } })
+      await driver.put("photo", "later", { contentType: "text/html", metadata: { version: "later" } })
       await fs.writeFile(...args)
     })
 
     await driver.head("photo")
     expect(await driver.head("photo")).toMatchObject({
       contentType: "text/html",
-      customMetadata: { version: "later" },
-      httpEtag: `"${createHash("sha256").update("later").digest("hex")}"`,
+      metadata: { version: "later" },
+      etag: `"${createHash("sha256").update("later").digest("hex")}"`,
     })
   })
 
@@ -67,8 +67,8 @@ describe("filesystem content hash snapshots", () => {
 
     const object = await driver.put("photo", "first")
     const expected = `"${createHash("sha256").update("later").digest("hex")}"`
-    expect(object.httpEtag).toBe(expected)
-    expect((await driver.head("photo"))?.httpEtag).toBe(expected)
+    expect(object.etag).toBe(expected)
+    expect((await driver.head("photo"))?.etag).toBe(expected)
   })
 
   it("retries when a file changes between stat and hashing", async () => {
@@ -86,7 +86,7 @@ describe("filesystem content hash snapshots", () => {
     })
 
     const expected = `"${createHash("sha256").update("later").digest("hex")}"`
-    expect((await driver.head("photo"))?.httpEtag).toBe(expected)
-    expect((await driver.head("photo"))?.httpEtag).toBe(expected)
+    expect((await driver.head("photo"))?.etag).toBe(expected)
+    expect((await driver.head("photo"))?.etag).toBe(expected)
   })
 })

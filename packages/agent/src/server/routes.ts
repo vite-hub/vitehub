@@ -40,7 +40,8 @@ import { admitAgentChannelStateCommit, createAgentChannelStateCommit, releaseAge
 import { toHttpErrorResponse } from "../http-error.ts"
 import { isWorkflowRun } from "../http-response.ts"
 import { messageChannelStateContextKey } from "../internal/channels.ts"
-import { chatChannelHandler, type ChatMention } from "../internal/chat-channel-handlers.ts"
+import { chatChannelHandler, runChannelHandler, type ChatMention } from "../internal/chat-channel-handlers.ts"
+import type { ChannelHandler } from "@vite-hub/channels"
 import { acceptChannelFormAnswer, channelFormsOf, registerChannelForms } from "../internal/channel-forms.ts"
 import { chatMessageHeaderPartType, stripEchoedChatMessageMetadata } from "../internal/chat-message-header.ts"
 import { chatFinalReplyContextKey, chatFinishPrimaryReplyTrace } from "../internal/chat-finish-delivery.ts"
@@ -2665,7 +2666,8 @@ async function handleChatSdkMessages(
   const durableSteerScope = chatSdkOption<string>(options, "concurrency") === "steer" ? await chatSdkLockKey(adapter, thread.id, options) : undefined
   const burst = chatSteerBurst(options) !== undefined
   const coalesced = chatSdkOption<string>(options, "concurrency") === "queue" || burst
-  const individualMessages = serial || coalesced
+  const mention = chatChannelHandler(agent, registration.channelId, "mention")
+  const individualMessages = serial || coalesced || (mention !== undefined && !!messageContext?.skipped.length)
   const accepted: Array<{ message: ChatSdkMessage; thread: Thread; delivery: AgentChannelDeliveryTracker; kind: AgentMessageDeliveryKind; admission: ChatSdkMessageAdmission }> = []
   const messages = individualMessages ? [...(messageContext?.skipped ?? []), message] : [message]
   const requestDelivery = agentChannelDeliveryTracker(context)
@@ -2701,6 +2703,12 @@ async function handleChatSdkMessages(
         const delivery = queuedDelivery || (!queuedDeliveryId && queuedMessage === message && (!individualMessages || !requestDelivery?.claimed) ? requestDelivery : undefined)
         if (delivery) delivery.claimed = true
         claimedDelivery = delivery
+        if (mention && (queuedThread.isDM || queuedMessage.isMention === true)) {
+          await runChatMention(mention, registration.channelId ?? adapter.name, queuedThread, queuedMessage, delivery, state).catch(error => {
+            chat.getLogger().error("Chat mention handler failed", { error, messageId: queuedMessage.id })
+          })
+          continue
+        }
         const deliveryKind = individualMessages ? await serialMessageDeliveryKind(queuedThread, queuedMessage, options) : await resolveDeliveryKind(queuedMessage)
         if (!deliveryKind) {
           const rejected = delivery || await openAgentChannelDelivery(state.state, {
@@ -2828,9 +2836,7 @@ async function createChannelChat(
   const deliveryContext = async () => (resolveDelivery ? withAgentChannelDelivery(context, await resolveDelivery()) : context)
   if (adapter.name === "slack") registerChannelForms(chat, channelFormsOf(getAgentCapabilities(agent)), state, state.reconciliationWaitUntil)
   const mention = chatChannelHandler(agent, registration.channelId, "mention")
-  const channelId = registration.channelId ?? adapterName
   chat.onDirectMessage(async (chatThread, message, _channel, messageContext) => {
-    if (mention) return await runChatMention(channelId, chatThread, message, await deliveryContext())
     const thread = recorder ? recordTranscriptsOfThread(chatThread, recorder, message.userKey ?? null) : chatThread
     await recorder?.inbound(thread, message, messageContext)
     return handleChatSdkMessages(
@@ -2851,28 +2857,11 @@ async function createChannelChat(
   })
   chat.onNewMention(async (chatThread, message, messageContext) => {
     await claimChatMessageMentions(state.state, state.keyPrefix, adapterName, adapter, message, messageContext)
-    if (mention) return await runChatMention(channelId, chatThread, message, await deliveryContext())
     const thread = recorder ? recordTranscriptsOfThread(chatThread, recorder, message.userKey ?? null) : chatThread
     await recorder?.inbound(thread, message, messageContext)
     const messageRuntimeContext = await deliveryContext()
-    if (chatSdkOption<string>(options, "concurrency") !== "serial") {
+    if (!mention && chatSdkOption<string>(options, "concurrency") !== "serial") {
       await thread.subscribe().catch(() => undefined)
-      await handleChatSdkMessages(
-        agent,
-        messageRuntimeContext,
-        registration,
-        thread,
-        message,
-        () => "mention",
-        options,
-        state,
-        adapter,
-        chat,
-        lockTracker,
-        messageContext,
-        maximumInvocationDeadline,
-      )
-      return
     }
     await handleChatSdkMessages(
       agent,
@@ -2880,7 +2869,7 @@ async function createChannelChat(
       registration,
       thread,
       message,
-      () => "mention",
+      mention ? queuedMessage => serialMessageDeliveryKind(thread, queuedMessage, options) : () => "mention",
       options,
       state,
       adapter,
@@ -2936,13 +2925,18 @@ async function createChannelChat(
 }
 
 async function runChatMention(
+  handler: ChannelHandler,
   channel: string,
   thread: Thread,
   message: ChatSdkMessage,
-  context: ViteAgentRouteRuntimeContext,
+  delivery: AgentChannelDeliveryTracker | undefined,
+  state: { keyPrefix: string, state: StateAdapter },
 ): Promise<void> {
-  const delivery = agentChannelDeliveryTracker(context)
-  if (delivery) delivery.claimed = true
+  const key = `${state.keyPrefix}on:mention:${channel}:${thread.id}:${message.id}`
+  if (!await state.state.setIfNotExists(key, true, chatMessageMentionRetentionMs)) {
+    if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "duplicate" })
+    return
+  }
   const data: ChatMention = {
     author: { id: message.author.userId, isBot: message.author.isBot === true, name: message.author.userName },
     direct: thread.isDM,
@@ -2950,7 +2944,24 @@ async function runChatMention(
     text: message.text,
     thread: thread.id,
   }
-  const { useChannel } = await import("@vite-hub/channels/server")
+  const { loadChannelDefinition, useChannel } = await import("@vite-hub/channels/server")
+  if ((await loadChannelDefinition(channel))?.on?.mention !== handler) {
+    const key = `${state.keyPrefix}on:mention:${channel}:${thread.id}:${message.id}`
+    if (!await state.state.setIfNotExists(key, true, chatMessageMentionRetentionMs)) {
+      if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "duplicate" })
+      return
+    }
+    try {
+      await runChannelHandler(handler, channel, { name: "mention", id: message.id, data })
+    }
+    catch (error) {
+      await state.state.delete(key)
+      if (delivery) await recordChannelDeliveryEvidence(delivery, { error: channelDeliveryError(error), type: "failed" })
+      throw error
+    }
+    if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "completed" })
+    return
+  }
   const [error, result] = await useChannel(channel).receive({ name: "mention", id: message.id, data })
   if (error) {
     if (delivery) await recordChannelDeliveryEvidence(delivery, { error: channelDeliveryError(error), type: "failed" })

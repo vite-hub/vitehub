@@ -1,7 +1,9 @@
+import { consoleOAuthScopes, consoleOperations } from "@vite-hub/internal/console-operations"
 import { eq } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { useDatabase } from "vite-hub/database"
 
+import { effectiveProjectIds } from "../utils/console.ts"
 import { consoleOperationOwner } from "./keys.ts"
 import { ConsoleOperationProblem } from "./context.ts"
 
@@ -9,10 +11,22 @@ import type { ConsoleOperationGroup } from "./context.ts"
 
 const { user: authUser } = authSqliteSchema
 
+function scopeReport(held: readonly string[]) {
+  const scopes = Object.keys(consoleOAuthScopes)
+  return {
+    granted: scopes.filter(scope => held.includes(scope)),
+    missing: scopes.filter(scope => !held.includes(scope)).map(scope => ({
+      scope,
+      tools: consoleOperations.flatMap(operation => "oauthScope" in operation && operation.oauthScope === scope && operation.mcp ? [operation.mcp.name] : []),
+    })),
+  }
+}
+
 export const accountHandlers: ConsoleOperationGroup<"account"> = {
-  "account.whoami": async (_input, { identity, member }) => {
-    const { projectIds, roles, team, user } = await member()
-    return { projectIds: projectIds ?? null, roles, team: { id: team.id, name: team.name }, user, ...("key" in identity ? { key: { accountWide: identity.key.accountWide, expiresAt: identity.key.expiresAt, id: identity.key.keyId } } : {}) }
+  "account.whoami": async (_input, { identity, member, scopes }) => {
+    const caller = await member()
+    const { roles, team, user } = caller
+    return { projectIds: effectiveProjectIds(caller), roles, team: { id: team.id, name: team.name }, user, ...("key" in identity ? { key: { accountWide: identity.key.accountWide, expiresAt: identity.key.expiresAt, id: identity.key.keyId } } : {}), ...(scopes ? { scopes: scopeReport(scopes) } : {}) }
   },
   "account.update": async ({ name }, { identity }) => {
     const id = consoleOperationOwner(identity)

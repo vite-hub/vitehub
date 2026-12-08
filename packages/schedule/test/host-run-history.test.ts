@@ -12,7 +12,7 @@ type InternalOptions = NonNullable<Parameters<typeof createScheduleNitroConfig>[
 }
 
 const roots: string[] = []
-const runDatabase = { from: "@vite-hub/database", name: "default" }
+const runDatabase = { from: "@vite-hub/database/schedule-storage", name: "default" }
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
@@ -22,7 +22,7 @@ async function project(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-history-"))
   roots.push(root)
   await mkdir(join(root, "src"), { recursive: true })
-  await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n", "utf8")
+  await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
   return root
 }
 

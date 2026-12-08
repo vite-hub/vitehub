@@ -152,8 +152,8 @@ With the account address, the agent works on the apps of one team, with your rol
 | Tool | Does |
 | --- | --- |
 | `list_teams` | Lists the teams that you are a member of, each with its id, name, slug, logo, and your roles. `default` is `true` for the team that you opened last. |
-| `whoami` | Shows who the agent acts as, and the team and roles that it acts on. |
-| `list_apps` | Lists the apps that your team linked. |
+| `whoami` | Shows who the agent acts as, the team and roles that it acts on, and in `projectIds` the apps that it reaches, or `null` for every app. |
+| `list_apps` | Lists the apps that your team linked and that you may reach. |
 | `link_app` | Links an app by its URL, and returns the `VITEHUB_CONSOLE_KEY_<NAME>` line to set on it. With `kind: "site"`, it registers a site for [Hosted Comments](/docs/comments/configure#add-hosted-comments) and returns the script tag to add to its pages. Only owners and admins of the team can link. |
 | `check_app` | Answers `linked: true` when the app takes its link's signed calls. |
 | `unlink_app` | Unlinks an app and permanently deletes its hosted comment threads and replies. Pass `deleteHostedComments: true` after the user confirms. Remove the link's variable from the app as well. |
@@ -251,10 +251,13 @@ The account address asks for OAuth scopes only for tools that change teams or ke
 
 | Scope | Tools that need it |
 | --- | --- |
-| `teams:write` | Teams, members, invitations, and moving an app to another team |
+| `teams:write` | Creating, updating, or leaving a team, managing members and invitations, and moving an app to another team |
+| `teams:delete` | Permanently deleting a team you own |
 | `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
 
 The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.
+
+The MCP client hides a tool when the grant lacks its scope, so an agent with an old grant does not see these tools. The server instructions name the scopes. The `whoami` tool answers `scopes.granted` and `scopes.missing`: each missing scope comes with the tools that it unlocks. To get a missing scope, connect the client again and approve the scopes.
 
 ### A Console older than the CLI
 

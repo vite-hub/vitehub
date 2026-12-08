@@ -66,17 +66,17 @@ for (const chunk of chunkParameters(ids, { reserved: 1 })) {
 }
 ```
 
-`withIdempotency(key, fn, { ttl, timeout, database })` from `@vite-hub/database` runs `fn` once for each key, such as a webhook delivery id or a queue message id, on every instance of the app. A repeat gets the stored JSON result without running `fn`, and a repeat while the first call runs gets `DATABASE_IDEMPOTENCY_IN_PROGRESS` in the `[error, data]` tuple. When `fn` throws, the key is free again. The keys live in the table `vitehub_idempotency_keys` of the Database, which the first call creates.
+`withIdempotency(key, fn, { ttl, timeout, database })` from `@vite-hub/database` takes `ttl` and `timeout` as durations such as `"1d"` or `"5m"`. A number returns `RUNTIME_DURATION_INVALID`. It runs `fn` once for each key, such as a webhook delivery id or a queue message id, on every instance of the app. A repeat gets the stored JSON result without running `fn`, and a repeat while the first call runs gets `DATABASE_IDEMPOTENCY_IN_PROGRESS` in the `[error, data]` tuple. When `fn` throws, the key is free again. The keys live in the table `vitehub_idempotency_keys` of the Database, which the first call creates.
 
 ```ts fragment
 const [error] = await withIdempotency(`rsvp-confirmation:${rsvpId}`, () => sendConfirmation(rsvpId))
 if (error) return // Another delivery of this job is sending the mail.
 ```
 
-`useLeases({ database })` from `@vite-hub/database` returns the leases of the app, in the table `vitehub_leases` of the default or only Database, which the first call creates. One server at a time holds a key. `acquire(key, { ttl, owner })`, `get(key)`, `lease.renew()`, and `lease.release()` return `[error, data]`. It runs on every Database driver, D1 included: each operation is one SQL statement.
+`useLeases({ database })` from `@vite-hub/database` returns the leases of the app, in the table `vitehub_leases` of the default or only Database, which the first call creates. One server at a time holds a key. `acquire(key, { ttl, owner })` takes `ttl` as a duration such as `"1m"`. `get(key)`, `lease.renew()`, and `lease.release()` return `[error, data]`. It runs on every Database driver, D1 included: each operation is one SQL statement.
 
 ```ts fragment
-const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: 60 })
+const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: '1m' })
 if (error) throw error
 if (lease) {
   try { await syncPayouts() }
@@ -84,13 +84,17 @@ if (lease) {
 }
 ```
 
-`useScheduleStorage()` from `@vite-hub/database` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
+`useScheduleStorage()` from `@vite-hub/database/schedule-storage` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
+
+`useDatabaseRateLimit()` from `@vite-hub/database` counts fixed-window request budgets in the table `vitehub_rate_limit` of the default or only Database, which the first call creates. Every instance shares the counts, including each Cloudflare Worker isolate. It has the shape of `checkRateLimit()`: `const [error, decision] = await useDatabaseRateLimit()(request, "signup", { key: address, limit: 5, window: "1m" })`. Forms uses it when the app has a Database.
 
 ## Vite Integration
 
-Database instances expose Drizzle's `batch()` method on D1, D1 HTTP, and libSQL.
-The batch executes atomically. Use conditional statements in a batch when a
+`db.batch()` works on every driver: local SQLite, libSQL, D1, D1 HTTP, PGlite, and Postgres.
+The batch executes atomically. Postgres and PGlite run it in one transaction. Use conditional statements in a batch when a
 change must compare and update shared state without an interactive transaction.
+
+`useDatabase(name).capabilities` tells what the active driver supports: `batch`, `replicas`, and `transaction`. Each `false` flag has a reason. D1 and D1 HTTP have no interactive transaction, so `db.transaction()` there rejects with `DATABASE_OPERATION_UNSUPPORTED`, with `driver`, `operation`, and `reason`, and does not run the callback. Use `db.batch()` on D1. The local SQLite stand-in for D1 (`localLimits: "d1"`) rejects it too. `@vite-hub/database/capabilities` exports the capabilities of each driver, which `vitehub inspect capabilities database` prints.
 
 ```ts
 // server/api/notes/seed.post.ts
@@ -106,7 +110,7 @@ export default defineEventHandler(async () => {
 })
 ```
 
-A list that the handler builds works too. Type it with Drizzle's `BatchItem<"sqlite">`. An empty list runs nothing and resolves `[]`. D1 rejects an empty batch, so ViteHub does not send it.
+A list that the handler builds works too. Type it with Drizzle's `BatchItem<"sqlite">`, or `BatchItem<"pg">` on Postgres. An empty list runs nothing and resolves `[]`. D1 rejects an empty batch, so ViteHub does not send it.
 
 ```ts
 // server/api/notes/import.post.ts
@@ -231,7 +235,8 @@ A package that needs a Database does not add one. It contributes its tables, or 
 
 - It has no tables of its own, keeps migrations in `server/databases/default/migrations/`, and uses the `dialect` of the contributions for it (SQLite when none sets one). Two different dialects fail with `DATABASE_INVALID_CONTRIBUTION_TARGET`.
 - `vitehub inspect definitions --kind database` shows `Definition: Implicit` with the plugins that need it, and each contribution with its `reason`.
-- When the app adds `server/databases/default.ts`, the tables move to it and keep the same migrations directory.
+- `database: { dialect: "postgresql" }` makes it a Postgres Database without a Definition file, such as for an app with an empty schema and hand-written SQL migrations. The same option takes `driver` (`postgres-js`, `drizzle-postgres`, `node-postgres`, or `pglite`), `migrationsSchema`, `connection` (`url`, `max`, `replicas`), and `cloudflare` (`hyperdriveId`, `binding`). ViteHub writes a Definition with these values to `.vitehub/`, so the CLI, inspection, and provisioning read it like a Definition file. A `driver` other than a Postgres driver with `dialect: "postgresql"` fails with `DATABASE_INVALID_DRIVER`.
+- When the app adds `server/databases/default.ts`, the tables move to it and keep the same migrations directory. The Definition replaces the Postgres `database` options.
 - Several Database Definitions without one named `default` are ambiguous for a contribution without `database`, and fail with `DATABASE_INVALID_CONTRIBUTION_TARGET` with the names to choose from.
 
 The CMS preset, Comments, Connections, and Auth's `authDatabase()` use this rule.
@@ -254,7 +259,7 @@ export default defineDatabase({
 
 `cloudflare.http` also makes `vite dev` remote, so in development it is an alias of `remote: true`. `true` uses Cloudflare's API; an object selects an authenticated D1-compatible proxy. Unlike `remote`, it also selects D1 over HTTP in hosted output without a binding, such as Vercel. `remote: false` with `cloudflare.http` fails with `DATABASE_REMOTE_CONFLICT`. `remote` is not a Postgres option.
 
-Set `cloudflare.readReplication: true` (or `readReplication: true` on a D1 integration) to read from D1 read replicas. Each request gets one D1 session. A request with a method other than GET, HEAD, or OPTIONS starts on the primary database and returns a `vitehub-d1-bookmark-<binding>` cookie, so the same client reads its own writes next. Work outside a request uses the primary database. `vitehub provision run` turns on replication for the database: the one with the set `cloudflare.databaseId`, else the one with `databaseName`. Its plan shows an `update` action when an existing database does not replicate yet. A set `cloudflare.databaseId` is never created or looked up by name, and provisioning records no id for it. D1 over HTTP and SQLite ignore the option.
+Set `cloudflare.readReplication: true` (or `readReplication: true` on a D1 integration) to read from D1 read replicas. Each request gets one D1 session. A request with a method other than GET, HEAD, or OPTIONS starts on the primary database and returns a `vitehub-d1-bookmark-<binding>` cookie, so the same client reads its own writes next. A GET, HEAD, or OPTIONS request, such as an OAuth callback, returns the cookie when its session may have written. Work outside a request uses the primary database. `vitehub provision run` turns on replication for the database: the one with the set `cloudflare.databaseId`, else the one with `databaseName`. Its plan shows an `update` action when an existing database does not replicate yet. A set `cloudflare.databaseId` is never created or looked up by name, and provisioning records no id for it. D1 over HTTP and SQLite ignore the option.
 
 Remote access is explicit. Local development uses SQLite unless the Definition sets `remote: true`, or the Definition or its integration configures `cloudflare.http`. Cloudflare output prefers a matching D1 binding.
 
@@ -324,7 +329,7 @@ Outside a Cloudflare request, when `connection.url` is not set or its environmen
 
 `db.transaction()` on Postgres runs the callback again, up to 3 more times with a short random wait, when the transaction fails with `40001` (serialization failure) or `40P01` (deadlock), in the error or in its `cause` chain. The callback can run more than once, so keep side effects that are not safe to repeat outside it. Only the outermost transaction retries, never a nested savepoint, and a committed transaction never runs again. This applies to Postgres only, not to SQLite, libSQL, or D1.
 
-`getPostgresConnectionUrl(name = "default")` from `@vite-hub/database` returns the URL that a Postgres Database connects to outside a request: the Hyperdrive binding, then `connection.url`. It returns `undefined` for a Database that is not Postgres, or that connects through PG* variables, throws `DATABASE_MISSING_CONNECTION` when a Postgres Database has no connection, and opens no client. Workflow uses it so that OpenWorkflow keeps its runs in the same database.
+`getPostgresConnectionUrl(name = "default")` from `@vite-hub/database/postgres` returns the URL that a Postgres Database connects to outside a request: the Hyperdrive binding, then `connection.url`. It returns `undefined` for a Database that is not Postgres, or that connects through PG* variables, throws `DATABASE_MISSING_CONNECTION` when a Postgres Database has no connection, and opens no client. Workflow uses it so that OpenWorkflow keeps its runs in the same database.
 
 `vitehub database generate` writes Drizzle Kit migrations with `dialect: "postgresql"`. `vitehub database migrate` applies them with `connection.url`, or with the PG* variables when the URL is empty. Query a Postgres Definition through `useDatabase()`; `defineDatabase()` returns only the Definition.
 
@@ -354,7 +359,7 @@ export default defineNuxtConfig({
 })
 ```
 
-`driver` takes only `"cloudflare"`; any other value, such as the former `"d1"`, fails with `DATABASE_UNKNOWN_DRIVER`. Run `vitehub provision run --host cloudflare` once to create or resolve the database and write its non-secret id to `.vitehub/provision.json`. `vite-hub/nuxt` reads that state, configures Nuxt Content, merges the D1 binding into `nitro.cloudflare.wrangler.d1_databases`, and stages discovered migrations. Without `databaseId` or provision state, the build writes the binding with `database_name` only, and `vitehub deploy` provisions the database before it builds. A matching binding with a `database_name` that is already in Nitro Wrangler config is kept.
+`driver` takes only `"cloudflare"` unless `dialect` is `"postgresql"`; any other value, such as the former `"d1"`, fails with `DATABASE_UNKNOWN_DRIVER`. Run `vitehub provision run --host cloudflare` once to create or resolve the database and write its non-secret id to `.vitehub/provision.json`. `vite-hub/nuxt` reads that state, configures Nuxt Content, merges the D1 binding into `nitro.cloudflare.wrangler.d1_databases`, and stages discovered migrations. Without `databaseId` or provision state, the build writes the binding with `database_name` only, and `vitehub deploy` provisions the database before it builds. A matching binding with a `database_name` that is already in Nitro Wrangler config is kept.
 
 A Definition that owns a different D1 resource must use a binding that differs from the Nuxt host's `vitehub.database.binding`. Nuxt rejects native bindings that would point Content and the Definition at different resources through the same binding. One Definition with statically fixed database ID and name values that match the host can share that binding. Generated binding names must remain distinct between Definitions. Env declarations require a distinct binding, including declarations with a provisioned default.
 

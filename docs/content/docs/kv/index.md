@@ -96,7 +96,7 @@ Pick KV for flags, settings, or cursors read by key. Pick Database for tables, j
   :::
 
   :::product-feature-item{title="Lock a job" icon="i-lucide-lock" to="/docs/kv/server-api#locks"}
-  Use `kv.lock()` with a `ttl` longer than the job. Locks never renew. Cloudflare and Deno KV return `KV_UNSUPPORTED_OPERATION`.
+  Use `kv.lock()` with a `ttl` longer than the job. Locks never renew. Cloudflare KV returns `KV_OPERATION_UNSUPPORTED`. Read `kv.capabilities.lock` first.
   :::
 ::
 
@@ -111,7 +111,7 @@ Use KV for small values addressed by a key, such as flags, cursors, short-lived 
 
 Turn KV on with `vitehub add kv`. Where the host needs an explicit driver, such as Upstash on Netlify, pass it with `--option kv.driver=<driver>`. Keep key names and serialization in application code. KV operations are not a substitute for atomic Rate Limit enforcement or relational transactions.
 
-Read or write many keys with `kv.getMany(keys)` and `kv.setMany([{ key, value }])`, not a loop of `get()` or `set()`. `setMany()` is not atomic. To stop two servers from running the same job, use `kv.lock(key, { ttl }).run(fn)` and return when `acquired` is `false`. The `redis`, `database`, and `upstash` drivers lock across servers. The local `fs-lite` driver locks across the processes of one host only. Cloudflare KV and Deno KV return `KV_UNSUPPORTED_OPERATION`. For work that must renew its hold, use a Database lease.
+Read or write many keys with `kv.getMany(keys)` and `kv.setMany([{ key, value }])`, not a loop of `get()` or `set()`. `setMany()` is not atomic. To stop two servers from running the same job, use `kv.lock(key, { ttl }).run(fn)` and return when `acquired` is `false`. The `redis`, `database`, `upstash`, and `deno-kv` drivers lock across servers. The local `fs-lite` driver locks across the processes of one host only. Cloudflare KV returns `KV_OPERATION_UNSUPPORTED`. For work that must renew its hold, use a Database lease.
 
 Prove put, get, list with a prefix, and delete. Restart local storage or query the hosted provider to confirm the durability you need.
 ::

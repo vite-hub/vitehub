@@ -67,7 +67,7 @@ async function renderResult(selectedRun?: ConsoleScheduleRunView) {
 }
 
 it.each([
-  [{ durationMs: 1250, id: "run_1", status: "succeeded" }, "success", "Run succeeded", "1.3s · run_1"],
+  [{ durationMs: 1250, id: "run_1", status: "completed" }, "success", "Run completed", "1.3s · run_1"],
   [{ error: "mailbox unavailable", status: "failed" }, "error", "Run failed", "mailbox unavailable"],
   [{ error: "Request failed", status: "unavailable" }, "error", "Could not run this Schedule", "Request failed"],
 ] satisfies [ConsoleScheduleRunView, string, string, string][])("renders a record Schedule result %j as a status", async (run, tone, title, description) => {

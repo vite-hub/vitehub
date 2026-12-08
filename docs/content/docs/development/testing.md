@@ -118,8 +118,8 @@ Auth creates the user when no user has this email. Other fields, such as the `ro
 | KV | An `fs-lite` store in a folder under `.vitehub/test` | `kv.get()`, `kv.list()` |
 | Blob | An `fs` store in a folder under `.vitehub/test` | `blob.get()`, `blob.list()` |
 | Database | In-memory SQLite with the migrations of each Definition | `useDatabase(name).db` |
-| Queue | A list of the jobs that `sendQueue()`, `deferQueue()`, and `useQueue()` sent. No handler runs. | `hub.jobs` |
-| Workflow | A list of the runs that `startWorkflow()`, `deferWorkflow()`, and Workflow handles started. No handler runs. A second start with the same run id returns the first run. | `hub.workflows`, `getWorkflowRun()` |
+| Queue | A list of the jobs that `useQueue(name).send()`, `useQueue(name).defer()`, and `useQueue()` sent. No handler runs. | `hub.jobs` |
+| Workflow | A list of the runs that `useWorkflow(name).start()`, `startBatch()`, and `defer()` started. No `run` function runs. A second start with the same run id returns the first run. | `hub.workflows`, `useWorkflow(name).get()`, `.list()` |
 | Schedule | `hub.runSchedule()` runs a Definition once, with a run record in memory. No cron fires in a test. | The returned run record |
 | Email | A list of the messages that `email.send()` accepted. No provider runs. | `hub.emails` |
 | Rate Limit | Memory counters, also when the host is Cloudflare. A request without a client address counts as one client. | `checkRateLimit()` |
@@ -136,7 +136,7 @@ To run a Queue handler, import its Definition and call the handler with a job fr
 
 ## Run a Schedule
 
-Import the Schedule Definition and pass it to `hub.runSchedule()`. The handler runs as if its cron fired at `scheduledAt`, with the test backends of the other Primitives. The promise resolves after the work that the handler starts with `waitUntil()`, and rejects with the handler's error.
+Import the Schedule Definition and pass it to `hub.runSchedule()`. Its `run` function runs as if its cron fired at `scheduledAt`, with the test backends of the other Primitives. The promise resolves after the work that `run` starts with `waitUntil()`, and rejects with the error of `run`.
 
 ```ts [test/reset-signups.test.ts] fragment
 import { expect, test } from 'vitest'
@@ -180,7 +180,7 @@ test('a Telegram message starts a run', async () => {
 })
 ```
 
-The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model. Only a test that calls `deliverChannel()` loads `@vite-hub/agent`, and only a test that calls `runSchedule()` loads `@vite-hub/schedule`.
+The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model. Only a test that calls `deliverChannel()` loads `@vite-hub/agent`, and only a test that calls `hub.runSchedule()` loads `@vite-hub/schedule`.
 
 ## API
 
@@ -203,4 +203,4 @@ The Channel adapter still calls the provider API for replies and files, so stub 
 
 `vite-hub/test` loads no Primitive. Each Primitive switches to its test backend only when your code calls it, so a test pays only for the features that the app uses. Only a test that calls `signIn()` loads `@vite-hub/auth`.
 
-Queue and Workflow still check enabled configuration, discovered Definitions, and provider operation support before recording work. Deferred Queue dispatch and Workflow starts keep the host's `waitUntil()` behavior; wait for that work before reading `jobs` or `workflows`. Workflow signals are not supported by the test backend: `resumeWorkflow()` returns the error `WORKFLOW_OPERATION_UNSUPPORTED` and calls no provider.
+Queue and Workflow still check enabled configuration, discovered Definitions, and provider operation support before recording work. Deferred Queue dispatch and Workflow starts keep the host's `waitUntil()` behavior; wait for that work before reading `jobs` or `workflows`. The test backend runs no steps, so `sendEvent()` only checks that the run exists, and `pause()`, `resume()`, and `restart()` return the recorded run unchanged. `cancel()` marks the recorded run `cancelled`. Test `run(event, step)` itself in a Workflow test with a stub `step`.

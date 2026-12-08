@@ -33,7 +33,8 @@ export interface CloudflareD1BindingConfig {
   /**
    * Read from D1 read replicas through the Sessions API. Each request gets one D1 session. A request with a method
    * other than GET, HEAD, or OPTIONS starts on the primary and returns a bookmark cookie, so the same client reads its
-   * own writes next. Only native D1 bindings use it. D1 over HTTP and SQLite ignore it.
+   * own writes next. A GET, HEAD, or OPTIONS request returns it when its session may have written. Only native D1
+   * bindings use it. D1 over HTTP and SQLite ignore it.
    */
   readReplication?: boolean
 }
@@ -112,9 +113,24 @@ export interface DatabaseIntegrationOptions {
   projectRoot?: string
 }
 
-export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
+/**
+ * What the `database` option sets beyond the D1 options. `dialect: "postgresql"` describes the default Database of an
+ * app with no Definition file, such as one with an empty schema and hand-written SQL migrations. A Database Definition
+ * file replaces these Postgres options.
+ */
+export interface DatabaseDefaultOptions {
+  /** `http` for D1. `binding` and `hyperdriveId` for Postgres. */
+  cloudflare?: Pick<CloudflareD1BindingConfig, "http"> & CloudflareHyperdriveConfig
+  /** `url` and `authToken` for libSQL. `url`, `max`, and `replicas` for Postgres. */
+  connection?: DatabaseConnectionConfig & PostgresConnectionConfig
+  dialect?: DatabaseDialect
+  /** `cloudflare` selects D1 output. A Postgres driver needs `dialect: "postgresql"`. */
+  driver?: "cloudflare" | PostgresDatabaseDriver
+  /** Postgres only. The schema of the migration ledger. */
+  migrationsSchema?: string
 }
+
+export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Omit<Partial<DatabaseRuntimeD1Options>, "cloudflare" | "driver"> & DatabaseDefaultOptions
 
 export interface DatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
@@ -276,6 +292,10 @@ export type RuntimePostgresDatabase<
    * database when there are no replicas, or when Hyperdrive or PGlite serves the database. Writes belong on `db`.
    */
   readonly $replica: PgAsyncDatabase<PgQueryResultHKT, TRelations>
+  /** Run the queries in order as one transaction: all of them commit, or none. A literal list types each result. */
+  batch<U extends BatchItem<"pg">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
+  /** Run a list of queries that the code builds. An empty list runs nothing and resolves `[]`. */
+  batch(queries: readonly BatchItem<"pg">[]): Promise<unknown[]>
 }
 
 export interface DatabaseDefinition<
@@ -397,9 +417,7 @@ export interface ResolvedDBViteConfig {
   migrationContributionsByDatabase: Record<string, ResolvedDatabaseMigrations[]>
 }
 
-export type DatabaseOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
-}
+export type DatabaseOptions = DatabaseNuxtIntegrationOptions
 
 export type DatabaseBuildOptions = DatabaseOptions & (false | {
   defaultD1?: { name: string, externalBindings: string[] }

@@ -55,7 +55,7 @@ export async function retryConsoleAttachmentCleanup(storage: Pick<BlobStorage, "
   const pages = await Promise.all(cleanupPrefixes.map(async (cleanupPrefix, index) => {
     const [failure, result] = await storage.list({ prefix: cleanupPrefix, limit: 100 })
     if (failure) throw failure
-    return result.blobs.map(marker => ({ marker, cleanupPrefix, quarantinePrefix: quarantinePrefixes[index]! }))
+    return result.items.map(marker => ({ marker, cleanupPrefix, quarantinePrefix: quarantinePrefixes[index]! }))
   }))
   let processed = 0
   for (let offset = 0; processed < 100; offset++) {
@@ -118,18 +118,18 @@ export async function isConsoleAttachmentPendingCleanup(storage: Pick<BlobStorag
     do {
       const [listError, result] = await storage.list({ prefix: `${cleanupPrefix}batch/`, limit: 100, cursor })
       if (listError) throw listError
-      for (const blob of result.blobs) {
+      for (const blob of result.items) {
         if (!blob.pathname.startsWith(`${cleanupPrefix}batch/`)) continue
         const ids = await cleanupIds(storage, blob.pathname, cleanupPrefix)
         if (ids && ("corrupt" in ids || ids.includes(id))) return true
       }
-      if (!result.hasMore) break
-      invariant(result.cursor && result.cursor !== cursor, "a Blob listing with more pages returns a new cursor")
+      if (result.cursor === null) break
+      invariant(result.cursor !== cursor, "a Blob listing with more pages returns a new cursor")
       cursor = result.cursor
     } while (cursor)
     const [quarantineError, quarantine] = await storage.list({ prefix: quarantinePrefixes[index], limit: 1 })
     if (quarantineError) throw quarantineError
-    if (quarantine.blobs.length) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
+    if (quarantine.items.length) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
   }
   return false
 }

@@ -34,6 +34,9 @@ export function withHostPathnameLimits<TOptions>(driver: BlobDriverAdapter<TOpti
   const { copy, createMultipartUpload, getStream, putIf, resumeMultipartUpload, sign } = driver
   return {
     ...driver,
+    get capabilities() {
+      return driver.capabilities
+    },
     delete: pathnames => driver.delete(Array.isArray(pathnames) ? pathnames.map(assertR2Key) : assertR2Key(pathnames)),
     get: pathname => driver.get(assertR2Key(pathname)),
     getArrayBuffer: pathname => driver.getArrayBuffer(assertR2Key(pathname)),

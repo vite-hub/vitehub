@@ -13,7 +13,7 @@ import type { Plugin } from "vite"
 it("writes the Schedule plugin of a Process Runtime without Database or KV from the config hook", async () => {
   const root = await createProject({
     "package.json": JSON.stringify({ name: "schedule-preliminary", private: true, type: "module" }),
-    "server/schedules/morning-brief.ts": "import { defineSchedule } from 'vite-hub/schedule'\n\nexport default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n",
+    "server/schedules/morning-brief.ts": "import { defineSchedule } from 'vite-hub/schedule'\n\nexport default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n",
   })
   const pluginFile = join(root, ".vitehub/nitro/schedule/plugin.ts")
   let afterConfigHook: string | undefined
@@ -33,7 +33,7 @@ it.each([
 ])("$description in the first Schedule plugin", async ({ expectsStorage, mode }) => {
   const root = await createProject({
     "package.json": JSON.stringify({ name: "schedule-storage-selection", private: true, type: "module" }),
-    "server/schedules/morning-brief.ts": "import { defineSchedule } from 'vite-hub/schedule'\n\nexport default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n",
+    "server/schedules/morning-brief.ts": "import { defineSchedule } from 'vite-hub/schedule'\n\nexport default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n",
   })
   const pluginFile = join(root, ".vitehub/nitro/schedule/plugin.ts")
   const apply: Plugin["apply"] = config => config.mode === mode

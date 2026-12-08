@@ -39,6 +39,12 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/blob/src/drivers/netlify-blobs.ts` | `createListPageFetcher` | [primitives#859](https://github.com/netlify/primitives/issues/859) | `store.list()` returns `size` and `last_modified`. Then the driver does not need to read the list endpoint and fetch metadata for each key. |
 
+### netlify/async-workloads
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/queue/src/vite.ts` | `queueNetlifyModule` (the Node 24 message) | Not reported. `@netlify/async-workloads` 0.0.106 has no public tracker. | The Async Workloads build step finds workloads on Node 24. It reads `Dirent.path`, which Node 24 removed, so it finds no file. |
+
 ### vercel/vercel
 
 | File | Symbol | Upstream | Remove when |
@@ -142,3 +148,4 @@ An upstream change exists, but it does not replace this code. Do not remove the 
 | `packages/vite-hub/src/hook-errors.ts` | `report` | [rolldown#11739](https://github.com/rolldown/rolldown/issues/11739), fixed by [rolldown#11744](https://github.com/rolldown/rolldown/pull/11744) (merged 2026-11-17) | The code has no handling of `url`. It prints a ViteHub diagnostic with its `fix`, which no bundler prints. #11744 makes Rolldown print the `url` of a plugin error, not `fix` or `docs`. The row records only that Rolldown dropped `url`. |
 | `packages/internal/src/provider-failure.ts` | `kvCodes` (code `10014` as `conflict`) | [workers-sdk#14284](https://github.com/cloudflare/workers-sdk/issues/14284) | The issue was closed as a duplicate, and its fix pull request [workers-sdk#14286](https://github.com/cloudflare/workers-sdk/pull/14286) was closed without a merge. Code `10014` is a Cloudflare API error code, so the mapping is correct. |
 | `packages/internal/test/provider-failure.test.ts` | `classifies a Cloudflare KV duplicate title as a conflict` | [workers-sdk#14284](https://github.com/cloudflare/workers-sdk/issues/14284) | The test keeps the error shape from that issue. It stays with the mapping above. |
+| `packages/blob/src/drivers/files-sdk.ts` | `createFilesSdkDriver` (`sign`) | [Google Auth Library](https://github.com/googleapis/google-auth-library-nodejs) | The GCS SDK returns an error message, not a code, when credentials have no signing identity. Keep the mapping until the adapter reports this case as unsupported. |

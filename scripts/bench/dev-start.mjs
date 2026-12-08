@@ -56,15 +56,15 @@ const kinds = [
   },
   {
     dir: "workflows",
-    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  handler: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
+    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  run: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
   },
   {
     dir: "schedules",
-    source: index => `import { defineSchedule } from "vite-hub/schedule"\n\nexport default defineSchedule({\n  cron: "${index % 60} * * * *",\n  handler: () => ({ marker: "schedule-${index}" }),\n})\n`,
+    source: index => `import { defineSchedule } from "vite-hub/schedule"\n\nexport default defineSchedule({\n  cron: "${index % 60} * * * *",\n  run: () => ({ marker: "schedule-${index}" }),\n})\n`,
   },
   {
     dir: "queues",
-    source: index => `import { defineQueue } from "vite-hub/queue"\n\nexport default defineQueue({\n  handler: async (job: { value: number }) => ({ value: job.value + ${index} }),\n})\n`,
+    source: index => `import { defineQueue } from "vite-hub/queue"\n\nexport default defineQueue<{ value: number }>({\n  run: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
   },
   {
     dir: "api/limited",

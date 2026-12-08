@@ -19,7 +19,7 @@ async function createProject() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-cloudflare-database-"))
   roots.push(root)
   await mkdir(join(root, "server", "schedules"), { recursive: true })
-  await writeFile(join(root, "server", "schedules", "cleanup.ts"), "export default defineSchedule({ cron: '0 * * * *', handler: () => {} })")
+  await writeFile(join(root, "server", "schedules", "cleanup.ts"), "export default defineSchedule({ cron: '0 * * * *', run: () => {} })")
   return root
 }
 

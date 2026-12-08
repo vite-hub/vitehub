@@ -5,7 +5,7 @@ import { Script } from "node:vm"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow"
+import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow/runtime/state"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig } from "@vite-hub/workflow/runtime/state"
 
 import { access } from "../src/capabilities/access.ts"

@@ -76,7 +76,7 @@ it.each(["null", "123456", '"123"', '{"singleUse": true}'])("preserves stored te
 
 it("increments through the asynchronous unstorage Upstash client", async () => {
   await expect(createDriver().incrementItem!("counter", 60)).resolves.toBe(1)
-  expect(redis.eval).toHaveBeenCalledWith(expect.stringContaining("redis.call('INCR'"), ["app:counter"], ["60"])
+  expect(redis.eval).toHaveBeenCalledWith(expect.stringContaining("redis.call('INCRBY'"), ["app:counter"], ["1", "60"])
 })
 
 function createFakeUpstash() {

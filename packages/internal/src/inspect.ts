@@ -47,6 +47,8 @@ export interface ViteHubResourceSummary {
   id?: string
   /** Same resource kind names as Provision actions, for example `cloudflare-d1`. */
   kind: string
+  /** The tag of the SQLite migration that creates the Durable Object class `name`. The build puts it after every other migration. */
+  migration?: string
   /** Resource name on the host, when the config names it. */
   name?: string
   /** Explains how the host finds the resource when no id or name is known locally. */
@@ -60,6 +62,9 @@ export interface ViteHubResourceSummary {
 
 /** The layer that set a top-level ViteHub option. `default` is a value that ViteHub picks when no layer sets it. */
 export type ViteHubOptionSource = "default" | "file" | "inline" | "nuxt.config"
+
+/** The names of `vitehub.config.*`, in the order that ViteHub looks for them. */
+export const vitehubConfigFiles: readonly string[] = ["vitehub.config.ts", "vitehub.config.mts", "vitehub.config.js", "vitehub.config.mjs"]
 
 export interface ViteHubConfigInspection {
   /** The absolute path of `vitehub.config.*`, or undefined when the project has none. */

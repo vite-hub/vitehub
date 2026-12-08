@@ -6,10 +6,11 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { createError } from "nitro/h3"
 
 import { cloudflareRateLimitDriver } from "./drivers/cloudflare.ts"
+import { durableObjectRateLimitDriver, isRateLimitDurableObjectNamespace, rateLimitDurableObjectBinding } from "./drivers/durable-object.ts"
 import { getCloudflareRateLimitBindingName, isCloudflareRateLimitWindow } from "./integrations/cloudflare.ts"
 import { createRateLimiter } from "./limiter.ts"
 import { declaredRateLimitPolicy, normalizeRateLimitPolicy, rateLimitPolicyKeys } from "./policy.ts"
-import { getRuntimeRateLimiter, isRateLimitPrerender, resolveRateLimitDriver } from "./runtime/state.ts"
+import { getRateLimitRuntimeConfig, getRuntimeRateLimiter, isRateLimitPrerender, resolveRateLimitDriver } from "./runtime/state.ts"
 
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
@@ -29,6 +30,7 @@ function isCloudflareBinding(value: unknown): value is CloudflareRateLimitBindin
 
 interface RateLimitRequestScope {
   clientAddress?: string
+  cloudflare: boolean
   cloudflareEnv?: Record<string, unknown>
   headers: RateLimitRequest["headers"]
 }
@@ -55,17 +57,24 @@ function isRequestEvent(input: RateLimitRequestEvent): input is ViteHubContext {
 }
 
 function getRequestScope(input: RateLimitRequestEvent): RateLimitRequestScope {
-  if (!isRequestEvent(input)) return { cloudflareEnv: getActiveCloudflareEnv(), headers: input.headers }
+  if (!isRequestEvent(input)) {
+    return {
+      cloudflare: globalThis.navigator?.userAgent === "Cloudflare-Workers",
+      cloudflareEnv: getActiveCloudflareEnv(),
+      headers: input.headers,
+    }
+  }
   const standard = getStandardContext(input)
   return {
     clientAddress: standard.runtime?.clientAddress,
+    cloudflare: standard.runtime?.cloudflare !== undefined,
     cloudflareEnv: standard.runtime?.cloudflare?.env,
     headers: standard.req.headers,
   }
 }
 
-function getRequestKey(scope: RateLimitRequestScope, driver: "cloudflare" | "kv" | "memory"): string | undefined {
-  return driver === "cloudflare"
+function getRequestKey(scope: RateLimitRequestScope): string | undefined {
+  return scope.cloudflare
     ? scope.headers.get("cf-connecting-ip") || scope.clientAddress
     : scope.clientAddress
 }
@@ -78,18 +87,25 @@ function checkError<TCode extends CheckRateLimitErrorCode>(code: TCode, message:
   return toResultError(diagnostic as Diagnostic<undefined, TCode>)
 }
 
-function getCloudflareRateLimiter(scope: RateLimitRequestScope, name: string, policy: RateLimitPolicy): Result<RateLimiter, "RATE_LIMIT_R0009"> {
-  const bindingName = getCloudflareRateLimitBindingName(name)
+function cloudflareBinding(scope: RateLimitRequestScope, bindingName: string): unknown {
   const env = scope.cloudflareEnv
-  const binding = env && Object.hasOwn(env, bindingName) ? env[bindingName] : undefined
-  if (!isCloudflareBinding(binding)) {
-    return [checkError("RATE_LIMIT_R0009", `[vitehub] Cloudflare Rate Limit binding "${bindingName}" was not found on the request event.`), undefined]
+  return env && Object.hasOwn(env, bindingName) ? env[bindingName] : undefined
+}
+
+function missingBinding(bindingName: string): Result<never, "RATE_LIMIT_R0009"> {
+  return [checkError("RATE_LIMIT_R0009", `[vitehub] Cloudflare Rate Limit binding "${bindingName}" was not found on the request event.`), undefined]
+}
+
+function getCloudflareRateLimiter(scope: RateLimitRequestScope, counter: "cloudflare-binding" | "durable-object", name: string, policy: RateLimitPolicy): Result<RateLimiter, "RATE_LIMIT_R0009"> {
+  if (counter === "durable-object") {
+    const binding = cloudflareBinding(scope, rateLimitDurableObjectBinding)
+    if (!isRateLimitDurableObjectNamespace(binding)) return missingBinding(rateLimitDurableObjectBinding)
+    return [undefined, createRateLimiter({ ...policy, driver: durableObjectRateLimitDriver({ binding, namespace: getRateLimitRuntimeConfig().namespace }), name })]
   }
-  return [undefined, createRateLimiter({
-    ...policy,
-    driver: cloudflareRateLimitDriver({ binding }),
-    name,
-  })]
+  const bindingName = getCloudflareRateLimitBindingName(name)
+  const binding = cloudflareBinding(scope, bindingName)
+  if (!isCloudflareBinding(binding)) return missingBinding(bindingName)
+  return [undefined, createRateLimiter({ ...policy, driver: cloudflareRateLimitDriver({ binding }), name })]
 }
 
 interface RateLimitCall {
@@ -130,11 +146,11 @@ async function resolveRateLimitCall(
 ): Promise<Result<RateLimitCall, "RATE_LIMIT_R0013">> {
   const driver = await resolveRateLimitDriver()
   const scope = getRequestScope(event)
-  const key = options.key ?? getRequestKey(scope, driver) ?? (getViteHubTestMode() ? "test-client" : undefined)
+  const key = options.key ?? getRequestKey(scope) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
     return [checkError("RATE_LIMIT_R0013", `[vitehub] \`${guard}()\` could not determine a request key. Pass key when limiting by user or tenant or when the request has no client address.`), undefined]
   }
-  const counter = driver === "cloudflare" && !isCloudflareRateLimitWindow(policy.windowMs) ? "kv" : driver
+  const counter = driver === "cloudflare-binding" && !isCloudflareRateLimitWindow(policy.windowMs) ? "durable-object" : driver
   return [undefined, { counter, id, key, policy: declaredRateLimitPolicy(policy), scope }]
 }
 
@@ -151,8 +167,8 @@ async function consumeRateLimit(
   }
   const [callError, call] = await resolveRateLimitCall(event, validated, options, guard)
   if (callError) return [callError, undefined]
-  const [error, limiter] = call.counter === "cloudflare"
-    ? getCloudflareRateLimiter(call.scope, call.id, call.policy)
+  const [error, limiter] = call.counter === "cloudflare-binding" || call.counter === "durable-object"
+    ? getCloudflareRateLimiter(call.scope, call.counter, call.id, call.policy)
     : [undefined, getRuntimeRateLimiter(call.counter, call.id, call.policy)] as const
   if (error) return [error, undefined]
   const decision = await limiter.consume({ key: call.key })

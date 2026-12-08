@@ -4,11 +4,35 @@ import { join, resolve } from "node:path"
 
 import { Miniflare } from "miniflare"
 import { build } from "vite"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { daemonBinding, daemonClassName } from "../src/cloudflare.ts"
+import { createDaemonObject, daemonBinding, daemonClassName, startCloudflareDaemons } from "../src/cloudflare.ts"
+import { getDaemon } from "../src/runtime.ts"
 
 import type { DaemonRecord } from "../src/store.ts"
+
+it("does not schedule alarms for a disabled Daemon, even after an earlier deployment", async () => {
+  const run = vi.fn()
+  const daemons = { counter: { instances: 0 as const, run } }
+  const id = { toString: () => "counter-id" }
+  const storage = {
+    get: async (key: string) => key === "name" ? "counter" : { status: "running", restarts: 0, heartbeatAt: Date.now(), state: "123" },
+    put: vi.fn(async () => {}),
+    getAlarm: async () => null,
+    setAlarm: vi.fn(async () => {}),
+  }
+  const object = createDaemonObject({ id, storage }, { daemons })
+  const get = vi.fn(() => object)
+  const dispatch = startCloudflareDaemons({ daemons })
+  dispatch({ env: { [daemonBinding]: { idFromName: () => id, get } }, context: { waitUntil: () => {} } })
+  expect(get).not.toHaveBeenCalled()
+  expect(await getDaemon("counter")).toMatchObject({ status: "stopped", state: 123, server: { role: "off" } })
+
+  await object.ensure("counter")
+  await object.alarm()
+  expect(storage.setAlarm).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
 
 let root: string
 let worker: string

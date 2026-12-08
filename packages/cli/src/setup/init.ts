@@ -413,7 +413,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
   for (const name of added.install.prod) if (!install.prod.includes(name)) install.prod.push(name)
   for (const name of added.install.dev) if (!install.dev.includes(name)) install.dev.push(name)
   for (const file of added.files) base.set(file.path, { after: file.content })
-  if (added.configFile) base.set(configFile, { ...base.get(configFile), after: added.configFile.after })
+  for (const patch of added.configFiles) base.set(patch.path, { ...base.get(patch.path), after: patch.after })
 
   if (state.kind === "adopt") {
     const gitignore = await readOptional(join(root, ".gitignore"))
