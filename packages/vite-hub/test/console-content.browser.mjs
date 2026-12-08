@@ -97,6 +97,7 @@ async function fixture(page) {
       else if (action === "list") {
         const items = documents.filter(
           (doc) =>
+            doc.collection === query.collection &&
             (!query.search || doc.data.title.toLowerCase().includes(query.search.toLowerCase())) &&
             (!query.state || doc.state === query.state),
         );
@@ -570,7 +571,7 @@ test("A schema date field opens a compact calendar that takes the focus", { time
   }
 });
 
-async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280 }) {
+async function openSchemaFields(browser, { properties, required = [], data = {}, documents = [], width = 1280 }) {
   const schema = collections[0].schema;
   const restore = { properties: schema.properties, required: schema.required };
   schema.properties = { ...schema.properties, ...properties };
@@ -578,6 +579,7 @@ async function openSchemaFields(browser, { properties, required = [], data = {},
   const page = await browser.newPage({ viewport: { width, height: 800 } });
   const controls = await fixture(page);
   Object.assign(controls.documents[0].data, data);
+  controls.documents.push(...documents);
   await page.goto(`${origin}/_vitehub/content/en/weather`);
   await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
   Object.assign(schema, restore);
@@ -852,6 +854,94 @@ test("Short fields that follow each other share a row when the form is wide", { 
       await page.close();
     }
   } finally {
+    await browser.close();
+  }
+});
+
+test("A reference field picks, searches, and opens documents, and warns about a missing one", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const targets = ["authors", "posts"].map((name) => ({
+    ...collections[0],
+    name,
+    label: name[0].toUpperCase() + name.slice(1),
+    path: `content/${name}/*.md`,
+    schema: { type: "object", properties: { title: { type: "string", minLength: 1 } }, required: ["title"] },
+  }));
+  const documents = [
+    ["authors", "ada", "Ada Lovelace"],
+    ["authors", "grace", "Grace Hopper"],
+    ["posts", "first-post", "First post"],
+    ["posts", "second-post", "Second post"],
+  ].map(([collection, id, title]) => ({
+    id,
+    collection,
+    path: `content/${collection}/${id}.md`,
+    data: { title },
+    body: "",
+    digest: `digest-${id}`,
+    revision: "revision-1",
+    state: "published",
+    updatedAt: "2026-10-28T10:00:00.000Z",
+  }));
+  const author = { type: "string", minLength: 1, "x-vitehub-document": { collection: "authors" } };
+  collections.push(...targets);
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: {
+        author,
+        date: { type: "string", format: "date" },
+        reviewer: author,
+        related: { type: "array", items: { type: "string", minLength: 1, "x-vitehub-document": { collection: "posts" } } },
+      },
+      required: ["author"],
+      data: { author: "ada", date: "2026-07-01", related: ["first-post", "gone"], reviewer: "nobody" },
+      documents,
+    });
+    const row = (name) => page.locator(`[data-vitehub-field='field-${name}']`);
+    const trigger = page.locator("#field-author");
+    await row("author").getByRole("link", { name: "Open Ada Lovelace" }).waitFor();
+    assert.equal(await trigger.innerText(), "Ada Lovelace");
+    assert.match(await row("author").getByRole("link", { name: "Open Ada Lovelace" }).getAttribute("href"), /\/content\/authors\/ada$/);
+    const top = async (name) => (await row(name).boundingBox()).y;
+    assert.equal(await top("author"), await top("description"), "a single reference shares a row with the short field before it");
+    assert.equal(await top("reviewer"), await top("date"), "a single reference shares a row with the short field before it");
+    assert.ok(await top("related") > await top("reviewer"), "a list of references takes its own row");
+
+    assert.equal(await row("reviewer").getByText("Missing", { exact: true }).count(), 1);
+    assert.equal(await row("reviewer").getByRole("link").count(), 0);
+    assert.equal(await row("related").getByRole("link", { name: "First post" }).count(), 1);
+    assert.equal(await row("related").locator("[data-console='reference-row']", { hasText: "gone" }).getByText("Missing", { exact: true }).count(), 1);
+
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    const list = page.locator("[data-console='select-content']");
+    await list.getByRole("option", { name: /Grace Hopper/ }).waitFor();
+    assert.equal(await list.getByRole("option", { name: /Ada Lovelace/ }).getAttribute("aria-selected"), "true");
+    await page.keyboard.type("grace");
+    await page.waitForFunction(() => document.querySelectorAll("[data-console='select-content'] [role='option']").length === 1);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    assert.equal((await savedData(controls, (data) => data.author === "grace")).author, "grace");
+    assert.equal(await trigger.innerText(), "Grace Hopper");
+    assert.match(await row("author").getByRole("link", { name: "Open Grace Hopper" }).getAttribute("href"), /\/content\/authors\/grace$/);
+
+    await page.locator("#field-related").click();
+    await list.getByRole("option", { name: /Second post/ }).waitFor();
+    assert.equal(await list.getByRole("option", { name: /First post/ }).getAttribute("aria-selected"), "true");
+    assert.equal(await list.getByRole("option", { name: /First post/ }).locator("[data-console='select-item-icon']").count(), 1, "a chosen row shows a check");
+    assert.equal(await list.getByRole("option", { name: /Second post/ }).locator("[data-console='select-item-icon']").count(), 0);
+    await list.getByRole("option", { name: /Second post/ }).click();
+    await page.keyboard.press("Escape");
+    const saved = await savedData(controls, (data) => data.related?.length === 3);
+    assert.deepEqual([...saved.related].sort(), ["first-post", "gone", "second-post"], "a missing reference does not block the save");
+    await row("related").getByRole("link", { name: "Second post" }).waitFor();
+
+    await row("related").getByRole("button", { name: "Remove gone" }).click();
+    assert.deepEqual([...(await savedData(controls, (data) => data.related?.length === 2)).related].sort(), ["first-post", "second-post"]);
+    await row("related").getByRole("link", { name: "First post" }).click();
+    await page.waitForURL(/\/content\/posts\/first-post$/);
+  } finally {
+    collections.splice(collections.indexOf(targets[0]), 2);
     await browser.close();
   }
 });

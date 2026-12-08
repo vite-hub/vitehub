@@ -7,6 +7,7 @@ import { consoleDiagnostic } from "../diagnostics";
 import { consoleErrorMessage, consoleListQueryFor, createConsoleDocumentsClient } from "../client/documents";
 import { clearConsoleDocumentCaches } from "../client/document-cache";
 import { provideConsoleMediaPicker } from "../client/media";
+import { provideConsoleReferences } from "../client/references";
 import { consoleMediaBase, consoleMediaFileUrl, consoleMediaTransformable, consoleMediaUrl, consoleMediaVariantUrl, createConsoleMediaClient, isConsoleMediaPathname } from "../client/media-library";
 import { ConsoleRequestError, isConsoleSignInRequired, requestConsole } from "../client/request";
 import { consoleQueryText } from "../client/route-query";
@@ -117,6 +118,25 @@ if (hasMedia) {
     },
   });
 }
+
+provideConsoleReferences({
+  async search(collection, query) {
+    const page = await client.value.list(collection, query.trim() ? { limit: 20, search: query.trim() } : { limit: 20 });
+    return page.items.map(item => ({ id: item.id, title: item.title }));
+  },
+  async titles(collection, ids) {
+    const page = await client.value.list(collection, { limit: 200 });
+    const titles = new Map(page.items.map(item => [item.id, item.title]));
+    const titleField = collections.value.find(entry => entry.name === collection)?.titleField;
+    await Promise.all(ids.filter(id => page.nextCursor && !titles.has(id)).map(async (id) => {
+      const document = await client.value.get(collection, id);
+      const title = titleField ? document?.data[titleField] : undefined;
+      if (document) titles.set(id, String(title) === title && title ? title : id);
+    }));
+    return titles;
+  },
+  location: (collection, id) => ({ name: mainRouteName(), params: { collection, document: id.split("/") }, query: {} }),
+});
 
 async function loadMediaInfo(): Promise<void> {
   if (!hasMedia) return;

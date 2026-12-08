@@ -28,11 +28,15 @@ export type ConsoleSchemaFieldKind =
   | "markdown"
   | "number"
   | "object"
+  | "reference"
+  | "reference-list"
   | "string"
   | "string-list"
   | "text"
 
 export interface ConsoleSchemaField {
+  /** The collection that a `reference` field, or each item of a `reference-list` field, names a document of. */
+  collection?: string
   description?: string
   /** The options of an `enum` field, or of each item of an `enum-list` field. */
   enum?: Array<string | number>
@@ -118,8 +122,14 @@ export function consoleHexColor(value: unknown): string | undefined {
   return String(value) === value && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined
 }
 
+function documentCollection(schema: Record<string, unknown> | undefined): string | undefined {
+  const collection = record(schema?.["x-vitehub-document"])?.collection
+  return String(collection) === collection && collection ? collection : undefined
+}
+
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (record(schema["x-vitehub-blob"])) return "blob"
+  if (documentCollection(schema)) return "reference"
   if (schema["x-vitehub-color"] === true) return "color"
   if (schema["x-vitehub-markdown"] === true) return "markdown"
   if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(value => String(value) === value || Number.isFinite(value))) return "enum"
@@ -136,6 +146,7 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (type === "array") {
     const items = record(schema.items)
     const itemTypes = items ? schemaTypes(items) : []
+    if (documentCollection(items)) return "reference-list"
     const textFormat = items?.format === undefined || ["email", "uri", "url"].includes(String(items.format))
     if (items && itemTypes.length === 1 && itemTypes[0] === "string" && !items.enum && textFormat) return "string-list"
     if (items && fieldKind(items) === "enum") return "enum-list"
@@ -145,7 +156,7 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   return "json"
 }
 
-const shortKinds = new Set<ConsoleSchemaFieldKind>(["boolean", "color", "date", "date-time", "enum", "integer", "number", "string"])
+const shortKinds = new Set<ConsoleSchemaFieldKind>(["boolean", "color", "date", "date-time", "enum", "integer", "number", "reference", "string"])
 
 function describeField(name: string, value: unknown, required: boolean, label?: string): ConsoleSchemaField {
   const property = nonNullSchema(record(value) ?? {})
@@ -159,6 +170,8 @@ function describeField(name: string, value: unknown, required: boolean, label?: 
   }
   if (String(property.description) === property.description) field.description = property.description
   if (String(property.format) === property.format) field.format = property.format
+  const collection = documentCollection(kind === "reference-list" ? record(property.items) : property)
+  if (collection) field.collection = collection
   const options = kind === "enum" ? property.enum : kind === "enum-list" ? record(property.items)?.enum : undefined
   if (Array.isArray(options)) field.enum = options.filter(option => String(option) === option || Number.isFinite(option))
   for (const key of ["minimum", "maximum", "maxLength"] as const) {
@@ -198,11 +211,11 @@ export function consolePairedFields(fields: readonly ConsoleSchemaField[]): Set<
 export function consoleSchemaItemValue(item: ConsoleSchemaField): unknown {
   if (item.schema.default !== undefined) return JSON.parse(JSON.stringify(item.schema.default))
   if (item.kind === "object") return consoleSchemaDefaults(item.schema)
-  if (item.kind === "list" || item.kind === "string-list" || item.kind === "enum-list") return []
+  if (item.kind === "list" || item.kind === "string-list" || item.kind === "enum-list" || item.kind === "reference-list") return []
   if (item.kind === "boolean") return false
   if (item.kind === "enum") return item.enum?.[0]
   if (item.kind === "number" || item.kind === "integer") return item.minimum ?? 0
-  if (item.kind === "string" || item.kind === "text" || item.kind === "markdown" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
+  if (item.kind === "string" || item.kind === "reference" || item.kind === "text" || item.kind === "markdown" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
   return undefined
 }
 

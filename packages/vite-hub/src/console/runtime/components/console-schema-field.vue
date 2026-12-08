@@ -6,6 +6,7 @@ import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { consoleEnumControl, consoleEnumListValue, consoleFieldValueIssue, consoleHexColor, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
+import ConsoleReferenceField from "./console-reference-field.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
 import Icon from "./console-icon.vue";
 import ConsoleCheckbox from "./console-checkbox.vue";
@@ -67,6 +68,8 @@ const icons: Record<ConsoleSchemaFieldKind, string> = {
   markdown: "i-lucide-pilcrow",
   number: "i-lucide-hash",
   object: "i-lucide-list-tree",
+  reference: "i-lucide-file-symlink",
+  "reference-list": "i-lucide-files",
   string: "i-lucide-type",
   "string-list": "i-lucide-tags",
   text: "i-lucide-align-left",
@@ -528,6 +531,16 @@ function updateChild(name: string, value: unknown): void {
         :aria-invalid="error ? 'true' : undefined"
       />
     </TagsInput>
+    <ConsoleReferenceField
+      v-else-if="field.collection && (field.kind === 'reference' || field.kind === 'reference-list')"
+      v-model="model"
+      :input-id
+      :collection="field.collection"
+      :multiple="field.kind === 'reference-list'"
+      :label="field.label"
+      :invalid="Boolean(error)"
+      :disabled
+    />
     <ConsoleMediaField
       v-else-if="field.kind === 'blob'"
       v-model="model"
