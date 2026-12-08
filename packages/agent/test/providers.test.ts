@@ -676,7 +676,7 @@ describe("agent Vite plugin", () => {
       : undefined
 
     expect(result ? mergeConfig(environment, result).resolve.noExternal : undefined).toEqual(
-      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@t3tools/provider-runtime"])],
+      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])],
     )
   })
 
