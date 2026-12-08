@@ -16,27 +16,45 @@ describe("inbound webhook check", () => {
   it("passes a GitHub signature that any one of the rotated secrets made", async () => {
     const body = "{\"id\":1}"
     const source = { signature: "github" as const, secret: () => "new-secret, old-secret" }
-    const result = await checkInboundWebhook([source], post({ "x-hub-signature-256": await githubSignature("old-secret", body) }, body), { context: undefined, requireHeader: true })
+    const result = await checkInboundWebhook([source], post({ "x-hub-signature-256": await githubSignature("old-secret", body) }, body), { context: undefined })
     expect(result).toEqual({ verified: true, source })
   })
 
   it("rejects a wrong signature and a missing header", async () => {
     const source = { signature: "bearer" as const, secret: () => "token" }
-    await expect(checkInboundWebhook([source], post({ authorization: "Bearer other" }), { context: undefined, requireHeader: true }))
+    await expect(checkInboundWebhook([source], post({ authorization: "Bearer other" }), { context: undefined }))
       .resolves.toEqual({ verified: false, reason: "unverified" })
-    await expect(checkInboundWebhook([source], post(), { context: undefined, requireHeader: true }))
+    await expect(checkInboundWebhook([source], post(), { context: undefined }))
       .resolves.toEqual({ verified: false, reason: "header-missing", source, header: "authorization" })
+  })
+
+  it("rejects a request without a signature header by default, and passes it only with allowUnsigned", async () => {
+    const source = { signature: "github" as const, secret: () => "secret" }
+    await expect(checkInboundWebhook([source], post(), { context: undefined }))
+      .resolves.toEqual({ verified: false, reason: "header-missing", source, header: "x-hub-signature-256" })
+    await expect(checkInboundWebhook([source], post(), { context: undefined, allowUnsigned: true }))
+      .resolves.toEqual({ verified: true })
+  })
+
+  it("rejects a missing custom verifier header without calling the verifier", async () => {
+    const verify = vi.fn(() => true)
+    const source = { header: "x-signature", secret: () => "secret", signature: { verify } }
+    await expect(checkInboundWebhook([source], post(), { context: undefined }))
+      .resolves.toEqual({ verified: false, reason: "header-missing", source, header: "x-signature" })
+    expect(verify).not.toHaveBeenCalled()
+    await expect(checkInboundWebhook([source], post(), { context: undefined, allowUnsigned: true })).resolves.toMatchObject({ verified: true })
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({ header: "" }))
   })
 
   it("names the reason when the secret is unset or verification is not configured", async () => {
     const unset = { signature: "token" as const, header: "x-token", secret: () => undefined }
     await expect(checkInboundWebhook([unset], post({ "x-token": "value" }), { context: undefined }))
       .resolves.toMatchObject({ verified: false, reason: "secret-unset", header: "x-token" })
-    await expect(checkInboundWebhook([{ secret: () => "value" }], post(), { context: undefined, requireHeader: true }))
+    await expect(checkInboundWebhook([{ secret: () => "value" }], post(), { context: undefined }))
       .resolves.toMatchObject({ verified: false, reason: "header-unset" })
-    await expect(checkInboundWebhook([{}], post(), { context: undefined, requireHeader: true }))
+    await expect(checkInboundWebhook([{}], post(), { context: undefined }))
       .resolves.toMatchObject({ verified: false, reason: "unconfigured" })
-    await expect(checkInboundWebhook([{ secret: false }], post(), { context: undefined, requireHeader: true }))
+    await expect(checkInboundWebhook([{ secret: false }], post(), { context: undefined }))
       .resolves.toMatchObject({ verified: true })
   })
 

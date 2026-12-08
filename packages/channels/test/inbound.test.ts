@@ -80,6 +80,20 @@ describe("handleChannelWebhook()", () => {
     expect(handler).toHaveBeenCalledOnce()
   })
 
+  it("answers 401 without calling a custom verifier when its header is missing", async () => {
+    vi.stubEnv("WEBHOOK_SECRET", "current")
+    const handler = vi.fn<ChannelHandler>()
+    const verify = vi.fn(() => true)
+    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ header: "x-signature", secret: "WEBHOOK_SECRET", signature: { verify } }), on: { webhook: handler } })) })
+
+    const response = await handleChannelWebhook("builds", new Request("https://app.test/_vitehub/channels/builds", { method: "POST", body: "{}" }))
+
+    expect(response.status).toBe(401)
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "CHANNEL_WEBHOOK_UNVERIFIED" } })
+    expect(verify).not.toHaveBeenCalled()
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it("answers 500 when the secret variable is unset", async () => {
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", "")
     useStripeChannel(vi.fn<ChannelHandler>())
