@@ -39,7 +39,7 @@ function localHost(options: { archiveMaxBytes?: number, rejectArchive?: boolean,
   const host: WorkspaceSessionHost = {
     archiveMaxBytes: options.archiveMaxBytes ?? 64 * 1024 * 1024,
     executionAuthority: unknownExecutionAuthority,
-    files: {
+    fs: {
       async exists(path) {
         return await lstat(path).then(() => true, () => false)
       },
@@ -323,8 +323,8 @@ it("cleans a partial archive and preserves cancellation instead of falling back"
   const abort = new AbortController()
   const reason = new Error("cancel upload")
   const { calls, host } = localHost()
-  const write = host.files.writeFile.bind(host.files)
-  vi.spyOn(host.files, "writeFile").mockImplementation(async (...args) => {
+  const write = host.fs.writeFile.bind(host.fs)
+  vi.spyOn(host.fs, "writeFile").mockImplementation(async (...args) => {
     await write(...args)
     abort.abort(reason)
     throw new Error("upload stopped")
