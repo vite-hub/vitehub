@@ -7,7 +7,7 @@ navigation.group: Capabilities
 icon: i-lucide-mouse-pointer-click
 ---
 
-`page()` lets an Agent work the page the person has open. The page runs [ui-sdk's agent bridge](https://ui-sdk.dev/docs/agents/connect-an-agent), `createAgent()`. The Agent gets its three methods as tools, and each call goes over [Realtime](/docs/realtime/server-api#requests-to-a-browser) to that browser tab:
+`page()` lets an Agent work the page the person has open. The page runs [ui-sdk's agent bridge](https://ui-sdk.dev/docs/agents/connect-an-agent), `createAgent()`. The Agent gets its three methods as tools, and each call goes over [Realtime](/docs/realtime/presence#requests-to-a-browser) to that browser tab:
 
 | Tool | What it does |
 | --- | --- |

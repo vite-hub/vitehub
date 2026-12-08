@@ -435,7 +435,7 @@ export interface ContentRealtimeContributionOptions {
   serverDirs?: string[]
   /** Module that exports `contentRealtime` and `installContentLive`, such as `vite-hub/content/realtime`. */
   contentImport: string
-  /** Module that exports `refreshRealtimeDocument`, such as `vite-hub/realtime/server`. */
+  /** Module that exports `useRealtime`, such as `vite-hub/realtime/server`. */
   realtimeImport: string
   /** The identity and access of the Console, when the Console edits Content: a module and its `consoleRealtimeAccess` export. */
   console?: { module: string, section: string }
@@ -475,21 +475,11 @@ export async function contributeContentRealtime(options: ContentRealtimeContribu
     ].join("\n")),
     writeFile(plugin, [
       `import { installContentLive } from ${JSON.stringify(options.contentImport)}`,
-      `import { refreshRealtimeDocument } from ${JSON.stringify(options.realtimeImport)}`,
-      ...(options.driver === "cloudflare"
-        ? [
-            'import { env } from "cloudflare:workers"',
-            "",
-            "export default function viteHubContentLive() {",
-            `  installContentLive({ definition: ${name}, refresh: documentId => refreshRealtimeDocument(${name}, documentId, { durableObjects: env.$DurableObject }) })`,
-            "}",
-          ]
-        : [
-            "",
-            "export default function viteHubContentLive() {",
-            `  installContentLive({ definition: ${name}, refresh: documentId => refreshRealtimeDocument(${name}, documentId) })`,
-            "}",
-          ]),
+      `import { useRealtime } from ${JSON.stringify(options.realtimeImport)}`,
+      "",
+      "export default function viteHubContentLive() {",
+      `  installContentLive({ definition: ${name}, refresh: documentId => useRealtime(${name}).room(documentId).refresh() })`,
+      "}",
       "",
     ].join("\n")),
   ])

@@ -51,7 +51,7 @@ The value was sealed for another purpose. Pass the purpose that `seal()` used. T
 
 ### ENV_SEAL_ARGUMENT_INVALID
 
-`seal()` and `unseal()` throw this code for a bad argument: an empty purpose, a `ttl` that is not a positive number of seconds, a value that `JSON.stringify()` cannot write, or a `secret` shorter than 32 characters or an empty `secret` list.
+`seal()` and `unseal()` throw this code for a bad argument: an empty purpose, a zero `ttl`, a value that `JSON.stringify()` cannot write, or a `secret` shorter than 32 characters or an empty `secret` list.
 
 ### ENV_NOT_GENERATED
 

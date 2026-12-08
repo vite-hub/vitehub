@@ -5,7 +5,7 @@ import { seal, SecretEnv, unseal } from "../src/index.ts"
 import { runWithCloudflareEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
 
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import type { UnsealErrorCode } from "../src/index.ts"
 
 const root = "seal-test-root-secret-at-least-32-characters"
@@ -91,7 +91,7 @@ describe("seal and unseal", () => {
     ["the IV", 15],
     ["the ciphertext", 30],
   ])("returns ENV_SEAL_INVALID when %s changes", async (_part, index) => {
-    const sealed = await seal("app:test", { role: "member" }, { ttl: 60 })
+    const sealed = await seal("app:test", { role: "member" }, { ttl: "1m" })
     const [error] = await unseal("app:test", flip(sealed, index))
     expect(error?.code).toBe("ENV_SEAL_INVALID")
   })
@@ -127,7 +127,7 @@ describe("seal and unseal", () => {
   it("keeps purpose, expiry, and tamper checks for values of a previous secret", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-11-07T10:00:00.000Z"))
-    const old = await seal("app:upload", { id: 1 }, { ttl: 60 })
+    const old = await seal("app:upload", { id: 1 }, { ttl: "1m" })
     vi.stubEnv("VITEHUB_SECRET", otherRoot)
     vi.stubEnv("VITEHUB_SECRET_PREVIOUS", root)
     expect((await unseal("app:invite", old))[0]?.code).toBe("ENV_SEAL_WRONG_PURPOSE")
@@ -170,7 +170,7 @@ describe("seal and unseal", () => {
   it("returns ENV_SEAL_EXPIRED once the ttl has passed", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-11-07T10:00:00.000Z"))
-    const sealed = await seal("app:upload", { id: 1 }, { ttl: 900 })
+    const sealed = await seal("app:upload", { id: 1 }, { ttl: "15m" })
     vi.setSystemTime(new Date("2026-11-07T10:14:59.999Z"))
     expect(await unseal("app:upload", sealed)).toEqual([undefined, { id: 1 }])
     vi.setSystemTime(new Date("2026-11-07T10:15:00.000Z"))
@@ -185,7 +185,11 @@ describe("seal and unseal", () => {
     })
   })
 
-  it("reads a ttl duration such as \"15m\" like the same number of seconds", async () => {
+  it.each<[unknown, string]>([[60, '"1m"'], [0, '"0ms"'], [-1, "one unit"], [Number.NaN, "one unit"]])("rejects the number ttl %j with RUNTIME_DURATION_INVALID", async (ttl, fix) => {
+    await expect(seal("app:upload", 1, { ttl: ttl as Duration })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining(fix) })
+  })
+
+  it("reads a ttl duration such as \"15m\"", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-11-07T10:00:00.000Z"))
     const sealed = await seal("app:upload", { id: 1 }, { ttl: "15m" })
@@ -229,9 +233,6 @@ describe("seal and unseal", () => {
 
   it.each([
     ["an empty purpose", () => seal("", 1)],
-    ["a zero ttl", () => seal("app:test", 1, { ttl: 0 })],
-    ["a negative ttl", () => seal("app:test", 1, { ttl: -1 })],
-    ["a NaN ttl", () => seal("app:test", 1, { ttl: Number.NaN })],
     ["undefined", () => seal("app:test", undefined)],
     ["a function", () => seal("app:test", () => 1)],
     ["a BigInt", () => seal("app:test", 1n)],
