@@ -14,6 +14,7 @@ Vercel details stay in the config and output.
 | --- | --- |
 | Blob | Vercel Blob with OIDC (`BLOB_STORE_ID`), or `BLOB_READ_WRITE_TOKEN` off Vercel |
 | Browser | The remote Chromium at `BROWSER_CDP_URL`, such as Browserless or Browserbase |
+| Daemon | [Vercel Daemons](https://vercel.com/docs/daemons), on production deployments. Needs a Database and the files of `vitehub prepare`. See [Daemon hosts](/docs/daemon/hosts#vercel). |
 | KV | Upstash Redis with `KV_REST_API_URL` and `KV_REST_API_TOKEN` |
 | Queue | Vercel Queues |
 | Sandbox | Vercel Sandbox |
@@ -30,6 +31,7 @@ Vercel details stay in the config and output.
 | Vercel Queues | Queue provider config and generated callback output. |
 | Vercel Workflow | Workflow provider config and generated runtime output. |
 | Vercel Sandbox | Sandbox Provider config. Sandbox Identity only when a run reuses a sandbox. |
+| Vercel Daemons | The `daemons` of `vercel.json`, `Dockerfile.vitehub`, and its `.dockerignore`, from `vitehub prepare`. You commit them. |
 | Realtime | WebSocket rooms in Vercel Functions, shared across instances through Redis (`REDIS_URL` or a Redis `KV_URL`) or Postgres. See [Deploy Realtime to Vercel](/docs/realtime/configure#deploy-to-vercel). |
 | External Database | A Database Definition on Cloudflare D1 over authenticated HTTP, or a Database integration `connection` to hosted libSQL. |
 | Credentials | `VERCEL_TOKEN` and `VERCEL_PROJECT_ID`, plus an optional team id, for Blob Provision. Server Env for runtime secrets. |
