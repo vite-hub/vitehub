@@ -330,7 +330,7 @@ import { useQueue } from 'vite-hub/queue'
 
 const [error, result] = await useQueue('welcome-email').send({ email: 'ava@example.com' }, { delay: '1m' })
 if (error) {
-  error.code // 'QUEUE_DELAY_TOO_LONG' | 'QUEUE_OPERATION_UNSUPPORTED' | 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
+  error.code // 'QUEUE_DELAY_TOO_LONG' | 'QUEUE_OPERATION_UNSUPPORTED' | 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'RUNTIME_DURATION_INVALID'
 }
 ```
 
@@ -345,7 +345,7 @@ type QueueSendResult = {
 
 Config errors, such as an unknown queue name or a missing Cloudflare binding, throw. See [Queue limits and errors](/docs/queue/limits-and-errors).
 
-`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and for duplicate sends suppressed by the Default Database.
+`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and for duplicate sends suppressed by the Default Database.
 
 ### `useQueue(name).sendBatch(items, options?)`
 

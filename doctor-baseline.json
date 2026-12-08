@@ -16145,42 +16145,42 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/local.ts",
+      "file": "packages/queue/src/drivers/local.ts",
       "fingerprint": "ab5d552500cb7a1675f0f2099e84d8578418aedcfe7f2ea4ac7e842a2ddc94f0"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
+      "file": "packages/queue/src/drivers/vercel.ts",
       "fingerprint": "1a487ca5c4760acd4d8389c21ee234756dbb816cf15f7d197ad5791dfdca4b6a"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
+      "file": "packages/queue/src/drivers/vercel.ts",
       "fingerprint": "43da8847427774671495f247634c20a381fdf2827cdfaacd2acce277843fc1ab"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
+      "file": "packages/queue/src/drivers/vercel.ts",
       "fingerprint": "49b57331e0d69e01ac55621c8103a430df72c89bd06f4afa18313fb823cdcc2d"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
+      "file": "packages/queue/src/drivers/vercel.ts",
       "fingerprint": "8a75319cc9d53498403d121457ccee16e5145341714f085c446614f10ffb473b"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
+      "file": "packages/queue/src/drivers/vercel.ts",
       "fingerprint": "c18d2dd9a77e6ef6114d3ad122844d80ed9e5e86a324e0119711514d01e773b8"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
+      "file": "packages/queue/src/drivers/vercel.ts",
       "fingerprint": "d112ddaf1ccc854b5b4291ab122cc426315acbbe994f63435150752aec7abcc7"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
+      "file": "packages/queue/src/drivers/vercel.ts",
       "fingerprint": "df7ab65d40fc7c146125d437d6caad45f56e2b1d70b513f4dd0afdbb5e19a571"
     },
     {

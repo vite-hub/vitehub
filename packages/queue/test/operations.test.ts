@@ -10,7 +10,7 @@ import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { queueOperations } from "../src/operations.ts"
 import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from "../src/internal/runtime/local-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 
 import { operationCliPath, parseOperationInput } from "@vite-hub/internal/operations"
 
@@ -62,7 +62,7 @@ describe("queue operations", () => {
     setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, run: async () => {} }) })
 
     await expect(run("queue.list", {})).resolves.toEqual({
-      provider: "vercel",
+      driver: "vercel",
       queues: [
         { concurrency: { scope: "deployment" }, name: "digest" },
         { concurrency: { limit: 2, scope: "deployment" }, name: "welcome" },
@@ -86,7 +86,7 @@ describe("queue operations", () => {
 
     await expect(run("queue.send", { delay: "5s", payload: { userId: 7 }, queue: "welcome" })).resolves.toEqual({
       messageId: "message-1",
-      provider: "vercel",
+      driver: "vercel",
       queue: "welcome",
       status: "queued",
     })
@@ -171,14 +171,14 @@ describe("queue job operations", () => {
     await installDev(handler)
 
     const sent = await run("queue.send", { payload: { email: "ada@example.com" }, queue: "welcome" }) as { messageId: string, provider: string }
-    expect(sent).toMatchObject({ messageId: expect.stringMatching(/^queue_/), provider: "local" })
+    expect(sent).toMatchObject({ messageId: expect.stringMatching(/^queue_/), driver: "local" })
     const id = sent.messageId
     await vi.waitFor(async () => {
       expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [{ attempts: 4, id, state: "dead" }] })
     })
     expect(handler).toHaveBeenCalledTimes(4)
-    await expect(run("queue.list", {})).resolves.toMatchObject({ provider: "local", queues: [{ dead: 1, name: "welcome" }], rules: "cloudflare" })
-    await expect(run("queue.jobs-list", { state: "pending" })).resolves.toMatchObject({ jobs: [], provider: "local", rules: "cloudflare" })
+    await expect(run("queue.list", {})).resolves.toMatchObject({ driver: "local", queues: [{ dead: 1, name: "welcome" }], rules: "cloudflare" })
+    await expect(run("queue.jobs-list", { state: "pending" })).resolves.toMatchObject({ jobs: [], driver: "local", rules: "cloudflare" })
     await expect(run("queue.jobs-show", { id })).resolves.toMatchObject({
       job: { error: { code: "WELCOME_REJECTED", message: "Mailer rejected the address." }, id, payload: { email: "ada@example.com" }, queue: "welcome", state: "dead" },
     })

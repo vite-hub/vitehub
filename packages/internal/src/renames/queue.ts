@@ -41,4 +41,7 @@ export const queueRenames: readonly RenameRow[] = [
   { kind: "number-duration", module: "queue", call: "queue.sendBatch", argument: 1, option: "retention", unit: "s" },
   { kind: "number-duration", module: "queue", call: "queue.defer", argument: 1, option: "delay", unit: "s" },
   { kind: "number-duration", module: "queue", call: "queue.defer", argument: 1, option: "retention", unit: "s" },
+  { kind: "renamed-result-field", module: "queue", use: "useQueue", calls: ["send", "sendBatch"], from: "provider", to: "driver" },
+  { kind: "renamed-result-field", module: "queue", use: "useQueue", calls: ["stats"], from: "provider", to: "driver" },
+  { kind: "renamed-error-code", module: "queue", from: "QUEUE_UNSUPPORTED_OPTION", to: ["QUEUE_OPERATION_UNSUPPORTED"] },
 ]

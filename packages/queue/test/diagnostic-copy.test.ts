@@ -1,7 +1,7 @@
 import { Diagnostic } from "nostics"
 import { expect, it, vi } from "vitest"
 import { loadDiagnosticCopy } from "../../runtime/test/fixtures/diagnostic-copy.ts"
-import { createCloudflareQueueBatchHandler } from "../src/providers/cloudflare.ts"
+import { createCloudflareQueueBatchHandler } from "../src/drivers/cloudflare.ts"
 
 it("acks permanent errors and retries provider errors from a separately bundled Queue handler", async () => {
   const copy = await loadDiagnosticCopy(new URL("../", import.meta.url))
