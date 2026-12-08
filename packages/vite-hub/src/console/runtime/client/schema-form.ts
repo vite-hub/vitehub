@@ -17,6 +17,7 @@ export function groupConsoleFieldIssues(issues: readonly ConsoleFieldIssue[]): R
 export type ConsoleSchemaFieldKind =
   | "blob"
   | "boolean"
+  | "color"
   | "date"
   | "date-time"
   | "enum"
@@ -109,8 +110,14 @@ export function consoleEnumControl(field: Pick<ConsoleSchemaField, "enum" | "kin
   return filled && options.length <= 3 && characters <= 24 ? "segmented" : "select"
 }
 
+/** The `#rrggbb` color of a value in lower case, the form that the native color input reads, or undefined. */
+export function consoleHexColor(value: unknown): string | undefined {
+  return String(value) === value && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined
+}
+
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (record(schema["x-vitehub-blob"])) return "blob"
+  if (schema["x-vitehub-color"] === true) return "color"
   if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(value => String(value) === value || Number.isFinite(value))) return "enum"
   const types = schemaTypes(schema).filter(type => type !== "null")
   const type = types.length === 1 ? types[0] : undefined
@@ -177,7 +184,7 @@ export function consoleSchemaItemValue(item: ConsoleSchemaField): unknown {
   if (item.kind === "boolean") return false
   if (item.kind === "enum") return item.enum?.[0]
   if (item.kind === "number" || item.kind === "integer") return item.minimum ?? 0
-  if (item.kind === "string" || item.kind === "text" || item.kind === "date" || item.kind === "date-time") return ""
+  if (item.kind === "string" || item.kind === "text" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
   return undefined
 }
 
@@ -301,6 +308,7 @@ export function consoleFieldIssueMessage(label: string, message: string): string
     const limit = { "<": "less than", "<=": "at most", ">": "more than", ">=": "at least" }[bound[1]!]
     return `${label} must be ${limit} ${bound[2]}${unit}.`
   }
+  if (/\bhex color\b/i.test(text)) return `${label} must be a hex color, such as #1e90ff.`
   if (/\burl\b/i.test(text)) return `${label} must be a valid URL.`
   if (/\bemail\b/i.test(text)) return `${label} must be a valid email address.`
   if (/\b(date|datetime|iso)\b/i.test(text)) return `${label} must be a valid date.`
@@ -356,6 +364,7 @@ export function consoleFieldValueIssue(field: ConsoleSchemaField, value: unknown
     }
     if (field.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return `${field.label} must be a valid email address.`
   }
+  if (field.kind === "color" && !consoleHexColor(value)) return `${field.label} must be a hex color, such as #1e90ff.`
   if ((field.kind === "number" || field.kind === "integer") && Number(value) === value) {
     if (field.kind === "integer" && !Number.isInteger(value)) return `${field.label} must be a whole number.`
     if (field.minimum !== undefined && value < field.minimum) return `${field.label} must be at least ${field.minimum}.`
