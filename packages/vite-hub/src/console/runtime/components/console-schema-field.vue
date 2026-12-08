@@ -383,7 +383,6 @@ function updateChild(name: string, value: unknown): void {
         placeholder="Empty"
         spellcheck="false"
         autocomplete="off"
-        :maxlength="7"
         :invalid="Boolean(error)"
         :disabled
         :aria-invalid="error ? 'true' : undefined"
