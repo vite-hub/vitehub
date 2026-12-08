@@ -19,6 +19,9 @@ export const defaultActivityRetention: Required<ConnectionActivityRetention> = {
 /** Apply the defaults and check the limits. `false` keeps all activity. */
 export function resolveActivityRetention(value: ConnectionActivityRetention | false | undefined): ResolvedActivityRetention | false {
   if (value === false) return false
+  if (typeof value === "object" && value !== null && "maxAgeMs" in value) {
+    throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_CONFIG({ problem: "legacy-activity-retention", maxAgeMs: value.maxAgeMs })
+  }
   const retention = {
     maxAgeMs: parseDuration(value?.maxAge ?? defaultActivityRetention.maxAge, "activityRetention.maxAge"),
     maxRecords: value?.maxRecords ?? defaultActivityRetention.maxRecords,

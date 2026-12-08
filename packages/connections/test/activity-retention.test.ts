@@ -91,6 +91,14 @@ describe("Connection activity retention", () => {
     expect(() => setup(activityRetention)).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining(fix) }))
   })
 
+  it("rejects the legacy age limit before the store can prune activity", () => {
+    const activityRetention = { maxAgeMs: 30 * day } as unknown as ConnectionActivityRetention
+    expect(() => setup(activityRetention)).toThrow(expect.objectContaining({
+      code: "CONNECTIONS_INVALID_CONFIG",
+      fix: expect.stringContaining('maxAge: "30d"'),
+    }))
+  })
+
   it("prunes after every event", async () => {
     const { db, store } = setup({ maxRecords: 1 })
     await store.access.append(event())

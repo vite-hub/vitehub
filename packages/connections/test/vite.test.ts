@@ -222,8 +222,16 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
   });
 
   it("rejects a number maxAge with RUNTIME_DURATION_INVALID", () => {
-    const activityRetention = { maxAgeMs: 60_000, maxAge: 60_000 } as unknown as ConnectionActivityRetention;
+    const activityRetention = { maxAge: 60_000 } as unknown as ConnectionActivityRetention;
     expect(() => hubConnections({ activityRetention })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"1m"') }));
+  });
+
+  it("rejects the legacy age limit before generating the registry", () => {
+    const activityRetention = { maxAgeMs: 30 * 24 * 60 * 60 * 1000 } as unknown as ConnectionActivityRetention;
+    expect(() => hubConnections({ activityRetention })).toThrow(expect.objectContaining({
+      code: "CONNECTIONS_INVALID_CONFIG",
+      fix: expect.stringContaining('maxAge: "30d"'),
+    }));
   });
 
   it("mounts the management API under the configured Vite base", async () => {

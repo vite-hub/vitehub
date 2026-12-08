@@ -19,7 +19,10 @@ const apiCatalogsSchema = v.record(v.string(), v.object({
   highRisk: v.optional(v.array(v.string())),
 }))
 const mcpSchema = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
-const durationSchema = (option: string, zero = false) => v.custom<Duration>(value => parseDuration(value as Duration, `requests.${option}`) > 0 || zero)
+const durationSchema = (option: string, zero = false) => v.custom<Duration>(value => {
+  // SAFETY: parseDuration checks the input's type and syntax before using it as a duration.
+  return parseDuration(value as Duration, `requests.${option}`) > 0 || zero
+})
 const requestsSchema = v.optional(v.strictObject({
   bucket: v.optional(v.pipe(v.string(), v.minLength(1))),
   rate: v.optional(v.union([

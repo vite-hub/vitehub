@@ -281,8 +281,8 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
   const database = options.database ?? false;
   const databaseName = options.databaseName ?? "default";
   if (!/^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/i.test(databaseName)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_CONFIG({ name: databaseName, problem: "database" });
+  resolveActivityRetention(options.activityRetention);
   const activityRetention = options.activityRetention === false ? false : { ...defaultActivityRetention, ...options.activityRetention };
-  resolveActivityRetention(activityRetention);
   let resolved: ResolvedConfig | undefined;
   let definitions: DiscoveredConnectionDefinition[] = [];
   let serverDirs: string[] | undefined;
