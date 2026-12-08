@@ -34,7 +34,7 @@ export default defineEventHandler(async (event) => {
 - `secret` is the name of the server variable, not the secret itself. ViteHub reads it on each request: `process.env`, or the Worker bindings on Cloudflare.
 - It reads the raw body once and checks the signature in constant time. Do not read the body before you call it.
 - It returns `[error, body]`. `body` is the output of `schema`, a Standard Schema such as a Valibot or Zod schema. Without `schema`, `body` is the parsed JSON, typed `unknown`.
-- For Stripe, a signature older than 300 seconds fails. Change it with `toleranceSeconds`.
+- For Stripe, a signature older than 5 minutes fails. Change it with `tolerance`, a duration such as `'10m'`.
 
 Set the secret in `.env` for `vite dev`, and as a secret on the host for production:
 
@@ -46,7 +46,7 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 
 | `provider` | Header | Options |
 | --- | --- | --- |
-| `'stripe'` | `Stripe-Signature` | `toleranceSeconds`, default `300` |
+| `'stripe'` | `Stripe-Signature` | `tolerance`, default `'5m'` |
 | `'github'` | `X-Hub-Signature-256` | none |
 | `'hmac'` | `header` | `header` (required), `prefix`, `encoding` (`'hex'` or `'base64'`), `secretEncoding` (`'utf8'` or `'base64'`) |
 
