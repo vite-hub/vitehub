@@ -1,14 +1,13 @@
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
 import runtime from "#vitehub/realtime/availability"
 
-import { isRealtimeAvailable } from "./availability.ts"
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { Result } from "@vite-hub/runtime"
-import type { RealtimeRoomRequestErrorCode } from "./types.ts"
+import type { RealtimeRoomErrorCode, RealtimeRoomRequestErrorCode } from "./types.ts"
 
 export const routePrefix = "/_vitehub/realtime/"
-/** Marks the request that `requestRealtimeRoom()` sends to a Durable Object. The Worker strips it from client requests. */
+/** Marks the request that `room.request()` sends to a Durable Object. The Worker strips it from client requests. */
 export const internalRequestHeader = "x-vitehub-realtime-request"
 export const defaultRequestTimeout = 30_000
 export const defaultRequestWait = 5_000
@@ -59,24 +58,10 @@ export function workerDurableObjects(): RealtimeDurableObjectNamespace | undefin
 }
 
 
-export interface RealtimeRoomRequestOptions {
-  /** How long to wait for the browser's answer, in milliseconds. Default 30 seconds. */
-  timeout?: number
-  /** How long to wait for a browser to join or rejoin the room before the request fails, in milliseconds. Default 5 seconds. */
-  wait?: number
-  /** Stops the request, such as when the caller's run is cancelled. */
-  signal?: AbortSignal
-  /**
-   * The person whose room this is, for a Definition with `scope: "user"`: their Auth user id, or `null` for the shared
-   * anonymous scope. Required there; ignored elsewhere.
-   */
-  user?: string | null
-  /** On Cloudflare, the `$DurableObject` binding that holds the rooms. Defaults to the binding of the running Worker. */
-  durableObjects?: RealtimeDurableObjectNamespace
-}
-
-/** `[error, answer]` of `requestRealtimeRoom()`. */
+/** `[error, answer]` of `room.request()`. */
 export type RealtimeRoomRequestResult = Result<unknown, RealtimeRoomRequestErrorCode>
+
+type RoomAnswerErrorCode = Exclude<RealtimeRoomRequestErrorCode, "RUNTIME_DURATION_INVALID">
 
 export interface LocalRequestOptions {
   timeout: number
@@ -99,13 +84,13 @@ type RoomRequestErrorParams = { count?: number, definition?: string, reason?: st
 
 const roomRequestErrorParams = new WeakMap<object, RoomRequestErrorParams>()
 
-export function roomRequestError(code: RealtimeRoomRequestErrorCode, params: RoomRequestErrorParams = {}): RealtimeRoomRequestResult {
+export function roomRequestError(code: RoomAnswerErrorCode, params: RoomRequestErrorParams = {}): RealtimeRoomRequestResult {
   const result = createRoomRequestError(code, params)
   if (result[0]) roomRequestErrorParams.set(result[0], params)
   return result
 }
 
-function createRoomRequestError(code: RealtimeRoomRequestErrorCode, params: RoomRequestErrorParams): RealtimeRoomRequestResult {
+function createRoomRequestError(code: RoomAnswerErrorCode, params: RoomRequestErrorParams): RealtimeRoomRequestResult {
   switch (code) {
     case "REALTIME_ROOM_ABORTED": return [realtimeErrorDiagnostics.REALTIME_ROOM_ABORTED(), undefined]
     case "REALTIME_ROOM_CROWDED": return [realtimeErrorDiagnostics.REALTIME_ROOM_CROWDED({ count: params.count ?? 2 }), undefined]
@@ -117,7 +102,7 @@ function createRoomRequestError(code: RealtimeRoomRequestErrorCode, params: Room
   }
 }
 
-const roomRequestErrorCodes: ReadonlySet<string> = new Set<RealtimeRoomRequestErrorCode>([
+const roomRequestErrorCodes: ReadonlySet<string> = new Set<RoomAnswerErrorCode>([
   "REALTIME_ROOM_ABORTED",
   "REALTIME_ROOM_CROWDED",
   "REALTIME_ROOM_ELSEWHERE",
@@ -127,7 +112,7 @@ const roomRequestErrorCodes: ReadonlySet<string> = new Set<RealtimeRoomRequestEr
   "REALTIME_ROOM_TIMEOUT",
 ])
 
-function isRoomRequestErrorCode(value: unknown): value is RealtimeRoomRequestErrorCode {
+function isRoomRequestErrorCode(value: unknown): value is RoomAnswerErrorCode {
   return typeof value === "string" && roomRequestErrorCodes.has(value)
 }
 
@@ -147,24 +132,15 @@ export function isDurableSockets(value: unknown): value is DurableSockets {
   return typeof value === "object" && value !== null && "getWebSockets" in value && typeof value.getWebSockets === "function"
 }
 
-/**
- * Asks the one browser in a room of a presence Definition with `requests: true`, and resolves its answer. The browser
- * answers with `room.onRequest()` from `@vite-hub/realtime/client`. A room with no browser waits `wait` milliseconds for
- * one to join, such as after a reload, before it returns `REALTIME_ROOM_EMPTY`. A room with more than one browser
- * returns `REALTIME_ROOM_CROWDED`. On Cloudflare the request goes to the Durable Object that holds the rooms. On Node it
- * reaches the rooms of this process; with Redis or Postgres, a browser on another instance gives `REALTIME_ROOM_ELSEWHERE`.
- * A Definition with `scope: "user"` keeps a room per person: pass `{ user }`, and only that person's room is asked.
- * Returns `[error, answer]` and never throws.
- */
-export async function requestRealtimeRoom(definition: string, documentId: string, body: unknown, options: RealtimeRoomRequestOptions = {}): Promise<RealtimeRoomRequestResult> {
-  const local: LocalRequestOptions = {
-    timeout: options.timeout ?? defaultRequestTimeout,
-    wait: options.wait ?? defaultRequestWait,
-    ...(options.signal ? { signal: options.signal } : {}),
-    ...(options.user !== undefined ? { user: options.user } : {}),
-  }
+/** The rooms that a server call reaches: on Cloudflare the Durable Object that holds them, else the rooms of this process. */
+export function roomsBinding(): RealtimeDurableObjectNamespace | undefined {
+  const binding: unknown = runtime.available ? runtime.durableObjects?.() : undefined
+  return isRealtimeDurableObjectNamespace(binding) ? binding : workerDurableObjects()
+}
+
+export async function requestRooms(definition: string, documentId: string, body: unknown, local: LocalRequestOptions): Promise<RealtimeRoomRequestResult> {
   if (local.signal?.aborted) return roomRequestError("REALTIME_ROOM_ABORTED")
-  const binding = options.durableObjects ?? workerDurableObjects()
+  const binding = roomsBinding()
   if (binding) return await requestDurableRoom(binding, definition, documentId, body, local)
   for (const reference of [...localRequesters()].reverse()) {
     const request = reference.deref()
@@ -177,17 +153,10 @@ export async function requestRealtimeRoom(definition: string, documentId: string
   return roomRequestError("REALTIME_ROOM_EMPTY")
 }
 
-export interface RealtimeRoomNotifyOptions {
-  /**
-   * The Auth user id, `null` for the anonymous room, or a list of these targets. A list sends one notice to each
-   * distinct target of a Definition with `scope: "user"` and does not send to a shared Definition.
-   */
-  user?: string | null | readonly (string | null)[]
-  /** On Cloudflare, the `$DurableObject` binding that holds the rooms. Defaults to the binding of the running Worker. */
-  durableObjects?: RealtimeDurableObjectNamespace
-}
+/** One person, `null` for the anonymous room, or a list of them for a Definition with `scope: "user"`. */
+export type RealtimeNoticeTarget = string | null | undefined | readonly (string | null)[]
 
-export type LocalNotify = (definitionName: string, documentId: string, body: unknown, user: RealtimeRoomNotifyOptions["user"]) => Promise<void>
+export type LocalNotify = (definitionName: string, documentId: string, body: unknown, user: RealtimeNoticeTarget) => Promise<number>
 
 const localNotifyKey: unique symbol = Symbol.for("vitehub.realtime.local-notify")
 // SAFETY: This module owns the process slot shared by separately bundled handlers and callers.
@@ -198,55 +167,55 @@ export function localNotifiers(): Set<WeakRef<LocalNotify>> {
   return notifyScope[localNotifyKey]
 }
 
-/**
- * Sends `body` to every browser in a room, and does not wait for an answer. Browsers read it with `room.onNotice()` from
- * `@vite-hub/realtime/client`. Use it to tell open pages that the server changed their data, so they load it again. In
- * a room of a document Definition the notice leaves the room document as it is: no re-seed, no new `authorize()`. A
- * room with no browser drops the notice. On Cloudflare the notice goes through the Durable
- * Object that holds the rooms. On Node it reaches the rooms of this process, and with Redis or Postgres also the rooms
- * of the other instances. A Definition with `scope: "user"` keeps a room per person: pass `{ user }` with one target
- * or a list of targets, or no room gets the notice. The body must fit in JSON. It never throws.
- */
-export async function notifyRealtimeRoom(definition: string, documentId: string, body: unknown, options: RealtimeRoomNotifyOptions = {}): Promise<void> {
-  const binding = options.durableObjects ?? workerDurableObjects()
+export function durableRoomRequest(binding: RealtimeDurableObjectNamespace, definition: string, documentId: string, query: string, init: RequestInit): Promise<Response> {
+  const room = documentId.split("/").map(encodeURIComponent).join("/")
+  return binding.get(binding.idFromName(durableRoomsInstance)).fetch(new Request(
+    `https://vitehub.internal${runtime.routeBase ?? ""}${routePrefix}${encodeURIComponent(definition)}/${room}?${query}`,
+    { method: "POST", ...init, headers: { [internalRequestHeader]: "1", "content-type": "application/json", ...init.headers } },
+  ))
+}
+
+export async function notifyRooms(definition: string, documentId: string, body: unknown, user: RealtimeNoticeTarget): Promise<Result<{ delivered: number }, RealtimeRoomErrorCode>> {
+  const binding = roomsBinding()
   if (binding) {
-    const room = documentId.split("/").map(encodeURIComponent).join("/")
+    let response: Response
     try {
-      await binding.get(binding.idFromName(durableRoomsInstance)).fetch(new Request(
-        `https://vitehub.internal${runtime.noticeBase ?? ""}${routePrefix}${encodeURIComponent(definition)}/${room}?notice=1`,
-        {
-          method: "POST",
-          headers: { [internalRequestHeader]: "1", "content-type": "application/json" },
-          body: JSON.stringify({ body, ...(options.user !== undefined ? { user: options.user } : {}) }),
-        },
-      ))
+      response = await durableRoomRequest(binding, definition, documentId, "notice=1", { body: JSON.stringify({ body, ...(user !== undefined ? { user } : {}) }) })
     }
-    catch {}
-    return
+    catch (error) {
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "notify" }), undefined]
+    }
+    const reply: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
+    if (reply && typeof reply === "object" && "delivered" in reply && typeof reply.delivered === "number") return [undefined, { delivered: reply.delivered }]
+    return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ operation: "notify", status: response.status }), undefined]
   }
+  let delivered = 0
+  let reached = false
   for (const reference of localNotifiers()) {
     const notify = reference.deref()
     if (!notify) {
       localNotifiers().delete(reference)
       continue
     }
-    await notify(definition, documentId, body, options.user).catch(() => {})
+    reached = true
+    try {
+      delivered += await notify(definition, documentId, body, user)
+    }
+    catch (error) {
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "notify" }), undefined]
+    }
   }
+  if (!reached && !runtime.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: runtime.reason }), undefined]
+  return [undefined, { delivered }]
 }
 
 async function requestDurableRoom(binding: RealtimeDurableObjectNamespace, definition: string, documentId: string, body: unknown, options: LocalRequestOptions): Promise<RealtimeRoomRequestResult> {
-  const room = documentId.split("/").map(encodeURIComponent).join("/")
   let response: Response
   try {
-    response = await binding.get(binding.idFromName(durableRoomsInstance)).fetch(new Request(
-      `https://vitehub.internal${routePrefix}${encodeURIComponent(definition)}/${room}?request=1`,
-      {
-        method: "POST",
-        headers: { [internalRequestHeader]: "1", "content-type": "application/json" },
-        body: JSON.stringify({ body, timeout: options.timeout, wait: options.wait, ...(options.user !== undefined ? { user: options.user } : {}) }),
-        ...(options.signal ? { signal: options.signal } : {}),
-      },
-    ))
+    response = await durableRoomRequest(binding, definition, documentId, "request=1", {
+      body: JSON.stringify({ body, timeout: options.timeout, wait: options.wait, ...(options.user !== undefined ? { user: options.user } : {}) }),
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
   }
   catch {
     return roomRequestError(options.signal?.aborted ? "REALTIME_ROOM_ABORTED" : "REALTIME_ROOM_EMPTY")
@@ -263,13 +232,3 @@ async function requestDurableRoom(binding: RealtimeDurableObjectNamespace, defin
 }
 
 
-/**
- * The Realtime handle of an Agent's `page()` Capability. ViteHub passes it to the Agent routes when the app has
- * Realtime, as `capabilities.realtime`.
- */
-export interface AgentRealtime {
-  available: () => boolean
-  request: typeof requestRealtimeRoom
-}
-
-export const agentRealtime: AgentRealtime = { available: isRealtimeAvailable, request: requestRealtimeRoom }

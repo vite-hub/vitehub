@@ -27,7 +27,7 @@ interface Setup {
 function setup(options: Setup = {}): TestRuntime {
   const configured = options.timeoutMs === undefined ? definition : {
     ...definition,
-    provider: { ...definition.provider, requests: { timeoutMs: options.timeoutMs } },
+    provider: { ...definition.provider, requests: { timeout: `${options.timeoutMs}ms` as const } },
   }
   const test = createTestRuntime(configured)
   let unauthorized = 0

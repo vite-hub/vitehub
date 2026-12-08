@@ -1,6 +1,7 @@
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
+import { ownModule } from "@vite-hub/internal/build/paths"
 import { invariant } from "@vite-hub/internal/invariant"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { basename, dirname, join, relative, resolve } from "node:path"
@@ -1940,6 +1941,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       ...(options.name ? { namespace: options.name } : {}),
       ...(options.realtime === true ? {} : options.realtime),
       databaseImport: "@vite-hub/database/runtime/registry",
+      handlerImport: ownModule(import.meta.url, "_internal/realtime/internal/server"),
       importBase: "vite-hub/realtime",
       contribute: async (context) => {
         const [content, comments, agentPages] = await Promise.all([

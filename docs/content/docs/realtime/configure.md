@@ -176,7 +176,7 @@ A WebSocket closes at the maximum duration of the function, 300 seconds by defau
 
 An app that deploys to several hosts can import `vite-hub/realtime/server`
 on every host. A build without Realtime still works but has no rooms, so
-`refreshRealtimeDocument()` resolves `false`. Call `isRealtimeAvailable()` to
+`room.refresh()` returns `REALTIME_UNAVAILABLE`. Call `isRealtimeAvailable()` to
 turn off features that need rooms:
 
 ```ts [server/api/drafts/[id].post.ts]

@@ -1644,6 +1644,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
                 if (typeof id === "string") return { path: id, namespace: "availability" }
               }
             })
+            pluginBuild.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "cloudflare:workers", namespace: "cloudflare-workers" }))
+            pluginBuild.onLoad({ filter: /.*/, namespace: "cloudflare-workers" }, () => ({ contents: "export const env = { $DurableObject: \"binding\" }", loader: "js" }))
             pluginBuild.onLoad({ filter: /.*/, namespace: "availability" }, async (args) => {
               for (const plugin of plugins) {
                 const load = typeof plugin.load === "function" ? plugin.load : plugin.load?.handler
@@ -1657,6 +1659,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       })
       const { default: availability } = await import(`data:text/javascript,${encodeURIComponent(result.outputFiles[0]!.text)}`)
       expect(availability).toMatchObject({ browser: { available: enabled }, realtime: { available: enabled } })
+      if (enabled) expect(availability.realtime.durableObjects()).toBe("binding")
       if (!enabled) {
         expect(availability.browser).toMatchObject({
           host: "node",
