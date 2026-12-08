@@ -16,6 +16,7 @@ const generatedPages = diagnosticPages({
   repository: "https://github.com/vite-hub/vitehub",
 });
 const ownedDocs = [
+  resolve(docsRoot, "frameworks"),
   resolve(docsRoot, "frameworks-hosts"),
   resolve(docsRoot, "reference"),
   resolve(docsRoot, "development"),

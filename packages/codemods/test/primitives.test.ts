@@ -96,6 +96,23 @@ describe("primitives", () => {
     ])
   })
 
+  it("reports the Browser table", async () => {
+    const cwd = await createApp({
+      "server/browsers/page.ts": [
+        "import { defineBrowser, runBrowserAction } from \"vite-hub/browser\"",
+        "export default defineBrowser({ handler: async (input, { browser }) => browser.run(\"pdf\", input) })",
+        "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
+        "",
+      ].join("\n"),
+      "server/browsers/alias.ts": "import { defineBrowser } from \"vite-hub/browser\"\nexport default defineBrowser({ async handler(input, context) { return await context.browser.run(\"pdf\", input) } })\n",
+      "server/api/unrelated.ts": "import { useBrowser } from \"vite-hub/browser\"\nexport const go = (browser: { run(): void }) => browser.run()\nexport const shot = () => useBrowser().pdf(\"https://example.com\")\n",
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`runBrowserAction` no longer exists in `vite-hub/browser`")
+    expect(run.result.followUps.filter(followUp => followUp.message.includes("`browser.run()` no longer exists in `vite-hub/browser`")).map(followUp => followUp.file).sort()).toEqual(["server/browsers/alias.ts", "server/browsers/page.ts"])
+  })
+
   it("renames the Blob error codes and lists the codes that split", () => {
     const code = [
       "export function status(error: { code: string }) {",
@@ -168,6 +185,20 @@ describe("primitives", () => {
     const run = await runCodemod("primitives", { cwd, dryRun: true })
     expect(run.result.edits[0]?.after).toContain("{ timeout: \"5s\" }")
     expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`resolveSandbox` no longer exists in `vite-hub/sandbox`")
+  })
+
+  it("applies the Shell table", async () => {
+    const cwd = await createApp({
+      "server/api/search.ts": [
+        "import { createShellRuntime } from \"vite-hub/shell\"",
+        "export const shell = (driver) => createShellRuntime({ driver })",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`createShellRuntime` no longer exists in `vite-hub/shell`")
+    expect(messages).toContain("`dispose()` is `close()`")
   })
 
   it("applies the Schedule table", async () => {

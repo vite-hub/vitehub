@@ -68,6 +68,21 @@ function isWorkflowStep(path: NodePath, receiver: string): boolean {
   return call?.isCallExpression() === true && importedFunction(call, call.node.callee, "workflow", "defineWorkflow")
 }
 
+function isContextReceiver(path: NodePath, object: Node, row: Extract<RenameRow, { kind: "removed-method" }>): boolean {
+  const member = object.type === "MemberExpression" && !object.computed && object.property.type === "Identifier" && object.property.name === row.receiver ? object.object : undefined
+  const identifier = member ?? object
+  if (identifier.type !== "Identifier") return false
+  const binding = path.scope.getBinding(identifier.name)
+  const handler = binding?.scope.path
+  if (!binding?.constant || !handler?.isFunction()) return false
+  const context = handler.node.params[1]
+  const bound = member
+    ? context === binding.identifier
+    : context?.type === "ObjectPattern" && context.properties.some(property => property.type === "ObjectProperty" && propertyKey(property) === row.receiver && property.value === binding.identifier)
+  const call = bound ? optionCall(handler, ["handler"]) : undefined
+  return call?.isCallExpression() === true && importedFunction(call, call.node.callee, row.module, row.definition)
+}
+
 function contextRows(handler: NodePath | null | undefined, present: readonly RenameRow[]): Extract<RenameRow, { kind: "context-field" }>[] {
   if (!handler?.isFunction()) return []
   return present.filter((row): row is Extract<RenameRow, { kind: "context-field" }> => {
@@ -180,6 +195,11 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     }
     if (node.type !== "CallExpression") return
     const callee = node.callee
+    if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
+      const name = callee.property.name
+      const gone = present.find(entry => entry.kind === "removed-method" && entry.name === name && isContextReceiver(path, callee.object, entry))
+      if (gone?.kind === "removed-method") followUps.push({ line: line(callee.property), message: `\`${gone.receiver}.${gone.name}()\` no longer exists in \`vite-hub/${gone.module}\`. ${gone.fix}` })
+    }
     if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.object.type === "MemberExpression" && !callee.object.computed && callee.object.property.type === "Identifier") {
       const receiver = callee.object.property.name
       const method = callee.property
@@ -204,7 +224,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method") continue
       if (!importedFunction(path, node.callee, row.module, row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue

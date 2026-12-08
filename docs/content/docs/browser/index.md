@@ -54,16 +54,14 @@ export default defineEventHandler(async (event) => {
 
 ```ts [server/api/screenshot.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import {
-  runBrowserAction,
-} from 'vite-hub/browser'
+import { useBrowser } from 'vite-hub/browser'
+import { toResponse } from 'vite-hub/runtime'
 
 // One call, no browser file needed
-export default defineEventHandler(() => {
-  return runBrowserAction(
-    'screenshot',
-    'https://example.com',
-  )
+export default defineEventHandler(async () => {
+  const [error, png] = await useBrowser().screenshot('https://example.com')
+  if (error) return toResponse(error)
+  return new Response(png, { headers: { 'content-type': 'image/png' } })
 })
 ```
 
@@ -102,7 +100,7 @@ Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run
   :::
 
   :::product-feature-item{title="Run one-shot page actions" icon="i-lucide-image" to="/docs/browser/server-api#browser-actions"}
-  Call `runBrowserAction()` for HTML on any driver. Markdown, links, screenshots, and PDFs need Browser Run.
+  Call `useBrowser().content()` for HTML on any driver. Markdown, links, screenshots, and PDFs need Browser Run.
   :::
 
   :::product-feature-item{title="Choose a Browser provider" icon="i-lucide-cloud-cog" to="/docs/browser/hosts#drivers"}

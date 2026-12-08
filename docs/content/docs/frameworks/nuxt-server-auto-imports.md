@@ -2,7 +2,7 @@
 title: Nuxt server folders and auto-imports
 description: The server folders that the vite-hub/nuxt module scans, and the server helpers that it auto-imports for each feature.
 navigation.title: Nuxt server auto-imports
-navigation.order: 41.6
+navigation.order: 20
 navigation.group: Frameworks
 icon: i-lucide-folder-tree
 ---
@@ -100,7 +100,7 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | Agent | `agent` | `server/agents/` | `runAgent`, `streamAgent` |
 | Auth | `auth` | `server/auth.ts` | `can`, `requireAbility`, `requireAuth`, `requireAuthorization`, `useAuth`, `withAnonymousAuthorization`, `withAuth`, `withAuthorization` |
 | Blob | `blob` | None | `blob` |
-| Browser | `browser` | `server/browsers/` | `defineBrowser`, `runBrowser` |
+| Browser | `browser` | `server/browsers/` | `defineBrowser`, `runBrowser`, `useBrowser` |
 | Channels | `channels` | `server/channels/` | `defineChannel`, `useChannel` |
 | Comments | `comments` | `server/comments.ts` | None |
 | Connections | `connections` | `server/connections/` | `defineConnection`, `useConnection` |

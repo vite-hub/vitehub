@@ -3,18 +3,18 @@ import browserRegistry from "#vitehub/browser/registry"
 import availability from "#vitehub/browser/availability"
 
 import { browserProviderError, browserSessionStateError } from "./errors.ts"
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { browserRunErrors } from "./run-errors.ts"
 import { browserUnavailableError } from "./availability.ts"
+import { missingProvider } from "./internal/host-provider.ts"
 import { cdp } from "./controllers/cdp.ts"
-import { runBrowserAction, runBrowserContent } from "./actions.ts"
+import { runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
 import { resolveConfiguredClient } from "./internal/configured-client.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type {
-  BrowserAction,
   BrowserActionInput,
   BrowserContentOptions,
   BrowserClient,
@@ -26,7 +26,7 @@ import type {
   BrowserPage,
   BrowserPageOptions,
   BrowserPageSession,
-  BrowserDriverOpenOptions,
+  BrowserOpenOptions,
   BrowserSession,
 } from "./types.ts"
 import type { CDPClient } from "./controllers/cdp.ts"
@@ -38,7 +38,7 @@ import type {
   BrowserRegistryDefinition,
 } from "./registry-types.ts"
 import type { BrowserRunErrorCode } from "./run-errors.ts"
-import type { Result } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 const ATTACH_TIMEOUT_MS = 30_000
@@ -122,19 +122,16 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     return content
   }
 
-  async run(action: BrowserAction, input: BrowserActionInput): Promise<Response> {
-    return await runBrowserAction(action, input)
-  }
-
-  open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
+  open(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     const opening = this.openSession(options)
     void opening.catch(() => {})
     return opening
   }
 
-  private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
+  private async openSession(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
-    const openOptions = this.extensions ? { extensions: this.extensions, ...options } : options
+    const viewport = options?.viewport ?? this.pageOptions.viewport
+    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options }
     const providerSession = await (this.options.client ?? await resolveConfiguredClient()).open(openOptions)
     let control: BrowserControl<CDPClient> | undefined
     try {
@@ -144,7 +141,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
         () => browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT({ timeoutMs: ATTACH_TIMEOUT_MS }),
         { timeoutMs: ATTACH_TIMEOUT_MS },
       )
-      const { page } = await attachCDPPage(control.client, this.pageOptions)
+      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(viewport ? { viewport } : {}) })
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)
       this.sessions.push(session)
@@ -223,11 +220,7 @@ function isViewportSize(value: unknown): boolean {
  * Defines a Browser task from one object: `defineBrowser({ handler, viewport, userAgent, extensions })`. The handler
  * receives `(input, { browser })`. The other options apply to each page that `browser.open()` opens.
  */
-export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult>
-export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>, ...removed: unknown[]): BrowserDefinition<TInput, TResult> {
-  if (typeof definition === "function" || removed.length) {
-    throw invalidDefinition("`defineBrowser(handler)` was removed.")
-  }
+export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
   if (!isRecord(definition)) throw invalidDefinition("`defineBrowser()` expects one object with `handler`.")
   const unknownKey = Object.keys(definition).find(key => !browserDefinitionKeys.has(key))
   if (unknownKey) throw invalidDefinition(`\`defineBrowser()\` does not support the "${unknownKey}" option.`)
@@ -277,8 +270,8 @@ export async function executeBrowserDefinition<TInput, TResult>(
 
 /**
  * Run a Browser Definition by its name. `data` is the value that the handler returned, such as a string or a `Response`.
- * An unknown name returns `BROWSER_DEFINITION_NOT_FOUND`; an import, handler, or provider failure returns `BROWSER_RUN_FAILED`.
- * A build without Browser and a file that does not default-export `defineBrowser()` throw.
+ * It never throws. An unknown name returns `BROWSER_DEFINITION_NOT_FOUND`, a build or host without a Browser driver
+ * returns `BROWSER_UNAVAILABLE`, and an import, handler, or provider failure returns `BROWSER_RUN_FAILED`.
  */
 export function runBrowser<const TName extends BrowserDefinitionName>(
   name: TName,
@@ -289,7 +282,7 @@ export function runBrowser<TName extends string>(
   input?: unknown,
 ): Promise<Result<unknown, BrowserRunErrorCode>>
 export async function runBrowser(name: string, input?: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
-  if (!availability.available) throw browserUnavailableError()
+  if (!availability.available) return unavailableResult(browserUnavailableError())
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
   if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
 
@@ -301,12 +294,22 @@ export async function runBrowser(name: string, input?: unknown): Promise<Result<
     return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause }), undefined]
   }
 
-  const definition = readBrowserDefinition(name, loaded)
   try {
-    return [undefined, await executeBrowserDefinition(definition, input)]
+    return [undefined, await executeBrowserDefinition(readBrowserDefinition(name, loaded), input)]
   }
   catch (error) {
-    if (getViteHubErrorShape(error)?.code === "BROWSER_UNAVAILABLE") throw error
+    if (getViteHubErrorShape(error)?.code === "BROWSER_UNAVAILABLE") return unavailableResult(error)
+    if (isRuntimeDiagnostic(error) && error.code === "BROWSER_CDP_URL_REQUIRED") {
+      const { host, reason, fix } = missingProvider()
+      return [browserRunErrors.BROWSER_UNAVAILABLE({ ...(host ? { host } : {}), reason, fix, cause: error }), undefined]
+    }
     return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause: error }), undefined]
   }
+}
+
+function unavailableResult(error: unknown): [ResultError<"BROWSER_UNAVAILABLE">, undefined] {
+  const details = getViteHubErrorShape(error)?.details
+  const read = (key: string) => isRecord(details) && typeof details[key] === "string" ? details[key] : undefined
+  const host = read("host")
+  return [browserRunErrors.BROWSER_UNAVAILABLE({ ...(host ? { host } : {}), reason: read("reason") ?? "", fix: read("fix") ?? "", cause: error }), undefined]
 }

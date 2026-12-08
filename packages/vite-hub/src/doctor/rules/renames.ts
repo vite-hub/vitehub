@@ -1,5 +1,5 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { ContextField, NumberDuration, RemovedExport, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
+import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, parentOf, propertyName, unwrap } from "../ast.ts"
@@ -16,6 +16,7 @@ const durationRows = rowsOf("number-duration")
 const resultFieldRows = rowsOf("renamed-result-field")
 const errorCodeRows = new Map(rowsOf("renamed-error-code").map(row => [row.from, row]))
 const methodRows = rowsOf("renamed-method")
+const removedMethodRows = rowsOf("removed-method")
 const contextFieldRows = rowsOf("context-field")
 
 function importedName(specifier: unknown): string | undefined {
@@ -214,15 +215,48 @@ function memberName(node: unknown): string | undefined {
   return isNodeType(node, "MemberExpression") && node.computed !== true && isIdentifier(node.property) ? node.property.name : undefined
 }
 
-export function renamedMethodVisitors(ctx: RuleContext, imports: (module: string) => boolean): ScriptVisitor {
+function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${row.receiver}.${row.name}()\` no longer exists in \`vite-hub/${row.module}\`.`,
+    fix: row.fix,
+  }), { range: ctx.range(node) })
+}
+
+function isDefinitionHandler(r: Resolver, handler: unknown, row: RemovedMethod): boolean {
+  const property = parentOf(handler)
+  if (!isNodeType(property, "Property") || propertyName(property) !== "handler" || property.value !== handler) return false
+  const options = parentOf(property)
+  const call = parentOf(options)
+  if (!isNodeType(options, "ObjectExpression") || !isNodeType(call, "CallExpression") || !Array.isArray(call.arguments) || call.arguments[0] !== options) return false
+  const entry = r.callee(call)
+  return entry?.module === row.module && entry.name === row.definition && entry.path.length === 0
+}
+
+function isContextReceiver(r: Resolver, row: RemovedMethod, object: unknown): boolean {
+  const member = isNodeType(object, "MemberExpression") && memberName(object) === row.receiver ? unwrap(object.object) : undefined
+  const identifier = member ?? object
+  if (!isIdentifier(identifier)) return false
+  const handler = r.binding(identifier)?.declaration
+  const context = isNode(handler) && Array.isArray(handler.params) ? handler.params[1] : undefined
+  const bound = member
+    ? isIdentifier(context, identifier.name)
+    : isNodeType(context, "ObjectPattern") && Array.isArray(context.properties)
+      && context.properties.some(property => propertyName(property) === row.receiver && isNode(property) && isIdentifier(property.value, identifier.name))
+  return bound && isDefinitionHandler(r, handler, row)
+}
+
+export function renamedMethodVisitors(ctx: RuleContext, r: Resolver, imports: (module: string) => boolean): ScriptVisitor {
   const rows = methodRows.filter(row => imports(row.module))
+  const removed = removedMethodRows.filter(row => imports(row.module))
   return {
     CallExpression(node) {
       const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+      if (!isNodeType(callee, "MemberExpression")) return
       const method = memberName(callee)
-      const receiver = isNodeType(callee, "MemberExpression") ? memberName(unwrap(callee.object)) : undefined
-      const row = rows.find(entry => entry.receiver === receiver && entry.from === method)
-      if (row && isNodeType(callee, "MemberExpression")) reportMethod(ctx, row, callee.property)
+      const row = rows.find(entry => entry.receiver === memberName(unwrap(callee.object)) && entry.from === method)
+      if (row) reportMethod(ctx, row, callee.property)
+      const gone = removed.find(entry => entry.name === method && isContextReceiver(r, entry, unwrap(callee.object)))
+      if (gone) reportRemovedMethod(ctx, gone, callee.property)
     },
     Property(node) {
       const object = parentOf(node)

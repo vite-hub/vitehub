@@ -51,25 +51,21 @@ Create `server/api/search-docs.get.ts` to write `README.md` into the Workspace a
 
 ```ts [server/api/search-docs.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { createShellRuntime } from 'vite-hub/shell'
-import { createJustBashDriver } from 'vite-hub/shell/providers/just-bash'
-import { createReadonlyWorkspaceFs, workspaceMountPoint } from 'vite-hub/shell/workspace'
+import { useShell } from 'vite-hub/shell'
 import { useWorkspace } from 'vite-hub/workspace'
 
 export default defineEventHandler(async () => {
   const workspace = useWorkspace('docs', { mode: 'write' })
   await workspace.fs.writeFile('README.md', '# ViteHub auth\n')
 
-  const shell = createShellRuntime({
-    policy: { maxOutputLength: 10_000, maxShellCalls: 1, timeout: 30_000 },
-    driver: createJustBashDriver({
-      commands: ['pwd', 'ls', 'cat', 'rg'],
-      cwd: workspaceMountPoint,
-      fs: createReadonlyWorkspaceFs(workspace.fs),
-    }),
+  const shell = useShell({
+    workspace,
+    commands: ['pwd', 'ls', 'cat', 'rg'],
+    policy: { maxOutputLength: 10_000, maxShellCalls: 1, timeout: '30s' },
   })
 
-  const observation = await shell.exec('rg auth .', { cwd: workspaceMountPoint })
+  const [error, observation] = await shell.exec('rg auth .')
+  if (error) throw error
   return {
     event: observation.event,
     exitCode: observation.exitCode,
@@ -80,8 +76,8 @@ export default defineEventHandler(async () => {
 
 - `policy` allows one command call, caps output at 10,000 characters, and stops the command after 30 seconds.
 - `commands` limits the shell to `pwd`, `ls`, `cat`, and `rg`. Shell has no network access.
-- `createReadonlyWorkspaceFs(workspace.fs)` gives Shell the Workspace files, but Shell cannot change them. The route can still write, because it opened the Workspace with `mode: 'write'`.
-- `shell.exec('rg auth .')` runs the search and returns its exit code and output.
+- `workspace` mounts the Workspace files at `/workspace` and starts there. Shell reads them but cannot change them, because the default `mode` is `'read'`. The route can still write, because it opened the Workspace with `mode: 'write'`.
+- `shell.exec('rg auth .')` returns `[error, observation]`. A non-zero exit code is an observation, not an error. `error` is set only when the driver fails.
 
 ::
 
@@ -116,7 +112,7 @@ Exit code `0` confirms the search succeeded, and `stdout` contains the matching 
 
 ::card-group
 :::card{title="Server API" icon="i-lucide-code" to="/docs/shell/server-api"}
-Keep a Shell session open across calls, and check a command before it runs.
+Keep one Shell across calls, and check a command before it runs.
 :::
 
 :::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/shell/configure"}
