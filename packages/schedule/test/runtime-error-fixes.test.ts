@@ -20,9 +20,9 @@ describe("Schedule runtime error fixes", () => {
   })
 
   it("names the runtime option of an invalid lease", async () => {
-    await expect(installProcessScheduleRuntime({ leaseTtlMs: -1 } as never)).rejects.toMatchObject({
+    await expect(installProcessScheduleRuntime({ leaseTtl: "0s" } as never)).rejects.toMatchObject({
       code: "SCHEDULE_R0024",
-      fix: expect.stringContaining("`runtime.leaseTtlMs`"),
+      fix: expect.stringContaining("`runtime.leaseTtl`"),
     })
   })
 

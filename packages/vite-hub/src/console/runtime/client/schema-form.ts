@@ -89,11 +89,16 @@ export function consoleLabelInSentence(label: string): string {
   return label.replace(/\S+/g, word => /^[A-Z0-9]{2,}$/.test(word) ? word : word.toLowerCase())
 }
 
+function textInputType(format: unknown) {
+  if (format === "uri" || format === "url") return "url"
+  if (format === "email") return "email"
+  return "text"
+}
+
 /** The input attributes of a text field: a `uri`, `url` or `email` format gets its own input type, keyboard and autofill. */
-export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "format">): { autocomplete?: "email" | "url", inputmode?: "email" | "url", type: "email" | "text" | "url" } {
-  if (field.format === "uri" || field.format === "url") return { autocomplete: "url", inputmode: "url", type: "url" }
-  if (field.format === "email") return { autocomplete: "email", inputmode: "email", type: "email" }
-  return { type: "text" }
+export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "format">) {
+  const type = textInputType(field.format)
+  return type === "text" ? { type } : { autocomplete: type, inputmode: type, type }
 }
 
 /**
@@ -117,7 +122,7 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (type === "string") {
     if (schema.format === "date") return "date"
     if (schema.format === "date-time") return "date-time"
-    return Number(schema.maxLength) > 200 ? "text" : "string"
+    return textInputType(schema.format) === "text" && Number(schema.maxLength) > 200 ? "text" : "string"
   }
   if (type === "number") return "number"
   if (type === "integer") return "integer"

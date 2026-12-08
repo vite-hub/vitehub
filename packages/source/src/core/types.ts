@@ -1,3 +1,8 @@
+import type { Result } from "@vite-hub/runtime"
+import type { Page, PageOptions } from "@vite-hub/runtime/grammar"
+import type { SourceCapabilities } from "../capabilities.ts"
+import type { SourceErrorCode } from "./errors.ts"
+
 export type SourceContent = string | Uint8Array
 
 export interface ReadSourceOptions {
@@ -8,7 +13,7 @@ export type ReadSourceResult<TOptions extends ReadSourceOptions | undefined = un
   TOptions extends { encoding: "binary" } ? Uint8Array : string
 
 export interface SourceContext {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   revision?: SourceRevision
   rootDir: string
   sourceRootDir?: string
@@ -45,6 +50,8 @@ export interface Source<
   TMetadata extends object = object,
 > {
   name: string
+  /** What the Source can do. A Source without it can read files, and has `revision` and `meta` when it defines their hooks. */
+  capabilities?: SourceCapabilities
   cache?: false | SourceCacheOptions
   fingerprint?: unknown
   resolveRevision?(ctx: SourceContext): Promise<SourceRevision | undefined>
@@ -118,20 +125,36 @@ export interface SingleFileSource<TKey extends string = string, TMetadata extend
   key: TKey
 }
 
+/** The result of a reader operation: `[error, data]`. */
+export type SourceResult<TData> = Result<TData, SourceErrorCode>
+
+/** The options of `reader.list()`. `limit` is 1 to 1000, and 1000 by default. */
+export type SourceListOptions = PageOptions
+
 interface SourceFileMethods<TKey extends string> {
   read<TOptions extends ReadSourceOptions | undefined = undefined>(
     key: TKey,
     options?: TOptions,
-  ): Promise<ReadSourceResult<TOptions>>
-  list(prefix?: string): Promise<SourceListEntry[]>
+  ): Promise<SourceResult<ReadSourceResult<TOptions>>>
+  list(prefix?: string, options?: SourceListOptions): Promise<SourceResult<Page<SourceListEntry>>>
 }
 
-/** A reader owns one revision and preparation attempt. Create another reader to refresh. */
+/**
+ * A reader owns one revision and preparation attempt. Create another reader to refresh. Each method returns
+ * `[error, data]`. An operation that the Source cannot run returns `SOURCE_OPERATION_UNSUPPORTED`.
+ */
 export type SourceReader<TSource extends Source = Source> = {
-  revision(): Promise<SourceRevision | undefined>
-  keys(): Promise<Awaited<ReturnType<TSource["getKeys"]>>>
-  get(key: SourceKey<TSource>): Promise<SourceEntry<TSource>>
-  items(): Promise<SourceEntries<TSource>>
-  meta(key: SourceKey<TSource>): Promise<SourceMeta<TSource>>
-  exists(key: SourceKey<TSource>): Promise<boolean>
+  /**
+   * What the loader can do. It never throws. It is right on the first read for a Source value and for a loaded Source
+   * file. Before a Source file loads, each flag is `false`: call `loadCapabilities()` to read the real flags.
+   */
+  readonly capabilities: SourceCapabilities
+  /** Loads the Source and returns its capabilities without reading an item. */
+  loadCapabilities(): Promise<SourceResult<SourceCapabilities>>
+  revision(): Promise<SourceResult<SourceRevision>>
+  keys(): Promise<SourceResult<Awaited<ReturnType<TSource["getKeys"]>>>>
+  get(key: SourceKey<TSource>): Promise<SourceResult<SourceEntry<TSource>>>
+  items(): Promise<SourceResult<SourceEntries<TSource>>>
+  meta(key: SourceKey<TSource>): Promise<SourceResult<SourceMeta<TSource>>>
+  exists(key: SourceKey<TSource>): Promise<SourceResult<boolean>>
 } & (SourceEntry<TSource> extends { content: SourceContent } ? SourceFileMethods<SourceKey<TSource>> : object)

@@ -54,7 +54,7 @@ Each field is a row built from its JSON Schema. The row label is the field name 
 | `string` | Text input. A `maxLength` over 200 gets a text area, where <kbd>⌘</kbd> <kbd>Enter</kbd> saves. The `title` field (or `name`, `label`, `heading`) is the page title above the rows. |
 | `string` with `format: 'date'` | Date field with a calendar, stored as `YYYY-MM-DD`. |
 | `string` with `format: 'date-time'` | Date and time fields in UTC, stored as an ISO string. Zod date fields such as `z.coerce.date()` use this. |
-| `string` with `format: 'uri'`, `'url'`, or `'email'` | URL or email input, with the keyboard and autofill of that format. The Console checks the value when the field loses focus. |
+| `string` with `format: 'uri'`, `'url'`, or `'email'` | URL or email input in property rows, even with a `maxLength` over 200. The input uses the keyboard and autofill of its format. The Console checks the value when the field loses focus. |
 | `enum` | Select. A required `enum`, or one with a default, that has 3 short options or fewer shows all options as a segmented control. Click an option or use the arrow keys. A required field with no value shows no option as chosen. |
 | `number`, `integer` | Number input with `minimum` and `maximum`. |
 | `boolean` | Switch. |

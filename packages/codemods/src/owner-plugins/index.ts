@@ -150,14 +150,15 @@ function option(call: Call, code: string): { property: string | null } | { reaso
   if (!plugin.key) {
     return text === undefined ? { property: null } : { reason: `\`${name}()\` has options, and \`vitehub()\` adds it without options.` }
   }
+  const nest = (value: string) => plugin.nested ? `${plugin.key}: { ${plugin.nested}: ${value} }` : `${plugin.key}: ${value}`
   if (text === undefined) {
     if (plugin.form === "off-or-object") return { property: null }
-    return { property: `${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}` }
+    return { property: nest(plugin.form === "object" && !plugin.nested ? "{}" : "true") }
   }
   if (plugin.form === "boolean" && arg?.type !== "BooleanLiteral") {
     return { reason: `\`vitehub({ ${plugin.key} })\` takes only \`true\` or \`false\`, and \`${name}()\` gets \`${text}\`.` }
   }
-  return { property: arg?.type === "Identifier" && arg.name === plugin.key ? plugin.key : `${plugin.key}: ${text}` }
+  return { property: arg?.type === "Identifier" && arg.name === plugin.key && !plugin.nested ? plugin.key : nest(text) }
 }
 
 function removeImports(code: string, program: File, moved: ReadonlySet<string>): MagicString {
