@@ -576,3 +576,30 @@ test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
     await browser.close();
   }
 });
+
+test("URL and email fields use their own input type without the browser bubble", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { page } = await openSchemaFields(browser, {
+      properties: { website: { type: "string", format: "uri" }, contact: { type: "string", format: "email" } },
+      data: { website: "https://example.com", contact: "team@example.com" },
+    });
+    const attributes = (selector) => page.locator(selector).evaluate((input) => ({
+      type: input.type,
+      inputmode: input.inputMode,
+      autocomplete: input.autocomplete,
+      validates: Boolean(input.form && !input.form.noValidate),
+    }));
+    assert.deepEqual(await attributes("#field-website"), { type: "url", inputmode: "url", autocomplete: "url", validates: false });
+    assert.deepEqual(await attributes("#field-contact"), { type: "email", inputmode: "email", autocomplete: "email", validates: false });
+    await page.locator("#field-website").fill("example dot com");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-website-error").innerText(), "Website must be a valid URL.");
+    await page.locator("#field-contact").fill("team");
+    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-contact-error").innerText(), "Contact must be a valid email address.");
+  } finally {
+    await browser.close();
+  }
+});

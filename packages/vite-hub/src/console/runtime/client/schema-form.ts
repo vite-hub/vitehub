@@ -87,6 +87,13 @@ export function consoleLabelInSentence(label: string): string {
   return label.replace(/\S+/g, word => /^[A-Z0-9]{2,}$/.test(word) ? word : word.toLowerCase())
 }
 
+/** The input attributes of a text field: a `uri`, `url` or `email` format gets its own input type, keyboard and autofill. */
+export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "format">): { autocomplete?: "email" | "url", inputmode?: "email" | "url", type: "email" | "text" | "url" } {
+  if (field.format === "uri" || field.format === "url") return { autocomplete: "url", inputmode: "url", type: "url" }
+  if (field.format === "email") return { autocomplete: "email", inputmode: "email", type: "email" }
+  return { type: "text" }
+}
+
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (record(schema["x-vitehub-blob"])) return "blob"
   if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(value => String(value) === value || Number.isFinite(value))) return "enum"
