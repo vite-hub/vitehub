@@ -1,7 +1,7 @@
 import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { randomId } from "@vite-hub/internal/runtime/random"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
-import { logFailure } from "@vite-hub/internal/runtime/request-log"
+import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import { isScheduleDue } from "./due.ts"
 import { executeSchedule } from "./execute.ts"
@@ -67,6 +67,11 @@ export function startedScheduleIdTime(id: string): number | undefined {
 /** `true` when `id` is a started Schedule id of the Definition `name`. */
 export function isStartedScheduleIdOf(id: string, name: string): boolean {
   return idPattern.exec(id)?.[1] === nameTag(name)
+}
+
+/** The Definition name, of `names`, whose tag is in the started Schedule id `id`. */
+export function startedScheduleNameOf(id: string, names: readonly string[]): string | undefined {
+  return names.find(name => isStartedScheduleIdOf(id, name))
 }
 
 export function windowOf(time: number): number {
@@ -159,17 +164,34 @@ export async function loadStartableDefinition(runtime: StartedScheduleRuntime, n
   return unwrapStartableDefinition(await load?.())
 }
 
+const failingLoads = new Map<string, string>()
+
 /**
  * Runs one occurrence of a started Schedule. The `run` step of the `vitehub/schedule-timers` Workflow calls it, so the
  * Schedule `retries` and `timeout` apply as on every other run, and a failed handler is a failed run, not a failed step.
  */
 export async function runScheduleTimer(registry: ScheduleDefinitionRegistry, timer: ScheduleTimer, scheduledAt: string): Promise<{ runId: string, status: string }> {
-  const definition = await loadStartableDefinition({ registry }, timer.name)
-  if (!definition) throw startedScheduleErrors.SCHEDULE_NOT_STARTABLE({ name: timer.name })
   const pending: PromiseLike<unknown>[] = []
   const waitUntil = (promise: PromiseLike<unknown>) => {
     pending.push(promise)
   }
+  let definition: ScheduleDefinition | undefined
+  try {
+    definition = await loadStartableDefinition({ registry }, timer.name)
+  }
+  catch (cause) {
+    const key = errorCode(cause) ?? (cause instanceof Error ? cause.message : String(cause))
+    if (failingLoads.get(timer.id) !== key) {
+      failingLoads.set(timer.id, key)
+      logFailure({ field: "schedule", fields: { op: "started", name: timer.name, id: timer.id }, level: "error", message: "Started Schedule Definition failed to load", error: cause, waitUntil }, () => {
+        console.error(`[vitehub:schedule] Started Schedule "${timer.id}" of "${timer.name}" skipped ${scheduledAt}, because its Definition failed to load.`, normalizeRuntimeDiagnosticError(cause, { includeStack: true }))
+      })
+    }
+    await Promise.allSettled(pending)
+    return { runId: "", status: "skipped" }
+  }
+  failingLoads.delete(timer.id)
+  if (!definition) throw startedScheduleErrors.SCHEDULE_NOT_STARTABLE({ name: timer.name })
   const [payloadError, payload] = await checkSchedulePayload(timer.name, definition, timer.payload)
   if (payloadError) {
     logFailure({ field: "schedule", fields: { op: "started", name: timer.name, id: timer.id }, level: "error", message: "Started Schedule payload rejected by its schema", error: payloadError, waitUntil }, () => {
@@ -181,6 +203,7 @@ export async function runScheduleTimer(registry: ScheduleDefinitionRegistry, tim
   try {
     const run = await executeSchedule({
       captureHandlerFailure: true,
+      claimed: true,
       definition,
       oneShot: timer.at !== undefined,
       payload,
@@ -195,4 +218,30 @@ export async function runScheduleTimer(registry: ScheduleDefinitionRegistry, tim
   finally {
     await Promise.allSettled(pending)
   }
+}
+
+const scheduleTimerRunRetries = { backoff: "constant", delay: "1m", limit: 5 } as const
+
+/** The steps of a Workflow that the `vitehub/schedule-timers` Workflow uses. */
+export interface ScheduleTimerStep {
+  do: (name: string, options: { retries: typeof scheduleTimerRunRetries }, run: () => Promise<unknown>) => Promise<unknown>
+  sleepUntil: (name: string, date: Date) => Promise<void>
+}
+
+/** Runs one instance of the `vitehub/schedule-timers` Workflow: each occurrence of its window, then the next window. */
+export async function runScheduleTimerInstance(registry: ScheduleDefinitionRegistry, timer: ScheduleTimer, step: ScheduleTimerStep): Promise<void> {
+  for (const at of scheduleTimerOccurrences(timer)) {
+    await step.sleepUntil("wait", new Date(at))
+    await step.do("run", { retries: scheduleTimerRunRetries }, async () => await runScheduleTimer(registry, timer, at))
+  }
+  const next = nextScheduleTimer(timer)
+  if (next) {
+    await step.sleepUntil("window", new Date(next.startAt))
+    await step.do("next window", { retries: scheduleTimerRunRetries }, async () => await startScheduleTimer(next))
+  }
+}
+
+/** The Definition of the `vitehub/schedule-timers` Workflow. The generated `.vitehub/schedule-started/timer.mjs` passes it to `defineWorkflow()`. */
+export function scheduleTimerWorkflow(registry: ScheduleDefinitionRegistry): { run: (event: { payload: ScheduleTimer }, step: ScheduleTimerStep) => Promise<void> } {
+  return { run: async (event, step) => await runScheduleTimerInstance(registry, event.payload, step) }
 }

@@ -4,7 +4,7 @@ import { parseCronExpression } from "cron-schedule"
 
 import { parseScheduledAt } from "./runtime/date.ts"
 import { checkSchedulePayload } from "./payload.ts"
-import { createStartedScheduleId, fromScheduleTimer, isScheduleTimer, isStartedScheduleIdOf, loadStartableDefinition, scheduleTimerInstanceId, startedScheduleIdOfInstance, startedScheduleIdTime, toScheduleTimer, windowOf } from "./runtime/started.ts"
+import { createStartedScheduleId, fromScheduleTimer, isScheduleTimer, isStartedScheduleIdOf, loadStartableDefinition, scheduleTimerInstanceId, startedScheduleIdOfInstance, startedScheduleNameOf, startedScheduleIdTime, toScheduleTimer, windowOf } from "./runtime/started.ts"
 import { scheduleTimerWorkflowName } from "./runtime/started-name.ts"
 import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
@@ -136,10 +136,13 @@ async function fromWorkflow<T>(work: (client: WorkflowClient) => Promise<Result<
   }
 }
 
-function toStartedSchedule(run: WorkflowRun, id: string, name: string | undefined): StartedSchedule {
-  return isScheduleTimer(run.payload)
-    ? fromScheduleTimer(run.payload)
-    : { createdAt: new Date(startedScheduleIdTime(id)!), id, name: name ?? "" }
+function toStartedSchedule(run: WorkflowRun, id: string, name: string): StartedSchedule {
+  return isScheduleTimer(run.payload) ? fromScheduleTimer(run.payload) : { createdAt: new Date(startedScheduleIdTime(id)!), id, name }
+}
+
+function nameOf(id: string, name: string | undefined): string | undefined {
+  if (name !== undefined) return isStartedScheduleIdOf(id, name) ? name : undefined
+  return startedScheduleNameOf(id, Object.keys(getStartedScheduleRuntime()?.registry ?? {}))
 }
 
 function instanceIds(id: string): string[] {
@@ -189,15 +192,14 @@ export async function startStartedSchedule(name: string, options: StartScheduleO
   return startError ? [startError, undefined] : [undefined, schedule]
 }
 
-/** Reads one started Schedule. `name` fills the record where the Workflow driver does not keep the payload. */
+/** Reads one started Schedule. `name` limits it to one Definition. Without `name`, the tag in `id` gives the Definition. */
 export async function getStartedSchedule(id: string, name?: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
-  if (!isString(id) || startedScheduleIdTime(id) === undefined || (name !== undefined && !isStartedScheduleIdOf(id, name))) {
-    return [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id: String(id) }), undefined]
-  }
+  const owner = isString(id) && startedScheduleIdTime(id) !== undefined ? nameOf(id, name) : undefined
+  if (owner === undefined) return [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id: String(id) }), undefined]
   const [error, runs] = await fromWorkflow(client => aliveRuns(client, id))
   if (error) return [error, undefined]
   const run = runs.find(entry => isScheduleTimer(entry.payload)) ?? runs[0]
-  return run ? [undefined, toStartedSchedule(run, id, name)] : [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id }), undefined]
+  return run ? [undefined, toStartedSchedule(run, id, owner)] : [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id }), undefined]
 }
 
 /** Lists the started Schedules, oldest first. `name` keeps the Schedules of one Definition. */
@@ -220,7 +222,8 @@ export async function listStartedSchedules(options: { name?: string } = {}): Pro
     for (const [id, instanceId] of alive) {
       const [getError, run] = await client.get(instanceId)
       if (getError) return [getError, undefined]
-      if (aliveStatuses.has(run.status)) found.push(toStartedSchedule(run, id, options.name))
+      const owner = nameOf(id, options.name)
+      if (owner !== undefined && aliveStatuses.has(run.status)) found.push(toStartedSchedule(run, id, owner))
     }
     return [undefined, found]
   })

@@ -1,23 +1,22 @@
-import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
-import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions } from "../src/discovery.ts"
+import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions, scheduleTimerWorkflowContributions } from "../src/discovery.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
-import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
+import { createStartedScheduleId, isStartedScheduleIdOf, startedScheduleNameOf } from "../src/runtime/started.ts"
 import { useSchedule } from "../src/schedule.ts"
+import { advanceTo, installInlineStartedSchedules } from "./started-runtime.ts"
 
 import type { ScheduleRunContext } from "../src/types.ts"
 
 const directories: string[] = []
 
 afterEach(async () => {
+  vi.useRealTimers()
   resetScheduleRuntime()
   vi.restoreAllMocks()
   await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
@@ -29,14 +28,10 @@ async function createTempDir(prefix: string) {
   return dir
 }
 
-function tick(scheduledAt: Date): Promise<void> {
-  return runStartedSchedules({ scheduledAt, waitUntil: () => {} })
-}
-
 function installReminder() {
   const calls: ScheduleRunContext[] = []
   const reminder = defineSchedule({ run: (context) => { calls.push(context) } })
-  installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
+  installInlineStartedSchedules({ reminder: async () => ({ default: reminder }) })
   return calls
 }
 
@@ -53,29 +48,40 @@ describe("defineSchedule without cron", () => {
 })
 
 describe("discovery of Definitions without cron", () => {
-  it("lists them apart and adds the tick Schedule that wakes them each minute", async () => {
+  it("lists them apart and contributes the vitehub/schedule-timers Workflow that runs them", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-")
     await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
     await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n")
     await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
 
-    const definitions = discoverScheduleDefinitions({ rootDir })
-    expect(definitions.map(definition => definition.name)).toEqual(["daily", "vitehub/started-schedules"])
-    const tickFile = definitions[1]!.handler
-    expect(tickFile).toBe(join(rootDir, ".vitehub", "schedule-started", "tick.mjs"))
-    expect(definitions[1]).toMatchObject({ contributor: "@vite-hub/schedule", manual: true, source: "vite-plugin-contribution" })
-    expect(await readFile(tickFile, "utf8")).toContain("export default defineSchedule({ cron: \"* * * * *\", run: runStartedSchedules })")
-
+    expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toMatchObject([{ name: "reminder", startable: true }])
+    const timerFile = join(rootDir, ".vitehub", "schedule-started", "timer.mjs")
+    expect(scheduleTimerWorkflowContributions({ rootDir })).toMatchObject([{ definition: { export: "default", module: timerFile }, name: "vitehub/schedule-timers" }])
+    const source = await readFile(timerFile, "utf8")
+    expect(source).toContain("export default defineWorkflow(scheduleTimerWorkflow(registry))")
+    expect(source).toContain("\"reminder\": () => import(")
   })
 
-  it("adds no tick when every Definition has a cron", async () => {
+  it("contributes no Workflow when every Definition has a cron", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-none-")
     await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
     await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
 
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toEqual([])
+    expect(scheduleTimerWorkflowContributions({ rootDir })).toEqual([])
+  })
+})
+
+describe("started Schedule ids", () => {
+  it("carry a tag of the Definition name, so every host reads the name back", () => {
+    const id = createStartedScheduleId("reminder")
+    expect(id).toMatch(/^sched_[0-9a-f]{8}_[0-9a-z]+_[0-9a-z]+$/)
+    expect(isStartedScheduleIdOf(id, "reminder")).toBe(true)
+    expect(isStartedScheduleIdOf(id, "digest")).toBe(false)
+    expect(startedScheduleNameOf(id, ["digest", "reminder"])).toBe("reminder")
+    expect(startedScheduleNameOf(id, ["digest"])).toBeUndefined()
   })
 })
 
@@ -142,38 +148,32 @@ describe("useSchedule(name).start()", () => {
     expect((await useSchedule("reminder").start({ at: new Date(), payload: cycle }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
   })
 
-  it.each(["list", "load"] as const)("catches up a minute after a transient %s failure without repeating successful runs", async (failure) => {
+  it("skips one occurrence when the Definition fails to load, and keeps the Schedule", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-08T08:58:30Z") })
     const calls: string[] = []
-    const store = createMemoryStartedScheduleStore()
     const reminder = defineSchedule({ run: ({ scheduledAt }) => { calls.push(scheduledAt.toISOString()) } })
     const load = vi.fn(async () => reminder)
-    installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: load }, store })
-    vi.useFakeTimers({ now: new Date("2026-11-08T08:58:00Z"), toFake: ["Date"] })
-    await useSchedule("reminder").start({ cron: "0 9 * * *" })
-    vi.useRealTimers()
-    await tick(new Date("2026-11-08T08:59:00Z"))
-    const error = new Error("temporary failure")
-    if (failure === "list") vi.spyOn(store, "list").mockRejectedValueOnce(error)
-    else load.mockRejectedValueOnce(error)
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    const failed = tick(new Date("2026-11-08T09:00:00Z"))
-    if (failure === "list") await expect(failed).rejects.toThrow("temporary failure")
-    else await failed
-    await tick(new Date("2026-11-08T09:01:00Z"))
-    await tick(new Date("2026-11-08T09:02:00Z"))
-    expect(calls).toEqual(["2026-11-08T09:00:00.000Z"])
+    installInlineStartedSchedules({ reminder: load })
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const [, schedule] = await useSchedule("reminder").start({ cron: "* * * * *" })
+    load.mockRejectedValueOnce(new Error("temporary failure"))
+    await advanceTo("2026-11-08T09:01:00Z")
+    expect(calls).toEqual(["2026-11-08T09:00:00.000Z", "2026-11-08T09:01:00.000Z"])
+    expect(log).toHaveBeenCalledOnce()
+    expect((await useSchedule("reminder").get(schedule!.id))[1]).toMatchObject({ cron: "* * * * *", id: schedule!.id })
+    await useSchedule("reminder").cancel(schedule!.id)
   })
 
   it("runs a one-time Schedule once at `at` with its payload, then removes it", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-08T08:58:00Z") })
     const calls = installReminder()
     const [error, schedule] = await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z", payload: { text: "Call Ana" } })
     expect(error).toBeUndefined()
     expect(schedule).toMatchObject({ at: new Date("2026-11-08T09:00:00Z"), payload: { text: "Call Ana" }, name: "reminder" })
 
-    await tick(new Date("2026-11-08T08:59:00Z"))
+    await advanceTo("2026-11-08T08:59:59Z")
     expect(calls).toHaveLength(0)
-    await tick(new Date("2026-11-08T09:00:00Z"))
-    await tick(new Date("2026-11-08T09:01:00Z"))
+    await advanceTo("2026-11-08T09:01:00Z")
     expect(calls).toHaveLength(1)
     expect(calls[0]).toMatchObject({ attempt: 1, id: `srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, payload: { text: "Call Ana" }, scheduledAt: new Date("2026-11-08T09:00:00Z") })
 
@@ -184,71 +184,32 @@ describe("useSchedule(name).start()", () => {
 
   it("runs a cron Schedule in its time zone until it is cancelled", async () => {
     const calls = installReminder()
-    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z"), toFake: ["Date"] })
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z") })
     const [, schedule] = await useSchedule("reminder").start({ cron: "0 9 * * *", timeZone: "Europe/Madrid" })
-    vi.useRealTimers()
 
-    await tick(new Date("2026-07-15T06:00:00Z"))
-    await tick(new Date("2026-07-15T07:00:00Z"))
+    await advanceTo("2026-07-15T07:30:00Z")
     expect(calls.map(call => call.scheduledAt.toISOString())).toEqual(["2026-07-15T07:00:00.000Z"])
 
     const [, cancelled] = await useSchedule("reminder").cancel(schedule!.id)
     expect(cancelled?.id).toBe(schedule!.id)
-    await tick(new Date("2026-07-16T07:00:00Z"))
+    await advanceTo("2026-07-16T07:30:00Z")
     expect(calls).toHaveLength(1)
     expect((await useSchedule("reminder").cancel(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
   })
 
-  it("records a failed handler as a failed run and does not fail the tick", async () => {
+  it("records a failed handler as a failed run and does not fail the Workflow instance", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-08T08:59:00Z") })
     const failing = defineSchedule({ run: () => { throw new Error("boom") } })
-    installStartedSchedules({ registry: { failing: async () => failing }, store: createMemoryStartedScheduleStore() })
+    installInlineStartedSchedules({ failing: async () => failing })
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const [, schedule] = await useSchedule("failing").start({ at: "2026-11-08T09:00:00Z" })
 
-    await expect(tick(new Date("2026-11-08T09:00:00Z"))).resolves.toBeUndefined()
+    await advanceTo("2026-11-08T09:00:30Z")
     const [run] = await getScheduleRunStore().listRuns({ scheduleId: schedule!.id })
     expect(run).toMatchObject({ error: { message: "boom" }, status: "failed" })
     expect(log).not.toHaveBeenCalled()
   })
 })
-
-const execFileAsync = promisify(execFile)
-const runtimeEntry = fileURLToPath(new URL("../dist/runtime.js", import.meta.url))
-const rootEntry = fileURLToPath(new URL("../dist/index.js", import.meta.url))
-
-const restartScript = `
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-import { mock } from "node:test"
-const [runtimeEntry, rootEntry, storeDir, phase, now] = process.argv.slice(2)
-mock.timers.enable({ apis: ["Date"], now: Date.parse(now) })
-const runtime = await import(runtimeEntry)
-const root = await import(rootEntry)
-const file = key => join(storeDir, encodeURIComponent(key))
-const kvStore = {
-  async delete(key) { await rm(file(key), { force: true }) },
-  async get(key) { try { return JSON.parse(await readFile(file(key), "utf8")) } catch { return undefined } },
-  async has(key) { return (await readdir(storeDir)).includes(encodeURIComponent(key)) },
-  async keys(base) { return (await readdir(storeDir)).map(decodeURIComponent).filter(key => key.startsWith(base)) },
-  async set(key, value) { await writeFile(file(key), JSON.stringify(value)) },
-}
-await mkdir(storeDir, { recursive: true })
-const ran = []
-const reminder = root.defineSchedule({ run: context => { ran.push({ payload: context.payload, scheduledAt: context.scheduledAt.toISOString() }) } })
-runtime.setScheduleRunStore(runtime.createKVScheduleRunStore({ kvStore }))
-runtime.installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: async () => reminder }, store: runtime.createKVStartedScheduleStore({ kvStore }) })
-if (phase === "start") {
-  const [error, once] = await root.useSchedule("reminder").start({ at: new Date(Date.parse(now) + 60_000), payload: "once" })
-  const [error2, every] = await root.useSchedule("reminder").start({ cron: "* * * * *", payload: "every minute" })
-  if (error || error2) throw error ?? error2
-  console.log(JSON.stringify({ every: every.id, once: once.id }))
-}
-else {
-  await runtime.runStartedSchedules({ scheduledAt: new Date(now), waitUntil: () => {} })
-  const [, left] = await root.useSchedule("reminder").list()
-  console.log(JSON.stringify({ left: left.items.map(schedule => schedule.payload), ran }))
-}
-`
 
 describe("a stored payload that a tighter schema rejects", () => {
   it("fails once per occurrence and does not replay earlier minutes on the next wake", async () => {
@@ -266,43 +227,38 @@ describe("a stored payload that a tighter schema rejects", () => {
     }
     const calls: unknown[] = []
     const reminder = defineSchedule({ run: (context) => { calls.push(context.payload) }, schema })
-    installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z") })
+    installInlineStartedSchedules({ reminder: async () => ({ default: reminder }) })
     vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z"), toFake: ["Date"] })
-    await useSchedule("reminder").start({ cron: "* * * * *", payload: { ok: true } })
-    vi.useRealTimers()
+    const [, schedule] = await useSchedule("reminder").start({ cron: "* * * * *", payload: { ok: true } })
     accept = false
 
     for (const minute of ["12:01", "12:02", "12:03"]) {
       checks = 0
-      await tick(new Date(`2026-07-14T${minute}:00Z`))
+      await advanceTo(`2026-07-14T${minute}:30Z`)
       expect(checks).toBe(1)
     }
     accept = true
-    await tick(new Date("2026-07-14T12:04:00Z"))
+    await advanceTo("2026-07-14T12:04:30Z")
     expect(calls).toHaveLength(1)
+    await useSchedule("reminder").cancel(schedule!.id)
   })
 })
 
-describe("started Schedules across a process restart", () => {
-  it("keep their store, run when due in the next process, and catch up minutes that no process checked", async () => {
-    const dir = await createTempDir("vitehub-schedule-restart-")
-    const script = join(dir, "restart.mjs")
-    await writeFile(script, restartScript)
-    const storeDir = join(dir, "kv")
-    const node = (phase: string, now: string) => execFileAsync(process.execPath, [script, runtimeEntry, rootEntry, storeDir, phase, now])
-
-    const now = new Date("2026-12-05T10:37:00.000Z")
-    await node("start", now.toISOString())
-    const later = new Date(now.getTime() + 2 * 60_000)
-    const { stdout } = await node("tick", later.toISOString())
-    const result = JSON.parse(stdout) as { left: unknown[], ran: Array<{ payload: unknown, scheduledAt: string }> }
-
-    expect(result.ran.filter(run => run.payload === "once")).toHaveLength(1)
-    expect(result.ran.filter(run => run.payload === "every minute").map(run => run.scheduledAt).sort()).toEqual([
-      new Date(now.getTime() + 60_000).toISOString(),
-      later.toISOString(),
+describe("a cron Schedule across Workflow windows", () => {
+  it("chains the next instance at the end of each window and keeps one id", async () => {
+    vi.useFakeTimers({ now: new Date("2026-07-14T05:58:30Z") })
+    const calls = installReminder()
+    const [, schedule] = await useSchedule("reminder").start({ cron: "*/1 * * * *" })
+    await advanceTo("2026-07-14T06:01:30Z")
+    expect(calls.map(call => call.scheduledAt.toISOString())).toEqual([
+      "2026-07-14T05:59:00.000Z",
+      "2026-07-14T06:00:00.000Z",
+      "2026-07-14T06:01:00.000Z",
     ])
-    expect(result.left).toEqual(["every minute"])
+    expect((await useSchedule("reminder").get(schedule!.id))[1]?.id).toBe(schedule!.id)
+    expect((await useSchedule("reminder").cancel(schedule!.id))[0]).toBeUndefined()
+    await advanceTo("2026-07-14T06:05:00Z")
+    expect(calls).toHaveLength(3)
   })
 })

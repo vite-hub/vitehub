@@ -5,8 +5,8 @@ import { useSchedule } from "../src/index.ts"
 import { executeSchedule } from "../src/runtime/execute.ts"
 import { executeStaticSchedule } from "../src/runtime/static.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
-import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
+import { installInlineStartedSchedules } from "./started-runtime.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ScheduleRunContext } from "../src/types.ts"
@@ -117,18 +117,16 @@ describe("defineSchedule({ run, schema })", () => {
   it("checks the payload of start() and run() and passes the schema output", async () => {
     const payloads: unknown[] = []
     const reminder = defineSchedule({ schema: reminderSchema, run: ({ payload }) => { payloads.push(payload) } })
-    const store = createMemoryStartedScheduleStore()
-    installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store })
+    installInlineStartedSchedules({ reminder: async () => ({ default: reminder }) })
     const handle = useSchedule("reminder")
 
     const [invalid] = await handle.start({ at: "2030-01-01T09:00:00Z", payload: { name: "x" } })
     expect(invalid?.code).toBe("SCHEDULE_PAYLOAD_INVALID")
-    expect(await store.list()).toEqual([])
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
 
     const [, started] = await handle.start({ at: "2026-01-01T09:00:00Z", payload: { email: "A@B.C" } })
     expect(started?.payload).toEqual({ email: "A@B.C" })
-    await runStartedSchedules({ scheduledAt: new Date("2026-01-01T09:00:00Z"), waitUntil: vi.fn() })
-    expect(payloads).toEqual([{ email: "A@B.C", lower: "a@b.c" }])
+    await vi.waitFor(() => expect(payloads).toEqual([{ email: "A@B.C", lower: "a@b.c" }]))
 
     expect((await handle.run({ payload: { name: "x" } }))[0]?.code).toBe("SCHEDULE_PAYLOAD_INVALID")
     const [error, run] = await handle.run({ payload: { email: "Q@R.S" } })
@@ -146,35 +144,29 @@ describe("defineSchedule({ run, schema })", () => {
       },
     }
     const payloads: unknown[] = []
-    const store = createMemoryStartedScheduleStore()
-    installStartedSchedules({ registry: { due: async () => ({ default: defineSchedule({ schema: isoDate, run: ({ payload }) => { payloads.push(payload) } }) }) }, store })
+    installInlineStartedSchedules({ due: async () => ({ default: defineSchedule({ schema: isoDate, run: ({ payload }) => { payloads.push(payload) } }) }) })
 
     const [error, started] = await useSchedule("due").start({ at: "2026-01-01T09:00:00Z", payload: "2026-02-01T00:00:00.000Z" })
     expect(error).toBeUndefined()
     expect(started?.payload).toBe("2026-02-01T00:00:00.000Z")
-    await runStartedSchedules({ scheduledAt: new Date("2026-01-01T09:00:00Z"), waitUntil: vi.fn() })
-    expect(payloads).toEqual([new Date("2026-02-01T00:00:00.000Z")])
+    await vi.waitFor(() => expect(payloads).toEqual([new Date("2026-02-01T00:00:00.000Z")]))
   })
 
   it("checks an omitted payload and stores no timer when the schema refuses it", async () => {
     const reminder = defineSchedule({ schema: reminderSchema, run: () => {} })
-    const store = createMemoryStartedScheduleStore()
-    installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store })
+    installInlineStartedSchedules({ reminder: async () => ({ default: reminder }) })
 
     expect((await useSchedule("reminder").start({ at: "2030-01-01T09:00:00Z" }))[0]?.code).toBe("SCHEDULE_PAYLOAD_INVALID")
-    expect(await store.list()).toEqual([])
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
   })
 
   it("returns a throwing schema and a failed Definition import as errors", async () => {
     const cause = new Error("refinement failed")
     const throwing: StandardSchemaV1<unknown, unknown> = { "~standard": { validate: async () => { throw cause }, vendor: "test", version: 1 } }
     const importError = new Error("module failed")
-    installStartedSchedules({
-      registry: {
-        broken: async () => { throw importError },
-        strict: async () => ({ default: defineSchedule({ schema: throwing, run: () => {} }) }),
-      },
-      store: createMemoryStartedScheduleStore(),
+    installInlineStartedSchedules({
+      broken: async () => { throw importError },
+      strict: async () => ({ default: defineSchedule({ schema: throwing, run: () => {} }) }),
     })
 
     for (const result of [await useSchedule("strict").start({ at: "2030-01-01T09:00:00Z", payload: 1 }), await useSchedule("strict").run({ payload: 1 })]) {

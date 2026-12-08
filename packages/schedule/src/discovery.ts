@@ -209,26 +209,13 @@ function timerWorkflowSource(definitions: readonly DiscoveredScheduleDefinition[
   const resolveEntry = (specifier: string) => JSON.stringify(fileURLToPath(import.meta.resolve(specifier)).replace(/\\/g, "/"))
   return [
     `import { defineWorkflow } from ${resolveEntry("@vite-hub/workflow")}`,
-    `import { nextScheduleTimer, runScheduleTimer, scheduleTimerOccurrences, startScheduleTimer } from ${resolveEntry("@vite-hub/schedule/internal/runtime")}`,
+    `import { scheduleTimerWorkflow } from ${resolveEntry("@vite-hub/schedule/internal/runtime")}`,
     "",
     "const registry = {",
     ...definitions.map(definition => `  ${JSON.stringify(definition.name)}: () => import(${JSON.stringify(definition.handler.replace(/\\/g, "/"))}),`),
     "}",
     "",
-    "export default defineWorkflow({",
-    "  async run(event, step) {",
-    "    const timer = event.payload",
-    "    for (const at of scheduleTimerOccurrences(timer)) {",
-    "      await step.sleepUntil(\"wait\", new Date(at))",
-    "      await step.do(\"run\", { retries: { limit: 0 } }, async () => await runScheduleTimer(registry, timer, at))",
-    "    }",
-    "    const next = nextScheduleTimer(timer)",
-    "    if (next) {",
-    "      await step.sleepUntil(\"window\", new Date(next.startAt))",
-    "      await step.do(\"next window\", async () => await startScheduleTimer(next))",
-    "    }",
-    "  },",
-    "})",
+    "export default defineWorkflow(scheduleTimerWorkflow(registry))",
     "",
   ].join("\n")
 }

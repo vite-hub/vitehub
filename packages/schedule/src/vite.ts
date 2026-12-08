@@ -228,6 +228,11 @@ function isScheduleDatabaseOwner(plugin: Plugin): plugin is Plugin & {
     && typeof plugin.api.getDefaultDatabaseName === "function" && typeof plugin.api.whenConfigResolved === "function"
 }
 
+function assertScheduleWorkflowPlugin(plugins: readonly unknown[] | undefined, startable: readonly DiscoveredScheduleDefinition[]): void {
+  if (!startable.length || hasVitePlugin(plugins, "@vite-hub/workflow/vite")) return
+  throw scheduleErrorDiagnostics.SCHEDULE_WORKFLOW_MISSING({ names: startable.map(definition => JSON.stringify(definition.name)).join(", ") })
+}
+
 function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): boolean {
   return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isObject(plugin) && plugin.name === name)
 }
@@ -1064,6 +1069,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const roots = resolveSchedulePluginRoots(config.root || process.cwd(), options)
       contributions = await collectPluginScheduleContributions(config.plugins, roots)
+      if (command === "build") assertScheduleWorkflowPlugin(config.plugins, discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot }))
       const definitions = discoverScheduleDefinitions({
         contributions,
         rootDir: roots.viteRoot,

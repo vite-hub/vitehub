@@ -33,7 +33,7 @@ defineScheduleConformanceSuite({
   },
   name: "process",
   async setup(definitions) {
-    const registry = prepareHostRuntime(definitions, processScheduleCapabilities)
+    const registry = prepareHostRuntime(definitions, "process")
     controller = await installProcessScheduleRuntime({ catchUpMs: 0, intervalMs, registry, scheduleRunStore: getScheduleRunStore() })
   },
   async teardown() {

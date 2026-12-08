@@ -82,7 +82,6 @@ it("writes the Schedule names when Vite loads the config", async () => {
       "  interface ScheduleRegistry {",
       '    "daily-report": typeof import("../server/schedules/daily-report.ts").default',
       '    "reminder": typeof import("../server/schedules/reminder.ts").default',
-      '    "vitehub/started-schedules": true',
       "  }",
       "}",
       "",

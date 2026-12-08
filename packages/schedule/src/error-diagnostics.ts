@@ -169,6 +169,10 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `useSchedule(name).start()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
       fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its `run`.",
     },
+    SCHEDULE_WORKFLOW_MISSING: {
+      why: ({ names }: { names: string }) => `The Schedule Definitions ${names} have no \`cron\`, so only \`useSchedule(name).start()\` runs them. Started Schedules run on the \`vitehub/schedule-timers\` Workflow, and this build has no Workflow plugin.`,
+      fix: "Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or add the `hubWorkflow()` plugin. Or give each of these Definitions a `cron`.",
+    },
     SCHEDULE_RUNTIME_CATCH_UP_INVALID: {
       why: "Schedule Process Runtime catchUpMs must be a non-negative number.",
       fix: "Set `runtime.catchUpMs` in `hubSchedule()` or in `vitehub({ schedule })` to a number of 0 or more, or remove it to use one hour (`3600000`).",

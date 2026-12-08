@@ -7,8 +7,8 @@ import { scheduleOperations } from "../src/operations.ts"
 import { executeStaticSchedule } from "../src/runtime/execute.ts"
 import { summarizeScheduleRun } from "../src/runtime/operations.ts"
 import { registerProcessScheduleDefinitions, resetScheduleRuntime, setHostScheduleInventory, setProcessScheduleRuntimeInstallation, setScheduleRunStore, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
-import { createMemoryStartedScheduleStore, installStartedSchedules } from "../src/runtime/started.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
+import { installInlineStartedSchedules } from "./started-runtime.ts"
 
 import type { OperationAccess } from "@vite-hub/internal/operations"
 import type { ScheduleRunFunction } from "../src/types.ts"
@@ -42,7 +42,7 @@ afterEach(() => {
 
 describe("schedule operations", () => {
   it("reports a failed Process Runtime install from schedule.start as unavailable", async () => {
-    installStartedSchedules({ registry: { reminder: async () => defineSchedule({ run: () => {} }) }, store: createMemoryStartedScheduleStore() })
+    installInlineStartedSchedules({ reminder: async () => defineSchedule({ run: () => {} }) })
     setProcessScheduleRuntimeInstallation(Promise.reject(new Error("runtime did not install")))
 
     expect(await call("start", { name: "reminder", cron: "0 9 * * *" })).toMatchObject({ code: "SCHEDULE_RUNTIME_INSTALL_FAILED", ok: false, status: 503 })
@@ -235,7 +235,6 @@ describe("schedule operations", () => {
     registerProcessScheduleDefinitions(new Map([
       ["digest", { cron: "0 9 * * 1-5", timeZone: "Europe/Copenhagen" }],
       ["pr-upkeep", { cron: "*/15 * * * *" }],
-      ["vitehub/started-schedules", { cron: "* * * * *" }],
     ]))
     const format = scheduleListFormatter()
 
@@ -273,7 +272,8 @@ describe("schedule operations", () => {
   })
 
   it("start, list, and cancel the Schedules that code starts", async () => {
-    installStartedSchedules({ registry: { reminder: async () => defineSchedule({ run: () => {} }) }, store: createMemoryStartedScheduleStore() })
+    vi.useFakeTimers({ now: new Date("2026-11-07T00:00:00Z"), toFake: ["Date"] })
+    installInlineStartedSchedules({ reminder: async () => defineSchedule({ run: () => {} }) })
 
     const started = await call("start", { at: "2026-11-08T09:00:00Z", name: "reminder", payload: { text: "hi" } })
     expect(started).toMatchObject({ ok: true, value: { schedule: { at: "2026-11-08T09:00:00.000Z", name: "reminder", payload: { text: "hi" } } } })

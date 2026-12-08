@@ -11,6 +11,11 @@ export type ScheduleDriver = "cloudflare" | "deno" | "netlify" | "process" | "ve
  * returns `SCHEDULE_OPERATION_UNSUPPORTED` with the reason.
  */
 export type ScheduleCapabilities = Readonly<{
+  /**
+   * `get()` and `list()` return `at`, `cron`, `timeZone` and `payload` of a started Schedule. When it is `false`, they
+   * return only `id`, `name` and `createdAt`, because the Workflow driver does not return the payload of an instance.
+   */
+  details: boolean
   /** A wake after a restart or a missed tick runs the occurrences that no wake ran. */
   catchUp: boolean
   /** The host keeps a record of each run, which `vitehub schedule runs` and the Console read. */
@@ -22,21 +27,24 @@ export type ScheduleCapabilities = Readonly<{
 }>
 
 /** The Process Runtime on Node: it wakes each minute, keeps runs in KV, and catches up. */
-export const processScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("process", { catchUp: true, history: true, list: true, start: true })
+export const processScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("process", { catchUp: true, details: true, history: true, list: true, start: true })
 
 /** Cloudflare Cron Triggers, through the Nitro build. */
-export const cloudflareScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("cloudflare", { catchUp: false, history: true, list: false, start: true }, {
+export const cloudflareScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("cloudflare", { catchUp: false, details: false, history: true, list: false, start: true }, {
   catchUp: "Each Cron Trigger checks its own minute only, so a minute that does not fire does not run later.",
+  details: "The Cloudflare Workflow binding does not return the payload of an instance, so `get()` returns only `id`, `name` and `createdAt`.",
   list: "The Cloudflare Workflow binding cannot list instances.",
 })
 
 /** Vercel Cron Jobs, through the Nitro build. */
-export const vercelScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("vercel", { catchUp: false, history: true, list: true, start: true }, {
+export const vercelScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("vercel", { catchUp: false, details: false, history: true, list: true, start: true }, {
+  details: "The Vercel Workflow DevKit does not return the input of a run, so `get()` and `list()` return only `id`, `name` and `createdAt`.",
   catchUp: "Vercel Cron calls the route for the current time only, so a call that does not happen does not run later.",
 })
 
 /** Netlify Scheduled Functions. */
-export const netlifyScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("netlify", { catchUp: false, history: false, list: false, start: false }, {
+export const netlifyScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("netlify", { catchUp: false, details: false, history: false, list: false, start: false }, {
+  details: "Netlify has no Workflow driver, and started Schedules run on Workflow.",
   catchUp: "Netlify calls a scheduled function for the current time only, so a call that does not happen does not run later.",
   history: "Netlify scheduled functions record no runs.",
   list: "Netlify has no Workflow driver, and started Schedules run on Workflow.",
@@ -44,7 +52,8 @@ export const netlifyScheduleCapabilities: ScheduleCapabilities = defineDriverCap
 })
 
 /** `Deno.cron`, which `.output/schedule/deno-cron.mjs` registers. */
-export const denoScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("deno", { catchUp: false, history: false, list: false, start: false }, {
+export const denoScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("deno", { catchUp: false, details: false, history: false, list: false, start: false }, {
+  details: "The Deno.cron output runs without Nitro plugins, so it has no Workflow for started Schedules.",
   catchUp: "Deno.cron calls the handler for the current time only, so a tick that does not happen does not run later.",
   history: "The Deno.cron output runs without Nitro plugins, so it records no runs.",
   list: "The Deno.cron output runs without Nitro plugins, so it has no Workflow for started Schedules.",

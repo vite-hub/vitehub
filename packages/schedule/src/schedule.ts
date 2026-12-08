@@ -84,7 +84,7 @@ function createScheduleClient(name: string): ScheduleClient {
       return error ? [error, undefined] : await getStartedSchedule(id, name)
     },
     async list(options = {}) {
-      const error = unsupported("start") ?? unsupported("list")
+      const error = unsupported("list") ?? unsupported("start")
       if (error) return [error, undefined]
       const [storeError, schedules] = await listStartedSchedules({ name })
       return storeError ? [storeError, undefined] : pageOf(schedules, options)
