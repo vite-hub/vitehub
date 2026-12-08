@@ -71,7 +71,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_R0024: {
       ...dynamicError,
-      fix: "Set Schedule `runtime.leaseTtlMs` and `runtime.intervalMs` to numbers greater than zero, with `intervalMs` at most 60000, and `runtime.catchUpMs` to 0 or more. Or omit them to use the defaults.",
+      fix: "Set Schedule `runtime.leaseTtl` and `runtime.interval` to durations longer than zero, such as `\"1m\"`, with `interval` at most `\"1m\"`, and `runtime.catchUp` to a duration of `\"0s\"` or more. Or omit them to use the defaults.",
     },
     SCHEDULE_R0025: {
       ...dynamicError,
@@ -123,7 +123,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_B0003: {
       ...dynamicError,
-      fix: "Set `runtime.intervalMs` in `hubSchedule()` or in `vitehub({ schedule })` to a number greater than 0 and not more than `60000`, or remove it to use `60000`.",
+      fix: "Set `runtime.interval` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and at most `\"1m\"`, such as `\"30s\"`, or remove it to use `\"1m\"`.",
     },
     SCHEDULE_B0004: {
       ...dynamicError,
@@ -147,7 +147,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_B0009: {
       ...dynamicError,
-      fix: "Set Schedule `runtime.leaseTtlMs` to a finite number greater than zero, or omit it to use the 60000 ms default.",
+      fix: "Set Schedule `runtime.leaseTtl` to a duration longer than zero, such as `\"1m\"`, or omit it to use the `\"1m\"` default.",
     },
     SCHEDULE_CRON_UNSUPPORTED: {
       why: ({ cron, reason, where }: { cron: string, reason: string, where: string }) => `${where} uses cron "${cron}", which the Schedule runtime cannot read: ${reason}`,
@@ -162,16 +162,12 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run one server only, or add a Postgres Database so that more than one server runs each occurrence once.",
     },
     SCHEDULE_RETENTION_TOO_SHORT: {
-      why: ({ catchUpMs, retention }: { catchUpMs: number, retention: string }) => `Schedule \`retention\` is ${retention}, which is zero or shorter than the ${catchUpMs} ms that catch-up and restart recovery read back.`,
-      fix: "Set `retention` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and not shorter than `runtime.catchUpMs`, or remove it to use the greater of 30 days and `runtime.catchUpMs`.",
+      why: ({ catchUp, retention }: { catchUp: string, retention: string }) => `Schedule \`retention\` is ${retention}, which is zero or shorter than the ${catchUp} that catch-up and restart recovery read back.`,
+      fix: "Set `retention` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and not shorter than `runtime.catchUp`, or remove it to use the greater of 30 days and `runtime.catchUp`.",
     },
     SCHEDULE_RUNS_IN_WORKER_MEMORY: {
       why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `useSchedule(name).start()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
       fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its `run`.",
-    },
-    SCHEDULE_RUNTIME_CATCH_UP_INVALID: {
-      why: "Schedule Process Runtime catchUpMs must be a non-negative number.",
-      fix: "Set `runtime.catchUpMs` in `hubSchedule()` or in `vitehub({ schedule })` to a number of 0 or more, or remove it to use one hour (`3600000`).",
     },
     SCHEDULE_WORKFLOW_MISSING: {
       why: ({ names }: { names: string }) => `The Schedule Definitions ${names} have no \`cron\`, so only \`useSchedule(name).start()\` runs them. Started Schedules run on the \`vitehub/schedule-timers\` Workflow, and this build has no Workflow plugin.`,
