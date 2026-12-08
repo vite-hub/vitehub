@@ -27,7 +27,7 @@ defineScheduleConformanceSuite({
   name: "cloudflare",
   async setup(definitions) {
     hostEnv("cloudflare")
-    registry = prepareHostRuntime(definitions, cloudflareScheduleCapabilities)
+    registry = prepareHostRuntime(definitions, "cloudflare")
   },
   async teardown() {
     vi.unstubAllEnvs()

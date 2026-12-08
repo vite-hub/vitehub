@@ -13,7 +13,6 @@ import { isScheduleDate, validateScheduledAt } from "./date.ts"
 import { cronWithWeekdayNames, isScheduleDue, latestCronMinute } from "./due.ts"
 import { isLoggedScheduleError, logScheduleRun, rememberLoggedScheduleError } from "./log.ts"
 import { toRunId } from "./run-id.ts"
-import { startedSchedulesTickName } from "./started-name.ts"
 
 export { cronWithWeekdayNames }
 
@@ -200,7 +199,6 @@ export async function executeStaticSchedule(options: ExecuteStaticScheduleOption
       if (final) await emitRunFailed({ event: "schedule.failed", schedule: options.name, runId, error: toRunFailedError(error), failedAt: new Date().toISOString() })
     })
   }
-  if (options.name === startedSchedulesTickName) return await execute()
   const run = { name: options.name, source: "static" as const, scheduledAt }
   const startedAt = performance.now()
   return await runWithScheduleWaitUntil(async (waitUntil) => {

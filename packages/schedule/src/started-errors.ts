@@ -41,12 +41,12 @@ export const startedScheduleErrors: ErrorCatalog<StartedScheduleErrorCodes> = /*
       fix: "Read `error.cause` or the server startup log, fix the install error, then restart the server.",
     },
     SCHEDULE_STORE_FAILED: {
-      why: "The store of started Schedules failed. `error.cause` has the store error.",
-      fix: "Check that KV is enabled and reachable from this server, then try again.",
+      why: "The Workflow that runs started Schedules failed. `error.cause` has the Workflow error.",
+      fix: "Read `error.cause`, check that the Workflow driver of this server is reachable, then try again.",
     },
     SCHEDULE_STORE_MISSING: {
-      why: "This server has no store for started Schedules.",
-      fix: "Add a Schedule Definition without `cron` in `server/schedules/`, enable `kv`, and build with Nitro. On Node, also set `schedule: { runtime: { driver: \"process\" } }`.",
+      why: "This server cannot run started Schedules. They run on the `vitehub/schedule-timers` Workflow, and this build has no such Workflow.",
+      fix: "Add a Schedule Definition without `cron` in `server/schedules/`, enable `workflow` in `vitehub()`, and build with Nitro.",
     },
   },
 })

@@ -16,7 +16,9 @@ The same Schedule file and the same `useSchedule(name)` calls run on every host.
 | --- | --- | --- | --- | --- | --- |
 | `catchUp` | No. Each Cron Trigger checks its own minute only. | No. Vercel Cron calls the route for the current time only. | No. Netlify calls a scheduled function for the current time only. | No. `Deno.cron` calls the handler for the current time only. | Yes. A wake after a restart runs the minutes that no wake ran, within `catchUpMs`. |
 | `history` | Yes, with a Default Database. | Yes, with a Default Database. | No. Netlify scheduled functions record no runs. | No. The `Deno.cron` output runs without Nitro plugins. | Yes |
-| `start` | Yes | Yes | Yes | No. The `Deno.cron` output runs without Nitro plugins, so it has no store for started Schedules. | Yes |
+| `details` | No. The Workflow binding does not return the payload of an instance, so `get()` returns only `id`, `name`, and `createdAt`. | No. Workflow DevKit does not return the input of a run, so `get()` and `list()` return only `id`, `name`, and `createdAt`. | No. Netlify has no Workflow driver. | No. The `Deno.cron` output has no Workflow. | Yes |
+| `list` | No. The Workflow binding cannot list instances. | Yes | No. Netlify has no Workflow driver. | No. The `Deno.cron` output has no Workflow. | Yes |
+| `start` | Yes, on Cloudflare Workflows. | Yes, on Workflow DevKit. | No. Netlify has no Workflow driver, and started Schedules run on Workflow. | No. The `Deno.cron` output runs without Nitro plugins, so it has no Workflow for started Schedules. | Yes, on the Workflow driver of the app. |
 
 `retries` and `timeout` work on every host. Each retry waits inside the same invocation of the host, so keep the delays and the timeouts below the time limit of the host.
 
@@ -58,7 +60,9 @@ Run history goes to KV when it is configured, to the `vitehub_schedule_kv` table
 
 ## Started Schedules
 
-When a Definition has no `cron`, the build adds the `vitehub/started-schedules` Schedule with the cron `* * * * *`. Each host wakes it like the other Schedules, and it runs the Schedules that code started with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code). Started Schedules are stored in KV. On Cloudflare the tick is one more Cron Trigger, and KV is eventually consistent, so a one-time Schedule can run twice. Use `id` of the context as an idempotency key. Vercel Hobby runs a cron at most once a day, so the minute tick fails the deploy there.
+When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`. Each Schedule that code starts with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code) is one Workflow instance. A one-time Schedule sleeps until `at` and then runs. A cron Schedule runs the occurrences of a 6-hour window, then starts the instance of the next window. The host adds no cron tick and no KV store for started Schedules.
+
+Started Schedules need [Workflow](/docs/workflows). Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`. Without it, the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). The `details` and `list` rows of the table above say what `get()` and `list()` return on each host. Check `useSchedule(name).capabilities` in code.
 
 ## Provider output
 

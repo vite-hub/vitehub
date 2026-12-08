@@ -173,5 +173,9 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Schedule Process Runtime catchUpMs must be a non-negative number.",
       fix: "Set `runtime.catchUpMs` in `hubSchedule()` or in `vitehub({ schedule })` to a number of 0 or more, or remove it to use one hour (`3600000`).",
     },
+    SCHEDULE_WORKFLOW_MISSING: {
+      why: ({ names }: { names: string }) => `The Schedule Definitions ${names} have no \`cron\`, so only \`useSchedule(name).start()\` runs them. Started Schedules run on the \`vitehub/schedule-timers\` Workflow, and this build has no Workflow plugin.`,
+      fix: "Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or add the `hubWorkflow()` plugin. Or give each of these Definitions a `cron`.",
+    },
   },
 })

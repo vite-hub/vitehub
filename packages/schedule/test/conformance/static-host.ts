@@ -30,7 +30,7 @@ export function defineStaticHost(options: {
     name: options.name,
     async setup(definitions) {
       hostEnv(options.name)
-      registry = prepareHostRuntime(definitions, options.capabilities)
+      registry = prepareHostRuntime(definitions, options.name)
     },
     async teardown() {
       await this.idle()

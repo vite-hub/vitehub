@@ -211,7 +211,11 @@ export type StartScheduleOptions<TPayload = unknown> = StartScheduleTiming & {
   payload?: TPayload
 }
 
-/** A Schedule that code started with `useSchedule(name).start()`. It stays in the store until its last run or `cancel()`. */
+/**
+ * A Schedule that code started with `useSchedule(name).start()`. A Workflow instance holds it until its last run or
+ * `cancel()`. Where the Workflow driver does not return the payload of an instance (Cloudflare and Vercel), `get()`
+ * and `list()` return only `id`, `name` and `createdAt`.
+ */
 export interface StartedSchedule {
   /** One-time run. Absent for a cron Schedule. */
   at?: Date
@@ -225,10 +229,3 @@ export interface StartedSchedule {
   timeZone?: string
 }
 
-/** Stores the Schedules that code started. Records do not change after `put()`. */
-export interface StartedScheduleStore {
-  delete: (id: string) => Promise<boolean>
-  get: (id: string) => Promise<StartedSchedule | undefined>
-  list: () => Promise<StartedSchedule[]>
-  put: (schedule: StartedSchedule) => Promise<void>
-}

@@ -97,6 +97,7 @@
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/workflow": "workspace:*",
     "drizzle-orm": "catalog:database",
     "esbuild": "catalog:tooling",
     "fast-check": "catalog:tooling",
@@ -111,11 +112,15 @@
   },
   "peerDependencies": {
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/workflow": "workspace:*",
     "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
     "@vite-hub/kv": {
+      "optional": true
+    },
+    "@vite-hub/workflow": {
       "optional": true
     },
     "nitro": {
