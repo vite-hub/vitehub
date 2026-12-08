@@ -1,6 +1,6 @@
 ---
 title: Channels platforms
-description: See which operations each Channel adapter supports: send, pull, thread, update, delete, and react.
+description: See which operations each Channel adapter supports, from send and pull to thread, update, delete, and react.
 navigation.title: Platforms
 navigation.order: 6
 icon: i-lucide-layout-grid
