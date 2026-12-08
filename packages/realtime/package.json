@@ -110,6 +110,7 @@
     "test": "vp run --cache -t @vite-hub/realtime#build && vp test"
   },
   "dependencies": {
+    "@standard-schema/spec": "catalog:runtime",
     "@tiptap/extension-collaboration": "catalog:realtime",
     "@tiptap/y-tiptap": "catalog:realtime",
     "@vite-hub/auth": "workspace:*",

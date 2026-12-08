@@ -8,7 +8,7 @@ import { defaultRequestTimeout, defaultRequestWait, notifyRooms, requestRooms, r
 import type { Result } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime/duration"
 import type { RealtimeCapabilities } from "./capabilities.ts"
-import type { RealtimePerson, RealtimeRoomErrorCode, RealtimeRoomRequestErrorCode } from "./types.ts"
+import type { RealtimeBody, RealtimePerson, RealtimeRoomErrorCode, RealtimeRoomRequestErrorCode, RealtimeSchema, RealtimeSchemaOf } from "./types.ts"
 
 export interface RealtimeRoomOptions {
   /**
@@ -35,8 +35,11 @@ export interface RealtimeRoomRequestOptions {
   signal?: AbortSignal
 }
 
-/** One room of a Realtime Definition, from `useRealtime(name).room(id)`. Each method returns `[error, data]`. */
-export interface RealtimeServerRoom {
+/**
+ * One room of a Realtime Definition, from `useRealtime(name).room(id)`. Each method returns `[error, data]`. The
+ * `schema` of the Definition types the bodies.
+ */
+export interface RealtimeServerRoom<TSchema extends RealtimeSchema = RealtimeSchema> {
   readonly id: string
   /**
    * Sends `body` to every browser in the room, and does not wait for an answer. Browsers read it with
@@ -44,13 +47,13 @@ export interface RealtimeServerRoom {
    * browsers that this server reached. With Redis or Postgres the notice also reaches the other instances, which
    * `delivered` does not count. The body must fit in JSON.
    */
-  notify(body: unknown, options?: RealtimeRoomNotifyOptions): Promise<Result<{ delivered: number }, RealtimeRoomErrorCode>>
+  notify(body: RealtimeBody<TSchema, "notice">, options?: RealtimeRoomNotifyOptions): Promise<Result<{ delivered: number }, RealtimeRoomErrorCode>>
   /**
    * Asks the one browser in the room of a presence Definition with `requests: true`, and resolves its answer. The
    * browser answers with `room.onRequest()`. A room with no browser waits `wait` for one to join.
    * `capabilities.crossInstanceRequests` tells whether a browser on another instance can answer.
    */
-  request(body: unknown, options?: RealtimeRoomRequestOptions): Promise<Result<unknown, RealtimeRoomRequestErrorCode>>
+  request(body: RealtimeBody<TSchema, "request">, options?: RealtimeRoomRequestOptions): Promise<Result<RealtimeBody<TSchema, "answer">, RealtimeRoomRequestErrorCode>>
   /**
    * Tells the open room of a document that its stored copy changed outside the room, such as a save by an Agent. A
    * room without unsaved edits re-seeds at once. `reseeded` tells whether one did.
@@ -61,11 +64,11 @@ export interface RealtimeServerRoom {
 }
 
 /** The server handle of one Realtime Definition, from `useRealtime(name)`. */
-export interface RealtimeHandle {
+export interface RealtimeHandle<TSchema extends RealtimeSchema = RealtimeSchema> {
   readonly name: string
   /** What the room driver of this build can do, with a reason for each `false` flag. */
   readonly capabilities: RealtimeCapabilities
-  room(id: string, options?: RealtimeRoomOptions): RealtimeServerRoom
+  room(id: string, options?: RealtimeRoomOptions): RealtimeServerRoom<TSchema>
 }
 
 function activeCapabilities(): RealtimeCapabilities {
@@ -86,6 +89,7 @@ function activeCapabilities(): RealtimeCapabilities {
  * const [error, answer] = await room.request({ want: "title" }, { timeout: "30s" })
  * ```
  */
+export function useRealtime<TName extends string>(name: TName): RealtimeHandle<RealtimeSchemaOf<TName>>
 export function useRealtime(name: string): RealtimeHandle {
   return {
     name,

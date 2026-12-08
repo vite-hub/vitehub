@@ -13,6 +13,7 @@ import { cloneRecord as record } from "@vite-hub/internal/object"
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
 import { realtimeServerEnv } from "./server-env.ts"
 import { discoverRealtimeDefinitions } from "./discovery.ts"
+import { writeRealtimeTypes } from "./registry-types.ts"
 export { discoverRealtimeDefinitions } from "./discovery.ts"
 import { realtimeKeepalivePing, realtimeKeepalivePong } from "./protocol.ts"
 import { summarizeRealtimeDefinitions } from "./inspect.ts"
@@ -322,6 +323,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       await mkdir(directory, { recursive: true })
       await Promise.all([
         writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
+        writeRealtimeTypes(root, definitions, importBase),
         writeHandlerFiles(handlerFiles),
       ])
 

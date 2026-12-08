@@ -22,12 +22,12 @@ import {
   workspaceRoomId,
 } from "./protocol.ts"
 
-import type { RealtimeDocumentStatus, RealtimePerson, RealtimeWorkspaceChange } from "./types.ts"
+import type { RealtimeBody, RealtimeDocumentStatus, RealtimePerson, RealtimeSchema, RealtimeSchemaOf, RealtimeWorkspaceChange } from "./types.ts"
 
 export type RealtimeRoomStatus = "connected" | "connecting" | "disconnected"
 
 /** Answers one request from the server. Its value goes back as JSON. */
-export type RealtimeRequestHandler = (body: unknown) => unknown
+export type RealtimeRequestHandler<TRequest = unknown, TAnswer = unknown> = (body: TRequest) => TAnswer | PromiseLike<TAnswer>
 
 const maxAnswerBytes = 1024 * 1024 - 1024
 
@@ -50,7 +50,8 @@ export interface RealtimeRoomOptions {
   changes?: boolean
 }
 
-export interface RealtimeRoom {
+/** One joined room. The `schema` of the Definition types the bodies of `onNotice()` and `onRequest()`. */
+export interface RealtimeRoom<TSchema extends RealtimeSchema = RealtimeSchema> {
   /** The Yjs awareness of the room. Set your own fields with `setLocal()`. */
   readonly awareness: awarenessProtocol.Awareness
   /** This browser's awareness client id. */
@@ -78,12 +79,12 @@ export interface RealtimeRoom {
    * error, or an answer over 1 MiB, reaches the caller as `REALTIME_ROOM_REFUSED`. One handler at a time: a new one
    * replaces the last. Needs a Definition with `requests: true`. Returns a function that removes it.
    */
-  onRequest(handler: RealtimeRequestHandler): () => void
+  onRequest(handler: RealtimeRequestHandler<RealtimeBody<TSchema, "request">, RealtimeBody<TSchema, "answer">>): () => void
   /**
    * Runs for each `useRealtime(name).room(id).notify()` call to this room, with the body the server sent. Use it to load data again
    * that the server changed. Returns a function that removes it.
    */
-  onNotice(listener: (body: unknown) => void): () => void
+  onNotice(listener: (body: RealtimeBody<TSchema, "notice">) => void): () => void
   destroy(): void
 }
 
@@ -93,6 +94,7 @@ export interface RealtimeRoom {
  * the room document and loads no editor. Use it outside Vue, or when a page needs presence or the save status without
  * an editor; `useRealtimeTiptap()` from `@vite-hub/realtime/vue` is the editor client.
  */
+export function connectRealtimeRoom<TName extends string>(definition: TName, documentId: string, options?: RealtimeRoomOptions): RealtimeRoom<RealtimeSchemaOf<TName>>
 export function connectRealtimeRoom(definition: string, documentId: string, options: RealtimeRoomOptions = {}): RealtimeRoom {
   const updateListeners = new Set<() => void>()
   const changeListeners = new Set<(change: RealtimeWorkspaceChange) => void>()
