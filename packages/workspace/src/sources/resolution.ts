@@ -3,6 +3,7 @@ import { createWorkspaceTools } from "../ai.ts"
 import { workspaceError } from "../core/errors.ts"
 import { workspaceOperationUnsupported } from "../core/capabilities.ts"
 import { normalizeWorkspacePath, readStoredFile } from "../core/path.ts"
+import { resolveWorkspaceWriteToolOperations } from "../core/use.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
@@ -172,17 +173,6 @@ function workspaceSessionStarter<Name extends WorkspaceName>(workspace: Readonly
   return typeof (workspace as ReadonlyWorkspaceFacade<Name> & Partial<Pick<Workspace, "startSession">>).startSession === "function"
     ? workspace as ReadonlyWorkspaceFacade<Name> & Pick<Workspace, "startSession">
     : undefined
-}
-
-function writeOperations(options: WritableWorkspaceFacadeToolOptions | undefined) {
-  return {
-    appendFile: options?.appendFile !== false,
-    copyFile: options?.copyFile !== false,
-    deletePath: options?.deletePath !== false,
-    makeDir: options?.makeDir !== false,
-    rename: options?.rename !== false,
-    writeFile: options?.writeFile !== false,
-  }
 }
 
 function createOverlaySourceStore<Name extends WorkspaceName>(
@@ -742,7 +732,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
         materialize: options?.materialize ?? true,
         read: options?.read,
         search: options?.search,
-        write: writeOperations(options),
+        write: resolveWorkspaceWriteToolOperations(options),
       },
       sourceRequests: options?.sourceRequests,
       timeout: options?.timeout,

@@ -177,6 +177,17 @@ afterEach(() => {
 })
 
 describe("Workspace Source Resolution", () => {
+  it("keeps renamed write tools disabled in a Source overlay", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const resolved = await createWorkspaceSourceResolutionFacade(writableFacade(base), { name: "support" }, { invocation, overlay: true })
+    const workspace = resolved.workspace as WritableWorkspaceFacade
+
+    const tools = workspace.tools.write({ writeFile: true, copyFile: true, rename: true, copyPath: false, movePath: false })
+    expect(tools).toHaveProperty("writeFile")
+    expect(tools).not.toHaveProperty("copyFile")
+    expect(tools).not.toHaveProperty("rename")
+  })
+
   it("does not treat inherited files as a custom source definition", async () => {
     const source = Object.create({ files: [{ path: "inherited.md", content: "unexpected" }] }) as {
       getKeys: () => Promise<string[]>

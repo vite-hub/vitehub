@@ -126,11 +126,28 @@ export interface WorkspaceFacadeToolOptions extends WorkspaceReadOperations {
   timeout?: number
 }
 
-export interface WritableWorkspaceFacadeToolOptions extends WorkspaceFacadeToolOptions, WorkspaceWriteOperations {}
+export interface WritableWorkspaceFacadeToolOptions extends WorkspaceFacadeToolOptions, WorkspaceWriteOperations {
+  /** @deprecated Use copyFile instead. */
+  copyPath?: boolean
+  /** @deprecated Use rename instead. */
+  movePath?: boolean
+}
 
-type EnabledWriteCapability<Options, Key extends keyof WorkspaceWriteOperations> = Options extends Record<Key, infer Value>
-  ? Value extends false ? false : true
-  : true
+export function resolveWorkspaceWriteToolOperations(options?: WritableWorkspaceFacadeToolOptions) {
+  return {
+    appendFile: options?.appendFile !== false,
+    copyFile: options?.copyFile !== false && options?.copyPath !== false,
+    deletePath: options?.deletePath !== false,
+    makeDir: options?.makeDir !== false,
+    rename: options?.rename !== false && options?.movePath !== false,
+    writeFile: options?.writeFile !== false,
+  }
+}
+
+type WriteToolOptOut<Key extends keyof WorkspaceWriteOperations> = Record<Key, false>
+  | (Key extends "copyFile" ? { copyPath: false } : Key extends "rename" ? { movePath: false } : never)
+
+type EnabledWriteCapability<Options, Key extends keyof WorkspaceWriteOperations> = Options extends WriteToolOptOut<Key> ? false : true
 
 export type WorkspaceReadTools<Options = undefined> = ((ShellEnabled<Options, Options extends { sourceRequests: true } ? true : false> extends true
   ? { shell: Tool<{ command: string }, WorkspaceShellResult> }
