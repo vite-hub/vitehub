@@ -310,7 +310,7 @@ export function consoleFieldIssueMessage(label: string, message: string): string
     const limit = { "<": "less than", "<=": "at most", ">": "more than", ">=": "at least" }[bound[1]!]
     return `${label} must be ${limit} ${bound[2]}${unit}.`
   }
-  if (/\bhex color\b/i.test(text)) return `${label} must be a hex color, such as #1e90ff.`
+  if (/\bhex color\b/i.test(text)) return `${label} must be a hex color with six digits after the #.`
   if (/\burl\b/i.test(text)) return `${label} must be a valid URL.`
   if (/\bemail\b/i.test(text)) return `${label} must be a valid email address.`
   if (/\b(date|datetime|iso)\b/i.test(text)) return `${label} must be a valid date.`
@@ -366,7 +366,7 @@ export function consoleFieldValueIssue(field: ConsoleSchemaField, value: unknown
     }
     if (field.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return `${field.label} must be a valid email address.`
   }
-  if (field.kind === "color" && !consoleHexColor(value)) return `${field.label} must be a hex color, such as #1e90ff.`
+  if (field.kind === "color" && !consoleHexColor(value)) return `${field.label} must be a hex color with six digits after the #.`
   if ((field.kind === "number" || field.kind === "integer") && Number(value) === value) {
     if (field.kind === "integer" && !Number.isInteger(value)) return `${field.label} must be a whole number.`
     if (field.minimum !== undefined && value < field.minimum) return `${field.label} must be at least ${field.minimum}.`
