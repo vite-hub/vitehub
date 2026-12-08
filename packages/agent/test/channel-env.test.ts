@@ -5,7 +5,8 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { builtInChannelEnv, channelEnvValue } from "../src/channel-env.ts"
+import { channelEnvValue } from "@vite-hub/channels/server"
+import { builtInChannelEnv } from "@vite-hub/channels/server/internal"
 import { discoverAgentChannelEnv, discoverBuiltInChannelUses } from "../src/channel-env-discovery.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 
@@ -1306,7 +1307,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
         if (specifier === "#vitehub/env/server") throw Object.assign(new Error(${JSON.stringify(message)}), { code: ${JSON.stringify(code)} })
         return next(specifier, context)
       } })
-      const { channelEnvValue } = await import(${JSON.stringify(new URL("../src/channel-env.ts", import.meta.url).href)})
+      const { channelEnvValue } = await import(${JSON.stringify(new URL("../../channels/src/env/channel-env.ts", import.meta.url).href)})
       try {
         const value = await channelEnvValue("telegram", "botToken", { cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token" } } })
         console.log(JSON.stringify({ value }))
@@ -1350,7 +1351,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
       }
       return { useServerEnv: () => ({ telegram: { botToken: "server-token" } }) }
     })
-    const { channelEnvValue: readChannelEnv } = await import("../src/channel-env.ts")
+    const { channelEnvValue: readChannelEnv } = await import("@vite-hub/channels/server")
 
     await expect(readChannelEnv("telegram", "botToken", {})).rejects.toThrow("error when mocking a module")
     await expect(readChannelEnv("telegram", "botToken", {})).resolves.toBe("server-token")

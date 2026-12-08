@@ -1,6 +1,6 @@
 import type { ForgeProvider, RepoRef, Webhook, WebhookInput } from "forges"
 import type { PullRequestOptions } from "../channels.ts"
-import type { AgentChannelSyncPlan, AgentChannelSyncProvider } from "./channel-sync.ts"
+import type { ChannelSyncPlan, ChannelSyncProvider } from "@vite-hub/channels/server/internal"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { forgeErrorStatus } from "@vite-hub/internal/forge"
 import { loadForge } from "./forge-module.ts"
@@ -139,7 +139,7 @@ function gitlabHookFetch(fetchImpl: typeof fetch, enabled: readonly string[]): t
   }
 }
 
-export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions): AgentChannelSyncProvider {
+export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions): ChannelSyncProvider {
   const repositories = repositoryNames(options)
   if (repositories && !options.token) {
     throw agentDiagnostics.AGENT_R0992({ message: `Forge webhook sync requires token or VITEHUB_${options.forge.toUpperCase()}_TOKEN.` })
@@ -163,7 +163,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
   const events = channelEvents(options)
   const subscriptions = sorted(events.flatMap(event => [...nativeEvents[options.forge][event]]))
   const expectedSubscriptions = options.forge === "forgejo" ? canonicalForgejoEvents(subscriptions) : subscriptions
-  const operations = new WeakMap<AgentChannelSyncPlan, SyncOperation>()
+  const operations = new WeakMap<ChannelSyncPlan, SyncOperation>()
   async function provider(fetchImpl: typeof fetch) {
     const value = await (await loadForge()).forgeProvider({ forge: options.forge, baseUrl: options.baseUrl, token: options.token, fetch: fetchImpl })
     for (const verb of ["webhooks.list", "webhooks.create", "webhooks.update"] as const) {
@@ -179,7 +179,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
       throw agentDiagnostics.AGENT_R0996({ message: `Forge webhook sync failed${status ? ` with HTTP ${status}` : ""}: ${message}` })
     }
   }
-  const syncProvider: AgentChannelSyncProvider = {
+  const syncProvider: ChannelSyncProvider = {
     mode: "webhook",
     currentWebhookUrl: plan => operations.get(plan)?.url,
     async plan({ desiredUrl, fetch, force }) {
@@ -205,7 +205,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
           changes.push({ repository, hook, reasons })
         }
         const modified = changes.filter(change => change.reasons.length)
-        const plan: AgentChannelSyncPlan = {
+        const plan: ChannelSyncPlan = {
           action: modified.some(change => change.hook) ? "update" : modified.length ? "create" : "none",
           current: {
             url: changes.some(change => change.hook) ? redact(desiredUrl, options) : "",

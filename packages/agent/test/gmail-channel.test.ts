@@ -14,7 +14,7 @@ import { gmail, gmailChannelStatus, gmailClient, gmailLabelPalette, pollGmailCha
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { defineAgent, runAgentTrigger, agentWorkflow } from "../src/index.ts"
 import { inspectMessageChannelInstructions } from "../src/internal/channels.ts"
-import { getAgentChannelSyncDefinition } from "../src/internal/channel-sync.ts"
+import { getChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { runAgentChannelSyncCli } from "../src/internal/channel-sync-cli.ts"
 import { clearGmailSkippedMessages, createGmailConnectionClient, getGmailMessage, getGmailThread, gmailMessagePrompt, gmailMessageSchema, gmailSettings, readGmailChannelStatus, splitAddresses, verifyGoogleOidcToken, syncGmailMailbox, gmailClientFromSettings } from "../src/internal/gmail-channel.ts"
 import { agentChannelOperations } from "../src/operations.ts"
@@ -2399,7 +2399,7 @@ describe("gmail() Channel", () => {
       channel: `gmail-${index}`,
       mode: "account" as const,
       provider: "gmail",
-      sync: (await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel))!,
+      sync: (await getChannelSyncDefinition(channel)!.resolve({} as never, channel))!,
     })))
     const stdout = stream()
     const stderr = stream()
@@ -2430,7 +2430,7 @@ describe("gmail() Channel", () => {
         Work: { color: { backgroundColor: "#fad165", textColor: "#000000" }, description: "Work email" },
       },
     })
-    const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
+    const sync = await getChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const target = { agent: "labeller", channel: "gmail", mode: "account" as const, provider: "gmail", sync: sync! }
     const run = async (args: string[]) => {
       const stdout = stream()
@@ -2565,7 +2565,7 @@ describe("gmail() Channel", () => {
     expect(google.labels.find(label => label.name === "__proto__")).toMatchObject({ labelListVisibility: "labelShow" })
     await expect(syncGmailChannel(channel, { apply: true })).resolves.toMatchObject({ result: { labels: { created: [], hidden: [], updated: [] } } })
 
-    const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
+    const sync = await getChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const plan = await sync!.plan({ fetch: google.fetch, force: false })
     expect(plan.desired.labels).toHaveProperty("__proto__", { description: "Prototype mail" })
     expect(plan.current.labels).toHaveProperty("__proto__", { id: "Label_5", labelListVisibility: "labelShow", messageListVisibility: "show" })

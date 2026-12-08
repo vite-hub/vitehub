@@ -24,7 +24,7 @@ const kvModule = vi.hoisted(() => ({
   },
 }))
 
-vi.mock("../src/internal/optional-kv.ts", () => ({ importOptionalKV: async () => kvModule }))
+vi.mock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), importOptionalKV: async () => kvModule }))
 
 function createAdapter() {
   let next = 100

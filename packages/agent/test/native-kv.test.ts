@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 vi.mock("@vite-hub/kv", () => { throw new Error("KV is not configured") })
 
 beforeEach(() => vi.resetModules())
-afterEach(async () => { (await import("../src/internal/optional-kv.ts")).installAgentKV(undefined) })
+afterEach(async () => { (await import("@vite-hub/channels/server/internal")).installChannelKV(undefined) })
 
 function storage() {
   const values = new Map<string, unknown>()
@@ -18,11 +18,11 @@ function storage() {
 }
 
 it.each(["replacement", "removal"])("updates connector storage after KV %s, including an already used connector", async (reload) => {
-  const { installAgentKV } = await import("../src/internal/optional-kv.ts")
+  const { installChannelKV } = await import("@vite-hub/channels/server/internal")
   const { slack } = await import("../src/channels.ts")
   const first = storage()
   const second = storage()
-  installAgentKV(first.module as never)
+  installChannelKV(first.module as never)
   let sent = 0
   const postMessage = vi.fn(async () => ({ id: String(++sent) }))
   const connector = slack({ adapter: { postMessage } as never })
@@ -30,7 +30,7 @@ it.each(["replacement", "removal"])("updates connector storage after KV %s, incl
   await connector.send("First", options)
   expect(first.values.size).toBe(1)
 
-  installAgentKV(reload === "replacement" ? second.module as never : undefined)
+  installChannelKV(reload === "replacement" ? second.module as never : undefined)
   if (reload === "replacement") {
     await expect(connector.send("Second", options)).resolves.toMatchObject({ id: "2" })
     expect(second.values.size).toBe(1)

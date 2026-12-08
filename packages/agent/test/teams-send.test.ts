@@ -19,7 +19,7 @@ const kvModule = vi.hoisted(() => ({
   },
 }))
 
-vi.mock("../src/internal/optional-kv.ts", () => ({ importOptionalKV: async () => kvModule }))
+vi.mock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), importOptionalKV: async () => kvModule }))
 
 function encode(thread: TeamsThread): string {
   return `teams:${Buffer.from(thread.conversationId).toString("base64url")}:${Buffer.from(thread.serviceUrl).toString("base64url")}`

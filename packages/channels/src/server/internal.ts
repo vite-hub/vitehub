@@ -6,3 +6,12 @@ export type { WebhookInbox, WebhookInboxLogFields, WebhookInboxRequest, WebhookI
 export type { WebhookQueue, WebhookQueueDelivery, WebhookQueueLease, WebhookQueueRegistration, WebhookQueueStateAdapter } from "../inbound/queue.ts"
 export type { WebhookRequestInput } from "../inbound/request.ts"
 export type { WebhookStateAdapter, WebhookStateLock } from "../inbound/state.ts"
+export { builtInChannelEnv } from "../env/channel-env.ts"
+export { installChannelServerEnv, readBuiltInEnv, readHostEnv } from "../env/server-env.ts"
+export { importOptionalKV, installChannelKV } from "../runtime/optional-kv.ts"
+export { channelSyncProviderHeader, getChannelSyncDefinition, withChannelSyncDefinition } from "../sync/definition.ts"
+export { createTelegramChannelSyncProvider } from "../sync/telegram.ts"
+
+export type { BuiltInChannelEnv, ChannelEnvField } from "../env/channel-env.ts"
+export type { BuiltInEnvContext, BuiltInEnvField } from "../env/server-env.ts"
+export type { ChannelSyncDefinition, ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
