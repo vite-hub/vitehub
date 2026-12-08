@@ -15,4 +15,8 @@ export const workspaceRenames: readonly RenameRow[] = [
   { kind: "renamed-error-code", module: "workspace", from: "WORKSPACE_R0069", to: ["WORKSPACE_OPERATION_UNSUPPORTED"] },
   { kind: "renamed-option", module: "workspace", call: "workspace.tools.write", from: "movePath", to: "rename" },
   { kind: "renamed-option", module: "workspace", call: "workspace.tools.write", from: "copyPath", to: "copyFile" },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "", methods: ["capabilities", "diff", "getMeta", "materializeSources", "setMeta", "snapshot", "startSession", "sync"] },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "fs", methods: ["appendFile", "copyFile", "copyPath", "exists", "glob", "list", "materializeSources", "mkdir", "movePath", "readFile", "rename", "rm", "search", "stat", "writeFile"] },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "history", methods: ["checkpoint", "commit", "deleteRef", "diff", "digest", "forksFrom", "head", "list", "merge", "open", "openPullRequest", "pullRequests", "rebase", "refs", "usage"] },
+  { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "history.open()", methods: ["lastChanged", "list", "preload", "readFile", "stat"] },
 ]

@@ -1,7 +1,7 @@
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule } from "vite-doctor/extension"
 
-import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, numberValue, parentOf, resolver, semanticParent, unwrap, walkScript } from "../ast.ts"
+import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, parentOf, readsAsTuple, resolver, semanticParent, unwrap } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 
@@ -86,21 +86,6 @@ function enclosingFunctionOf(node: AstNode): AstNode | undefined {
 }
 
 type Misuse = "value" | "response" | "dropped"
-
-function readsAsTuple(r: Resolver, target: unknown): boolean {
-  if (!isIdentifier(target)) return false
-  const own = r.binding(target)
-  if (!own) return false
-  let found = false
-  walkScript(r.ctx.file.scriptAst, (node) => {
-    if (found || node === target || !isIdentifier(node, target.name) || r.binding(node) !== own) return
-    const { parent, child } = semanticParent(node)
-    if (parent?.type === "MemberExpression" && parent.object === child && parent.computed === true && numberValue(parent.property) !== undefined) found = true
-    else if (parent?.type === "VariableDeclarator" && parent.init === child && isNodeType(parent.id, "ArrayPattern")) found = true
-    else if (parent?.type === "AssignmentExpression" && parent.right === child && isNodeType(parent.left, "ArrayPattern")) found = true
-  })
-  return found
-}
 
 function misuseOf(r: Resolver, awaited: unknown): Misuse | undefined {
   const { parent, child } = semanticParent(awaited)

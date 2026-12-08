@@ -252,7 +252,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result") continue
       if (!importedFunction(path, node.callee, row.module, row.call)
         && (row.kind !== "renamed-option" || row.module !== "workspace" || workspaceOptionCall(path, callee) !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
@@ -260,6 +260,10 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       for (const property of options.properties) {
         const key = propertyKey(property)
         if (row.kind === "renamed-option" && key === row.from && property.type !== "SpreadElement") {
+          if (row.call === "workspace.tools.write" && (property.computed || options.properties.some(option => propertyKey(option) === row.to || propertyKey(option) === undefined))) {
+            followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. Keep the tool disabled if either option is false.` })
+            continue
+          }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
           changed = true
         }

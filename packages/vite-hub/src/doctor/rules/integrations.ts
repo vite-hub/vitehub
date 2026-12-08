@@ -9,7 +9,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors, workspaceOptionCall } from "./renames.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors, tupleResultVisitors, workspaceOptionCall } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -634,7 +634,11 @@ export const noRemovedApis: DoctorRule = createRule({
     const methods = renamedMethodVisitors(ctx, r, importsModule)
     const fields = resultFieldVisitors(ctx, r)
     const context = contextFieldVisitors(ctx, r)
+    const tuples = tupleResultVisitors(ctx, r)
     return {
+      AwaitExpression(node) {
+        tuples.AwaitExpression?.(node)
+      },
       MemberExpression(node) {
         fields.MemberExpression?.(node)
         context.MemberExpression?.(node)
