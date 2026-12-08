@@ -149,7 +149,7 @@ describe("defineAgent workspace option", () => {
     const tasks: Promise<unknown>[] = []
     const facade = readonlyWorkspaceFacade()
     const head = vi.spyOn(facade.history, "head").mockResolvedValue({
-      id: "run-revision", ref: "run-1", parentId: null, createdAt: "2026-11-07T09:00:00.000Z", files: 1, bytes: 4,
+      id: "run-revision", ref: "run-1", parentId: null, createdAt: new Date("2026-11-07T09:00:00.000Z"), files: 1, bytes: 4,
     })
     useWorkspaceFacade.mockReturnValueOnce(facade)
     const agent = defineAgent({
