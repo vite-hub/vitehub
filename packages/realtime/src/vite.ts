@@ -96,6 +96,7 @@ interface NitroConfig extends Record<string, unknown> {
   features?: Record<string, unknown>
   handlers?: Array<Record<string, unknown>>
   preset?: string
+  rollupConfig?: Record<string, unknown>
 }
 
 function configureCloudflareRealtime(nitro: NitroConfig): void {
@@ -117,6 +118,7 @@ function configureCloudflareRealtime(nitro: NitroConfig): void {
   wrangler.durable_objects = durableObjects
   cloudflare.wrangler = wrangler
   nitro.cloudflare = cloudflare
+  nitro.rollupConfig = { ...nitro.rollupConfig, preserveEntrySignatures: "strict" }
 }
 
 const realtimeServerYjsPackages = ["yjs", "y-protocols", "lib0", "@tiptap/y-tiptap", /^y-protocols\//, /^lib0\//]
