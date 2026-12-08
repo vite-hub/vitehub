@@ -1,4 +1,3 @@
-import { toResultError } from "@vite-hub/runtime"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -12,11 +11,11 @@ import { createRateLimiter } from "./limiter.ts"
 import { declaredRateLimitPolicy, normalizeRateLimitPolicy, rateLimitPolicyKeys } from "./policy.ts"
 import { getRateLimitRuntimeConfig, getRuntimeRateLimiter, isRateLimitPrerender, resolveRateLimitDriver } from "./runtime/state.ts"
 
-import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
-import type { Diagnostic } from "nostics"
+import type { ViteHubContext } from "@vite-hub/runtime"
 import type { CloudflareRateLimitBinding } from "./drivers/cloudflare.ts"
-import type { CheckRateLimitErrorCode, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRequest, RateLimitRequestEvent, RateLimitRuntimeConfig, RequireRateLimitOptions } from "./types.ts"
+import type { ResolvedRateLimitPolicy, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRequest, RateLimitRequestEvent, RateLimitResult, RateLimitRuntimeConfig, RateLimitUnavailableError, RequireRateLimitOptions } from "./types.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { operationCapabilities, rateLimitUnavailable, rateLimitUnsupported } from "./errors.ts"
 import { isObject } from "@vite-hub/internal/object"
 
 const guardOptionKeys = {
@@ -79,12 +78,8 @@ function getRequestKey(scope: RateLimitRequestScope): string | undefined {
     : scope.clientAddress
 }
 
-function checkError<TCode extends CheckRateLimitErrorCode>(code: TCode, message: string): ResultError<TCode> {
-  const diagnostic = code === "RATE_LIMIT_R0009"
-    ? rateLimitErrorDiagnostics.RATE_LIMIT_R0009({ message })
-    : rateLimitErrorDiagnostics.RATE_LIMIT_R0013({ message })
-  // SAFETY: Nostics sets `code` to the catalog key, which is `code`.
-  return toResultError(diagnostic as Diagnostic<undefined, TCode>)
+function setupError(policy: ResolvedRateLimitPolicy, why: string, fix: string): RateLimitUnavailableError {
+  return rateLimitUnavailable({ limit: policy.limit, windowMs: policy.windowMs }, why, fix)
 }
 
 function cloudflareBinding(scope: RateLimitRequestScope, bindingName: string): unknown {
@@ -92,27 +87,27 @@ function cloudflareBinding(scope: RateLimitRequestScope, bindingName: string): u
   return env && Object.hasOwn(env, bindingName) ? env[bindingName] : undefined
 }
 
-function missingBinding(bindingName: string): Result<never, "RATE_LIMIT_R0009"> {
-  return [checkError("RATE_LIMIT_R0009", `[vitehub] Cloudflare Rate Limit binding "${bindingName}" was not found on the request event.`), undefined]
+function missingBinding(bindingName: string, policy: ResolvedRateLimitPolicy): [RateLimitUnavailableError, undefined] {
+  return [setupError(policy, `The Cloudflare Rate Limit binding "${bindingName}" is not on the request.`, "Build the app for the Cloudflare host, so that the build adds the `VITEHUB_RATE_LIMIT` Durable Object binding, or the Rate Limiting bindings of the `cloudflare-binding` driver, to the Wrangler config. Then deploy the Worker with that config."), undefined]
 }
 
-function getCloudflareRateLimiter(scope: RateLimitRequestScope, counter: "cloudflare-binding" | "durable-object", name: string, policy: RateLimitPolicy): Result<RateLimiter, "RATE_LIMIT_R0009"> {
+function getCloudflareRateLimiter(scope: RateLimitRequestScope, counter: "cloudflare-binding" | "durable-object", name: string, policy: ResolvedRateLimitPolicy): [RateLimitUnavailableError, undefined] | [undefined, RateLimiter] {
   if (counter === "durable-object") {
     const binding = cloudflareBinding(scope, rateLimitDurableObjectBinding)
-    if (!isRateLimitDurableObjectNamespace(binding)) return missingBinding(rateLimitDurableObjectBinding)
-    return [undefined, createRateLimiter({ ...policy, driver: durableObjectRateLimitDriver({ binding, namespace: getRateLimitRuntimeConfig().namespace }), name })]
+    if (!isRateLimitDurableObjectNamespace(binding)) return missingBinding(rateLimitDurableObjectBinding, policy)
+    return [undefined, createRateLimiter({ ...declaredRateLimitPolicy(policy), driver: durableObjectRateLimitDriver({ binding, namespace: getRateLimitRuntimeConfig().namespace }), name })]
   }
   const bindingName = getCloudflareRateLimitBindingName(name)
   const binding = cloudflareBinding(scope, bindingName)
-  if (!isCloudflareBinding(binding)) return missingBinding(bindingName)
-  return [undefined, createRateLimiter({ ...policy, driver: cloudflareRateLimitDriver({ binding }), name })]
+  if (!isCloudflareBinding(binding)) return missingBinding(bindingName, policy)
+  return [undefined, createRateLimiter({ ...declaredRateLimitPolicy(policy), driver: cloudflareRateLimitDriver({ binding }), name })]
 }
 
 interface RateLimitCall {
   counter: RateLimitRuntimeConfig["driver"]
   id: string
   key: string
-  policy: RateLimitPolicy
+  policy: ResolvedRateLimitPolicy
   scope: RateLimitRequestScope
 }
 
@@ -143,59 +138,68 @@ async function resolveRateLimitCall(
   { id, policy }: ReturnType<typeof validateRateLimitCall>,
   options: CheckRateLimitOptions,
   guard: keyof typeof guardOptionKeys,
-): Promise<Result<RateLimitCall, "RATE_LIMIT_R0013">> {
+): Promise<[RateLimitUnavailableError, undefined] | [undefined, RateLimitCall]> {
   const driver = await resolveRateLimitDriver()
   const scope = getRequestScope(event)
   const key = options.key ?? getRequestKey(scope) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
-    return [checkError("RATE_LIMIT_R0013", `[vitehub] \`${guard}()\` could not determine a request key. Pass key when limiting by user or tenant or when the request has no client address.`), undefined]
+    return [setupError(policy, `\`${guard}()\` could not determine a request key, because the request has no client address.`, "Pass `key`, such as the user or tenant ID, to `requireRateLimit()` or `checkRateLimit()` when the request has no client address."), undefined]
   }
   const counter = driver === "cloudflare-binding" && !isCloudflareRateLimitWindow(policy.windowMs) ? "durable-object" : driver
-  return [undefined, { counter, id, key, policy: declaredRateLimitPolicy(policy), scope }]
+  return [undefined, { counter, id, key, policy, scope }]
 }
+
+const prerenderOperations = operationCapabilities("prerender", { peek: false, refund: false, reset: false })
+
+type ConsumeOutcome =
+  | { result: RateLimitResult, setup?: undefined }
+  | { result?: undefined, setup: RateLimitUnavailableError }
 
 async function consumeRateLimit(
   event: RateLimitRequestEvent,
   name: string,
   options: CheckRateLimitOptions,
   guard: "checkRateLimit" | "requireRateLimit",
-): Promise<Result<RateLimitDecision, CheckRateLimitErrorCode>> {
+): Promise<ConsumeOutcome> {
   const validated = validateRateLimitCall(name, options, guard)
   if (isRateLimitPrerender()) {
     const { limit, windowMs } = validated.policy
-    return [undefined, { allowed: true, limit, refund: async () => ({ reason: "Prerendering does not consume Rate Limit quota.", status: "unsupported" }), remaining: limit, windowMs }]
+    const refund: RateLimitDecision["refund"] = async () => [rateLimitUnsupported(prerenderOperations, "refund", "Prerendering does not consume Rate Limit quota."), undefined]
+    return { result: [undefined, { limit, refund, remaining: limit, windowMs }] }
   }
   const [callError, call] = await resolveRateLimitCall(event, validated, options, guard)
-  if (callError) return [callError, undefined]
+  if (callError) return { setup: callError }
   const [error, limiter] = call.counter === "cloudflare-binding" || call.counter === "durable-object"
     ? getCloudflareRateLimiter(call.scope, call.counter, call.id, call.policy)
-    : [undefined, getRuntimeRateLimiter(call.counter, call.id, call.policy)] as const
-  if (error) return [error, undefined]
-  const decision = await limiter.consume({ key: call.key })
-  if (decision.reason) {
+    : [undefined, getRuntimeRateLimiter(call.counter, call.id, declaredRateLimitPolicy(call.policy))] as const
+  if (error) return { setup: error }
+  const result = await limiter.consume({ key: call.key })
+  const [refused, decision] = result
+  if (refused || decision.cause !== undefined) {
+    const retryAfter = refused?.code === "RATE_LIMIT_LIMITED" ? refused.data.retryAfter : undefined
     requestLog(event)?.set({ rateLimit: [{
       name: call.id,
       limit: call.policy.limit,
       window: call.policy.window,
       driver: call.counter,
       keySource: options.key === undefined ? "client-address" : "option",
-      allowed: decision.allowed,
-      reason: decision.reason,
-      ...(decision.retryAfter === undefined ? {} : { retryAfter: decision.retryAfter }),
+      allowed: !refused,
+      reason: refused?.code === "RATE_LIMIT_LIMITED" ? "limited" : "unavailable",
+      ...(retryAfter === undefined ? {} : { retryAfter }),
     }] })
   }
-  return [undefined, decision]
+  return { result }
 }
 
 /**
  * Consumes one request from a managed Rate Limit and returns `[error, decision]`. Use it when a limited request still
- * gets an answer, such as a cheaper fallback. `decision.reason` is `limited` or `unavailable` when not allowed.
- * `error` is set when the check cannot run: `RATE_LIMIT_R0013` for a request without a key, `RATE_LIMIT_R0009` for a
- * missing Cloudflare binding. Shares counters, discovery, and Provider Output with `requireRateLimit()`. Invalid
- * options throw.
+ * gets an answer, such as a cheaper fallback. `error.code` is `RATE_LIMIT_LIMITED` when the request used the limit,
+ * with the counts in `error.data`, and `RATE_LIMIT_UNAVAILABLE` when the check cannot run: the driver failed, the
+ * request has no key, or a Cloudflare binding is missing. Invalid options throw.
  */
-export async function checkRateLimit(event: RateLimitRequestEvent, name: string, options: CheckRateLimitOptions): Promise<Result<RateLimitDecision, CheckRateLimitErrorCode>> {
-  return await consumeRateLimit(event, name, options, "checkRateLimit")
+export async function checkRateLimit(event: RateLimitRequestEvent, name: string, options: CheckRateLimitOptions): Promise<RateLimitResult> {
+  const outcome = await consumeRateLimit(event, name, options, "checkRateLimit")
+  return outcome.setup ? [outcome.setup, undefined] : outcome.result
 }
 
 function refusalText(options: RequireRateLimitOptions, option: "code" | "message"): string | undefined {
@@ -209,20 +213,22 @@ function refusalText(options: RequireRateLimitOptions, option: "code" | "message
 
 /**
  * Consumes one request from a managed Rate Limit inside a handler. Returns the decision when the request is allowed, so
- * `decision.refund()` can give the request back when its work fails. Otherwise it throws an HTTP error: `429` with `Retry-After` when the limit is reached, `503` when the limiter is unavailable.
- * `message` and `code` set the message and `data.code` of the `429` error. It also throws the errors that
- * `checkRateLimit()` returns.
+ * `decision.refund()` can give the request back when its work fails. Otherwise it throws an HTTP error: `429` with
+ * `Retry-After` when the limit is reached, `503` when the driver failed. `message` and `code` set the message and
+ * `data.code` of the `429` error. A request without a key or a missing Cloudflare binding throws the
+ * `RATE_LIMIT_UNAVAILABLE` error.
  */
 export async function requireRateLimit(event: RateLimitRequestEvent, name: string, options: RequireRateLimitOptions): Promise<RateLimitDecision> {
   const message = refusalText(options, "message")
   const code = refusalText(options, "code")
-  const [error, decision] = await consumeRateLimit(event, name, options, "requireRateLimit")
-  if (error) throw error
-  if (decision.allowed) return decision
+  const outcome = await consumeRateLimit(event, name, options, "requireRateLimit")
+  if (outcome.setup) throw outcome.setup
+  const [error, decision] = outcome.result
+  if (!error) return decision
 
-  if (decision.reason === "unavailable") {
+  if (error.code === "RATE_LIMIT_UNAVAILABLE") {
     throw createError({
-      cause: decision.cause,
+      cause: error.cause,
       message: "Rate limiting is unavailable.",
       status: 503,
       statusText: "Service Unavailable",
@@ -231,9 +237,9 @@ export async function requireRateLimit(event: RateLimitRequestEvent, name: strin
 
   throw createError({
     ...(code === undefined ? {} : { data: { code } }),
-    headers: decision.retryAfter === undefined
+    headers: error.data.retryAfter === undefined
       ? undefined
-      : { "Retry-After": String(decision.retryAfter) },
+      : { "Retry-After": String(error.data.retryAfter) },
     message: message ?? "Rate limit exceeded.",
     status: 429,
     statusText: "Too Many Requests",

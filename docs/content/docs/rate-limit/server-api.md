@@ -83,15 +83,20 @@ import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
-  const [error, decision] = await checkRateLimit(event, 'og-image', { limit: 20, window: '1m' })
-  if (error) throw error
+  const [error] = await checkRateLimit(event, 'og-image', { limit: 20, window: '1m' })
   // Over the limit, answer with the generic card instead of rendering one
-  if (!decision.allowed) return { image: '/og/generic.png' }
+  if (error?.code === 'RATE_LIMIT_LIMITED') return { image: '/og/generic.png' }
+  if (error) throw error
   return { image: `/og/render.png?path=${encodeURIComponent(event.url.pathname)}` }
 })
 ```
 
-`reason` is `limited` when the budget is used up, or `unavailable` when the driver failed and `failure` is `deny`. With `failure: 'allow'`, an unavailable driver returns `allowed: true` with `reason: 'unavailable'`. `error` is set when the check cannot run: `RATE_LIMIT_R0013` for a request without a key, and `RATE_LIMIT_R0009` for a missing Cloudflare Durable Object or Rate Limiting binding. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
+`error` is set when the request must not pass:
+
+- `RATE_LIMIT_LIMITED`, status 429, when the budget is used up. `error.data` has `limit`, `windowMs`, and, when the driver reports them, `remaining`, `used`, `resetAt`, and `retryAfter` in seconds.
+- `RATE_LIMIT_UNAVAILABLE`, status 503, when the check cannot run: the driver failed and `failure` is `deny`, the request has no client address and the call has no `key`, or the Cloudflare Durable Object or Rate Limiting binding is missing. `error.cause` has the driver error.
+
+With `failure: 'allow'`, an unavailable driver returns a decision with `cause` set to the driver error. `requireRateLimit()` throws the same errors as HTTP errors. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
 
 ## Give back a request
 
@@ -119,10 +124,10 @@ export default defineHandler(async (event) => {
 })
 ```
 
-`refund()` returns a result. `status` is `refunded`, `unsupported` with a `reason`, or `unavailable` when the driver failed.
+`refund()` returns `[error]`. `error` is `RATE_LIMIT_OPERATION_UNSUPPORTED`, status 501, with `error.data.reason`, when the request cannot be given back, or `RATE_LIMIT_UNAVAILABLE` when the driver failed.
 
 - The refund credits only the counter that allowed the request. When that window ended or a reset ran before the refund, the request no longer counts, so the refund does nothing.
-- A decision gives back its request once. A second call, a rejected decision, an unavailable decision, and a prerendered request return `unsupported`.
+- A decision gives back its request once. A second call, a fail-open decision, and a prerendered request return `RATE_LIMIT_OPERATION_UNSUPPORTED`. A refused request has no decision, so it has nothing to give back.
 - The memory, `kv`, and `durable-object` drivers support it. The Rate Limiting binding of the `cloudflare-binding` driver, for `10s` and `1m` windows, does not. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare).
 - The decision of `limiter.consume({ key })` from a direct limiter has the same `refund()`.
 
@@ -144,16 +149,22 @@ export default defineHandler(async (event) => {
 
 ## Understand the decision
 
-Every driver returns `allowed`. Quota metadata is optional, because native providers return different fields.
+A check returns `[error, decision]`. `decision` is set when the request may pass, and `error` is set when it may not. Quota metadata is optional, because native providers return different fields.
 
 `resetAt`, when present, must be a positive Unix timestamp in milliseconds, at most `8.64e15`. The memory driver rejects a window that ends past that limit before it stores a counter, and keeps the configured duration. Invalid custom driver timestamps always throw, whatever the failure policy.
 
 ```ts
+import type { Result } from 'vite-hub/runtime'
+import type { RateLimitLimitedError, RateLimitOperationErrorCode, RateLimitUnavailableError } from 'vite-hub/rate-limit'
+
+type RateLimitResult =
+  | [RateLimitLimitedError | RateLimitUnavailableError, undefined]
+  | [undefined, RateLimitDecision]
+
 interface RateLimitDecision {
-  allowed: boolean
   cause?: unknown
   limit: number
-  reason?: 'limited' | 'unavailable'
+  refund: () => Promise<Result<void, RateLimitOperationErrorCode>>
   remaining?: number
   resetAt?: number
   retryAfter?: number
@@ -161,6 +172,8 @@ interface RateLimitDecision {
   windowMs: number
 }
 ```
+
+`cause` is set only when the driver failed and the policy has `failure: 'allow'`.
 
 Use `createRateLimiter()` when you need the decision for a custom response, logging, or another transport.
 
@@ -207,7 +220,7 @@ const limiter = createRateLimiter({
   window: '1m',
 })
 
-const decision = await limiter.consume({ key: 'demo' })
+const [error, decision] = await limiter.consume({ key: 'demo' })
 ```
 
 Every direct limiter exposes its resolved `policy` and the provider features that affect enforcement and deployment. The memory driver lives in one process. Use it for development, tests, and hosts you know run one process.

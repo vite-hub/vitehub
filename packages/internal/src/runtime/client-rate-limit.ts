@@ -1,3 +1,5 @@
+import { isObject } from "../object.ts"
+
 /** A fixed-window budget for each client address: `{ limit: 5, window: "1m" }`. */
 export interface ClientRateLimitPolicy {
   limit: number
@@ -11,8 +13,11 @@ export interface ClientRateLimitDecision {
   retryAfter?: number
 }
 
-/** The part of `checkRateLimit()` from `vite-hub/rate-limit` that a public write calls. */
-export type SharedRateLimit = (request: Request, name: string, options: { key: string, limit: number, window: `${number}${"ms" | "s" | "m" | "h" | "d"}` }) => Promise<[unknown, { allowed: boolean, reason?: string, retryAfter?: number, cause?: unknown } | undefined]>
+/**
+ * The part of `checkRateLimit()` from `vite-hub/rate-limit` that a public write calls. A refused request returns an
+ * error with the code `RATE_LIMIT_LIMITED` and `retryAfter` in its `data`.
+ */
+export type SharedRateLimit = (request: Request, name: string, options: { key: string, limit: number, window: `${number}${"ms" | "s" | "m" | "h" | "d"}` }) => Promise<[unknown, object | undefined]>
 
 /** What a client limit reads from the Standard Context of a request. */
 export interface ClientRateLimitContext {
@@ -79,6 +84,13 @@ export interface ClientRateLimitOptions {
   now?: () => number
 }
 
+function limitedDecision(error: unknown): ClientRateLimitDecision | undefined {
+  if (!isObject(error) || Reflect.get(error, "code") !== "RATE_LIMIT_LIMITED") return
+  const data: unknown = Reflect.get(error, "data")
+  const retryAfter: unknown = isObject(data) ? Reflect.get(data, "retryAfter") : undefined
+  return typeof retryAfter === "number" ? { allowed: false, retryAfter } : { allowed: false }
+}
+
 /**
  * The rate limit of a public write, such as a form message or a guest comment. It counts `key` in the shared Rate
  * Limit store when the app has one, else in the memory of this process. When the shared store does not answer, it
@@ -92,8 +104,11 @@ export function createClientRateLimit(options: ClientRateLimitOptions): (request
       // SAFETY: clientRateLimitIssue() accepts only windows such as `30s` or `1m`, and Rate Limit checks the window again.
       const window = policy.window as `${number}m`
       const [error, decision] = await shared(request, name, { key, limit: policy.limit, window })
-      if (decision && decision.reason !== "unavailable") return decision.allowed || decision.retryAfter === undefined ? { allowed: decision.allowed } : { allowed: false, retryAfter: decision.retryAfter }
-      console.error(`[vitehub] ${options.unavailable}, so it counts it in the memory of this process.`, error ?? decision?.cause)
+      const cause = decision && "cause" in decision ? decision.cause : undefined
+      if (decision && cause === undefined) return { allowed: true }
+      const limited = limitedDecision(error)
+      if (limited) return limited
+      console.error(`[vitehub] ${options.unavailable}, so it counts it in the memory of this process.`, error ?? cause)
     }
     return memory(key, policy)
   }

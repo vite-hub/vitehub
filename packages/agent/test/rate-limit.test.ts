@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { createMessage } from "@vite-hub/agent"
-import { ViteHubError } from "@vite-hub/runtime"
+import { toResultError, ViteHubError } from "@vite-hub/runtime"
 import { createRateLimiter } from "@vite-hub/rate-limit"
-import type { RateLimitRefundResult } from "@vite-hub/rate-limit"
+import type { RateLimitResult, RateLimitUnavailableData } from "@vite-hub/rate-limit"
+import { Diagnostic } from "nostics"
 import { memoryRateLimitDriver } from "@vite-hub/rate-limit/drivers/memory"
 import {
   rateLimit,
@@ -33,15 +34,20 @@ function limiter(limit = 1, window: "1s" | "1m" = "1m") {
   })
 }
 
-const unsupportedRefund = async (): Promise<RateLimitRefundResult> => ({ reason: "This provider cannot give back a request.", status: "unsupported" })
+function providerError(code: "RATE_LIMIT_LIMITED" | "RATE_LIMIT_UNAVAILABLE", cause?: unknown): RateLimitResult {
+  const data: RateLimitUnavailableData = { limit: 1, windowMs: 60_000 }
+  const fields = { cause, data, fix: "Retry later.", why: "The provider refused the request." }
+  if (code === "RATE_LIMIT_LIMITED") return [toResultError(new Diagnostic({ ...fields, code })), undefined]
+  return [toResultError(new Diagnostic({ ...fields, code })), undefined]
+}
 
 describe("rateLimit capability", () => {
   it("preserves peek and reset on callback limiters", async () => {
     const { defineAgent } = await import("../src/index.ts")
     const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const onAllowed = vi.fn(async (event: import("../src/capabilities/rate-limit.ts").RateLimitEvent) => {
-      expect(await event.limiter.peek({ key: event.decision.key })).toMatchObject({ status: "known", used: 1 })
-      expect(await event.limiter.reset({ key: event.decision.key })).toEqual({ status: "reset" })
+      expect(await event.limiter.peek({ key: event.decision.key })).toMatchObject([undefined, { used: 1 }])
+      expect(await event.limiter.reset({ key: event.decision.key })).toEqual([undefined, undefined])
     })
     const agent = defineAgent({ capabilities: [rateLimit({ identity: () => "user", limiter: limiter(), onAllowed })], driver: { run: () => "ok" } })
     await expect(runAgentWithContext(agent, runtime(), {})).resolves.toBe("ok")
@@ -294,7 +300,7 @@ describe("rateLimit capability", () => {
         window: "1m" as const,
         windowMs: 60_000,
       },
-      consume: vi.fn(async () => ({ allowed: false, limit: 1, reason: "limited", refund: unsupportedRefund, windowMs: 60_000 } as const)),
+      consume: vi.fn(async () => providerError("RATE_LIMIT_LIMITED")),
     }
     const agent = defineAgent({
       capabilities: [rateLimit({ limiter: providerLimiter })],
@@ -324,7 +330,7 @@ describe("rateLimit capability", () => {
         window: "1m" as const,
         windowMs: 60_000,
       },
-      consume: vi.fn(async () => ({ allowed: false, cause, limit: 1, reason: "unavailable", refund: unsupportedRefund, windowMs: 60_000 } as const)),
+      consume: vi.fn(async () => providerError("RATE_LIMIT_UNAVAILABLE", cause)),
     }
     const agent = defineAgent({
       capabilities: [rateLimit({ limiter: providerLimiter })],

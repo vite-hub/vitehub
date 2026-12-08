@@ -64,7 +64,7 @@ for (const n of args.sizes) {
         const [, result] = driver.consume(rawInput(existing(index)))
         return result.allowed
       },
-      vitehub: async index => (await limiter.consume({ key: existing(index) })).allowed,
+      vitehub: async index => (await limiter.consume({ key: existing(index) }))[0] === undefined,
     },
     "memory consume new key": {
       raw: async (index) => {
@@ -72,7 +72,7 @@ for (const n of args.sizes) {
         const [, result] = driver.consume(rawInput(fresh(index)))
         return result.allowed
       },
-      vitehub: async index => (await limiter.consume({ key: fresh(index) })).allowed,
+      vitehub: async index => (await limiter.consume({ key: fresh(index) }))[0] === undefined,
     },
     "memory peek": {
       raw: async (index) => {
@@ -103,9 +103,9 @@ for (const n of args.sizes) {
         return value
       },
       vitehub: async (index) => {
-        const decision = await kvLimiter.consume({ key: `k:${n}:${index % 1000}` })
-        if (decision.reason === "unavailable") throw new Error(`kv driver unavailable: ${decision.cause?.message}`)
-        return decision.allowed
+        const [error] = await kvLimiter.consume({ key: `k:${n}:${index % 1000}` })
+        if (error?.code === "RATE_LIMIT_UNAVAILABLE") throw new Error(`kv driver unavailable: ${error.cause?.message}`)
+        return error === undefined
       },
     },
   }
