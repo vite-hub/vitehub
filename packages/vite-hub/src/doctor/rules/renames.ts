@@ -2,10 +2,9 @@ import { durationText, renames } from "@vite-hub/internal/renames"
 import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow, TupleResult } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
-import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectProperty, parentOf, propertyName, semanticParent, unwrap } from "../ast.ts"
+import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectProperty, parentOf, propertyName, readsAsTuple, semanticParent, unwrap } from "../ast.ts"
 import type { Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { readsAsTuple } from "./results.ts"
 
 function rowsOf<K extends RenameRow["kind"]>(kind: K): Extract<RenameRow, { kind: K }>[] {
   return renames.filter((row): row is Extract<RenameRow, { kind: K }> => row.kind === kind)

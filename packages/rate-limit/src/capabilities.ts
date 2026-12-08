@@ -1,5 +1,7 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
+export { rateLimitAlgorithmsOf } from "./internal/algorithms.ts"
+
 /**
  * What the driver of a Rate Limit can do. `limiter.capabilities` lists the algorithms of its driver, and a policy with
  * another `algorithm` fails when the Rate Limit starts with `RATE_LIMIT_ALGORITHM_UNSUPPORTED` and the reason.

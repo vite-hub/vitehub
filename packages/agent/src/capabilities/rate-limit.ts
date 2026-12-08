@@ -210,7 +210,7 @@ async function resolveLimiter(
     capabilities: {
       ...resolved.capabilities,
       algorithms: resolved.capabilities.algorithms ?? ["fixed-window"],
-      exactCost: resolved.capabilities.exactCost ?? true,
+      exactCost: resolved.capabilities.exactCost ?? false,
       peek: resolved.capabilities.peek ?? Boolean(resolved.peek),
       refund: resolved.capabilities.refund ?? false,
       reset: resolved.capabilities.reset ?? Boolean(resolved.reset),
