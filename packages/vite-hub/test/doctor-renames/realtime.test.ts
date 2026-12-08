@@ -32,6 +32,25 @@ describe("vitehub/no-removed-apis: realtime", () => {
     })).toEqual(Array(2).fill("VHUB0033"))
   })
 
+  it("reports the handler wiring imported from the server export", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/realtime-route.ts": lines(
+        "import { createRealtimeHandler } from \"vite-hub/realtime/server\"",
+        "import type { RealtimeBus } from \"vite-hub/realtime/server\"",
+        "export const bus: RealtimeBus | undefined = undefined",
+        "export default createRealtimeHandler({})",
+      ),
+    })).toEqual(Array(2).fill("VHUB0033"))
+    expect(await codes(noRemovedApis, {
+      "server/editor.ts": lines(
+        "import { defineRealtimeEditor, realtimeMarkdownEditor } from \"vite-hub/realtime/editor\"",
+        "import type { RealtimeBus } from \"vite-hub/realtime/bus\"",
+        "export const bus: RealtimeBus | undefined = undefined",
+        "export const editor = defineRealtimeEditor(realtimeMarkdownEditor)",
+      ),
+    })).toEqual([])
+  })
+
   it("reports a room result used as a value", async () => {
     expect(await codes(noRemovedApis, {
       "server/api/rooms.ts": lines(

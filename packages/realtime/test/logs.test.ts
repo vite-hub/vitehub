@@ -7,10 +7,11 @@ import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 
 import { logRealtime } from "../src/log.ts"
 import { encodeWorkspaceChange } from "../src/protocol.ts"
-import { createRealtimeHandler, useRealtime } from "../src/server.ts"
+import { createRealtimeHandler } from "../src/internal/server.ts"
+import { useRealtime } from "../src/server.ts"
 import { appendParagraph, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, FakeSql, settle } from "./harness.ts"
 
-import type { RealtimeHandlerOptions } from "../src/server.ts"
+import type { RealtimeHandlerOptions } from "../src/internal/server.ts"
 import type { RealtimeAuthorizeContext, RealtimeDefinition } from "../src/types.ts"
 
 async function reseeded(definition: string, id: string): Promise<boolean | string> {

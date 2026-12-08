@@ -192,8 +192,8 @@ With the evlog Nitro module registered, a refused connection, save, checkpoint, 
 | `@vite-hub/realtime/agent` | `agentRealtime`, the handle that ViteHub passes to the Agent `page()` Capability. Apps do not import it. |
 | `@vite-hub/realtime/client` | `connectRealtimeRoom()` to share presence without an editor, in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module with no imports, for a script that another site loads from your app without a bundler. |
-| `@vite-hub/realtime/server` | `useRealtime()`, `isRealtimeAvailable()`, `workspaceDocument()`, `blobDocument()`, and `createRealtimeHandler()` for a manual H3 server integration. Normal ViteHub apps use the generated route. |
-| `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler passes to `createRealtimeHandler({ bus })`. |
+| `@vite-hub/realtime/server` | `useRealtime()`, `isRealtimeAvailable()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
+| `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler uses, and the `RealtimeBus` types. |
 
 Generated files under `.vitehub/nitro/realtime` are inspectable build output, not application imports.
 

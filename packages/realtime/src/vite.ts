@@ -53,6 +53,8 @@ export interface RealtimeVitePluginOptions extends RealtimeOptions {
   /** Module that exports the app's `databases`, for the Postgres bus. Defaults to `@vite-hub/database/runtime/registry`. */
   databaseImport?: string
   importBase?: string
+  /** Module that exports `createRealtimeHandler` for the generated route. Defaults to `@vite-hub/realtime/internal/server`. */
+  handlerImport?: string
   /**
    * Adds definitions owned by another package. It runs only when the build has a room driver (Cloudflare Durable
    * Objects, a Node server, or memory in development). Without one, Realtime leaves the contribution out without an
@@ -152,14 +154,14 @@ function hasPostgresBusDatabase(plugin: DatabaseVitePlugin | undefined): boolean
 
 type RealtimeNodeDriver = "auto" | "postgres" | "redis"
 
-function renderNodeFiles(input: { busPlugin?: string, database?: string, handlerFile: string, importBase: string, namespace: string, nodeDriver?: RealtimeNodeDriver, registryFile: string, shared: boolean }): Array<[string, string]> {
-  const { busPlugin, database, handlerFile, importBase, namespace, nodeDriver, registryFile, shared } = input
+function renderNodeFiles(input: { busPlugin?: string, database?: string, handlerFile: string, handlerImport: string, importBase: string, namespace: string, nodeDriver?: RealtimeNodeDriver, registryFile: string, shared: boolean }): Array<[string, string]> {
+  const { busPlugin, database, handlerFile, handlerImport, importBase, namespace, nodeDriver, registryFile, shared } = input
   const sharedOption = shared ? ", shared: true" : ""
   const busOptions = `, { ${database ? `databases: () => import(${JSON.stringify(database)}).then(module => module.databases), ` : ""}namespace: ${JSON.stringify(namespace)}${sharedOption} }`
   const logOptions = `{ ${database ? "database: true, " : ""}namespace: ${JSON.stringify(namespace)}${sharedOption} }`
   const handler = [
     `import registry from ${JSON.stringify(moduleSpecifier(handlerFile, registryFile))}`,
-    `import { createRealtimeHandler } from ${JSON.stringify(`${importBase}/server`)}`,
+    `import { createRealtimeHandler } from ${JSON.stringify(handlerImport)}`,
     ...nodeDriver
       ? [
           `import { useRealtimeBus } from ${JSON.stringify(`${importBase}/bus`)}`,
@@ -203,6 +205,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
     throw realtimeErrorDiagnostics.REALTIME_RENAMED_AUTHORITY_KEY({ value: JSON.stringify(authority) ?? String(authority) })
   }
   const importBase = options.importBase ?? "@vite-hub/realtime"
+  const handlerImport = options.handlerImport ?? "@vite-hub/realtime/internal/server"
   let inspectionRoot: string | undefined
   let inspectionServerDirs: string[] | undefined
   let inspectionDriver: RealtimeInspectionDriver = options.driver ?? "auto"
@@ -318,7 +321,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       databasePlugin = findDatabasePlugin(config.plugins) ?? databasePlugin
       const postgres = !!nodeDriver && hasPostgresBusDatabase(databasePlugin)
       const namespace = options.namespace?.trim() || defaultNamespace(root)
-      handlerFiles = { busPlugin, handlerFile, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
+      handlerFiles = { busPlugin, handlerFile, handlerImport, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
       contributeServerEnv(config, "realtime", realtimeServerEnv({ driver, postgresDatabase: postgres }, shared ? "vercel" : node ? "node" : String(host)))
       await mkdir(directory, { recursive: true })
       await Promise.all([

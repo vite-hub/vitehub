@@ -314,7 +314,7 @@ describe("public package export contracts", () => {
     expect(source).toContain("export type BlobServeAnonymousAuthorize = AnonymousAccessAuthorize<H3Event>")
   })
 
-  it("keeps Realtime's public handler contract independent from H3 host declarations", () => {
+  it("keeps Realtime's internal handler contract independent from H3 host declarations", () => {
     const source = readFileSync(join(packageDir("realtime"), "src/internal/server.ts"), "utf8")
     expect(source).toMatch(/createRealtimeHandler\(registry: RealtimeRegistry, options: RealtimeHandlerOptions = \{\}\): RealtimeHandler/)
     expect(source).toMatch(/fetch\(input: Request \| URL \| string\): Promise<Response>/)

@@ -3,9 +3,9 @@ import { dirname, relative, resolve } from "node:path"
 
 import type { DiscoveredRealtimeDefinition } from "./types.ts"
 
-export const realtimeTypesFile = ".vitehub/realtime.d.ts"
+const realtimeTypesFile = ".vitehub/realtime.d.ts"
 
-export function createRealtimeTypes(file: string, definitions: DiscoveredRealtimeDefinition[], importBase: string): string {
+function createRealtimeTypes(file: string, definitions: DiscoveredRealtimeDefinition[], importBase: string): string {
   const entries = definitions.map((definition) => {
     const path = relative(dirname(file), definition.handler)
     const specifier = path.startsWith(".") ? path : `./${path}`

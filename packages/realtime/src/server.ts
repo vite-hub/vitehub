@@ -8,6 +8,3 @@ export type { RealtimeHandle, RealtimeRoomNotifyOptions, RealtimeRoomOptions, Re
 export type { RealtimeCapabilities } from "./capabilities.ts"
 export type { RealtimePerson, RealtimeRoomErrorCode, RealtimeRoomRequestErrorCode } from "./types.ts"
 export type { RealtimeDurableObjectNamespace, RealtimeRoomRequestResult } from "./request.ts"
-export type { RealtimeBus, RealtimeBusMessage, RealtimeRoomRecord } from "./bus-protocol.ts"
-export { createRealtimeHandler } from "./internal/server.ts"
-export type { RealtimeHandler, RealtimeHandlerOptions } from "./internal/server.ts"

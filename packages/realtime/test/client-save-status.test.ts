@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { connectRealtimeRoom } from "../src/client.ts"
-import { createRealtimeHandler, useRealtime } from "../src/server.ts"
+import { createRealtimeHandler } from "../src/internal/server.ts"
+import { useRealtime } from "../src/server.ts"
 import { createMemoryAdapter, createStubEditor, registryOf } from "./harness.ts"
 
 import type { RealtimeDefinition } from "../src/types.ts"
