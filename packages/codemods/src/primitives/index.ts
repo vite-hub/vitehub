@@ -284,14 +284,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         if (!member ? !importedFunction(path, node.callee, row.module, row.call) : !matchesMemberCall(path, row, member)) continue
         const argument = node.arguments[row.argument]
         const values = row.option && argument?.type === "ObjectExpression"
-          ? argument.properties.flatMap((property) => {
-              if (property.type !== "ObjectProperty") return []
-              const key = propertyKey(property)
-              const renamed = present.some(entry => entry.kind === "renamed-option"
-                && entry.module === row.module && entry.call === row.call && (entry.argument ?? 0) === row.argument
-                && entry.from === key && entry.to === row.option)
-              return key === row.option || renamed ? [property.value] : []
-            })
+          ? argument.properties.flatMap(property => property.type === "ObjectProperty" && propertyKey(property) === row.option ? [property.value] : [])
           : row.option ? [] : [argument]
         for (const value of values) {
           if (value?.type !== "NumericLiteral") continue
@@ -320,8 +313,20 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
             }
           }
           const durationRow = present.find(entry => entry.kind === "number-duration" && entry.module === row.module && entry.call === row.call && entry.argument === (row.argument ?? 0) && entry.option === row.to)
-          if (durationRow && !(property.type === "ObjectProperty" && property.value.type.endsWith("Literal"))) {
-            followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. \`${row.to}\` takes a duration such as \`"10s"\`, not a number of milliseconds.` })
+          if (durationRow?.kind === "number-duration") {
+            const value = property.type === "ObjectProperty" ? property.value : undefined
+            const duration = value?.type === "NumericLiteral" ? durationText(value.value, durationRow.unit) : undefined
+            const text = duration && /^\d+(?:\.\d+)?[a-z]+$/.test(duration) ? quoteString(duration, style) : undefined
+            const keepsFalse = durationRow.module === "channels/adapters" && durationRow.option === "ackTimeout" && value?.type === "BooleanLiteral" && !value.value
+            if (text || keepsFalse) {
+              const key = property.key.type === "StringLiteral" ? quoteString(row.to, style) : row.to
+              output.overwrite(start(property.key), end(property.key), key)
+              if (value && text) output.overwrite(start(value), end(value), durationRow.wrap ? `{ ${durationRow.wrap}: ${text} }` : text)
+              changed = true
+            }
+            else {
+              followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. \`${row.to}\` takes a duration such as \`"10s"\`, not a bare number.` })
+            }
             continue
           }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
