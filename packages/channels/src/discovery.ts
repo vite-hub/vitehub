@@ -115,31 +115,6 @@ export function isOutboundChannelSource(source: string, file: string): boolean {
 }
 
 const channelModules = new Set(["vite-hub/channels/adapters", "@vite-hub/channels/adapters", "@vite-hub/agent/channels"])
-const webhookAdapterNames = new Set(["stripe", "webhook"])
-
-/**
- * Whether a Channel module receives webhooks: it imports `webhook()` or `stripe()`, also through a namespace. The
- * Agent package serves those webhooks, so the Vite plugin checks that it is on.
- */
-export function receivesChannelWebhooks(file: string): boolean {
-  const module = scanSourceFile(file)
-  if (module.errors.length) return false
-  const namespaces = new Set<string>()
-  for (const statement of module.program.body) {
-    if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !channelModules.has(statement.source.value)) continue
-    for (const specifier of statement.specifiers) {
-      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name)
-      if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type" && webhookAdapterNames.has(exportName(specifier.imported))) return true
-    }
-  }
-  let receivesWebhooks = false
-  walk(module.program, (node) => {
-    if (node.type !== "MemberExpression" || node.object.type !== "Identifier" || !namespaces.has(node.object.name)) return
-    const name = node.computed ? staticString(node.property) : node.property.type === "Identifier" ? node.property.name : undefined
-    if (name && webhookAdapterNames.has(name)) receivesWebhooks = true
-  })
-  return receivesWebhooks
-}
 
 function isKnownAdapter(name: string | undefined): name is KnownChannelAdapter {
   return name === "bluesky" || name === "stripe" || name === "webhook"

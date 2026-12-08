@@ -1,24 +1,14 @@
 import { importSealKey, sealWithKey, unsealWithKey } from "@vite-hub/env/seal"
-import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { decodeViteHubBase64Key } from "@vite-hub/internal/secret"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { webhooksErrors } from "./errors.ts"
+import { readTrimmedString, serverEnv } from "./server-env.ts"
 
 import type { SealKey } from "@vite-hub/env/seal"
 
 /** The server variable with the key that seals the URL and secret of each member endpoint. */
 export const webhooksKeyVariable = "VITEHUB_WEBHOOKS_KEY"
-
-/** The server variables: Node's `process.env`, the Cloudflare bindings, and the values of `setEnv()` in app tests. */
-export function serverEnv(): Record<string, unknown> {
-  return { ...(typeof process === "object" && process?.env ? process.env : {}), ...getActiveCloudflareEnv(), ...getViteHubTestMode()?.env }
-}
-
-export function readTrimmedString(env: Record<string, unknown>, name: string): string | undefined {
-  const value = env[name]
-  return typeof value === "string" && value.trim() ? value.trim() : undefined
-}
 
 /** The URL and secret of a member endpoint, as the sealed text holds them. */
 export interface EndpointTarget {
