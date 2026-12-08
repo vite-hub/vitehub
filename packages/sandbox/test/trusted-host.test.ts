@@ -45,8 +45,8 @@ describe("createTrustedHostRuntime", () => {
     try {
       await symlink("missing.txt", join(session.cwd, "dangling.txt"));
 
-      await expect(session.files.exists("workspace/dangling.txt")).resolves.toBe(true);
-      await expect(session.files.list("workspace")).resolves.toContainEqual({
+      await expect(session.fs.exists("workspace/dangling.txt")).resolves.toBe(true);
+      await expect(session.fs.list("workspace")).resolves.toContainEqual({
         path: "workspace/dangling.txt",
         type: "symlink",
       });

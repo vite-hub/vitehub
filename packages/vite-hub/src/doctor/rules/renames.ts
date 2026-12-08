@@ -1,5 +1,5 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow, TupleResult } from "@vite-hub/internal/renames"
+import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedHandleField, RenamedMethod, RenamedOption, RenamedResultField, RenameRow, TupleResult } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectProperty, parentOf, propertyName, readsAsTuple, semanticParent, unwrap } from "../ast.ts"
@@ -19,6 +19,7 @@ const methodRows = rowsOf("renamed-method")
 const removedMethodRows = rowsOf("removed-method")
 const contextFieldRows = rowsOf("context-field")
 const tupleRows = rowsOf("tuple-result")
+const handleFieldRows = rowsOf("renamed-handle-field")
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -352,6 +353,39 @@ function tupleCall(r: Resolver, call: unknown): { row: TupleResult, label: strin
   const receiver = owner.path.join(".")
   const row = tupleRows.find(entry => entry.module === owner.module && entry.use === owner.use && (entry.receiver ?? "") === receiver && entry.methods?.includes(method))
   return row && { row, label: (memberPath(callee) ?? [...owner.path, method]).join(".") }
+}
+
+function reportHandleField(ctx: RuleContext, row: RenamedHandleField, node: unknown): void {
+  const owner = [`${row.use}()`, ...row.receiver ? [row.receiver] : []].join(".")
+  ctx.report(diagnostics.VHUB0033({
+    why: `The value of \`${owner}\` in \`vite-hub/${row.module}\` no longer has \`${row.from}\`. It is now \`${row.to}\`.`,
+    fix: `Rename \`${row.from}\` to \`${row.to}\`, for example \`.${row.to}.readFile()\`.`,
+  }), { range: ctx.range(node) })
+}
+
+function handleFieldRow(r: Resolver, owner: unknown, field: string | undefined): RenamedHandleField | undefined {
+  if (!field) return
+  const rows = handleFieldRows.filter(row => row.from === field)
+  if (!rows.length) return
+  const found = tupleOwner(r, owner, new Set())
+  return found && rows.find(row => row.module === found.module && row.use === found.use && row.receiver === found.path.join("."))
+}
+
+export function handleFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
+  return {
+    MemberExpression(node) {
+      if (!isNodeType(node, "MemberExpression")) return
+      const row = handleFieldRow(r, node.object, memberName(node))
+      if (row) reportHandleField(ctx, row, node.property)
+    },
+    VariableDeclarator(node) {
+      if (!isNodeType(node, "VariableDeclarator") || !isNodeType(node.id, "ObjectPattern") || !Array.isArray(node.id.properties)) return
+      for (const property of node.id.properties) {
+        const row = handleFieldRow(r, node.init, propertyName(property))
+        if (row && isNode(property)) reportHandleField(ctx, row, property.key)
+      }
+    },
+  }
 }
 
 function usedAsValue(r: Resolver, node: unknown): boolean {
