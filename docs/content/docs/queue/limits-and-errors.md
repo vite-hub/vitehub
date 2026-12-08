@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return [`QUEUE_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_delay_too_long), [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`.
+`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return [`QUEUE_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_delay_too_long), [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`.
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
@@ -55,7 +55,6 @@ Config errors throw instead, such as an unknown queue name or a missing Cloudfla
 | `QUEUE_PROVIDER_FAILED` | Every send method, also when the client cannot start | |
 | `QUEUE_OPERATION_UNSUPPORTED` | Every send method | |
 | `QUEUE_PROVIDER_INVALID_RESPONSE` | `send()` and `sendBatch()` on Vercel | |
-| `QUEUE_UNSUPPORTED_OPTION` | Every send method | |
 | `QUEUE_BINDING_NOT_FOUND`, `QUEUE_DEFINITION_LOAD_FAILED`, `QUEUE_DEFINITION_NOT_FOUND`, `QUEUE_DISABLED`, `QUEUE_INVALID_BINDING`, `QUEUE_LOCAL_MODE_MISMATCH`, `QUEUE_MISSING_QUEUE`, `QUEUE_MISSING_REGION`, `QUEUE_MISSING_TOPIC`, `QUEUE_POSTGRES_CLOSING`, `QUEUE_POSTGRES_INVALID_URL`, `QUEUE_POSTGRES_MISSING_CONNECTION`, `QUEUE_DRIVER_MISMATCH`, `QUEUE_RUNTIME_NOT_INSTALLED`, `QUEUE_VERCEL_SDK_INVALID`, `QUEUE_VERCEL_SDK_UNAVAILABLE` | | When an operation starts |
 | `QUEUE_BINDING_CONFLICT`, `QUEUE_CRYPTO_UNAVAILABLE`, `QUEUE_DEFINITIONS_CHANGED`, `QUEUE_INVALID_CONFIG`, `QUEUE_INVALID_DEFINITION`, `QUEUE_INVALID_NAME`, `QUEUE_INVALID_DRIVER`, `QUEUE_MISSING_DRIVER`, `QUEUE_NAME_COLLISION`, `QUEUE_PLUGIN_INCOMPATIBLE`, `QUEUE_PROVISION_FAILED` | | At define time, at Vite config, or at build |
 
@@ -88,11 +87,7 @@ A Vercel response with `messageId: null` means the job is accepted for later pro
 
 ### QUEUE_OPERATION_UNSUPPORTED
 
-The driver does not support an option. `error.data` has `operation`, `driver`, and `reason`. Cloudflare rejects `idempotencyKey`, `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local driver rejects `contentType`, `region`, `retention`, and `transaction`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every driver. `defer()` passes the error to `onDispatchError`. Read [`useQueue(name).capabilities`](/docs/queue/server-api#usequeuenamecapabilities) before you pass an option.
-
-### QUEUE_UNSUPPORTED_OPTION
-
-The option no longer exists. Every driver rejects `delaySeconds`, `retentionSeconds`, and `id`. Use `delay`, `retention`, and `idempotencyKey`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).
+The driver does not support an option, or the option no longer exists. Every driver rejects `delaySeconds`, `retentionSeconds`, and `id`: use `delay`, `retention`, and `idempotencyKey`. `error.data` has `operation`, `driver`, and `reason`. Cloudflare rejects `idempotencyKey`, `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local driver rejects `contentType`, `region`, `retention`, and `transaction`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every driver. `defer()` passes the error to `onDispatchError`. Read [`useQueue(name).capabilities`](/docs/queue/server-api#usequeuenamecapabilities) before you pass an option.
 
 ## Configuration errors
 
@@ -256,7 +251,7 @@ In `vite dev` and `nuxt dev`, every app runs its jobs in the dev server with the
 | Largest `sendBatch()` | 100 jobs, 256 KB | No limit | 100 jobs | No limit |
 | Rejected options | `region`, `retention`, `transaction`; `idempotencyKey` in `sendBatch()` | `contentType`, `idempotencyKey`, `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
 
-The rules come from the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails the send with [`QUEUE_PROVIDER_FAILED`](#queue_provider_failed), and `error.cause` names the limit. A rejected option fails with [`QUEUE_UNSUPPORTED_OPTION`](#queue_unsupported_option) and names the build's provider, as on the host.
+The rules come from the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails the send with [`QUEUE_PROVIDER_FAILED`](#queue_provider_failed), and `error.cause` names the limit. A rejected option fails with [`QUEUE_OPERATION_UNSUPPORTED`](#queue_operation_unsupported) and names the build's provider, as on the host.
 
 Dev differs from the host:
 

@@ -1,4 +1,4 @@
-import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
+import { sandboxErrorDiagnostics, withRetryable } from "../error-diagnostics.ts";
 import { readCloudflareFailure } from "./cloudflare-failure.ts";
 import { writeCommandInput } from "./command-input.ts";
 import { decodeBase64, encodeBase64 } from "./file-stream.ts";
@@ -509,7 +509,7 @@ export function createCloudflareSandboxDurableObject(
       const failure = readCloudflareFailure(cause);
       if (failure.coldStart) throw cause;
       const detail = cause === undefined ? "The Sandbox Container stopped before it ran a command." : failure.message;
-      const diagnostic = sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause, detail });
+      const diagnostic = withRetryable(sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause, detail }), false);
       this.#startFailure = { error: diagnostic, until: Date.now() + failedStartBlocksCallsFor };
       throw diagnostic;
     }

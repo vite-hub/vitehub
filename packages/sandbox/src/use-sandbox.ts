@@ -3,7 +3,7 @@ import { posix } from "node:path"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { parseDuration } from "@vite-hub/runtime/duration"
 
-import { sandboxErrors } from "./errors.ts"
+import { failed, sandboxErrors } from "./errors.ts"
 import { resolveSandbox } from "./internal/resolve.ts"
 import { resolveSandboxDriver } from "./internal/driver.ts"
 import { readFileStream, writeFileStream } from "./internal/file-stream.ts"
@@ -102,7 +102,7 @@ export interface SandboxHandle {
   readonly id: string | undefined
   readonly driver: string
   readonly capabilities: SandboxCapabilities
-  readonly files: FileSystem<SandboxErrorCode>
+  readonly fs: FileSystem<SandboxErrorCode>
   exec: (command: string, args?: readonly string[], options?: SandboxCommandOptions) => SandboxResult<CommandResult>
   spawn: (command: string, args?: readonly string[], options?: SandboxProcessOptions) => SandboxResult<SandboxProcess>
   /** A URL that reaches `port` of the Sandbox. */
@@ -179,7 +179,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     }
     catch (cause) {
       resolving = undefined
-      return [sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name }), undefined]
+      return [failed(sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name })), undefined]
     }
   }
 
@@ -196,7 +196,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     }
     catch (cause) {
       opening = undefined
-      return [sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name }), undefined]
+      return [failed(sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name })), undefined]
     }
   }
 
@@ -207,20 +207,20 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       return await run(open)
     }
     catch (cause) {
-      return [sandboxErrors.SANDBOX_FILE_FAILED({ cause, operation, path }), undefined]
+      return [failed(sandboxErrors.SANDBOX_FILE_FAILED({ cause, operation, path })), undefined]
     }
   }
 
   const at = (open: SandboxSession, path: string) => posix.isAbsolute(path) ? path : posix.join(open.cwd, path)
 
   async function readBytes(open: SandboxSession, path: string): SandboxResult<Uint8Array> {
-    const bytes = await open.files.readFile(at(open, path))
+    const bytes = await open.fs.readFile(at(open, path))
     return bytes === null ? [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined] : [undefined, bytes]
   }
 
   async function writeBytes(open: SandboxSession, path: string, data: Uint8Array, options: WriteFileOptions = {}): SandboxResult<void> {
-    if (options.recursive && posix.dirname(path) !== ".") await open.files.mkdir(at(open, posix.dirname(path)), { recursive: true })
-    await open.files.writeFile(at(open, path), data)
+    if (options.recursive && posix.dirname(path) !== ".") await open.fs.mkdir(at(open, posix.dirname(path)), { recursive: true })
+    await open.fs.writeFile(at(open, path), data)
     return [undefined, undefined]
   }
 
@@ -235,7 +235,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   async function readFile(path: string, options: ReadFileOptions = {}): SandboxResult<string | Uint8Array | ReadableStream<Uint8Array>> {
     return await file<string | Uint8Array | ReadableStream<Uint8Array>>("readFile", path, async (open) => {
       if (options.encoding === "stream") {
-        if (!(await open.files.exists(at(open, path)))) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
+        if (!(await open.fs.exists(at(open, path)))) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
         return [undefined, readFileStream(open, at(open, path))]
       }
       const [error, bytes] = await readBytes(open, path)
@@ -249,26 +249,26 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       const target = at(open, posix.normalize(path))
       const parent = posix.dirname(target)
       if (target === posix.normalize(open.cwd) || parent === target)
-        return await open.files.exists(target) ? [undefined, { path, size: 0, type: "directory" }] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-      const entries = await open.files.list(parent)
+        return await open.fs.exists(target) ? [undefined, { path, size: 0, type: "directory" }] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
+      const entries = await open.fs.list(parent)
       const entry = entries.find(item => posix.normalize(item.path) === target || posix.join(parent, posix.basename(item.path)) === target)
       if (!entry) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
       return [undefined, { path, size: entry.size ?? 0, type: entry.type }]
     })
   }
 
-  const files: FileSystem<SandboxErrorCode> = {
+  const fs: FileSystem<SandboxErrorCode> = {
     readFile,
     writeFile: async (path, data, options = {}) => await file("writeFile", path, async (open) => {
       if (!(data instanceof ReadableStream)) return await writeBytes(open, path, encode(data), options)
       const spawn = streams(open)
       if (!spawn) return noStreams()
-      if (options.recursive && posix.dirname(path) !== ".") await open.files.mkdir(at(open, posix.dirname(path)), { recursive: true })
+      if (options.recursive && posix.dirname(path) !== ".") await open.fs.mkdir(at(open, posix.dirname(path)), { recursive: true })
       await writeFileStream(spawn, at(open, path), data)
       return [undefined, undefined]
     }),
     appendFile: async (path, data, options) => await file("appendFile", path, async (open) => {
-      const before = await open.files.readFile(at(open, path))
+      const before = await open.fs.readFile(at(open, path))
       const added = encode(data)
       if (!before) return await writeBytes(open, path, added, options)
       const joined = new Uint8Array(before.length + added.length)
@@ -277,23 +277,23 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       return await writeBytes(open, path, joined, options)
     }),
     stat,
-    exists: async path => await file("exists", path, async open => [undefined, await open.files.exists(at(open, path))]),
+    exists: async path => await file("exists", path, async open => [undefined, await open.fs.exists(at(open, path))]),
     list: async (path, options: ListOptions = {}) => await file("list", path, async (open) => {
-      const entries = await open.files.list(at(open, path), options)
+      const entries = await open.fs.list(at(open, path), options)
       return [undefined, entries.map((entry): FileEntry => ({ name: posix.basename(entry.path), path: entry.path, type: entry.type }))]
     }),
     mkdir: async (path, options: MkdirOptions = {}) => await file("mkdir", path, async (open) => {
-      await open.files.mkdir(at(open, path), options)
+      await open.fs.mkdir(at(open, path), options)
       return [undefined, undefined]
     }),
     rm: async (path, options: RmOptions = {}) => await file("rm", path, async (open) => {
-      if (!(await open.files.exists(at(open, path)))) return options.force ? [undefined, undefined] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-      await open.files.rm(at(open, path), options.recursive === undefined ? {} : { recursive: options.recursive })
+      if (!(await open.fs.exists(at(open, path)))) return options.force ? [undefined, undefined] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
+      await open.fs.rm(at(open, path), options.recursive === undefined ? {} : { recursive: options.recursive })
       return [undefined, undefined]
     }),
     rename: async (from, to) => await file("rename", from, async (open) => {
-      if (!open.files.rename) return unsupported("rename")
-      await open.files.rename(at(open, from), at(open, to))
+      if (!open.fs.rename) return unsupported("rename")
+      await open.fs.rename(at(open, from), at(open, to))
       return [undefined, undefined]
     }),
     copyFile: async (from, to) => await file("copyFile", from, async (open) => {
@@ -312,7 +312,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       return [undefined, await open.ports.expose(port, options)]
     }
     catch (cause) {
-      return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
+      return [failed(sandboxErrors.SANDBOX_PORT_FAILED({ cause, port })), undefined]
     }
   }
 
@@ -322,7 +322,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     id,
     driver: name,
     capabilities,
-    files,
+    fs,
     async exec(command: string, args: readonly string[] = [], options: SandboxCommandOptions = {}): SandboxResult<CommandResult> {
       if (options.stdin !== undefined && !capabilities.execStdin) return unsupported("execStdin")
       const [error, open] = await session()
@@ -333,7 +333,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, { exitCode: result.code, stderr: result.stderr, stdout: result.stdout }]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_COMMAND_FAILED({ cause, command }), undefined]
+        return [failed(sandboxErrors.SANDBOX_COMMAND_FAILED({ cause, command })), undefined]
       }
     },
     async spawn(command: string, args: readonly string[] = [], options: SandboxProcessOptions = {}): SandboxResult<SandboxProcess> {
@@ -347,7 +347,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, await open.spawn(command, args, { ...rest, ...timeoutOf(timeout) })]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_PROCESS_FAILED({ cause, command }), undefined]
+        return [failed(sandboxErrors.SANDBOX_PROCESS_FAILED({ cause, command })), undefined]
       }
     },
     expose,
@@ -365,7 +365,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, await fetch(new Request(target, request), { headers, redirect: "manual" })]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
+        return [failed(sandboxErrors.SANDBOX_PORT_FAILED({ cause, port })), undefined]
       }
     },
     async status(): SandboxResult<SandboxStatus> {
@@ -383,7 +383,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, undefined]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "extend" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "extend" })), undefined]
       }
     },
     async setNetworkPolicy(policy: SandboxNetworkPolicy): SandboxResult<void> {
@@ -396,7 +396,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, undefined]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "setNetworkPolicy" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "setNetworkPolicy" })), undefined]
       }
     },
     async snapshot(options: { expiration?: Duration } = {}): SandboxResult<SandboxSnapshot> {
@@ -414,7 +414,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, saved]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "snapshot" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "snapshot" })), undefined]
       }
     },
     async destroy(): SandboxResult<void> {
@@ -427,7 +427,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, undefined]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "destroy" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "destroy" })), undefined]
       }
     },
     async plan(): SandboxResult<SandboxPlan> {

@@ -47,7 +47,7 @@ A setting you pass wins. `blob: { stores: { media: ... } }` configures Blob. `wo
 
 | Piece | Value | Inspect it |
 | --- | --- | --- |
-| Workspace | `content`, on the [Blob + Database Store](/docs/workspace/configure#blob-database-store) with workspace identity `content` | `vitehub inspect definitions` and the Console Workspaces section list it as added by `@vite-hub/cms/vite`. The generated module is `.vitehub/content/workspace.mjs`. |
+| Workspace | `content`, on the [Blob + Database Store](/docs/workspace/stores#blob-database-store) with workspace identity `content` | `vitehub inspect definitions` and the Console Workspaces section list it as added by `@vite-hub/cms/vite`. The generated module is `.vitehub/content/workspace.mjs`. |
 | Database | Only when the app has no Database Definition: the implicit `default` Database. Its migrations go to `server/databases/default/migrations/`, where `server/databases/default.ts` would keep them. | `vitehub inspect definitions --kind database` lists it with `Definition: Implicit` and names `@vite-hub/cms/vite` as a plugin that needs it. |
 | Database tables | `workspaceHistorySchema` from `vite-hub/workspace/blob-database` and `contentSessionsSchema` from `vite-hub/content/database`, added to the `default` Database or the only Database | `vitehub inspect` and the Console Database section show a `Contributed tables` field. |
 | Features | `workspace`, `database`, and `blob`, when the ViteHub options leave them unset | The `@vite-hub/workspace/vite`, `@vite-hub/database/vite`, and `@vite-hub/blob/vite` plugins are in the resolved Vite config. |
@@ -107,7 +107,7 @@ export default defineContent({
 })
 ```
 
-Set `VITEHUB_GITHUB_TOKEN` to a token that can read and write the repository. ViteHub reads it at the first request, not at build time. To keep the store off your personal rate limit, use a GitHub App instead: set `VITEHUB_GITHUB_APP_ID` and `VITEHUB_GITHUB_PRIVATE_KEY` ([GitHub Store](/docs/workspace/configure#github-store)).
+Set `VITEHUB_GITHUB_TOKEN` to a token that can read and write the repository. ViteHub reads it at the first request, not at build time. To keep the store off your personal rate limit, use a GitHub App instead: set `VITEHUB_GITHUB_APP_ID` and `VITEHUB_GITHUB_PRIVATE_KEY` ([GitHub Store](/docs/workspace/stores#github-store)).
 
 - `repo`, `branch`, `draftBranch`, `root`, and `publish` work only with the GitHub store. `blob` does not.
 - Set `type: 'github'` without `repo` only when the repository comes from `VITEHUB_WORKSPACE_GITHUB_REPOSITORY`.
@@ -128,7 +128,7 @@ ViteHub adds `contentSessionsSchema` to the Database, but not `workspaceHistoryS
 
 ### Reads on serverless hosts
 
-A Content read asks GitHub only for what changed. Branch heads are revalidated with their ETag, and GitHub does not count a `304 Not Modified` against the rate limit. Answers for a commit sha never change, so with [KV](/docs/kv) enabled they stay in KV for 7 days, and a new server instance, such as a new Cloudflare Worker isolate, reads them there ([GitHub Store](/docs/workspace/configure#github-store)). When Content needs many documents of one commit, for example to count issues, it reads one archive of the commit. `updatedAt` walks the branch history only for the documents that a read returns.
+A Content read asks GitHub only for what changed. Branch heads are revalidated with their ETag, and GitHub does not count a `304 Not Modified` against the rate limit. Answers for a commit sha never change, so with [KV](/docs/kv) enabled they stay in KV for 7 days, and a new server instance, such as a new Cloudflare Worker isolate, reads them there ([GitHub Store](/docs/workspace/stores#github-store)). When Content needs many documents of one commit, for example to count issues, it reads one archive of the commit. `updatedAt` walks the branch history only for the documents that a read returns.
 
 On a Worker that just started, with KV, the Console overview of a repository with 413 documents and 450 commits sends 3 GitHub requests. Without KV, it sends 19. Enable KV on Cloudflare Workers and other hosts that start new server instances often.
 

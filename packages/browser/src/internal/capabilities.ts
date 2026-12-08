@@ -11,8 +11,10 @@ export type BrowserCapabilities = {
   readonly actions: readonly BrowserAction[]
   /** The session runs a full Chromium, which can run pages with heavy scripts. */
   readonly fullChromium: boolean
-  /** `open({ idleTimeoutMs })` ends the session after this much time without a command. */
+  /** `open({ idleTimeout })` ends the session after this much time without a command. */
   readonly idleTimeout: boolean
+  /** `open({ extensions })` loads unpacked Chromium extensions. */
+  readonly extensions: boolean
   /** `session.handoff()` gives the open session to another process. */
   readonly liveHandoff: boolean
   /** The largest viewport of a page, in CSS pixels. */
@@ -27,17 +29,20 @@ export type BrowserRequirement = "fullChromium" | "liveHandoff" | "scale"
 const allActions: readonly BrowserAction[] = ["accessibilityTree", "content", "json", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"]
 const portableActions: readonly BrowserAction[] = allActions.filter(action => action !== "json")
 const maxViewport = { height: 10_000, width: 10_000 }
+const noExtensions = "The browser runs outside this server, so it cannot read extension folders from it. Use `localBrowser()` to load extensions."
 const portableActionsReason = "runs each action in a page session, except `json`. `json` asks a model for the data, and only Cloudflare Browser Run has one: build with `host: \"cloudflare\"`, or read the page with `markdown()` and give it to your own model."
 
 /** Cloudflare Browser Run. A session uses Kitesurf, and Chromium when `open()` needs a capability that Kitesurf lacks. */
 export const cloudflareBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cloudflare", {
   actions: allActions,
+  extensions: false,
   fullChromium: true,
   idleTimeout: true,
   liveHandoff: true,
   maxViewport,
   scale: true,
 }, {
+  extensions: noExtensions,
   fullChromium: "Browser Run uses Kitesurf by default. `open({ require: [\"fullChromium\"] })` uses Chromium.",
   liveHandoff: "Browser Run uses Chromium for a session that `open({ require: [\"liveHandoff\"] })` opens.",
 })
@@ -45,6 +50,7 @@ export const cloudflareBrowserCapabilities: BrowserCapabilities = defineDriverCa
 /** A Chromium that `localBrowser()` starts on this server. */
 export const localBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("local", {
   actions: portableActions,
+  extensions: true,
   fullChromium: true,
   idleTimeout: false,
   liveHandoff: true,
@@ -58,6 +64,7 @@ export const localBrowserCapabilities: BrowserCapabilities = defineDriverCapabil
 /** A remote Chromium at a Chrome DevTools Protocol URL. */
 export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", {
   actions: portableActions,
+  extensions: false,
   fullChromium: true,
   idleTimeout: false,
   liveHandoff: false,
@@ -65,6 +72,27 @@ export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilit
   scale: true,
 }, {
   actions: `The cdp driver ${portableActionsReason}`,
+  extensions: noExtensions,
   idleTimeout: "The remote browser service sets its own idle timeout. Set it in the service.",
   liveHandoff: "The cdp driver disposes the Browser Context of the session when it disconnects, so another process cannot claim it.",
+})
+
+const noDriver = "This build has no Browser driver. Enable `browser` in `vitehub()` and build for a host with a Browser driver."
+
+/** What `useBrowser().capabilities` returns when the build has no Browser driver: no action and no capability. */
+export const unavailableBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("none", {
+  actions: [],
+  extensions: false,
+  fullChromium: false,
+  idleTimeout: false,
+  liveHandoff: false,
+  maxViewport: { height: 0, width: 0 },
+  scale: false,
+}, {
+  actions: noDriver,
+  extensions: noDriver,
+  fullChromium: noDriver,
+  idleTimeout: noDriver,
+  liveHandoff: noDriver,
+  scale: noDriver,
 })

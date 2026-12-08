@@ -28,7 +28,9 @@ describe("viteHubPageToolsBase", () => {
   it("mounts the routes below the Vite base, less the part that Nitro adds", () => {
     expect(viteHubPageToolsBase({}, {})).toEqual({ base: "", mount: "" })
     expect(viteHubPageToolsBase({ base: "./" }, {})).toEqual({ base: "", mount: "" })
-    expect(viteHubPageToolsBase({ base: "/portal/" }, {})).toEqual({ base: "/portal", mount: "/portal" })
+    expect(viteHubPageToolsBase({ base: "/portal/" }, {})).toEqual({ base: "/portal", mount: "" })
+    expect(viteHubPageToolsBase({ base: "/a/b/" }, { NITRO_APP_BASE_URL: "/a/" })).toEqual({ base: "/a/b", mount: "/b" })
+    expect(viteHubPageToolsBase({ base: "/portal/", nitro: { baseURL: "/" } }, {})).toEqual({ base: "/portal", mount: "/portal" })
     expect(viteHubPageToolsBase({ base: "/portal/", nitro: { baseURL: "/portal/" } }, {})).toEqual({ base: "/portal", mount: "" })
     expect(viteHubPageToolsBase({ base: "/portal/" }, { NITRO_APP_BASE_URL: "/portal/" })).toEqual({ base: "/portal", mount: "" })
     expect(viteHubPageToolsBase({ base: "/a/b/", nitro: { baseURL: "/a/" } }, {})).toEqual({ base: "/a/b", mount: "/b" })

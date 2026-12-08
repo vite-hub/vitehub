@@ -1,9 +1,9 @@
 ---
-description: "Fix BROWSER_CONTENT_FAILED in ViteHub. runBrowserContent() could not read the page HTML from Browser Run or Chromium."
+description: "Fix BROWSER_CONTENT_FAILED in ViteHub. useBrowser().content() could not read the page HTML from Browser Run or Chromium."
 seo.title: "BROWSER_CONTENT_FAILED: content request failed"
 ---
 
-`runBrowserContent()` returns `BROWSER_CONTENT_FAILED` when it cannot read the page HTML. A failed handler that calls it returns `BROWSER_RUN_FAILED` with this error in `error.cause`.
+`useBrowser().content()`, `useBrowser().markdown()`, and `browser.content()` in a Definition return `BROWSER_CONTENT_FAILED` when they cannot read the page. A Definition that throws this error returns `BROWSER_RUN_FAILED` with this error in `error.cause`.
 
 ## Why it happens
 
@@ -19,12 +19,12 @@ The message has only the HTTP status, if there is one. The reason is in `error.c
 Read `error.cause` on the server:
 
 ```ts [server/api/page.get.ts]
-import { runBrowserContent } from 'vite-hub/browser'
+import { useBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'
 
 export default {
   async fetch() {
-    const [error, html] = await runBrowserContent('https://example.com')
+    const [error, html] = await useBrowser().content('https://example.com')
     if (error) {
       console.error(error.cause)
       return toResponse(error)

@@ -34,7 +34,7 @@ function createSession() {
     id: "shared-errors",
     cwd: "/workspace",
     executionAuthority: unknownExecutionAuthority,
-    files: {
+    fs: {
       exists: async (path: string) => files.has(path),
       list: async () => [],
       mkdir: async () => {},
@@ -50,7 +50,7 @@ function createSession() {
     exec: vi.fn(async (command: string, args: readonly string[] = [], options?: SandboxExecOptions) => {
       if (command === "rm") {
         const result = await cleanup()
-        if (result.ok && result.code === 0) await session.files.rm(args.at(-1)!)
+        if (result.ok && result.code === 0) await session.fs.rm(args.at(-1)!)
         return result
       }
       expect(command).toBe("node")
@@ -167,7 +167,7 @@ describe("Sandbox Task error preservation", () => {
   it("retries staging when its transient cause survives a cleanup failure", async () => {
     vi.useFakeTimers()
     const { session, execute, cleanup } = createSession()
-    session.files.writeFile = vi.fn(session.files.writeFile).mockRejectedValueOnce(new Error("Staging failed.", { cause: new Error("container is starting") }))
+    session.fs.writeFile = vi.fn(session.fs.writeFile).mockRejectedValueOnce(new Error("Staging failed.", { cause: new Error("container is starting") }))
     cleanup.mockRejectedValueOnce(new Error("private cleanup failure"))
 
     const result = useSandboxTask("example").run()
@@ -182,7 +182,7 @@ describe("Sandbox Task error preservation", () => {
   it("does not retry a permanent staging failure because cleanup looks transient", async () => {
     vi.useFakeTimers()
     const { session, execute, cleanup } = createSession()
-    session.files.writeFile = vi.fn(session.files.writeFile).mockRejectedValue(new Error("Staging failed."))
+    session.fs.writeFile = vi.fn(session.fs.writeFile).mockRejectedValue(new Error("Staging failed."))
     cleanup.mockRejectedValue(new Error("container is starting"))
 
     const result = useSandboxTask("example").run()
@@ -449,7 +449,7 @@ describe("Sandbox Task incomplete output recovery", () => {
     vi.useFakeTimers()
     const partial = '{"ok":false,"error":{"stack":"TOKEN=private-token /app/crash.ts'
     const { session, files } = createSession()
-    const read = vi.spyOn(session.files, "readFile")
+    const read = vi.spyOn(session.fs, "readFile")
     const exec = session.exec.getMockImplementation()!
     session.exec.mockImplementation(async (command, args, options) => {
       const result = await exec(command, args, options)

@@ -40,7 +40,7 @@ const definition = {
 
 function cloudflareRequestError(operation: string, cause: unknown) {
   const message = cause instanceof Error ? cause.message : String(cause)
-  return sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox ${operation} failed: ${message}`, cause, retryable: undefined })
+  return sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox ${operation} failed: ${message}`, cause })
 }
 
 function cloudflareDeadlineError(operation: string, timeout: number) {
@@ -64,7 +64,7 @@ function createSession() {
     id: "sandbox-session",
     cwd: "/workspace",
     executionAuthority: unknownExecutionAuthority,
-    files: {
+    fs: {
       exists: vi.fn(),
       list: vi.fn(),
       mkdir: vi.fn(),

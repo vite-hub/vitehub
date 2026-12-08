@@ -207,6 +207,26 @@ describe("receive()", () => {
     expect(seen[0]?.data.reply).toEqual({ root, parent: { uri: uri, cid: postCid } })
   })
 
+  it("reads links from the post text that have no link facet, once each", async () => {
+    const { jetstream } = mentionFixtures()
+    const text = "@alice.test look at https://vitehub.dev, then (https://example.com/a?b=1). Also https://vitehub.dev"
+    const record = { ...mentionRecord, text, facets: mentionRecord.facets.slice(0, 1) }
+    const seen: Array<{ data: { links: string[] } }> = []
+    await channel({}, { mention: event => void seen.push(event as never) }).receive({ ...jetstream, commit: { ...jetstream.commit, record } })
+
+    expect(seen[0]?.data.links).toEqual(["https://vitehub.dev", "https://example.com/a?b=1"])
+  })
+
+  it("keeps the facet URI of a shortened link and adds plain links after it", async () => {
+    const { notification } = mentionFixtures()
+    const text = "@alice.test vitehub.dev/report... and https://example.com"
+    const record = { ...mentionRecord, text, facets: [mentionRecord.facets[0], { index: { byteStart: 12, byteEnd: 33 }, features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://vitehub.dev/report?a=1" }] }] }
+    const seen: Array<{ data: { links: string[] } }> = []
+    await channel({}, { mention: event => void seen.push(event as never) }).receive({ ...notification, record } as never)
+
+    expect(seen[0]?.data.links).toEqual(["https://vitehub.dev/report?a=1", "https://example.com"])
+  })
+
   it("runs the handler once for the same post URI from either source", async () => {
     const { jetstream, notification, uri } = mentionFixtures()
     const seen: string[] = []
