@@ -95,4 +95,18 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("Import `channelEnvValue` from `vite-hub/channels/server`.")
     expect(text).toContain("CHANNEL_TELEGRAM_WEBHOOK_URL_INVALID")
   })
+
+  it("reports the chat send types and connector codes that moved from Agent to Channels", async () => {
+    const files = {
+      "server/utils/chat.ts": lines(
+        "import type { ChatSendOptions, ChatMention } from \"vite-hub/agent/channels\"",
+        "export type Send = [ChatSendOptions, ChatMention]",
+        "export const missing = (error: { code: string }) => error.code === \"AGENT_CONNECTOR_RECIPIENT_MISSING\"",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("`ChatSendOptions` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("`ChatMention` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("CHANNEL_CHAT_RECIPIENT_MISSING")
+  })
 })

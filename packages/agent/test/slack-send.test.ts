@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { ChatConnector } from "../src/channels.ts"
+import type { ChatConnector } from "@vite-hub/channels/adapters"
 
 declare global {
   interface ViteHubChannelDefinitionModules {

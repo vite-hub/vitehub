@@ -421,12 +421,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_CONFIGURED_OPTIONS_INVALID",
   "AGENT_CONFIGURE_RESULT_INVALID",
   "AGENT_CONFIG_KEY_INVALID",
-  "AGENT_CONNECTOR_ADAPTER_UNSUPPORTED",
-  "AGENT_CONNECTOR_RECIPIENT_INVALID",
-  "AGENT_CONNECTOR_RECIPIENT_MISSING",
-  "AGENT_CONNECTOR_THREAD_KEY_MISSING",
-  "AGENT_CONNECTOR_THREAD_RECIPIENT_INVALID",
-  "AGENT_CONNECTOR_THREAD_UNSUPPORTED",
   "AGENT_CUSTOM_INSTRUCTIONS_NOT_STRING",
   "AGENT_CUSTOM_INSTRUCTIONS_REFERENCE_INVALID",
   "AGENT_CUSTOM_INSTRUCTIONS_SLOT_MISSING",
@@ -475,7 +469,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_SKILL_DELIVERY_UNSUPPORTED",
   "AGENT_SKILL_FILE_PATH_INVALID",
   "AGENT_SKILL_NAME_INVALID",
-  "AGENT_SLACK_CONNECTOR_ADAPTER_MISSING",
   "AGENT_TASK_AGENT_NAME_MISSING",
   "AGENT_TIMER_DURATION_INVALID",
   "AGENT_TRIGGER_PREPARE_INVALID",
@@ -1793,14 +1786,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0364: {
       ...dynamicError,
       fix: "Call message.reply() instead of message.update() in the inputCommands() hook when a pull request event starts the Invocation, because no triggering comment exists.",
-    },
-    AGENT_R0365: {
-      ...dynamicError,
-      fix: "Run pnpm add with the package that the message names. For @vite-hub/kv, also set kv in vitehub().",
-    },
-    AGENT_R0366: {
-      ...dynamicError,
-      fix: "Check that the Discord bot token can manage threads in the channel. The message shows the Discord status and error. A retry helps only for 429 or 5xx.",
     },
     AGENT_R0367: {
       ...dynamicError,
@@ -4188,10 +4173,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ agent, channel }: { agent: string, channel: string }) => `[vitehub] Agent ${agent} lists the Channel "${channel}", whose static imports lead back to that Agent. Use a lazy task target, agent: () => import('...'), or leave the Channel unlisted. Named Channels cannot statically import their owning Agent.`,
       fix: "In the Channel file, load the Agent with a lazy task target, such as `tasks: { triage: { agent: () => import('../../agents/triage') } }`, or remove the Channel from `defineAgent({ channels })`.",
     },
-    AGENT_CHANNEL_MESSAGE_ID_MISSING: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} did not return a root message ID, so replies cannot go under it.`,
-      fix: "Make the `postChannelMessage()` method of the Chat adapter return the `id` of the message that the provider created.",
-    },
     AGENT_CHANNEL_PULL_CURSOR_INVALID: {
       why: ({ key, cursor, next, kind }: { key: string, cursor: string | number, next: string | number | undefined, kind: "back" | "gap" | "repeated" | "stuck" }) => kind === "gap"
         ? `[vitehub] context.pull("${key}") has a gap: expected cursor ${cursor}, received ${next}.`
@@ -4277,30 +4258,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CONFIG_KEY_INVALID: {
       why: "[vitehub] Agent configKey must be a non-reserved configuration key.",
       fix: "Set `configKey` in `defineAgent({ options, configure, configKey })` to a camelCase name that is not an Agent option, such as `\"babysitter\"`.",
-    },
-    AGENT_CONNECTOR_ADAPTER_UNSUPPORTED: {
-      why: ({ label, action }: { label: string, action: "open direct messages" | "post channel messages" }) => `[vitehub] The ${label} adapter cannot ${action}.`,
-      fix: "Pass a Chat adapter that has the method that the message names, or send without a `user:` recipient or `thread`.",
-    },
-    AGENT_CONNECTOR_RECIPIENT_INVALID: {
-      why: ({ label }: { label: "Slack" | "Teams" }) => `[vitehub] The ${label} recipient is not a ${label} thread ID.`,
-      fix: "Pass a thread ID that the Chat adapter encodes as `recipient`, such as the `threadId` of a message that the Channel received.",
-    },
-    AGENT_CONNECTOR_RECIPIENT_MISSING: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} send requires a recipient.`,
-      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
-    },
-    AGENT_CONNECTOR_THREAD_KEY_MISSING: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} thread requires a non-empty key.`,
-      fix: "Pass `thread: { key }` with a non-empty key to `send()`, or omit `thread`.",
-    },
-    AGENT_CONNECTOR_THREAD_RECIPIENT_INVALID: {
-      why: ({ label }: { label: string }) => `[vitehub] A ${label} thread requires a channel recipient without a message ID.`,
-      fix: "Pass the channel, not a message thread, as `recipient` when you send with `thread`.",
-    },
-    AGENT_CONNECTOR_THREAD_UNSUPPORTED: {
-      why: ({ name }: { name: string }) => `[vitehub] The ${name}() Channel does not support thread in send().`,
-      fix: "Remove `thread` from `send()` for this Channel. Only the `slack()` and `teams()` Channels support `thread`.",
     },
     AGENT_CONSOLE_DELIVERY_INCOMPLETE: {
       why: "Console delivery requires both url and token.",
@@ -4796,10 +4753,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_SKILL_NAME_INVALID: {
       why: ({ name }: { name: string }) => `[vitehub] Invalid Skill name "${name}". Use letters, digits, ".", "_", or "-".`,
       fix: "Name each Skill in `agentWithSkills(agent, skills)` with letters, digits, `.`, `_`, or `-`.",
-    },
-    AGENT_SLACK_CONNECTOR_ADAPTER_MISSING: {
-      why: "[vitehub] Sending with slack() requires an adapter, such as createSlackAdapter() from @chat-adapter/slack.",
-      fix: "Pass the Slack adapter of the app to `slack({ adapter })`, such as `slack({ adapter: createSlackAdapter() })`.",
     },
     AGENT_STATE_ATOMIC_LOCK_MISSING: {
       why: "[vitehub] This operation requires State with atomic lease-fenced cache mutations (mutateWithLock).",

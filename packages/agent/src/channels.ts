@@ -31,7 +31,6 @@ import { customTitleEffectChannels } from "./channels/message-delivery.ts"
 export { channelHasCustomTitleEffect, messageChannelSupportsTitleEffect } from "./channels/message-delivery.ts"
 export { channelAdapter, defineChannelTrigger } from "./channels/channel-adapter.ts"
 export type { AgentChannelOptions } from "./channels/channel-adapter.ts"
-export type { ChatMention } from "./internal/chat-channel-handlers.ts"
 export { githubPullRequestTrigger, pullRequest } from "./channels/github-options.ts"
 export type {
   ForgeChannelOptions,
@@ -81,26 +80,10 @@ export type {
 } from "./channels/gmail.ts"
 export { discord, slack, teams, telegram } from "./channels/chat.ts"
 export type {
-  ChatChannelAdapter,
-  ChatConnector,
-  ChatConnectorAdapter,
-  ChatMessage,
-  ChatMessageOptions,
-  ChatSendOptions,
-  ChatSendReceipt,
-  DiscordAdapterOptions,
   DiscordChannelOptions,
-  DiscordConnectorOptions,
-  SlackConnectorOptions,
   TeamsAdapterOptions,
-  TeamsAdaptiveCardMessage,
   TeamsChannelOptions,
-  TeamsChatMessage,
-  TeamsConnectorAdapterOptions,
-  TeamsConnectorOptions,
   TelegramChannelOptions,
-  TelegramConnectorAdapterOptions,
-  TelegramConnectorOptions,
 } from "./channels/chat.ts"
 
 export const messageChannelTitleSupportContextKey = "channel.delivery.supportsTitle"
