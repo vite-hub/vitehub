@@ -20,11 +20,39 @@ export interface LocatedProperty {
 
 const sourceExtensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
 
+function isFile(path: string): boolean {
+  return existsSync(path) && statSync(path).isFile()
+}
+
 function resolveRelativeFile(from: string, specifier: string): string | undefined {
   const base = resolve(dirname(from), specifier)
+  if (isFile(base)) return base
   const stem = base.replace(/\.(?:c|m)?js$/, "")
-  const candidates = [base, ...sourceExtensions.map(extension => `${stem}${extension}`), ...sourceExtensions.map(extension => `${base}${extension}`), ...sourceExtensions.map(extension => resolve(base, `index${extension}`))]
-  return candidates.find(candidate => existsSync(candidate) && statSync(candidate).isFile())
+  const direct = new Set([...sourceExtensions.map(extension => `${stem}${extension}`), ...sourceExtensions.map(extension => `${base}${extension}`)].filter(isFile))
+  const matches = direct.size > 0 ? direct : new Set(sourceExtensions.map(extension => resolve(base, `index${extension}`)).filter(isFile))
+  return matches.size === 1 ? [...matches][0] : undefined
+}
+
+const mutatingObjectCalls = new Set(["assign", "defineProperty", "defineProperties", "setPrototypeOf"])
+
+function rootName(scanner: Scanner, expression: Expression): string | undefined {
+  let node = scanner.unwrapExpression(expression)
+  while (node.type === "MemberExpression") node = scanner.unwrapExpression(node.object)
+  return node.type === "Identifier" ? node.name : undefined
+}
+
+function isMutated(scanner: Scanner, module: ScannedModule, name: string): boolean {
+  let mutated = false
+  scanner.walk(module.program, (node) => {
+    if (node.type === "AssignmentExpression" && node.left.type === "MemberExpression") mutated ||= rootName(scanner, node.left) === name
+    else if (node.type === "UpdateExpression" && node.argument.type === "MemberExpression") mutated ||= rootName(scanner, node.argument) === name
+    else if (node.type === "UnaryExpression" && node.operator === "delete") mutated ||= rootName(scanner, node.argument) === name
+    else if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && node.callee.object.type === "Identifier" && node.callee.object.name === "Object" && node.callee.property.type === "Identifier" && mutatingObjectCalls.has(node.callee.property.name)) {
+      const target = scanner.argumentExpression(node.arguments[0])
+      mutated ||= target !== undefined && rootName(scanner, target) === name
+    }
+  })
+  return mutated
 }
 
 function declaredInit(module: ScannedModule, name: string): Expression | undefined {
@@ -45,15 +73,18 @@ function declaredInit(module: ScannedModule, name: string): Expression | undefin
 export function resolveBinding(scanner: Scanner, module: ScannedModule, name: string, seen = new Set<string>()): Located | undefined {
   const key = `${module.file}\0${name}`
   if (seen.has(key)) return undefined
-  seen.add(key)
+  const path = new Set(seen).add(key)
   const init = declaredInit(module, name)
-  if (init) return resolveExpression(scanner, { module, node: init }, seen)
+  if (init) {
+    const resolved = resolveExpression(scanner, { module, node: init }, path)
+    return resolved && (resolved.node.type === "ObjectExpression" || resolved.node.type === "ArrayExpression") && isMutated(scanner, module, name) ? undefined : resolved
+  }
   for (const statement of module.program.body) {
     if (statement.type !== "ImportDeclaration" || typeof statement.source.value !== "string" || !statement.source.value.startsWith(".")) continue
     for (const specifier of statement.specifiers) {
       if (specifier.local.name !== name) continue
       const imported = specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.type === "ImportSpecifier" ? (specifier.imported.type === "Identifier" ? specifier.imported.name : String(specifier.imported.value)) : undefined
-      return imported === undefined ? undefined : resolveExport(scanner, module.file, statement.source.value, imported, seen)
+      return imported === undefined ? undefined : resolveExport(scanner, module.file, statement.source.value, imported, path)
     }
   }
 }
@@ -92,13 +123,16 @@ export function resolveExpression(scanner: Scanner, located: Located, seen = new
  * undefined when a spread is not a constant object or a key is computed, because the last member of a name wins and
  * the build cannot tell which one that is.
  */
-export function locatedProperties(scanner: Scanner, object: Located<ObjectExpression>, seen = new Set<string>()): LocatedProperty[] | undefined {
+export function locatedProperties(scanner: Scanner, object: Located<ObjectExpression>, active = new Set<string>()): LocatedProperty[] | undefined {
+  const key = `${object.module.file}\0${object.node.start}`
+  if (active.has(key)) return undefined
+  const path = new Set(active).add(key)
   const properties: LocatedProperty[] = []
   for (const property of scanner.objectProperties(object.node)) {
     if (property.node.type === "SpreadElement") {
-      const spread = resolveExpression(scanner, { module: object.module, node: property.node.argument }, seen)
+      const spread = resolveExpression(scanner, { module: object.module, node: property.node.argument })
       if (spread?.node.type !== "ObjectExpression") return undefined
-      const inner = locatedProperties(scanner, { module: spread.module, node: spread.node }, seen)
+      const inner = locatedProperties(scanner, { module: spread.module, node: spread.node }, path)
       if (!inner) return undefined
       properties.push(...inner)
       continue

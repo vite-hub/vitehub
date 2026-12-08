@@ -577,7 +577,36 @@ describe("hubQueue", () => {
     ]))
   })
 
+  it("reads a shared constant that two spreads use more than once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-repeated-spread-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "repeat.ts"), "import { defineQueue } from 'vite-hub/queue'\nconst shared = { limit: 6 }\nconst defaults = { ...shared }\nexport default defineQueue({ run: async () => undefined, retries: { ...defaults, ...shared, ...shared } })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      expect.objectContaining({ max_retries: 6 }),
+    ]))
+  })
+
+  it("fails the build when two files match an extensionless import of retries", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-ambiguous-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "lib"), { recursive: true })
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "lib", "retries.js"), "export const retries = { limit: 9 }\n")
+    await writeFile(join(root, "server", "lib", "retries.mjs"), "export const retries = { limit: 2 }\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { retries } from '../lib/retries'\nexport default defineQueue({ run: async () => undefined, retries })\n")
+
+    const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config({ nitro: { preset: "cloudflare_module" }, root })).rejects.toMatchObject({ code: "QUEUE_RETRIES_LIMIT_INVALID" })
+  })
+
   it.each([
+    ["a constant object with a property assigned later", "const retries = { limit: 1 }\nretries.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a constant object changed by Object.assign", "const retries = { limit: 1 }\nObject.assign(retries, { limit: 9 })\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a spread of a constant object with a property assigned later", "const shared = { limit: 1 }\nshared.limit = 9\nexport default defineQueue({ run: async () => undefined, retries: { ...shared } })"],
     ["a call result", "const retries = Object.freeze({ limit: 5 })\nexport default defineQueue({ run: async () => undefined, retries })"],
     ["a spread of a call result", "const retry = Object.freeze({ limit: 5 })\nexport default defineQueue({ run: async () => undefined, retries: { ...retry } })"],
     ["a limit variable that is not a const", "let limit = 5\nexport default defineQueue({ run: async () => undefined, retries: { limit } })"],
