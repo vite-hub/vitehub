@@ -29,6 +29,17 @@ describe("Cloudflare docs artifact", () => {
   });
 
   it.each([
+    ["/docs/frameworks-hosts/nuxt", "/docs/frameworks/nuxt"],
+    ["/docs/frameworks-hosts/nuxt-server-auto-imports", "/docs/frameworks/nuxt-server-auto-imports"],
+    ["/raw/docs/frameworks-hosts/nuxt.md", "/raw/docs/frameworks/nuxt.md"],
+    ["/raw/docs/frameworks-hosts/nuxt-server-auto-imports.md/", "/raw/docs/frameworks/nuxt-server-auto-imports.md"],
+  ])("redirects %s to the Frameworks section", async (from, to) => {
+    const response = await server.fetch(from, { redirect: "manual" });
+    expect(response.status).toBe(301);
+    expect(new URL(response.headers.get("location") ?? "", "http://localhost").pathname).toBe(to);
+  });
+
+  it.each([
     { name: "HTML docs", path: "/docs", status: 200, type: "text/html", content: "<title", accept: "text/html" },
     { name: "raw Markdown", path: "/raw/docs/getting-started.md", status: 200, type: "text/markdown", content: "# Introduction", accept: "text/markdown" },
     { name: "sitemap", path: "/sitemap.xml", status: 200, type: "application/xml", content: "<urlset", accept: "*/*" },

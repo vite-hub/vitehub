@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { capabilities } from "../../../src/drivers/container.ts"
+import { containerTaskCapabilities as capabilities } from "../../../src/task/capabilities.ts"
 import { resolveContainerTaskSandbox } from "../../../src/task/runtime/providers/container.ts"
 import { fakeDocker } from "../../conformance/fake-docker.ts"
 import { defineSandboxTaskConformance } from "./spec.ts"

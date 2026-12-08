@@ -46,7 +46,7 @@ function processRuns(cron: string, timeZone: string, from: string, to: string): 
 function hostRuns(cron: string, timeZone: string, from: string, to: string): string[] {
   const utcCron = utcCronForTimeZone(cron, timeZone, builtAt)!
   const trigger = { cron: utcCron, id: "trigger" }
-  const definition = { cron, handler: () => {}, timeZone }
+  const definition = { cron, run: () => {}, timeZone }
   const runs: string[] = []
   for (let time = Date.parse(from); time < Date.parse(to); time += minuteMs) {
     const wake = new Date(time)

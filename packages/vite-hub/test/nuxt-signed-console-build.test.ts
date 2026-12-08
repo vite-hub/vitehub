@@ -48,7 +48,7 @@ describe("Signed Console calls in Nuxt with a separate Nitro build", () => {
       await mkdir(join(app, "server/schedules"), { recursive: true })
       await writeFile(join(app, "server/schedules/digest.ts"), `
 import { defineSchedule } from "vite-hub/schedule"
-export default defineSchedule({ cron: "0 9 * * *", timeZone: "Europe/Madrid", handler: () => {} })
+export default defineSchedule({ cron: "0 9 * * *", timeZone: "Europe/Madrid", run: () => {} })
 `)
       await viteHubNuxt({ console: true, env: false, host: "node", publicUrl, schedule: { providerOutput: false } }, nuxt)
       const config = await nitroConfig()

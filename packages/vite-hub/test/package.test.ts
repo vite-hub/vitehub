@@ -100,7 +100,9 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/workflow/capabilities",
   "@vite-hub/database/capabilities",
   "@vite-hub/queue/capabilities",
+  "@vite-hub/schedule/capabilities",
   "@vite-hub/sandbox/capabilities",
+  "@vite-hub/sandbox/task/capabilities",
   "@vite-hub/browser/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",
@@ -177,7 +179,7 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/sandbox/internal/task/runtime/empty-registry",
   "@vite-hub/sandbox/internal/task/runtime/provider-loader",
   "@vite-hub/sandbox/internal/task/runtime/state",
-  "@vite-hub/schedule/runtime/static",
+  "@vite-hub/schedule/internal/runtime/static",
   "@vite-hub/workflow/runtime/openworkflow",
   "@vite-hub/workflow/runtime/state",
 ]);

@@ -556,7 +556,7 @@ export default defineRealtime({
 
 export default defineSchedule({
   cron: "0 * * * *",
-  handler: () => {
+  run: () => {
     console.log("${name}")
   },
 })

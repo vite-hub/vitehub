@@ -13,7 +13,7 @@ interface HostScheduleInventory {
   registry?: ScheduleDefinitionRegistry
 }
 
-/** What `startSchedule()` and the started-Schedule tick use. The generated Nitro plugin installs it. */
+/** What `useSchedule(name).start()` and the started-Schedule tick use. The generated Nitro plugin installs it. */
 export interface StartedScheduleRuntime {
   /** How far back the first tick after a start runs cron minutes that no tick checked. */
   catchUpMs: number
@@ -45,8 +45,8 @@ const loadingRegistryStorage = new AsyncLocalStorage<Set<string>>()
 
 function isScheduleDefinition(value: unknown): value is ScheduleRegistryDefinition {
   return isObjectRecord(value)
-    && Object.hasOwn(value, "handler")
-    && typeof Reflect.get(value, "handler") === "function"
+    && Object.hasOwn(value, "run")
+    && typeof Reflect.get(value, "run") === "function"
 }
 
 export function setScheduleRuntimeRegistry(registry: ScheduleDefinitionRegistry | undefined): void {
