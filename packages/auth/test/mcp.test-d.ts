@@ -2,7 +2,7 @@ import { describe, expectTypeOf, it } from "vitest"
 
 import { defineAuth } from "../src/definition.ts"
 import { deleteUnusedMcpClients, mcpOAuth, serveMcpOAuthDiscovery, verifyMcpRequest } from "../src/mcp.ts"
-import { requireCaller } from "../src/server.ts"
+import { checkCaller, requireCaller } from "../src/server.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
 import type { H3Event } from "h3"
@@ -54,9 +54,9 @@ describe("the typed Auth of a Definition with mcpOAuth()", () => {
   })
 })
 
-it("narrows the caller of requireCaller() by kind", async () => {
+it("narrows the caller of checkCaller() by kind", async () => {
   const event = {} as H3Event
-  const [error, caller] = await requireCaller(event)
+  const [error, caller] = await checkCaller(event)
   if (error) {
     expectTypeOf(error.code).toEqualTypeOf<"AUTH_MCP_TOKEN_INVALID" | "AUTH_SIGNED_OUT">()
     return
@@ -73,6 +73,12 @@ it("narrows the caller of requireCaller() by kind", async () => {
   }
 })
 
+it("returns the caller from requireCaller()", async () => {
+  const caller = await requireCaller({} as H3Event)
+  expectTypeOf(caller.user.id).toEqualTypeOf<string>()
+  expectTypeOf(caller.kind).toEqualTypeOf<"agent" | "browser">()
+})
+
 it("narrows the data of a refused MCP token by its code", async () => {
   const event = {} as H3Event
   const [verifyError] = await verifyMcpRequest(event.req)
@@ -83,7 +89,7 @@ it("narrows the data of a refused MCP token by its code", async () => {
   }
   if (verifyError?.code === "AUTH_MCP_TOKEN_MISSING") expectTypeOf(verifyError.data).toEqualTypeOf<undefined>()
 
-  const [callerError] = await requireCaller(event)
+  const [callerError] = await checkCaller(event)
   if (callerError?.code === "AUTH_MCP_TOKEN_INVALID") expectTypeOf(callerError.data).toEqualTypeOf<McpTokenInvalidData>()
   if (callerError?.code === "AUTH_SIGNED_OUT") expectTypeOf(callerError.data).toEqualTypeOf<undefined>()
 })

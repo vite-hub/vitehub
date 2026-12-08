@@ -31,10 +31,10 @@ export type AuthCaller<TRegistry = ViteHub.AuthRegistry> =
 
 export type AuthCallerErrorCode = "AUTH_MCP_TOKEN_INVALID" | "AUTH_SIGNED_OUT"
 
-/** The error of `requireCaller()`. Check `code` to read the typed `data`, such as `data.reason` of `AUTH_MCP_TOKEN_INVALID`. */
+/** The error of `checkCaller()`. Check `code` to read the typed `data`, such as `data.reason` of `AUTH_MCP_TOKEN_INVALID`. */
 export type AuthCallerError = McpTokenInvalidError | ResultError<"AUTH_SIGNED_OUT", undefined>
 
-/** The `[error, caller]` tuple of `requireCaller()`. */
+/** The `[error, caller]` tuple of `checkCaller()`. */
 export type AuthCallerResult<TRegistry = ViteHub.AuthRegistry> =
   | [error: AuthCallerError, data: undefined]
   | [error: undefined, data: AuthCaller<TRegistry>]
@@ -42,7 +42,7 @@ export type AuthCallerResult<TRegistry = ViteHub.AuthRegistry> =
 const callerErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
-    // Runtime error. `requireCaller()` returns it as `[error, undefined]`.
+    // Runtime error. `checkCaller()` returns it as `[error, undefined]`.
     AUTH_SIGNED_OUT: {
       why: "The request has no Auth Session and no MCP access token.",
       fix: "Answer `401`. A person signs in and sends the session cookie. An MCP client sends `Authorization: Bearer <access token>` from `mcpOAuth()`.",

@@ -13,6 +13,7 @@ export {
   authMiddleware,
   can,
   checkAuthMember,
+  checkCaller,
   createAuthHandler,
   default,
   getAuthConsoleForRequest,
