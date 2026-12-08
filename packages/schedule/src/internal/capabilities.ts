@@ -15,34 +15,40 @@ export type ScheduleCapabilities = Readonly<{
   catchUp: boolean
   /** The host keeps a record of each run, which `vitehub schedule runs` and the Console read. */
   history: boolean
-  /** `start()`, `get()`, `list()` and `cancel()` work with started Schedules. */
+  /** `list()` reads the started Schedules. */
+  list: boolean
+  /** `start()`, `get()` and `cancel()` work with started Schedules. They run on the `vitehub/schedule-timers` Workflow. */
   start: boolean
 }>
 
-/** The Process Runtime on Node: it wakes each minute, keeps runs and started Schedules in KV, and catches up. */
-export const processScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("process", { catchUp: true, history: true, start: true })
+/** The Process Runtime on Node: it wakes each minute, keeps runs in KV, and catches up. */
+export const processScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("process", { catchUp: true, history: true, list: true, start: true })
 
 /** Cloudflare Cron Triggers, through the Nitro build. */
-export const cloudflareScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("cloudflare", { catchUp: false, history: true, start: true }, {
+export const cloudflareScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("cloudflare", { catchUp: false, history: true, list: false, start: true }, {
   catchUp: "Each Cron Trigger checks its own minute only, so a minute that does not fire does not run later.",
+  list: "The Cloudflare Workflow binding cannot list instances.",
 })
 
 /** Vercel Cron Jobs, through the Nitro build. */
-export const vercelScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("vercel", { catchUp: false, history: true, start: true }, {
+export const vercelScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("vercel", { catchUp: false, history: true, list: true, start: true }, {
   catchUp: "Vercel Cron calls the route for the current time only, so a call that does not happen does not run later.",
 })
 
 /** Netlify Scheduled Functions. */
-export const netlifyScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("netlify", { catchUp: false, history: false, start: true }, {
+export const netlifyScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("netlify", { catchUp: false, history: false, list: false, start: false }, {
   catchUp: "Netlify calls a scheduled function for the current time only, so a call that does not happen does not run later.",
   history: "Netlify scheduled functions record no runs.",
+  list: "Netlify has no Workflow driver, and started Schedules run on Workflow.",
+  start: "Netlify has no Workflow driver, and started Schedules run on Workflow.",
 })
 
 /** `Deno.cron`, which `.output/schedule/deno-cron.mjs` registers. */
-export const denoScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("deno", { catchUp: false, history: false, start: false }, {
+export const denoScheduleCapabilities: ScheduleCapabilities = defineDriverCapabilities("deno", { catchUp: false, history: false, list: false, start: false }, {
   catchUp: "Deno.cron calls the handler for the current time only, so a tick that does not happen does not run later.",
   history: "The Deno.cron output runs without Nitro plugins, so it records no runs.",
-  start: "The Deno.cron output runs without Nitro plugins, so it has no store for started Schedules.",
+  list: "The Deno.cron output runs without Nitro plugins, so it has no Workflow for started Schedules.",
+  start: "The Deno.cron output runs without Nitro plugins, so it has no Workflow for started Schedules.",
 })
 
 const capabilities: Readonly<Record<ScheduleDriver, ScheduleCapabilities>> = {

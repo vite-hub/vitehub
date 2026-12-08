@@ -1,15 +1,16 @@
-import { randomId } from "@vite-hub/internal/runtime/random"
 import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
 import { isRecordOrFunction as isPlainObject } from "@vite-hub/internal/object"
 import { parseCronExpression } from "cron-schedule"
 
 import { parseScheduledAt } from "./runtime/date.ts"
 import { checkSchedulePayload } from "./payload.ts"
-import { loadStartableDefinition } from "./runtime/started.ts"
+import { createStartedScheduleId, fromScheduleTimer, isScheduleTimer, isStartedScheduleIdOf, loadStartableDefinition, scheduleTimerInstanceId, startedScheduleIdOfInstance, startedScheduleIdTime, toScheduleTimer, windowOf } from "./runtime/started.ts"
+import { scheduleTimerWorkflowName } from "./runtime/started-name.ts"
 import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
 
 import type { Result } from "@vite-hub/runtime"
+import type { WorkflowClient, WorkflowRun } from "@vite-hub/workflow"
 import type { StartedScheduleRuntime } from "./runtime/state.ts"
 import type { StartedScheduleErrorCode } from "./started-errors.ts"
 import type { ScheduleDefinition, StartedSchedule, StartScheduleOptions } from "./types.ts"
@@ -71,7 +72,8 @@ function parseOptions(name: string, options: unknown): Result<StartedSchedule, S
   const { at, cron, payload, timeZone } = options
   if ((at === undefined) === (cron === undefined)) return invalid("pass `at` for one run or `cron` for a repeating Schedule, not both and not neither.")
 
-  const schedule: StartedSchedule = { createdAt: new Date(), id: randomId("sched"), name }
+  const id = createStartedScheduleId(name)
+  const schedule: StartedSchedule = { createdAt: new Date(startedScheduleIdTime(id)!), id, name }
   if (at !== undefined) {
     if (timeZone !== undefined) return invalid("`timeZone` applies to `cron`. Give `at` as an ISO 8601 date-time with its offset instead.")
     try {
@@ -110,13 +112,52 @@ function requireRuntime(): Result<StartedScheduleRuntime, StartedScheduleErrorCo
   return runtime ? [undefined, runtime] : [startedScheduleErrors.SCHEDULE_STORE_MISSING(), undefined]
 }
 
-async function fromStore<T>(work: () => Promise<T>): Promise<Result<T, StartedScheduleErrorCode>> {
+const aliveStatuses: ReadonlySet<WorkflowRun["status"]> = new Set(["paused", "queued", "running", "waiting"])
+
+function codeOf(error: unknown): unknown {
+  return error && typeof error === "object" ? Reflect.get(error, "code") : undefined
+}
+
+function toStartedError(cause: unknown): ReturnType<typeof startedScheduleErrors.SCHEDULE_STORE_MISSING> | ReturnType<typeof startedScheduleErrors.SCHEDULE_STORE_FAILED> {
+  const code = codeOf(cause)
+  return code === "WORKFLOW_DEFINITION_NOT_FOUND" || code === "WORKFLOW_DISABLED"
+    ? startedScheduleErrors.SCHEDULE_STORE_MISSING()
+    : startedScheduleErrors.SCHEDULE_STORE_FAILED({ cause })
+}
+
+async function fromWorkflow<T>(work: (client: WorkflowClient) => Promise<Result<T, string>>): Promise<Result<T, StartedScheduleErrorCode>> {
   try {
-    return [undefined, await work()]
+    const { useWorkflow } = await import("@vite-hub/workflow")
+    const [error, data] = await work(useWorkflow(scheduleTimerWorkflowName))
+    return error ? [toStartedError(error), undefined] : [undefined, data]
   }
   catch (cause) {
-    return [startedScheduleErrors.SCHEDULE_STORE_FAILED({ cause }), undefined]
+    return [toStartedError(cause), undefined]
   }
+}
+
+function toStartedSchedule(run: WorkflowRun, id: string, name: string | undefined): StartedSchedule {
+  return isScheduleTimer(run.payload)
+    ? fromScheduleTimer(run.payload)
+    : { createdAt: new Date(startedScheduleIdTime(id)!), id, name: name ?? "" }
+}
+
+function instanceIds(id: string): string[] {
+  const now = windowOf(Date.now())
+  return [...new Set([id, scheduleTimerInstanceId(id, now - 1), scheduleTimerInstanceId(id, now), scheduleTimerInstanceId(id, now + 1)])]
+}
+
+async function aliveRuns(client: WorkflowClient, id: string): Promise<Result<WorkflowRun[], string>> {
+  const [anchorError, anchor] = await client.get(id)
+  if (anchorError) return [anchorError, undefined]
+  if (aliveStatuses.has(anchor.status) && isScheduleTimer(anchor.payload) && anchor.payload.at) return [undefined, [anchor]]
+  const runs = [anchor]
+  for (const instanceId of instanceIds(id).slice(1)) {
+    const [error, run] = await client.get(instanceId)
+    if (error) return [error, undefined]
+    runs.push(run)
+  }
+  return [undefined, runs.filter(run => aliveStatuses.has(run.status))]
 }
 
 /** Starts the Schedule Definition `name`, which declares no `cron`, once at `at` or on each occurrence of `cron`. */
@@ -144,37 +185,61 @@ export async function startStartedSchedule(name: string, options: StartScheduleO
   if (payloadError) return [payloadError, undefined]
   const [error, schedule] = parseOptions(name, options)
   if (error) return [error, undefined]
-  const [storeError] = await fromStore(() => runtime.store.put(schedule))
-  return storeError ? [storeError, undefined] : [undefined, schedule]
+  const [startError] = await fromWorkflow(client => client.start(toScheduleTimer(schedule), { id: schedule.id }))
+  return startError ? [startError, undefined] : [undefined, schedule]
 }
 
-/** Reads one started Schedule. */
-export async function getStartedSchedule(id: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
-  const [missing, runtime] = requireRuntime()
-  if (missing) return [missing, undefined]
-  const [error, schedule] = await fromStore(() => runtime.store.get(id))
+/** Reads one started Schedule. `name` fills the record where the Workflow driver does not keep the payload. */
+export async function getStartedSchedule(id: string, name?: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
+  if (!isString(id) || startedScheduleIdTime(id) === undefined || (name !== undefined && !isStartedScheduleIdOf(id, name))) {
+    return [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id: String(id) }), undefined]
+  }
+  const [error, runs] = await fromWorkflow(client => aliveRuns(client, id))
   if (error) return [error, undefined]
-  return schedule ? [undefined, schedule] : [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id: String(id) }), undefined]
+  const run = runs.find(entry => isScheduleTimer(entry.payload)) ?? runs[0]
+  return run ? [undefined, toStartedSchedule(run, id, name)] : [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id }), undefined]
 }
 
 /** Lists the started Schedules, oldest first. `name` keeps the Schedules of one Definition. */
 export async function listStartedSchedules(options: { name?: string } = {}): Promise<Result<StartedSchedule[], StartedScheduleErrorCode>> {
-  const [missing, runtime] = requireRuntime()
-  if (missing) return [missing, undefined]
-  const [error, schedules] = await fromStore(() => runtime.store.list())
+  const [error, schedules] = await fromWorkflow<StartedSchedule[]>(async (client) => {
+    const alive = new Map<string, string>()
+    let cursor: string | undefined
+    do {
+      const [listError, page] = await client.list({ limit: 100, ...(cursor ? { cursor } : {}) })
+      if (listError) return [listError, undefined]
+      for (const item of page.items) {
+        const id = startedScheduleIdOfInstance(item.id)
+        if (!aliveStatuses.has(item.status) || startedScheduleIdTime(id) === undefined) continue
+        if (options.name !== undefined && !isStartedScheduleIdOf(id, options.name)) continue
+        if (!alive.has(id)) alive.set(id, item.id)
+      }
+      cursor = page.cursor ?? undefined
+    } while (cursor)
+    const found: StartedSchedule[] = []
+    for (const [id, instanceId] of alive) {
+      const [getError, run] = await client.get(instanceId)
+      if (getError) return [getError, undefined]
+      if (aliveStatuses.has(run.status)) found.push(toStartedSchedule(run, id, options.name))
+    }
+    return [undefined, found]
+  })
   if (error) return [error, undefined]
   return [undefined, schedules
     .filter(schedule => options.name === undefined || schedule.name === options.name)
     .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())]
 }
 
-/** Removes a started Schedule, so it does not run again. A run that already started finishes. */
-export async function cancelStartedSchedule(id: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
-  const [error, schedule] = await getStartedSchedule(id)
+/** Stops a started Schedule, so it does not run again. A run that already started finishes. */
+export async function cancelStartedSchedule(id: string, name?: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
+  const [error, schedule] = await getStartedSchedule(id, name)
   if (error) return [error, undefined]
-  const [missing, runtime] = requireRuntime()
-  if (missing) return [missing, undefined]
-  const [storeError, deleted] = await fromStore(() => runtime.store.delete(id))
-  if (storeError) return [storeError, undefined]
-  return deleted ? [undefined, schedule] : [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id: String(id) }), undefined]
+  const [cancelError] = await fromWorkflow<undefined>(async (client) => {
+    for (const instanceId of instanceIds(id)) {
+      const [failure] = await client.cancel(instanceId)
+      if (failure && failure.code !== "WORKFLOW_RUN_NOT_FOUND") return [failure, undefined]
+    }
+    return [undefined, undefined]
+  })
+  return cancelError ? [cancelError, undefined] : [undefined, schedule]
 }

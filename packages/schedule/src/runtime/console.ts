@@ -1,3 +1,5 @@
+import { scheduleCapabilities } from "../internal/capabilities.ts"
+import { listStartedSchedules } from "../started.ts"
 import { getProcessScheduleDefinitions, getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./state.ts"
 import { resolveManualSchedule } from "./execute.ts"
 
@@ -56,7 +58,8 @@ export async function readScheduleConsoleRecords(): Promise<ViteHubConsoleRecord
       ...(canRun ? { runnable: true } : {}),
     }
   })
-  const started = getStartedScheduleRuntime()
-  if (!started) return records
-  return [...records, ...(await started.store.list()).map(startedScheduleRecord)]
+  if (!getStartedScheduleRuntime() || !scheduleCapabilities().list) return records
+  const [error, schedules] = await listStartedSchedules()
+  if (error) throw error
+  return [...records, ...schedules.map(startedScheduleRecord)]
 }
