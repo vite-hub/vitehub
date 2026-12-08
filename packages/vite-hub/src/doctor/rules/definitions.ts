@@ -15,8 +15,8 @@ const namedCalls: readonly NamedCall[] = [
   { modules: ["database"], names: ["useDatabase"], kind: "database", label: "Database" },
   { modules: ["channels", "channels/server"], names: ["useChannel"], kind: "channel", label: "Channel" },
   { modules: ["browser"], names: ["runBrowser"], kind: "browser", label: "Browser" },
-  { modules: ["sandbox/task"], names: ["runSandboxTask"], kind: "sandboxTask", label: "Sandbox Task" },
-  { modules: ["schedule"], names: ["runSchedule"], kind: "schedule", label: "Schedule" },
+  { modules: ["sandbox/task"], names: ["useSandboxTask"], kind: "sandboxTask", label: "Sandbox Task" },
+  { modules: ["schedule"], names: ["useSchedule"], kind: "schedule", label: "Schedule" },
   { modules: ["connections", "connections/server"], names: ["useConnection"], kind: "connection", label: "Connection" },
   { modules: ["agent/vue"], names: ["useAgent"], kind: "agent", label: "Agent" },
 ]
@@ -196,7 +196,6 @@ const workflowDispatchMethods = new Set(["defer", "start", "startBatch"])
 const queueDispatchMethods: ReadonlySet<string> = new Set(["defer", "send", "sendBatch"])
 
 const dispatchCalls: readonly { modules: readonly string[], names: readonly string[] }[] = [
-  { modules: ["sandbox/task"], names: ["runSandboxTask"] },
   { modules: ["browser"], names: ["runBrowser"] },
 ]
 
@@ -223,9 +222,11 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
         const queueMethod = queueHandleMethod(r, node, queueDispatchMethods)
         if (queueMethod) return report(node, `useQueue().${queueMethod}`)
         const callee = unwrap(node.callee)
-        if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !workflowDispatchMethods.has(callee.property.name)) return
+        if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property)) return
         const client = unwrap(callee.object)
-        if (isNodeType(client, "CallExpression") && isExport(r.callee(client), ["workflow"], "useWorkflow")) report(node, `useWorkflow().${callee.property.name}`)
+        if (!isNodeType(client, "CallExpression")) return
+        if (workflowDispatchMethods.has(callee.property.name) && isExport(r.callee(client), ["workflow"], "useWorkflow")) report(node, `useWorkflow().${callee.property.name}`)
+        if (callee.property.name === "run" && isExport(r.callee(client), ["sandbox/task"], "useSandboxTask")) report(node, "useSandboxTask().run")
       },
     }
   },
@@ -238,6 +239,12 @@ function nonTupleResult(r: Resolver, call: unknown): { why: string, fix: string 
     return {
       why: "`useWorkflow()` returns a Workflow client, not an `[error, value]` tuple, so this destructuring throws.",
       fix: "Assign the client: `const workflow = useWorkflow(...)`. Then destructure the result of `workflow.start()`.",
+    }
+  }
+  if (isExport(reference, ["sandbox/task"], "useSandboxTask")) {
+    return {
+      why: "`useSandboxTask()` returns a Sandbox Task handle, not an `[error, value]` tuple, so this destructuring throws.",
+      fix: "Assign the handle: `const task = useSandboxTask(...)`. Then destructure the result of `task.run()`.",
     }
   }
   if (isExport(reference, ["queue"], "useQueue")) {
@@ -380,14 +387,17 @@ export const manualScheduleRun: DoctorRule = createRule({
     if (!schedules?.length) return
     return {
       CallExpression(node) {
-        if (!isExport(r.callee(node), ["schedule"], "runSchedule")) return
-        const argument = callArguments(node)[0]
+        const callee = unwrap(node.callee)
+        if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property, "run")) return
+        const handle = unwrap(callee.object)
+        if (!isNodeType(handle, "CallExpression") || !isExport(r.callee(handle), ["schedule"], "useSchedule")) return
+        const argument = callArguments(handle)[0]
         const name = stringValue(argument)
         const schedule = schedules.find(definition => definition.name === name)
         if (!schedule || schedule.manual !== false) return
         ctx.report(diagnostics.VHUB0022({
-          why: `\`runSchedule("${schedule.name}")\` runs a Schedule that sets \`manual: false\`. It throws \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
-          fix: `Remove \`manual: false\` from \`defineSchedule()\` in \`${schedule.file}\`, or do not call \`runSchedule("${schedule.name}")\`.`,
+          why: `\`useSchedule("${schedule.name}").run()\` runs a Schedule that sets \`manual: false\`. It returns \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
+          fix: `Remove \`manual: false\` from \`defineSchedule()\` in \`${schedule.file}\`, or do not call \`useSchedule("${schedule.name}").run()\`.`,
         }), { range: ctx.range(argument) })
       },
     }

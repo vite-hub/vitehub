@@ -825,7 +825,7 @@ async function materializeWorkspace(
   onHostMutation?: () => void,
   captureSnapshot = true,
 ): Promise<{ revision?: string, snapshot: WorkspaceSnapshot | undefined }> {
-  const abortSignal = options?.abortSignal
+  const abortSignal = options?.signal
   abortSignal?.throwIfAborted()
   const paths = normalizeSessionPaths(options)
   const materializer = useRevisionMaterializer ? resolveWorkspaceRevisionMaterializer(workspace) : undefined
@@ -835,7 +835,7 @@ async function materializeWorkspace(
         id: "workspace.prepare.revision",
         label: "Resolving workspace revision",
       }, async () => await materializer.materializeRevision({
-        abortSignal: options?.abortSignal,
+        abortSignal: options?.signal,
         paths,
       }))
     : undefined
@@ -857,7 +857,7 @@ async function materializeWorkspace(
       },
       id: "workspace.prepare.extract-archive",
       label: "Extracting workspace revision",
-    }, async () => await extractRevisionArchive(host, root, { ...revision, archive: revision.archive! }, options?.abortSignal))
+    }, async () => await extractRevisionArchive(host, root, { ...revision, archive: revision.archive! }, options?.signal))
     abortSignal?.throwIfAborted()
     await Promise.all(defaultExcludedSessionPaths.map(path => removeHostPath(host, root, toHostPath(root, path), true, abortSignal)))
     await removeHostGitMetadata(host, root, abortSignal)
@@ -947,7 +947,7 @@ async function materializeWorkspace(
       abortSignal?.throwIfAborted()
     }, abortSignal)
   })
-  if (revision && await materializer?.currentRevision({ abortSignal: options?.abortSignal }) !== revision.revision) {
+  if (revision && await materializer?.currentRevision({ abortSignal: options?.signal }) !== revision.revision) {
     throw workspaceConflict(`[vitehub] Workspace revision changed while this Session materialized: ${revision.revision}.`)
   }
   const snapshot = captureSnapshot
@@ -1015,8 +1015,8 @@ export async function createHostedWorkspaceSession(
     ...(options.writeBack && options.writeBack.exclude || []).map(path => normalizeSafeWorkspacePath(path, { allowReserved: true })),
   ]
   let closed = false
-  const existingExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.abortSignal)
-  let attachedState = options.attach ? await captureHostState(host, root, "host-attach", options.abortSignal) : undefined
+  const existingExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.signal)
+  let attachedState = options.attach ? await captureHostState(host, root, "host-attach", options.signal) : undefined
   let materialization: { revision?: string, snapshot: WorkspaceSnapshot }
   let materializedExcludedState: Awaited<ReturnType<typeof captureExcludedHostState>> | undefined
   let setupMutatedHost = false
@@ -1025,7 +1025,7 @@ export async function createHostedWorkspaceSession(
       ? { snapshot: attachedState.snapshot }
       : await materializeWorkspace(workspace, host, root, options, true, () => { setupMutatedHost = true })
     if (!attachedState)
-      materializedExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.abortSignal)
+      materializedExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.signal)
   }
   catch (error) {
     if (attachedState || !setupMutatedHost || options.disposableTarget) throw error
@@ -1033,7 +1033,7 @@ export async function createHostedWorkspaceSession(
       host.detachAbortSignal?.()
       await materializeWorkspace(workspace, host, root, {
         ...options,
-        abortSignal: undefined,
+        signal: undefined,
         onProgress: undefined,
       }, false, undefined, false)
       await restoreExcludedHostState(host, root, excludedWriteBackPaths, existingExcludedState)
@@ -1153,14 +1153,14 @@ export async function createHostedWorkspaceSession(
       if (options.writeBack === false) {
         throw workspaceError("[vitehub] Workspace Session diff is unavailable when writeBack is false.")
       }
-      return filterSessionDiff(await currentDiff(diffOptions?.abortSignal), sessionPaths)
+      return filterSessionDiff(await currentDiff(diffOptions?.signal), sessionPaths)
     },
     async commit(commitOptions) {
       assertOpen()
       if (options.writeBack === false) {
         throw workspaceError("[vitehub] Workspace Session commit is unavailable when writeBack is false.")
       }
-      const abortSignal = commitOptions?.abortSignal ?? options.abortSignal
+      const abortSignal = commitOptions?.signal ?? options.signal
       abortSignal?.throwIfAborted()
       const capturedState = await captureHostState(host, root, commitOptions?.message || "host-commit", abortSignal)
       const diff = filterWriteBackDiff(diffSnapshots(baseline, capturedState.snapshot), excludedWriteBackPaths)
@@ -1242,14 +1242,14 @@ export async function createHostedWorkspaceSession(
       const result = await host.exec(command, args, {
         cwd: toHostCwd(root, execOptions.cwd),
         env: execOptions.env,
-        signal: execOptions.abortSignal,
+        signal: execOptions.signal,
         timeout: execOptions.timeout,
       })
       return { args, command, exitCode: result.code, stderr: result.stderr, stdout: result.stdout }
     },
     async close(closeOptions) {
       if (closed) return
-      const abortSignal = closeOptions?.abortSignal
+      const abortSignal = closeOptions?.signal
       abortSignal?.throwIfAborted()
       host.detachAbortSignal?.()
       if (options.disposableTarget) {
@@ -1260,7 +1260,7 @@ export async function createHostedWorkspaceSession(
       if (options.writeBack === false && !options.attach) {
         await materializeWorkspace(workspace, host, root, {
           ...options,
-          abortSignal,
+          signal: abortSignal,
           onProgress: undefined,
         }, true, undefined, false)
         await restoreExcludedHostState(host, root, excludedWriteBackPaths, excludedState, abortSignal)
@@ -1306,7 +1306,7 @@ export async function createHostedWorkspaceSession(
         if (!restoreError && (diff?.entries.length || revisionChanged)) {
           await materializeWorkspace(workspace, host, root, {
             ...options,
-            abortSignal,
+            signal: abortSignal,
             onProgress: undefined,
           }, true, undefined, false)
         }

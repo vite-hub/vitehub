@@ -112,8 +112,11 @@ describe("the member and invitation operations", () => {
     const callers: Array<[Person, "allowed" | "refused"]> = [["owner", "allowed"], ["admin", "allowed"], ["member", "refused"], ["outsider", "refused"]]
 
     it("members.list answers any member and refuses a person outside the team", async () => {
+      const avatar = "https://example.com/avatar.png"
+      await db().update(user).set({ image: avatar }).where(eq(user.id, "owner"))
       for (const person of ["owner", "admin", "member"] as const) {
         const { members } = await run("members.list", {}, person) as { members: Array<{ id: string }> }
+        expect(members).toEqual(expect.arrayContaining([expect.objectContaining({ userId: "owner", image: avatar })]))
         expect(members.map(item => item.id).sort(), person).toEqual(["m-admin", "m-member", "m-owner"])
       }
       expect((await refusal(run("members.list", {}, "outsider")))?.status).toBe(403)

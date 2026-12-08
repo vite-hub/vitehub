@@ -23,7 +23,7 @@ const { kv } = await import(pathToFileURL(kvRequire.resolve("@vite-hub/kv")).hre
 const calls = { count: 0 }
 const countingStorage = {
   get: (key) => { calls.count++; return kv.get(key) },
-  increment: (key, ttl) => { calls.count++; return kv.increment(key, ttl) },
+  increment: (key, options) => { calls.count++; return kv.increment(key, options) },
 }
 const counter = {
   reset: () => { calls.count = 0 },
@@ -64,7 +64,7 @@ for (const n of args.sizes) {
         const [, result] = driver.consume(rawInput(existing(index)))
         return result.allowed
       },
-      vitehub: async index => (await limiter.consume({ key: existing(index) })).allowed,
+      vitehub: async index => (await limiter.consume({ key: existing(index) }))[0] === undefined,
     },
     "memory consume new key": {
       raw: async (index) => {
@@ -72,7 +72,7 @@ for (const n of args.sizes) {
         const [, result] = driver.consume(rawInput(fresh(index)))
         return result.allowed
       },
-      vitehub: async index => (await limiter.consume({ key: fresh(index) })).allowed,
+      vitehub: async index => (await limiter.consume({ key: fresh(index) }))[0] === undefined,
     },
     "memory peek": {
       raw: async (index) => {
@@ -80,7 +80,10 @@ for (const n of args.sizes) {
         const [, result] = driver.peek(rawInput(existing(index)))
         return result.used > 0
       },
-      vitehub: async index => (await limiter.peek({ key: existing(index) })).status === "known",
+      vitehub: async (index) => {
+        const [error, counter] = await limiter.peek({ key: existing(index) })
+        return !error && counter.used > 0
+      },
     },
   }
   for (const [name, variants] of Object.entries(memoryCases)) {
@@ -98,14 +101,14 @@ for (const n of args.sizes) {
     "kv-driver consume (raw: one kv.increment)": {
       raw: async (index) => {
         calls.count++
-        const [error, value] = await kv.increment(`raw:${n}:${index % 1000}`, 3600)
+        const [error, value] = await kv.increment(`raw:${n}:${index % 1000}`, { ttl: policy.window })
         if (error) throw error
         return value
       },
       vitehub: async (index) => {
-        const decision = await kvLimiter.consume({ key: `k:${n}:${index % 1000}` })
-        if (decision.reason === "unavailable") throw new Error(`kv driver unavailable: ${decision.cause?.message}`)
-        return decision.allowed
+        const [error] = await kvLimiter.consume({ key: `k:${n}:${index % 1000}` })
+        if (error?.code === "RATE_LIMIT_UNAVAILABLE") throw new Error(`kv driver unavailable: ${error.cause?.message}`)
+        return error === undefined
       },
     },
   }

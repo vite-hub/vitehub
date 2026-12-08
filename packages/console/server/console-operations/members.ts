@@ -49,12 +49,12 @@ function writer(caller: ConsoleMember, identity: ConsoleOperationIdentity, what:
   return manager(caller, what)
 }
 
-function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string, projectIds: string[] | null }): ConsoleMemberEntry {
+function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string, image?: string | null, projectIds: string[] | null }): ConsoleMemberEntry {
   const projectIds = memberAppsFor(rolesOf(row.role), row.projectIds)
-  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, projectIds, role: row.role, userId: row.userId }
+  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, image: row.image ?? null, name: row.name, projectIds, role: row.role, userId: row.userId }
 }
 
-const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, name: user.name, projectIds: consoleMemberApps.projectIds, role: member.role, userId: member.userId }
+const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, image: user.image, name: user.name, projectIds: consoleMemberApps.projectIds, role: member.role, userId: member.userId }
 
 function memberRows() {
   return db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))

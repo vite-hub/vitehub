@@ -107,7 +107,7 @@ A custom driver must implement an atomic `consume()`. ViteHub has no generic KV 
 | `onAllowed` | `function` | none | Callback after an allowed decision. |
 | `onRejected` | `function` | none | Callback after a rejected decision. |
 
-Decision callbacks get a limiter with `consume()`, `peek()`, and `reset()`. A limiter with only `consume()` still works. Then `peek()` or `reset()` returns `status: "unsupported"` with a reason.
+Decision callbacks get a limiter with `consume()`, `peek()`, and `reset()`. A limiter with only `consume()` still works. Then `peek()` or `reset()` returns a `RATE_LIMIT_OPERATION_UNSUPPORTED` error with a reason.
 
 ## Migrate from an inline store
 

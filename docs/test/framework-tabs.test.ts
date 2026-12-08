@@ -10,6 +10,7 @@ const pagesAllowingNitroPlugin: Record<string, string> = {
   "getting-started/installation.md": "The existing Nitro app section keeps nitro() and puts vitehub() before it.",
   "codemods/nuxt-modules.md": "The codemod writes nitro() into the vite.config.ts of a Nitro app.",
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
+  "frameworks/nitro.md": "The Nitro guide adds vitehub() to an app that already has nitro().",
 }
 
 const pagesAllowingH3Imports: Record<string, string> = {
@@ -17,6 +18,8 @@ const pagesAllowingH3Imports: Record<string, string> = {
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
   "channels/server-api.md": "The demo route installs @vite-hub/channels and h3 without vite-hub.",
   "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",
+  "frameworks/nitro.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
+  "frameworks/vite.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
   "getting-started/installation.md": "The existing Nitro app section keeps the Nitro import of the health route.",
   "reference/doctor-rules.md": "The import rule shows the h3 import that it reports.",
 }
@@ -31,8 +34,10 @@ const singleFramework: Record<string, string> = {
   "docs-site/get-started.md nuxt.config.ts": "@vite-hub/docs is a Nuxt module.",
   "docs-site/index.md nuxt.config.ts": "@vite-hub/docs is a Nuxt module.",
   "docs-site/nuxt-app.md nuxt.config.ts": "The tutorial adds the docs Nuxt module to an existing Nuxt app.",
-  "frameworks-hosts/nuxt-server-auto-imports.md nuxt.config.ts": "The page is about the Nuxt module's server auto-imports.",
-  "frameworks-hosts/nuxt.md nuxt.config.ts": "The page is about the Nuxt module.",
+  "frameworks/nuxt-server-auto-imports.md nuxt.config.ts": "The page is about the Nuxt module's server auto-imports.",
+  "frameworks/nuxt.md nuxt.config.ts": "The page is about the Nuxt module.",
+  "frameworks/vite.md vite.config.ts": "The page is about vitehub() in a Vite app.",
+  "frameworks/nitro.md vite.config.ts": "The page is about vitehub() in an app that already has nitro().",
   "compare/nuxthub.md nuxt.config.ts": "The page migrates a NuxtHub app, which is a Nuxt app.",
   "codemods/nuxt-modules.md nuxt.config.ts": "The codemods migrate Nuxt modules, so they rewrite nuxt.config.ts only.",
   "codemods/index.md vite.config.ts": "The owner-plugins codemod rewrites the plugins array of vite.config.ts only.",

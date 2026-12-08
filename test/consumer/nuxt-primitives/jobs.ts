@@ -103,7 +103,7 @@ export const jobs: PrimitiveRow[] = [
 
         export default defineSchedule({
           cron: "0 3 1 1 *",
-          async handler({ scheduledAt }) {
+          async run({ scheduledAt }) {
             const [error] = await kv.set(\`primitives:schedule:\${scheduledAt.toISOString()}\`, "ran")
             if (error) throw error
           },
@@ -112,11 +112,11 @@ export const jobs: PrimitiveRow[] = [
       "server/api/primitives/schedule.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
         import { kv } from "vite-hub/kv"
-        import { runSchedule } from "vite-hub/schedule"
+        import { useSchedule } from "vite-hub/schedule"
 
         export default defineEventHandler(async (event) => {
           const scheduledAt = String(getQuery(event).at)
-          const [error, run] = await runSchedule("primitive-report", { scheduledAt })
+          const [error, run] = await useSchedule("primitive-report").run({ scheduledAt })
           if (error) throw error
           const [readError, value] = await kv.get(\`primitives:schedule:\${scheduledAt}\`)
           if (readError) throw readError
@@ -126,7 +126,7 @@ export const jobs: PrimitiveRow[] = [
     },
     async probe({ fetch }) {
       const at = new Date(Date.UTC(2000 + Math.floor(Math.random() * 1000), 0, 1, 3)).toISOString()
-      await expectJson(await fetch(`/api/primitives/schedule?at=${at}`, { method: "POST" }), { status: "succeeded", value: "ran" })
+      await expectJson(await fetch(`/api/primitives/schedule?at=${at}`, { method: "POST" }), { status: "completed", value: "ran" })
     },
   },
   {
@@ -174,7 +174,7 @@ export const jobs: PrimitiveRow[] = [
     dependencies: { "@cloudflare/sandbox": "1.0.3", "@vercel/sandbox": "4.0.0", typescript: "6.0.3" },
     vitehub: () => ({ sandboxTask: true }),
     files: {
-      "server/sandbox-tasks/primitive-sum/package.json": `${JSON.stringify({ private: true, type: "module", vitehub: { sandboxTask: { timeout: 60_000 } } }, null, 2)}\n`,
+      "server/sandbox-tasks/primitive-sum/package.json": `${JSON.stringify({ private: true, type: "module", vitehub: { sandboxTask: { timeout: "1m" } } }, null, 2)}\n`,
       "server/sandbox-tasks/primitive-sum/index.ts": `
         export default async function primitiveSum(payload: { values: number[] }) {
           return { sum: payload.values.reduce((sum, value) => sum + value, 0), node: process.version.startsWith("v") }
@@ -182,11 +182,11 @@ export const jobs: PrimitiveRow[] = [
       `,
       "server/api/primitives/sandbox.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
-        import { runSandboxTask } from "vite-hub/sandbox/task"
+        import { useSandboxTask } from "vite-hub/sandbox/task"
 
         export default defineEventHandler(async (event) => {
           const values = String(getQuery(event).values).split(",").map(Number)
-          const [error, result] = await runSandboxTask("primitive-sum", { values })
+          const [error, result] = await useSandboxTask("primitive-sum").run({ values })
           if (error) throw error
           return result
         })

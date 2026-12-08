@@ -16,7 +16,7 @@ export default defineConfig({
         "vite",
         "#vitehub-sandbox-task-provider-loader",
         "#vitehub-sandbox-task-registry",
-        "@vite-hub/sandbox/task/runtime/provider-loader",
+        "@vite-hub/sandbox/internal/task/runtime/provider-loader",
         "vitehub-sandbox-task-provider-loader",
         "virtual:vitehub-sandbox-task-provider-loader",
       ],
@@ -36,6 +36,7 @@ export default defineConfig({
       "src/internal/host-toolchain.ts",
       "src/internal/vercel.ts",
       "src/task/index.ts",
+      "src/task/capabilities.ts",
       "src/task/vite.ts",
       "src/vite.ts",
       "src/task/runtime/empty-registry.ts",
@@ -53,6 +54,9 @@ export default defineConfig({
         "task/runtime/providers/container",
         "task/runtime/providers/local",
         "task/runtime/providers/vercel",
+        "task/runtime/empty-registry",
+        "task/runtime/provider-loader",
+        "task/runtime/state",
       ],
       customExports(exports) {
         const renamed = Object.fromEntries(Object.entries(exports).map(([key, value]) => [exportNames[key] ?? key, value]))
@@ -60,6 +64,9 @@ export default defineConfig({
         return normalizePackageExports({
           ...renamed,
           ...(taskExport ? { "./internal/task/runtime": taskExport } : {}),
+          "./internal/task/runtime/empty-registry": "./dist/task/runtime/empty-registry.js",
+          "./internal/task/runtime/provider-loader": "./dist/task/runtime/provider-loader.js",
+          "./internal/task/runtime/state": "./dist/task/runtime/state.js",
           "./internal/task/runtime/providers/cloudflare": "./dist/task/runtime/providers/cloudflare.js",
           "./internal/task/runtime/providers/container": "./dist/task/runtime/providers/container.js",
           "./internal/task/runtime/providers/local": "./dist/task/runtime/providers/local.js",

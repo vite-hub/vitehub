@@ -199,6 +199,32 @@ const worker = await startOpenWorkflowWorker();
 
 `startOpenWorkflowWorker()` installs `SIGINT` and `SIGTERM` handlers. If the host owns shutdown, await `worker.stop()` there. The worker runs the Workflows of the build registry, so give it the same storage as the servers. `installWorkflowRuntime()` is your own file that calls `setWorkflowRuntimeConfig()` and `setWorkflowRuntimeRegistry()` from `@vite-hub/workflow/runtime/state` with the same driver config and registry as the build.
 
+## Add a Workflow from another plugin
+
+A package can add a Workflow Definition from its Vite plugin, so the app needs no file in `server/workflows/`. Put the entry in `vitehub.workflows`:
+
+```ts
+import { fileURLToPath } from "node:url"
+
+import type { Plugin } from "vite"
+import type { WorkflowContributingPlugin } from "@vite-hub/workflow/vite"
+
+export function reminders(): Plugin & WorkflowContributingPlugin {
+  return {
+    name: "@acme/reminders",
+    vitehub: {
+      workflows: [{
+        name: "acme/remind",
+        definition: { module: fileURLToPath(new URL("./remind.js", import.meta.url)) },
+        reason: "Sends a reminder after a delay.",
+      }],
+    },
+  }
+}
+```
+
+`definition.module` is an absolute path or `file:` URL of a module with `export default defineWorkflow(...)`. `vitehub.workflows` can also be a function that gets `{ root, projectRoot, serverDirs }` and returns the list. The build treats the entry like a discovered file on every host: it goes in the registry and the generated types, gets its Cloudflare Workflow class and binding, runs on Vercel and OpenWorkflow, and shows in `vitehub inspect` with the plugin and the reason. A name that a file or another plugin also uses fails with `WORKFLOW_DEFINITION_DUPLICATE`. An invalid entry fails with `WORKFLOW_CONTRIBUTION_INVALID`.
+
 ## Inspect from the CLI
 
 `vitehub workflow` runs the same operations against the running app:

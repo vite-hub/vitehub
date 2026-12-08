@@ -32,7 +32,7 @@ A file in the directory convention also turns its feature on, so the app needs n
 | Workspace | `server/workspaces/<path>.ts`, `server/workspaces/<name>/config.ts`, or `server/agents/<name>/agent.ts` when the Agent declares a Workspace | `<path>.workspace.ts` | Relative path, or the name of the Agent in the same folder. |
 
 - ViteHub normalizes every path. Suffix names drop a leading `src/`.
-- In Nuxt, `server/` means the server directory of the app and of each layer it extends. Read [Nuxt layers](/docs/frameworks-hosts/nuxt#nuxt-layers).
+- In Nuxt, `server/` means the server directory of the app and of each layer it extends. Read [Nuxt layers](/docs/frameworks/nuxt#nuxt-layers).
 - The table shows `.ts`. Other JavaScript and TypeScript module extensions work where the package allows them. The default Database suffix file is exactly `src/database.ts`.
 - Test and declaration files are never Definitions, so `server/schedules/digest.test.ts`, `digest.spec.ts`, and `digest.d.ts` can sit next to `digest.ts`.
 - Rate Limit has no file convention on purpose. Call `requireRateLimit(event, id, options)` in a normal H3 handler. Its ID is the provider identity.
@@ -61,18 +61,18 @@ export default defineQueue<{ email: string }>({
 
 ## Define forms
 
-A define function takes one object with `handler` and the options. The file default-exports the result:
+A define function takes one object with its function and the options. The file default-exports the result:
 
 | Definition | Form |
 | --- | --- |
 | Queue | `defineQueue({ run, concurrency })` |
-| Schedule | `defineSchedule({ cron, handler, manual, timeZone })` |
-| Sandbox Task | `defineSandboxTask({ handler, timeout, env, transfer, project })` |
+| Schedule | `defineSchedule({ cron, run, schema, manual, timeZone })` |
+| Sandbox Task | `defineSandboxTask({ run, timeout, env, transfer, project })` |
 | Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
 | Content | `export default defineContent({ ... })` |
 | Database | `export default defineDatabase({ schema })` in `server/databases/<name>.ts` |
 
-The removed forms fail with a diagnostic that names the new form: `defineQueue(handler)` fails with `QUEUE_INVALID_DEFINITION`, `defineSchedule(cron, handler)` with `SCHEDULE_C0007`, `defineSandboxTask({ run })` with `SANDBOX_TASK_C0014`, `defineWorkflow(name, handler)` with `WORKFLOW_C0015`, a named `content` export with `SOURCE_B0009`, and `server/databases/config.ts` with `DATABASE_LEGACY_CONFIG_FILE`. Move each one to the new form by hand.
+The removed forms fail with a diagnostic that names the new form: `defineQueue(handler)` fails with `QUEUE_INVALID_DEFINITION`, `defineSchedule(cron, handler)` with `SCHEDULE_C0007`, `defineSandboxTask({ handler })` with `SANDBOX_TASK_C0014`, `defineWorkflow(name, handler)` with `WORKFLOW_C0015`, a named `content` export with `SOURCE_B0009`, and `server/databases/config.ts` with `DATABASE_LEGACY_CONFIG_FILE`. Move each one to the new form by hand.
 
 Avoid aggregate named exports for discovered Definitions. The generated Runtime Registry expects one discovered boundary per file convention.
 

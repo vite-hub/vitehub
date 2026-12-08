@@ -92,10 +92,10 @@ describe("a server write", () => {
     const reads = () => server.requests.filter(request => request.path.includes("/threads?")).length
     const before = reads()
     await server.comments.create({ page: "/pricing", anchor: { kind: "element", selector: "h1", x: 500, y: 500 }, body: "From the MCP", author: ada })
-    expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments")
+    expect(commentsButton(tools.bar)?.textContent).toBe("Comments")
     room.notice!({ type: "comments" })
     room.notice!({ type: "comments" })
     await vi.waitFor(() => expect(reads()).toBe(before + 1))
-    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
   })
 })

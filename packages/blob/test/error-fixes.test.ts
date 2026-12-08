@@ -32,11 +32,11 @@ it("reports an invalid Blob config with a code and a fix", () => {
   }))
 })
 
-it("gives an unknown store name the fix of BLOB_R0027", async () => {
+it("gives an unknown store name the fix of BLOB_STORE_NOT_FOUND", async () => {
   await expect(blob.store("missing").get("note.txt")).rejects.toMatchObject({
-    code: "BLOB_R0027",
-    fix: blobErrorDiagnostics.BLOB_R0027({ message: "" }).fix,
-    message: "Unknown Blob store \"missing\". Configured stores: \"default\".",
+    code: "BLOB_STORE_NOT_FOUND",
+    fix: blobErrorDiagnostics.BLOB_STORE_NOT_FOUND({ name: "", stores: "" }).fix,
+    message: "Blob store \"missing\" was not found. Stores: \"default\".",
   })
 })
 
@@ -45,8 +45,8 @@ it("lists the configured store names for an unknown store name", async () => {
   setBlobRuntimeConfig({ store, stores: { default: store, media: store } })
 
   await expect(blob.store("medai").get("note.txt")).rejects.toMatchObject({
-    code: "BLOB_R0027",
+    code: "BLOB_STORE_NOT_FOUND",
     fix: expect.stringContaining("one of the store names that the message lists"),
-    why: "Unknown Blob store \"medai\". Configured stores: \"default\", \"media\".",
+    why: "Blob store \"medai\" was not found. Stores: \"default\", \"media\".",
   })
 })

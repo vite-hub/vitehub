@@ -169,7 +169,7 @@ On Cloudflare, `vitehub inspect resources` shows the instance type and the insta
 | `networkPolicy` | `'allow-all'` | Outbound traffic. See [Network policy](#network-policy). Vercel also takes `subnets`. |
 | `token`, `teamId`, `projectId` | - | Credentials. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`, or use the project environment. |
 
-On Vercel, the Sandbox signs in with the OIDC token of the deployment. Anywhere else, such as `vite preview` or a Node server, a Sandbox Task needs `token`, `teamId`, and `projectId`, their env variables, or an OIDC token. Run `npx vercel link` and `npx vercel env pull` and load `.env.local` into the server env to set `VERCEL_OIDC_TOKEN`. With `@vercel/sandbox` 4, you can also point `VERCEL_OIDC_TOKEN_FILE` to a readable token file. A build that finds no credentials prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`. A run without credentials fails with `SANDBOX_TASK_RUN_FAILED`, and `error.data.code` is `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.
+On Vercel, the Sandbox signs in with the OIDC token of the deployment. Anywhere else, such as `vite preview` or a Node server, a Sandbox Task needs `token`, `teamId`, and `projectId`, their env variables, or an OIDC token. Run `npx vercel link` and `npx vercel env pull` and load `.env.local` into the server env to set `VERCEL_OIDC_TOKEN`. With `@vercel/sandbox` 4, you can also point `VERCEL_OIDC_TOKEN_FILE` to a readable token file. A build that finds no credentials prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`. A run without credentials fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING` in `error.code`.
 
 The low-level `vercel` runtime of `@vite-hub/sandbox` throws `SANDBOX_VERCEL_CREDENTIALS_MISSING` when it cannot sign in. Use OIDC or pass `token`, `teamId`, and `projectId` in `runtime: { kind: "vercel", token, teamId, projectId }`. Unlike Sandbox Tasks, the low-level runtime does not read `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, or `VERCEL_PROJECT_ID`.
 
@@ -193,7 +193,7 @@ The low-level `vercel` runtime of `@vite-hub/sandbox` throws `SANDBOX_VERCEL_CRE
 | `name` | - | Container name. The `cloudflare` host builds it from the app name. |
 | `maxInstances` | `12` | Maximum number of Containers that run at the same time. Your own `containers` entry can set `max_instances` instead. If both are set and differ, the build fails with `SANDBOX_TASK_CLOUDFLARE_MAX_INSTANCES_CONFLICT`. |
 | `sandboxId` | - | One Sandbox ID for every run. The Sandbox stays after each run until it is idle for `sleepAfter`. |
-| `sleepAfter` | `'5m'` | Idle time before Cloudflare stops the Container: seconds, or a value such as `'30s'`, `'5m'`, or `'1h'`. |
+| `sleepAfter` | `'5m'` | Idle time before Cloudflare stops the Container. Use a Duration such as `'30s'`, `'5m'`, or `'1h'`. Replace a legacy number of seconds such as `30` with `'30s'`. |
 | `keepAlive` | `false` | Set the idle time to 6 hours, the Cloudflare maximum. Use it with `sandboxId` to keep a warm Sandbox between runs. A Sandbox without `sandboxId` still stops after each run. |
 | `normalizeId` | `false` | Lowercase the Sandbox ID before it names the Durable Object. |
 | `networkPolicy` | `'allow-all'` | Outbound traffic. See [Network policy](#network-policy). |

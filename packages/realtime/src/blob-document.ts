@@ -9,7 +9,7 @@ import type { RealtimeDocumentAdapter } from "./types.ts"
  */
 export interface RealtimeBlobStore {
   get(pathname: string): Promise<[error: unknown, value: Blob | null | undefined]>
-  head(pathname: string): Promise<[error: unknown, value: { httpEtag: string | undefined } | null | undefined]>
+  head(pathname: string): Promise<[error: unknown, value: { etag: string | undefined } | null | undefined]>
   put(
     pathname: string,
     body: string,
@@ -64,7 +64,7 @@ export function blobDocument(store: RealtimeBlobStore, options: RealtimeBlobDocu
           ? "The Blob file of this document was deleted after the realtime room loaded it."
           : "The Blob file of this document changed after the realtime room loaded it.")
       }
-      const etag = object?.httpEtag
+      const etag = object?.etag
       if (object && !etag) throw realtimeErrorDiagnostics.REALTIME_BLOB_ETAG_MISSING({ pathname })
       const [error] = await store.put(pathname, body, etag ? { contentType, ifMatch: etag } : { contentType, overwrite: false })
       if (errorCode(error) === "BLOB_CONFLICT") {

@@ -232,6 +232,43 @@ describe("vitehub/no-owner-plugins", () => {
     }, "nuxt")).toEqual(["VHUB0040"])
   })
 
+  it("names the key of vitehub.config.ts when the file already sets it", async () => {
+    const result = await runRuleFixture({
+      rule: noOwnerPlugins,
+      framework: "vite",
+      files: {
+        "package.json": app,
+        "vitehub.config.ts": "export default { kv: true }\n",
+        "vite.config.ts": lines(
+          "import { hubKV } from \"@vite-hub/kv/vite\"",
+          "import { hubQueue } from \"@vite-hub/queue/vite\"",
+          "export default { plugins: [hubKV(), hubQueue()] }",
+        ),
+      },
+    })
+    const fixes = result.diagnostics.map(diagnostic => diagnostic.suggestion ?? "")
+    expect(fixes[0]).toContain("`kv` of `vitehub.config.ts`")
+    expect(fixes[1]).toContain("`vitehub({ queue: ... })`")
+  })
+
+  it("points owner-plugin options to the framework when it overrides the standalone file", async () => {
+    const result = await runRuleFixture({
+      rule: noOwnerPlugins,
+      framework: "vite",
+      files: {
+        "package.json": app,
+        "app/vitehub.config.ts": "export default { kv: true }",
+        "vite.config.ts": lines(
+          'import { vitehub } from "vite-hub"',
+          'import { hubKV } from "@vite-hub/kv/vite"',
+          'export default { root: "app", plugins: [vitehub({ kv: false }), hubKV()] }',
+        ),
+      },
+    })
+    expect(result.diagnostics[0]?.suggestion).toContain("`vitehub({ kv: ... })`")
+    expect(result.diagnostics[0]?.suggestion).not.toContain("vitehub.config.ts")
+  })
+
   it("accepts libraries without vite-hub, other files, and other hub names", async () => {
     const config = lines(
       "import { hubKV } from \"@vite-hub/kv/vite\"",
@@ -276,6 +313,27 @@ describe("vitehub/valid-vitehub-options", () => {
         "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", devtools: false, sandboxTask: { provider: \"vercel\" }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
       ),
     })).toEqual(Array(6).fill("VHUB0031"))
+  })
+
+  it("reports keys that are not ViteHub options in vitehub.config.ts", async () => {
+    expect(await codes(validViteHubOptions, {
+      "vitehub.config.ts": lines(
+        "import { defineVitehubConfig } from \"vite-hub\"",
+        "export default defineVitehubConfig({ kv: true, kvv: true, logs: { evlog: {} } })",
+      ),
+    })).toEqual(Array(2).fill("VHUB0031"))
+    expect(await codes(validViteHubOptions, { "vitehub.config.ts": "export default { kv: true, queue: { concurrency: 2 } }\n" })).toEqual([])
+  })
+
+  it("only checks the selected standalone config and does not unwrap factories", async () => {
+    const files = {
+      "vite.config.ts": 'export default { root: "app" }',
+      "vitehub.config.ts": "export default { ignored: true }",
+      "app/vitehub.config.ts": "export default { kvv: true }",
+      "app/vitehub.config.mts": "export default { ignored: true }",
+    }
+    expect(await codes(validViteHubOptions, files)).toEqual(["VHUB0031"])
+    expect(await codes(validViteHubOptions, { ...files, "app/vitehub.config.ts": "export default defineVitehubConfig({ kvv: true })" })).toEqual([])
   })
 
   it("reports keys that are not ViteHub options, in Vite and in Nuxt", async () => {
@@ -441,7 +499,49 @@ describe("vitehub/no-removed-apis", () => {
       ),
       "server/api/reminders.post.ts": "import { schedules } from \"vite-hub/schedule/runtime\"\nexport const create = () => schedules.create({ target: \"reminder\", cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { AgentChat, AgentFileTree } from \"@vite-hub/ui\"\n</script>\n",
-    })).toEqual(Array(9).fill("VHUB0033"))
+      "server/api/notes.ts": "import { checkSandboxTask, resolveSandboxTaskRunner, runSandboxTask, type SandboxTaskRunner } from \"vite-hub/sandbox/task\"\nexport { checkSandboxTask, resolveSandboxTaskRunner, runSandboxTask, type SandboxTaskRunner }\n",
+    })).toEqual(Array(13).fill("VHUB0033"))
+  })
+
+  it("reports the old Sandbox Task options: handler and a number timeout", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/sandbox-tasks/a.ts": lines(
+        "import { defineSandboxTask } from \"vite-hub/sandbox/task\"",
+        "export default defineSandboxTask({ handler: async () => null, timeout: 30000 })",
+      ),
+    })).toEqual(["VHUB0033", "VHUB0033"])
+    expect(await codes(noRemovedApis, {
+      "server/sandbox-tasks/a.ts": lines(
+        "import { defineSandboxTask } from \"vite-hub/sandbox/task\"",
+        "export default defineSandboxTask({ run: async () => null, timeout: \"30s\" })",
+      ),
+    })).toEqual([])
+  })
+
+  it("reports the renamed Blob error codes", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/files.ts": lines(
+        "import { blob } from \"vite-hub/blob\"",
+        "export const read = async () => {",
+        "  const [error] = await blob.get(\"a.txt\")",
+        "  if (error?.code === \"BLOB_R0027\" || error?.code === \"BLOB_R0034\") return null",
+        "  return error?.code === \"BLOB_STORE_NOT_FOUND\"",
+        "}",
+      ),
+    })).toEqual(Array(2).fill("VHUB0033"))
+  })
+
+  it("reports the removed Rate Limit result types and error codes", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/limited.ts": lines(
+        "import { checkRateLimit, type CheckRateLimitErrorCode, type RateLimitPeekResult } from \"vite-hub/rate-limit\"",
+        "export const limited = async (request: Request) => {",
+        "  const [error] = await checkRateLimit(request, \"api\", { key: \"a\", limit: 1, window: \"1m\" })",
+        "  return error?.code === \"RATE_LIMIT_R0013\" || error?.code === \"RATE_LIMIT_LIMITED\"",
+        "}",
+        "export type { CheckRateLimitErrorCode, RateLimitPeekResult }",
+      ),
+    })).toEqual(Array(3).fill("VHUB0033"))
   })
 
   it("reports Database exports that moved and number durations", async () => {
@@ -485,6 +585,20 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(5).fill("VHUB0033"))
   })
 
+  it("reports the removed Schedule functions, imported or auto-imported", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/imported.ts": lines(
+        "import { cancelSchedule, getSchedule, listSchedules, runSchedule, startSchedule } from \"vite-hub/schedule\"",
+        "export const run = () => runSchedule(\"report\")",
+        "export const start = () => startSchedule(\"reminder\", { at: new Date() })",
+        "export const get = () => getSchedule(\"sched_1\")",
+        "export const list = () => listSchedules()",
+        "export const cancel = () => cancelSchedule(\"sched_1\")",
+      ),
+      "server/api/auto.ts": "export const start = () => startSchedule(\"reminder\", { at: new Date() })\n",
+    })).toEqual(Array(6).fill("VHUB0033"))
+  })
+
   it("reports removed defineWorkflow keys and context.sleep", async () => {
     expect(await codes(noRemovedApis, {
       "server/workflows/onboard/index.ts": lines(
@@ -497,6 +611,29 @@ describe("vitehub/no-removed-apis", () => {
         "})",
       ),
     })).toEqual(Array(3).fill("VHUB0033"))
+  })
+
+  it("reports the removed handler and context fields of defineSchedule", async () => {
+    const files = {
+      "server/schedules/report.ts": lines(
+        "import { defineSchedule } from \"vite-hub/schedule\"",
+        "export const other = (context) => context.runId",
+        "export default defineSchedule({",
+        "  async handler(context) {",
+        "    await send(context.idempotencyKey, context.scheduledAt)",
+        "  },",
+        "})",
+      ),
+      "server/schedules/digest.ts": lines(
+        "import { defineSchedule } from \"vite-hub/schedule\"",
+        "export default defineSchedule({ run: ({ attemptId, id }) => [attemptId, id] })",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(3).fill("VHUB0033"))
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Rename `handler` to `run`")
+    expect(text).toContain("no longer has `idempotencyKey`")
+    expect(text).toContain("no longer has `attemptId`")
   })
 
   it("reports number durations of the Workflow rename table", async () => {
@@ -561,6 +698,70 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("items")
   })
 
+  it("reports the Browser rename table", async () => {
+    const files = {
+      "server/browsers/page.ts": lines(
+        "import { defineBrowser, runBrowserAction } from \"vite-hub/browser\"",
+        "export default defineBrowser({",
+        "  handler: async (input, { browser }) => browser.run(\"screenshot\", input),",
+        "})",
+        "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
+      ),
+      "server/api/other.ts": "export const go = (browser: { run(): void }) => browser.run()\n",
+      "server/api/unrelated.ts": lines(
+        "import { useBrowser } from \"vite-hub/browser\"",
+        "export const go = (browser: { run(): void }) => browser.run()",
+        "export const shot = () => useBrowser().screenshot(\"https://example.com\")",
+      ),
+      "server/browsers/alias.ts": lines(
+        "import { defineBrowser } from \"vite-hub/browser\"",
+        "export default defineBrowser({",
+        "  handler: async (input, { browser: tab }) => tab.run(\"pdf\", input),",
+        "})",
+      ),
+      "server/browsers/context.ts": lines(
+        "import { defineBrowser } from \"vite-hub/browser\"",
+        "export default defineBrowser({",
+        "  async handler(input, context) {",
+        "    return await context.browser.run(\"pdf\", input)",
+        "  },",
+        "})",
+      ),
+      "server/api/driver.ts": lines(
+        "import { cloudflareBrowser } from \"vite-hub/browser/drivers/cloudflare\"",
+        "export const driver = cloudflareBrowser({ engine: \"chromium\" })",
+      ),
+      "server/api/legacy.ts": lines(
+        "import { createBrowser } from \"vite-hub/browser\"",
+        "import { localBrowser } from \"vite-hub/browser/providers/local\"",
+        "export const client = createBrowser({ provider: localBrowser() })",
+      ),
+      "server/api/durations.ts": lines(
+        "import { createBrowser } from \"vite-hub/browser\"",
+        "import { localBrowser } from \"vite-hub/browser/drivers/local\"",
+        "const browser = createBrowser({ driver: localBrowser({ startupTimeout: 15000 }) })",
+        "export const share = async () => {",
+        "  const session = await browser.open()",
+        "  return await session.handoff({ audience: \"worker\", mode: \"live\", ttl: 60000 })",
+        "}",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`runBrowserAction()` no longer exists in `vite-hub/browser`")
+    expect(text).toContain("`browser.run()` no longer exists in `vite-hub/browser`")
+    expect(text).toContain("useBrowser().screenshot(url)")
+    expect(text).toContain("require: [\\\"liveHandoff\\\"]")
+    expect(text).toContain("`localBrowser()` no longer exists in `vite-hub/browser/providers/local`")
+    expect(text).toContain("`vite-hub/browser/drivers/local`")
+    expect(text).toContain("`createBrowser()` no longer reads `provider`")
+    expect(text).toContain("Write `\\\"15s\\\"` instead of `15000`")
+    expect(text).toContain("Write `\\\"1m\\\"` instead of `60000`")
+    const removedRun = result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).filter(message => message.includes("`browser.run()` no longer exists"))
+    expect(removedRun.some(message => message.includes("other.ts") || message.includes("unrelated.ts"))).toBe(false)
+    expect(["page.ts", "alias.ts", "context.ts"].every(file => removedRun.some(message => message.includes(file)))).toBe(true)
+  })
+
   it("reports the Sandbox rename table", async () => {
     const files = {
       "server/api/build.ts": lines(
@@ -578,6 +779,53 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("useSandbox(id?")
     expect(text).toContain("@vite-hub/sandbox/drivers/vercel")
     expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
+  })
+
+  it("reports the Workspace rename table", async () => {
+    const files = {
+      "server/workspaces/docs.ts": lines(
+        "import { source } from \"vite-hub/workspace\"",
+        "export const docs = source.github({ repo: \"acme/docs\" })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    expect(JSON.stringify(result.diagnostics)).toContain("`github(options)`")
+  })
+
+  it("reports the removed Workspace files entry and the abortSignal option", async () => {
+    const files = {
+      "server/api/files.ts": lines(
+        "import { useWorkspaceFiles } from \"vite-hub/workspace/files\"",
+        "import { useWorkspace } from \"vite-hub/workspace\"",
+        "export default async () => {",
+        "  const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+        "  const [, session] = await workspace.startSession({ abortSignal: AbortSignal.timeout(1000) })",
+        "  await session.exec(\"ls\", [], { abortSignal: AbortSignal.timeout(1000) })",
+        "  return useWorkspaceFiles",
+        "}",
+        "export const deploy = async (session: SDK) => session.close({ abortSignal: AbortSignal.timeout(1000) })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`vite-hub/workspace/files` no longer exists")
+    expect(text).toContain("`workspace.startSession()` no longer reads `abortSignal`")
+    expect(text).toContain("`session.exec()` no longer reads `abortSignal`")
+    expect(text).not.toContain("`session.close()` no longer reads `abortSignal`")
+  })
+
+  it("reports the Shell rename table", async () => {
+    const files = {
+      "server/api/search.ts": lines(
+        "import { createShellRuntime, type ShellSession } from \"vite-hub/shell\"",
+        "export const shell = (driver: never) => createShellRuntime({ driver })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("useShell({ workspace")
+    expect(text).toContain("`ShellSession`")
+    expect(text).toContain("`close()`")
   })
 
   it("reports renamed session file methods of the Sandbox rename table", async () => {
@@ -631,6 +879,35 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Read `driver` instead of `provider`")
   })
 
+  it("reports the renamed Blob object fields, list field and put option", async () => {
+    const files = {
+      "server/api/files.ts": lines(
+        "import { blob } from \"vite-hub/blob\"",
+        "export const read = async () => {",
+        "  const [error, object] = await blob.head(\"a.txt\")",
+        "  const [listError, page] = await blob.list()",
+        "  await blob.put(\"a.txt\", \"a\", { customMetadata: { a: \"b\" } })",
+        "  return [object?.httpEtag, object?.customMetadata, page?.blobs]",
+        "}",
+      ),
+      "server/api/current.ts": lines(
+        "import { blob } from \"vite-hub/blob\"",
+        "export const read = async () => {",
+        "  const [error, object] = await blob.head(\"a.txt\")",
+        "  const [listError, page] = await blob.list()",
+        "  await blob.put(\"a.txt\", \"a\", { metadata: { a: \"b\" } })",
+        "  return [object?.etag, object?.metadata, page?.items]",
+        "}",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(4).fill("VHUB0033"))
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Read `etag` instead of `httpEtag`")
+    expect(text).toContain("Read `metadata` instead of `customMetadata`")
+    expect(text).toContain("Read `items` instead of `blobs`")
+    expect(text).toContain("Rename `customMetadata` to `metadata`")
+  })
+
   it("accepts the current Workflow API", async () => {
     expect(await codes(noRemovedApis, {
       "server/workflows/onboard/index.ts": lines(
@@ -649,15 +926,15 @@ describe("vitehub/no-removed-apis", () => {
   it("accepts current APIs", async () => {
     expect(await codes(noRemovedApis, {
       "server/utils/a.ts": lines(
-        "import { runSandboxTask } from \"vite-hub/sandbox/task\"",
+        "import { useSandboxTask } from \"vite-hub/sandbox/task\"",
         "import { cmsContentAuthorize } from \"vite-hub/cms/access\"",
         "import { usage, gmail } from \"vite-hub/agent/capabilities\"",
         "import { documents } from \"@vite-hub/content/collections\"",
         "export const tools = [usage(), gmail({ operations: [\"search\", \"read\", \"draft\"] })]",
         "export const pages = documents({ url: page => `/blog/${page.id}` })",
-        "export { runSandboxTask, cmsContentAuthorize }",
+        "export { useSandboxTask, cmsContentAuthorize }",
       ),
-      "server/api/reminders.post.ts": "import { startSchedule } from \"vite-hub/schedule\"\nexport const create = () => startSchedule(\"reminder\", { cron: \"0 9 * * *\" })\n",
+      "server/api/reminders.post.ts": "import { useSchedule } from \"vite-hub/schedule\"\nexport const create = () => useSchedule(\"reminder\").start({ cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { Chat, FileTree } from \"@vite-hub/ui\"\n</script>\n",
     })).toEqual([])
   })

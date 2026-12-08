@@ -226,6 +226,8 @@ Every async method returns `[error, value]`, so you need no `try/catch`. `error.
 
 Keys are strings such as `users:alice` or `users/alice`. Both `/` and `:` separate segments. A key needs at least one segment, no `.` or `..` segment, and no NUL character, so `''`, `':'`, `'a/../b'`, and `'a\u0000b'` return `KV_INVALID_KEY` before any provider call. On Cloudflare KV, a key above 512 UTF-8 bytes returns `KV_KEY_TOO_LONG` ([Limits](/docs/kv/limits-and-errors#limits)).
 
+A string value with a NUL character, such as `'a\u0000b'`, returns `KV_INVALID_VALUE` from `set()`, `setMany()`, and `setIfAbsent()` on drivers that support the operation. In `setMany()`, this rule applies only to the last entry for each normalized key. Postgres cannot store the character and SQLite cuts the string. A NUL character inside JSON data is valid because JSON writes it as `\u0000`.
+
 ## Typed reads
 
 `kv.get()` parses a stored string as JSON, so the string `'123'` reads back as the number `123`, and `'true'` as `true`. Without options, the value is `unknown`. Pass `schema`, any Standard Schema such as Valibot or Zod, to check it and get the typed output:

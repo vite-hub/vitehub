@@ -131,7 +131,7 @@ function migrateJob(file: string, target: string, code: string, defaults: Module
   const callbackCode = code.slice(start(callback), end(callback)).split("\n").map((text, index) => index && text.startsWith(callbackIndent) ? text.slice(callbackIndent.length) : text).join("\n")
   const fields = [`cron: ${quoteString(cron, style)}`]
   if (timeZone) fields.push(`timeZone: ${quoteString(timeZone, style)}`)
-  fields.push(`handler: ${callbackCode}`)
+  fields.push(`run: ${callbackCode}`)
   const multiline = callbackCode.includes("\n")
   const indent = style.indent
   output.overwrite(start(handlerCall), end(handlerCall), multiline

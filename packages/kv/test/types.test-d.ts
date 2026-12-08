@@ -81,7 +81,7 @@ describe("types", () => {
     expectTypeOf(kv.setIfAbsent<string>).parameter(2).toEqualTypeOf<KVSetOptions | undefined>()
     expectTypeOf(kv.set<string>).parameter(2).toEqualTypeOf<KVWriteOptions | undefined>()
     expectTypeOf(kv.ttl).returns.toEqualTypeOf<Promise<Result<KVExpiry | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
-    expectTypeOf(kv.set<string>).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED" | "KV_VALUE_TOO_LARGE">>>()
+    expectTypeOf(kv.set<string>).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED" | "KV_VALUE_TOO_LARGE">>>()
     // @ts-expect-error `set()` accepts only `ttl`, `expiresAt` and `metadata`.
     void kv.set("session", "value", { expirationTtl: 60 })
   })

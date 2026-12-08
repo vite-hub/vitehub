@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/workspace",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Agent-oriented filesystem state and Vite integration for ViteHub.",
   "keywords": [
     "ai-agents",
@@ -70,10 +70,10 @@
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
-    "./files": {
-      "types": "./dist/files.d.ts",
-      "import": "./dist/files.js",
-      "default": "./dist/files.js"
+    "./internal/files": {
+      "types": "./dist/internal/files.d.ts",
+      "import": "./dist/internal/files.js",
+      "default": "./dist/internal/files.js"
     },
     "./internal/path": {
       "types": "./dist/internal/path.d.ts",

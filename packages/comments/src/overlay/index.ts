@@ -111,6 +111,7 @@ class CommentsOverlay extends HTMLElement {
     cancelAnimationFrame(this.frame)
     this.control?.destroy()
     this.control = undefined
+    this.context?.actions?.([])
   }
 
   private followTheme() {

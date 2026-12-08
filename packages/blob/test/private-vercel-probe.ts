@@ -33,11 +33,11 @@ export async function probePrivateVercelBlobRuntime(appDir: string) {
   try {
     const runtimeEntry = join(appDir, "dist/vercel/server.mjs")
     const { blob } = await import(`${pathToFileURL(runtimeEntry).href}?t=${Date.now()}`) as {
-      blob: { list: () => Promise<[unknown, { blobs: unknown[] } | undefined]> }
+      blob: { list: () => Promise<[unknown, { items: unknown[] } | undefined]> }
     }
     const [error, result] = await blob.list()
     if (error) throw error
-    assert.deepEqual(result?.blobs, [])
+    assert.deepEqual(result?.items, [])
   }
   finally {
     if (originalBlobApiUrl === undefined) delete process.env.VERCEL_BLOB_API_URL

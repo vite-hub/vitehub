@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/sandbox",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Portable, isolated Sandboxes for ViteHub Agents, and Sandbox Tasks that run named package projects in them.",
   "keywords": [
     "agent",
@@ -101,20 +101,10 @@
       "import": "./dist/task/index.js",
       "default": "./dist/task/index.js"
     },
-    "./task/runtime/empty-registry": {
-      "types": "./dist/task/runtime/empty-registry.d.ts",
-      "import": "./dist/task/runtime/empty-registry.js",
-      "default": "./dist/task/runtime/empty-registry.js"
-    },
-    "./task/runtime/provider-loader": {
-      "types": "./dist/task/runtime/provider-loader.d.ts",
-      "import": "./dist/task/runtime/provider-loader.js",
-      "default": "./dist/task/runtime/provider-loader.js"
-    },
-    "./task/runtime/state": {
-      "types": "./dist/task/runtime/state.d.ts",
-      "import": "./dist/task/runtime/state.js",
-      "default": "./dist/task/runtime/state.js"
+    "./task/capabilities": {
+      "types": "./dist/task/capabilities.d.ts",
+      "import": "./dist/task/capabilities.js",
+      "default": "./dist/task/capabilities.js"
     },
     "./task/vite": {
       "types": "./dist/task/vite.d.ts",
@@ -131,6 +121,21 @@
       "types": "./dist/task/index.d.ts",
       "import": "./dist/task/index.js",
       "default": "./dist/task/index.js"
+    },
+    "./internal/task/runtime/empty-registry": {
+      "types": "./dist/task/runtime/empty-registry.d.ts",
+      "import": "./dist/task/runtime/empty-registry.js",
+      "default": "./dist/task/runtime/empty-registry.js"
+    },
+    "./internal/task/runtime/provider-loader": {
+      "types": "./dist/task/runtime/provider-loader.d.ts",
+      "import": "./dist/task/runtime/provider-loader.js",
+      "default": "./dist/task/runtime/provider-loader.js"
+    },
+    "./internal/task/runtime/state": {
+      "types": "./dist/task/runtime/state.d.ts",
+      "import": "./dist/task/runtime/state.js",
+      "default": "./dist/task/runtime/state.js"
     },
     "./internal/task/runtime/providers/cloudflare": {
       "types": "./dist/task/runtime/providers/cloudflare.d.ts",
@@ -188,8 +193,7 @@
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
-    "vitest": "catalog:tooling",
-    "zod": "catalog:runtime"
+    "vitest": "catalog:tooling"
   },
   "peerDependencies": {
     "@cloudflare/sandbox": "catalog:sandbox",

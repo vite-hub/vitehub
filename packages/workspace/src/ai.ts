@@ -6,6 +6,8 @@ import { getWorkspaceSourceRequestExecution } from "./sources/request-execution.
 import type { Workspace, WorkspaceAssets, WorkspaceMaterializeSourcesResult, WriteFileOptions } from "./core/types.ts"
 import type { JSONSchema7, Schema, Tool, ToolSet } from "ai"
 import type { ExecutionBudget } from "@vite-hub/runtime"
+import type { CommandRunner } from "@vite-hub/runtime/execution"
+import { parseDuration } from "@vite-hub/runtime/duration"
 import { executionBudgetCharged, executionBudgetOverride, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import { workspaceErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -15,7 +17,6 @@ type ShellObservationEvent =
   | "command_finished"
   | "command_timed_out"
   | "policy_denied"
-  | "session_disposed"
 
 interface ShellRuntimeExecOptions {
   budget?: ExecutionBudget
@@ -265,7 +266,7 @@ function hasOwnMethod(value: Workspace | WorkspaceAssets, key: PropertyKey): boo
   return Object.hasOwn(value, key) && typeof Reflect.get(value, key) === "function"
 }
 
-function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter): ShellDriver {
+function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter, sandboxShell: WorkspaceShellModule["sandboxShell"]): ShellDriver {
   return {
     boundary: {
       cwd: true,
@@ -281,35 +282,26 @@ function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter): Sh
       },
       streaming: false,
       timeout: {
-        enforcedBy: "provider",
+        enforcedBy: "runtime",
         supported: true,
       },
     },
     async exec(command: string, execOptions: ShellRuntimeExecOptions = {}) {
       const session = await starter.startSession({
-        ...(execOptions.signal ? { abortSignal: execOptions.signal } : {}),
+        ...(execOptions.signal ? { signal: execOptions.signal } : {}),
         paths: execOptions.workspacePaths,
       })
+      const runner: CommandRunner = {
+        exec: async (file, args = [], options = {}) => [undefined, await session.exec(file, [...args], {
+          cwd: options.cwd,
+          env: options.env,
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.timeout ? { timeout: parseDuration(options.timeout) } : {}),
+        })],
+      }
       let observation: ShellObservation
       try {
-        const result = await session.exec("sh", ["-c", command], {
-          cwd: execOptions.cwd || workspaceMountPoint,
-          env: execOptions.env,
-          ...(execOptions.signal ? { abortSignal: execOptions.signal } : {}),
-          timeout: execOptions.timeout,
-        })
-        execOptions.onStdout?.(result.stdout)
-        execOptions.onStderr?.(result.stderr)
-        const timedOut = result.exitCode === 124 && /timed out/i.test(result.stderr)
-        observation = {
-          command,
-          cwd: execOptions.cwd,
-          event: timedOut ? "command_timed_out" : "command_finished",
-          exitCode: result.exitCode,
-          stderr: result.stderr,
-          stdout: result.stdout,
-          timedOut,
-        } satisfies ShellObservation
+        observation = await sandboxShell(runner).exec(command, { ...execOptions, cwd: execOptions.cwd || workspaceMountPoint })
       }
       catch (error) {
         try {
@@ -321,7 +313,7 @@ function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter): Sh
         throw error
       }
       await session.close()
-      return observation
+      return { ...observation, cwd: execOptions.cwd }
     },
   }
 }
@@ -426,7 +418,8 @@ async function runShellCommand(
   options: { broadSearchPaths: string[], budget?: ExecutionBudget, budgetCharged?: boolean, commands: string[], cwd: string, shellDriver?: WorkspaceToolOptions["shellDriver"], maxOutputLength: number, signal?: AbortSignal, timeout?: number },
 ): Promise<WorkspaceShellResult> {
   const networkGrants = getWorkspaceSourceRequestExecution(input)
-  const { createReadonlyWorkspaceFs, runWorkspaceInspectionCommand } = await loadWorkspaceShellModule() as WorkspaceShellModule
+  // SAFETY: The loader imports @vite-hub/shell/workspace, which WorkspaceShellModule describes.
+  const { createReadonlyWorkspaceFs, runWorkspaceInspectionCommand, sandboxShell } = await loadWorkspaceShellModule() as WorkspaceShellModule
   const inspectionOptions = {
     budget: options.budget,
     budgetCharged: options.budgetCharged,
@@ -446,7 +439,7 @@ async function runShellCommand(
     try {
       const result = await runWorkspaceInspectionCommand(input, command, {
         ...inspectionOptions,
-        driver: createWorkspaceSessionShellDriver(starter),
+        driver: createWorkspaceSessionShellDriver(starter, sandboxShell),
       })
       if (options.budget?.signal.aborted) throw options.budget.signal.reason
       return result

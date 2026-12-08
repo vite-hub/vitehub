@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createWorkspaceTools, type WorkspaceShellResult } from "../src/ai.ts"
-import { url as urlSource, useWorkspace } from "../src/index.ts"
+import { url as urlSource } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceAssets } from "../src/runtime/assets.ts"
 import { getWorkspaceDependencyRuntimeLoaders, setWorkspaceDependencyRuntimeLoaders } from "../src/runtime/dependency-loaders.ts"
 import { setWorkspaceRuntimeAssetsRegistry } from "../src/runtime/state.ts"
@@ -276,14 +277,14 @@ describe("createWorkspaceTools", () => {
       exec,
     } as unknown as WorkspaceSession))
     const budget = createExecutionBudget()
-    const tools = createWorkspaceTools(workspace, { executionBudget: budget })
+    const tools = createWorkspaceTools(workspace, { executionBudget: budget, timeout: 4000 })
 
     await expect(runShell(tools, "rg orders models")).resolves.toMatchObject({
       exitCode: 0,
       stdout: "session:sh -c rg orders models /workspace\n",
     })
-    expect(workspace.startSession).toHaveBeenCalledWith({ abortSignal: budget.signal, paths: ["models"] })
-    expect(exec).toHaveBeenCalledWith("sh", ["-c", "rg orders models"], expect.objectContaining({ abortSignal: budget.signal, cwd: "/workspace" }))
+    expect(workspace.startSession).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), paths: ["models"] })
+    expect(exec).toHaveBeenCalledWith("sh", ["-c", "rg orders models"], expect.objectContaining({ signal: expect.any(AbortSignal), cwd: "/workspace", timeout: 4000 }))
     await expect(runShell(tools, "cat $(python -c 'print(\"models/orders.sql\")')")).resolves.toMatchObject({
       event: "policy_denied",
       exitCode: 126,
@@ -486,7 +487,7 @@ describe("createWorkspaceTools", () => {
       exitCode: 0,
       stdout: "session\n",
     })
-    expect(workspace.startSession).toHaveBeenCalledWith({ paths: ["README.md"] })
+    expect(workspace.startSession).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), paths: ["README.md"] })
     expect(request).toHaveBeenCalledTimes(1)
 
     const sourceOnlyTools = createWorkspaceTools(workspace, {
@@ -687,7 +688,7 @@ describe("useWorkspace facade tools", () => {
       }),
     })
 
-    const tools = useWorkspace("docs").tools.inspect()
+    const tools = useWorkspaceFacade("docs").tools.inspect()
 
     expect("shell" in tools).toBe(true)
     await expect(runShell(tools, "cat README.md")).resolves.toMatchObject({
@@ -703,7 +704,7 @@ describe("useWorkspace facade tools", () => {
       }),
     })
 
-    const workspace = useWorkspace("docs")
+    const workspace = useWorkspaceFacade("docs")
 
     expect("shell" in workspace.tools.inspect()).toBe(true)
     expect(workspace.tools.none()).toEqual({})

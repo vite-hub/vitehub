@@ -3,6 +3,7 @@ import { normalizeKey } from "unstorage"
 
 import type { KVPageOptions, KVDriverPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
+import { assertKVTextValue } from "../errors.ts"
 import { createLazyKVRuntimeDriver, type KVDatabasesLoader } from "./driver.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 import { createKVStorage } from "./create-storage.ts"
@@ -105,7 +106,11 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
     }),
     expiryItem: expiryItem && (key => expiryItem(normalizeKey(key))),
     incrementItem: incrementItem && ((key, ttl, by) => incrementItem(normalizeKey(key), ttl, by)),
-    setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => setIfAbsentItem(normalizeKey(key), serializeValue(value), ttl)),
+    setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => {
+      const text = serializeValue(value)
+      assertKVTextValue(text, "setIfAbsent")
+      return setIfAbsentItem(normalizeKey(key), text, ttl)
+    }),
     deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizeKey(key), serializeValue(expected, "deleteIfEquals"))),
   }
 }

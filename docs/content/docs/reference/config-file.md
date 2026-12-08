@@ -132,6 +132,15 @@ const { file, options } = loadVitehubConfig(process.cwd())
 console.log(file ?? "no vitehub.config.ts", options)
 ```
 
+## Tools that read the file
+
+The build loads the file with jiti and runs it. `vitehub status`, `vitehub add`, `vitehub remove`, and the doctor do not run it. They parse the file and read the object literal of the default export, or the object that you pass to `defineVitehubConfig()`. They use the same merge order as the build, so they see the same options.
+
+- `vitehub status` reads the file as the lowest layer. A feature that only the file turns on is `on`. With `--json`, `config.vitehubConfig` is the name of the file. When the default export is not an object literal, such as a variable or a function call, the keys that the framework config does not set are `unknown`.
+- `vitehub add` writes a new key to `vite.config.ts` or `nuxt.config.ts`, as before. A feature that the file already turns on gives no change. When the file sets a key such as `kv: false` and a higher layer does not override it, `add` edits the key in the file. If the CLI cannot safely determine where to make an effective edit, it asks you to edit the config manually.
+- `vitehub remove` removes the key from each file that sets it, so a lower layer cannot turn the feature on again.
+- The doctor checks the selected file with [VHUB0031](/docs/reference/doctor-rules#vhub0031). [VHUB0040](/docs/reference/doctor-rules#vhub0040) recommends putting owner-plugin options in the file only when the file already sets the key and no higher layer overrides it. The Database checks use the effective Database setting.
+
 ## When to use the file
 
 | You want | Put the options in |

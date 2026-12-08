@@ -75,6 +75,9 @@ const agentCapabilities = {
 const movedLearningPages = new Map(Object.entries({
   "/docs/ui/built-for-vue": "/docs/getting-started/built-for-vue",
   "/docs/frameworks-hosts/migrate-from-nuxthub": "/docs/compare/nuxthub",
+  "/docs/frameworks-hosts/nitro-unjs": "/docs/frameworks/nitro",
+  "/docs/frameworks-hosts/nuxt": "/docs/frameworks/nuxt",
+  "/docs/frameworks-hosts/nuxt-server-auto-imports": "/docs/frameworks/nuxt-server-auto-imports",
   "/docs/getting-started/migrate-from-nuxthub": "/docs/compare/nuxthub",
   "/docs/getting-started/concepts/workspace-and-sources": "/docs/workspace/concepts",
   "/docs/getting-started/concepts/auth-users-and-agent-invokers": "/docs/agents/invokers",
@@ -179,6 +182,9 @@ export const docsPageRedirects = {
 } satisfies Record<string, string>;
 
 export const docsLegacyFragmentRedirects = {
+  "/docs/frameworks-hosts": {
+    "choose-a-framework": "/docs/frameworks#pick-your-framework",
+  },
   "/docs/compare/nuxthub": {
     "where-nuxthub-is-stronger": "/docs/compare/nuxthub#compare-the-features",
     "what-nuxthub-has-that-vitehub-does-not": "/docs/compare/nuxthub#compare-the-features",
@@ -610,12 +616,15 @@ function rawMarkdownPath(path: string) {
   return `/raw${path}.md`;
 }
 
+export const workerRawMarkdownRedirects = new Map(
+  Object.entries(docsPageRedirects).map(([from, to]) => [rawMarkdownPath(from), rawMarkdownPath(to)]),
+);
+
 export function createDocsRedirectRouteRules(redirects: Record<string, string> = docsPageRedirects) {
   const routeRules: Record<string, { redirect: { status: 301, to: string } }> = {};
 
   for (const [from, to] of Object.entries(redirects)) {
     routeRules[from] = { redirect: { status: 301, to } };
-    routeRules[rawMarkdownPath(from)] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
   }
 
   for (const [from, to] of Object.entries({

@@ -1,6 +1,6 @@
 ---
 title: Sandbox Tasks
-description: Run a package in a Sandbox from server code with runSandboxTask() and read each run's result and errors.
+description: Run a package in a Sandbox from server code with useSandboxTask() and read each run's result and errors.
 navigation.title: Tasks
 navigation.order: 7
 icon: i-lucide-package
@@ -31,7 +31,7 @@ export default async function count({ width, height }: ImageSize) {
   "type": "module",
   "exports": "./index.ts",
   "vitehub": {
-    "sandboxTask": { "timeout": 30000 }
+    "sandboxTask": { "timeout": "30s" }
   }
 }
 ```
@@ -42,26 +42,23 @@ Set `sandboxTask: true` in the ViteHub options. The host picks the driver. In `v
 
 | Import | Use |
 | --- | --- |
-| `runSandboxTask` from `vite-hub/sandbox/task` | Run a task by name. Returns `[error, data]`. |
-| `checkSandboxTask` from `vite-hub/sandbox/task` | Check provider prerequisites without running a task. Returns `[undefined, { provider }]` or `[error, undefined]`. |
+| `useSandboxTask` from `vite-hub/sandbox/task` | Get the handle of a task by name. `run()`, `check()`, and `snapshot()` return `[error, data]`. |
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
-| `resolveSandboxTaskRunner` from `vite-hub/sandbox/task` | Get a runner and read its `executionAuthority` before execution. |
-| `readRequestPayload`, `readValidatedPayload` from `vite-hub/sandbox/task` | Read the JSON body of a request event with [Standard Context](/docs/runtime/context#standard-context) properties, then validate it with a Standard Schema or a function. |
 | `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
 
 With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox/task`.
 
 ## Run a Sandbox Task
 
-`runSandboxTask(name, payload, options?)` takes its payload and result types from the default function and returns `[error, data]`. `data` is the decoded result. Objects with `toJSON()` use the serialized shape: a `Date` becomes an ISO string, or `null` if invalid. A native `Response` is reconstructed as a `Response`. The payload is required when the registered handler requires it. Handlers with an optional payload or no parameters can be invoked without a payload. A zero-argument function accepts an `unknown` payload.
+`useSandboxTask(name).run(payload, options?)` takes its payload and result types from the default function and returns `[error, data]`. `data` is the decoded result. Objects with `toJSON()` use the serialized shape: a `Date` becomes an ISO string, or `null` if invalid. A native `Response` is reconstructed as a `Response`. The payload is required when the registered handler requires it. Handlers with an optional payload or no parameters can be invoked without a payload. A zero-argument function accepts an `unknown` payload.
 
 ```ts [server/api/release-notes-json.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
 import { toResponse } from 'vite-hub/runtime'
-import { runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {
-  const [error, notes] = await runSandboxTask('release-notes', { notes: 'ship it' }, {
+  const [error, notes] = await useSandboxTask('release-notes').run({ notes: 'ship it' }, {
     context: { requestId: 'release-notes-42' },
   })
   if (error)
@@ -74,7 +71,8 @@ export default defineEventHandler(async () => {
 | --- | --- | --- |
 | `context` | `Record<string, unknown>` | Second argument of the entry point. Defaults to `{}` when omitted. |
 | `signal` | `AbortSignal` | Cancel the run. Keeps your abort reason and stops provider work that can stop. |
-| `sandboxId` | `string` | Cloudflare only. Reuse a named Sandbox instead of a new one per run. |
+| `sandboxId` | `string` | Run in the Sandbox with this id and keep it after the run, so the next run with the id finds its files and installed packages. Needs `capabilities.reuse`. |
+| `snapshot` | `string` | Start from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. |
 | `onOutput` | `(line: { stream: 'stdout' \| 'stderr', text: string }) => unknown` | Called with each output line of the handler while it runs. See [Stream output](#stream-output). |
 
 ## Stream output
@@ -82,9 +80,9 @@ export default defineEventHandler(async () => {
 `onOutput` gets each line that the handler writes to stdout or stderr while it runs. The result and the errors do not change. Use it to show progress, for example in a Workflow step log or a Realtime channel:
 
 ```ts [server/workflows/review/02.checks.ts] fragment
-import { runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
-const [error, result] = await runSandboxTask('review', payload, {
+const [error, result] = await useSandboxTask('review').run(payload, {
   onOutput: line => console.log(`[${line.stream}] ${line.text}`),
 })
 ```
@@ -93,9 +91,42 @@ ViteHub waits for each callback to finish before it delivers the next line from 
 
 Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values travel as files in the Sandbox, so you do not convert them to base64. Node.js `Buffer` values stay `Buffer`. Each run has limits on the size and depth of these values, see [Transfer limits](/docs/sandbox/configure#transfer-limits).
 
+## Reuse a Sandbox and start warm
+
+A task with a `package.json` installs its packages in each new Sandbox. Two run options skip that install:
+
+- `sandboxId` reaches the same Sandbox on each run with that id. On Vercel it is a named persistent Sandbox, and on Cloudflare it is the Durable Object with that name. The Sandbox keeps the files that runs write in `HOME`, and the installed packages of the task.
+- `snapshot` starts a new Sandbox from a snapshot that `snapshot()` made. `snapshot()` opens a Sandbox, installs the packages of the task, and saves it. `expiration`, such as `'7d'`, deletes the snapshot after that time.
+
+Use either `sandboxId` or `snapshot`, not both. Drivers that support both options return `SANDBOX_TASK_RUN_OPTIONS_VALIDATION` with status 400 if you combine them.
+
+```ts [server/api/review-warm.post.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { toResponse } from 'vite-hub/runtime'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
+
+export default defineEventHandler(async () => {
+  const review = useSandboxTask('review')
+  const [saveError, snapshot] = await review.snapshot({ expiration: '7d' })
+  if (saveError)
+    return toResponse(saveError)
+  const [error, result] = await review.run({ pr: 42 }, { snapshot: snapshot.id })
+  return error ? toResponse(error) : result
+})
+```
+
+| Driver | `reuse` | `warmStart` |
+| --- | --- | --- |
+| `vercel` | Yes | Yes |
+| `cloudflare` | Yes | No. Cloudflare Sandbox 1.0 has no call that saves the files of a Container. |
+| `container` | No. Each run starts a new container and removes it. | No. The container driver does not save the container as an image. |
+| `unsafeHostProcess` | No. Each run uses a new temporary folder. | No. ViteHub has no copy of the files of a host process. |
+
+When a driver cannot do it, `run()` and `snapshot()` return `SANDBOX_OPERATION_UNSUPPORTED` with status 501, and `error.data.operation` is `reuse` or `warmStart`.
+
 ## Check the provider before a run
 
-`checkSandboxTask(name, { signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[undefined, { provider }]` or `[error, undefined]`. A successful check does not guarantee that a subsequent run can start.
+`useSandboxTask(name).check({ signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { provider, capabilities, executionAuthority }]`. `capabilities` has the flags of `useSandbox().capabilities` for that driver, and `reuse` and `warmStart`. `vitehub inspect capabilities` lists them too. Read `executionAuthority` before you rely on isolation. A successful check does not guarantee that a subsequent run can start.
 
 | Provider | Check |
 | --- | --- |
@@ -106,16 +137,15 @@ Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values t
 
 ```ts [server/api/review.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { checkSandboxTask, runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {
-  const [unavailable] = await checkSandboxTask('review')
+  const review = useSandboxTask('review')
+  const [unavailable] = await review.check()
   if (unavailable)
     return { skipped: true, code: unavailable.code, message: unavailable.message }
-  return await runSandboxTask('review')
+  return await review.run()
 })
 ```
 
-The runner from `resolveSandboxTaskRunner(name)` has the same check as `runner.check()`, and `runner.provider` names the provider.
-
-Failures, including timeouts and cleanup failures, return [`SANDBOX_TASK_RUN_FAILED`](/docs/sandbox/diagnostics/sandbox_task_run_failed). `error.data.code` names the failure, such as `SANDBOX_TASK_TIMEOUT`, and `error.cause` has its message and details. `toResponse(error)` answers with the status of the failure, such as 504 for a timeout, and leaves out the stack and process output. See [Error responses](/docs/sandbox/limits-and-errors#error-responses).
+Failures, including timeouts and cleanup failures, return the code of the failure as `error.code`, such as `SANDBOX_TASK_TIMEOUT` or `SANDBOX_TASK_HANDLER_ERROR`. `error.details` and `error.cause` keep the provider message and the process output for server logs. `toResponse(error)` answers with the status of the failure, such as 504 for a timeout, and leaves out the stack and process output. See [Error responses](/docs/sandbox/limits-and-errors#error-responses).

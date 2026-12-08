@@ -34,8 +34,8 @@ const limiter = createRateLimiter({
 });
 
 for (let attempt = 1; attempt <= 3; attempt++) {
-  const decision = await limiter.consume({ key: "user-123" });
-  console.log(`${attempt}: ${decision.allowed ? "allowed" : decision.reason}`);
+  const [error] = await limiter.consume({ key: "user-123" });
+  console.log(`${attempt}: ${error ? error.code : "allowed"}`);
 }
 ```
 
@@ -54,10 +54,10 @@ Reset timestamps must also be positive and at most `8.64e15`. The memory driver 
 ```text
 1: allowed
 2: allowed
-3: limited
+3: RATE_LIMIT_LIMITED
 ```
 
-Direct Rate Limiters return a decision. Your code must stop the operation when `allowed` is false. The memory driver performs strict atomic consumption inside one process, so use it for development, tests, or a known single-process host. A production build of declared Rate Limits does not accept `enforcement: "strict"` on memory. Its counters do not coordinate across processes, regions, or request-scoped runtimes.
+Direct Rate Limiters return `[error, decision]`. Your code must stop the operation when `error` is set. The memory driver performs strict atomic consumption inside one process, so use it for development, tests, or a known single-process host. A production build of declared Rate Limits does not accept `enforcement: "strict"` on memory. Its counters do not coordinate across processes, regions, or request-scoped runtimes.
 
 ## Choose managed guards or a direct driver
 
@@ -114,13 +114,13 @@ Use `createRateLimiter()` when the application selects the driver and handles th
 
 The KV driver waits at most one second for each individual storage call, so an operation with several calls can take longer. A timed-out call returns `RATE_LIMIT_KV_TIMEOUT`: consume follows the `failure` policy; peek, refund, and reset return `unavailable`. The deadline does not cancel the storage write (including consume, refund, or reset), so `unavailable` does not tell callers whether a write took effect. KV configuration errors still throw.
 
-Drivers return a `Result`: `[undefined, result]` after consuming the counter, and `[error, undefined]` only for an expected operational outage. Return the error of the store when it has one, such as a KV `Result` error, or a `ResultError` from your own `defineErrors()` catalog. The limiter then returns `reason: "unavailable"` and sets `allowed` from the failure policy, which defaults to deny. ViteHub-owned configuration errors, malformed provider results, and implementation defects throw Nostics diagnostics with `RATE_LIMIT_B####` or `RATE_LIMIT_R####` codes. Application driver errors keep their identity. See [Errors and diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics).
+Drivers return a `Result`: `[undefined, result]` after consuming the counter, and `[error, undefined]` only for an expected operational outage. Return the error of the store when it has one, such as a KV `Result` error, or a `ResultError` from your own `defineErrors()` catalog. The limiter then follows the failure policy, which defaults to deny: it returns a `RATE_LIMIT_UNAVAILABLE` error, or with `failure: "allow"` a decision with the driver error as `cause`. ViteHub-owned configuration errors, malformed provider results, and implementation defects throw Nostics diagnostics with `RATE_LIMIT_B####` or `RATE_LIMIT_R####` codes. Application driver errors keep their identity. See [Errors and diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics).
 
 The limiter exposes its resolved `policy` and the driver's declared `capabilities`, including enforcement, counter scope, rejected-attempt behavior, and supported windows. Inspect them when deciding whether a driver fits a deployment.
 
 ## Read, refund, or reset a counter
 
-`limiter.peek({ key })` reads the counter of a key without consuming a token. `decision.refund()` gives back the request of an allowed decision, for example when the work that the request paid for failed. It credits only the counter that allowed the request, so after that window ends or a reset runs it does nothing. A decision refunds once; a second call or a rejected decision returns `unsupported`. `limiter.reset({ key })` clears the count. A driver supports them through optional `peek(input)`, `refund(input)`, and `reset(input)` methods. An allowed `consume()` result sets `refundToken` to name its counter, and `refund()` gets it as `input.token`. Like `consume()`, `peek()` returns `[undefined, value]` or `[error, undefined]`. The `refund()` and `reset()` methods return `[undefined, undefined]` or `[error, undefined]`. When the driver omits a method, the result has `status: "unsupported"` and a `reason`.
+`limiter.peek({ key })` reads the counter of a key without consuming a token. `decision.refund()` gives back the request of an allowed decision, for example when the work that the request paid for failed. It credits only the counter that allowed the request, so after that window ends or a reset runs it does nothing. A decision refunds once; a second call returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. `limiter.reset({ key })` clears the count. A driver supports them through optional `peek(input)`, `refund(input)`, and `reset(input)` methods. An allowed `consume()` result sets `refundToken` to name its counter, and `refund()` gets it as `input.token`. Like `consume()`, `peek()` returns `[undefined, value]` or `[error, undefined]`. The `refund()` and `reset()` methods return `[undefined, undefined]` or `[error, undefined]`. When the driver omits a method, the limiter method returns a `RATE_LIMIT_OPERATION_UNSUPPORTED` error with `data.reason`, and `limiter.capabilities` has `peek`, `refund`, and `reset` set to `false`.
 
 | Driver     | `peek()`                                                                  | `refund()` | `reset()`             |
 | ---------- | ------------------------------------------------------------------------- | ---------- | --------------------- |

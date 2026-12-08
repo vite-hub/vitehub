@@ -30,14 +30,14 @@ const facts = computed(() => [
 ]);
 const recorded = computed(() => [
   { label: "Content type", mono: Boolean(props.object?.contentType), value: props.object?.contentType ?? "Not recorded" },
-  { label: "ETag", mono: Boolean(props.object?.httpEtag), value: props.object?.httpEtag ?? "Not recorded" },
+  { label: "ETag", mono: Boolean(props.object?.etag), value: props.object?.etag ?? "Not recorded" },
+  { label: "Cache control", mono: Boolean(props.object?.cacheControl), value: props.object?.cacheControl ?? "Not recorded" },
   { label: "Provider URL", value: props.object?.urlAvailable ? "Available" : "Not available" },
 ]);
 const pathSegments = computed(() => props.file.pathname.split(/(?<=\/)/));
 const sorted = (entries: Record<string, string> | undefined) =>
   Object.entries(entries ?? {}).sort(([left], [right]) => left.localeCompare(right)).map(([label, value]) => ({ label, mono: true, value }));
-const httpMetadata = computed(() => sorted(props.object?.httpMetadata));
-const customMetadata = computed(() => sorted(props.object?.customMetadata));
+const metadata = computed(() => sorted(props.object?.metadata));
 </script>
 
 <template>
@@ -71,8 +71,7 @@ const customMetadata = computed(() => sorted(props.object?.customMetadata));
         </div>
       </section>
       <ConsolePropertyList title="Recorded by the store" :items="recorded" />
-      <ConsolePropertyList title="HTTP metadata" count :items="httpMetadata" empty="No HTTP metadata" empty-description="The store returned none for this object." />
-      <ConsolePropertyList title="Custom metadata" count :items="customMetadata" empty="No custom metadata" empty-description="Metadata that the app sets on upload shows here." />
+      <ConsolePropertyList title="Metadata" count :items="metadata" empty="No metadata" empty-description="Metadata that the app sets on upload shows here." />
       <p class="text-xs text-muted">Open, or double-click the file in the list, to see its contents in a new tab.</p>
     </div>
   </aside>

@@ -1354,7 +1354,7 @@ describe("vitehub", () => {
     )).toMatch(/\/env\/dist\/internal\/server\.js$/)
     expect(await resolveId.call(
       pluginContext,
-      "@vite-hub/schedule/runtime",
+      "@vite-hub/schedule/internal/runtime",
       "\0#vitehub/schedule/registry",
       pluginResolveOptions,
     )).toMatch(/\/schedule\/dist\/runtime\.js$/)

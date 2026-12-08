@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -202,6 +202,11 @@
       "import": "./dist/blob/nuxt-image.js",
       "default": "./dist/blob/nuxt-image.js"
     },
+    "./blob/types": {
+      "types": "./dist/blob/types.d.ts",
+      "import": "./dist/blob/types.js",
+      "default": "./dist/blob/types.js"
+    },
     "./blob/vue": {
       "types": "./dist/blob/vue.d.ts",
       "import": "./dist/blob/vue.js",
@@ -222,20 +227,20 @@
       "import": "./dist/browser/controllers/playwright.js",
       "default": "./dist/browser/controllers/playwright.js"
     },
-    "./browser/providers/cdp": {
-      "types": "./dist/browser/providers/cdp.d.ts",
-      "import": "./dist/browser/providers/cdp.js",
-      "default": "./dist/browser/providers/cdp.js"
+    "./browser/drivers/cdp": {
+      "types": "./dist/browser/drivers/cdp.d.ts",
+      "import": "./dist/browser/drivers/cdp.js",
+      "default": "./dist/browser/drivers/cdp.js"
     },
-    "./browser/providers/cloudflare": {
-      "types": "./dist/browser/providers/cloudflare.d.ts",
-      "import": "./dist/browser/providers/cloudflare.js",
-      "default": "./dist/browser/providers/cloudflare.js"
+    "./browser/drivers/cloudflare": {
+      "types": "./dist/browser/drivers/cloudflare.d.ts",
+      "import": "./dist/browser/drivers/cloudflare.js",
+      "default": "./dist/browser/drivers/cloudflare.js"
     },
-    "./browser/providers/local": {
-      "types": "./dist/browser/providers/local.d.ts",
-      "import": "./dist/browser/providers/local.js",
-      "default": "./dist/browser/providers/local.js"
+    "./browser/drivers/local": {
+      "types": "./dist/browser/drivers/local.d.ts",
+      "import": "./dist/browser/drivers/local.js",
+      "default": "./dist/browser/drivers/local.js"
     },
     "./bundle": {
       "types": "./dist/bundle.d.ts",
@@ -777,21 +782,6 @@
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
     },
-    "./schedule/runtime": {
-      "types": "./dist/schedule/runtime.d.ts",
-      "import": "./dist/schedule/runtime.js",
-      "default": "./dist/schedule/runtime.js"
-    },
-    "./schedule/runtime/kv": {
-      "types": "./dist/schedule/runtime/kv.d.ts",
-      "import": "./dist/schedule/runtime/kv.js",
-      "default": "./dist/schedule/runtime/kv.js"
-    },
-    "./schedule/runtime/process": {
-      "types": "./dist/schedule/runtime/process.d.ts",
-      "import": "./dist/schedule/runtime/process.js",
-      "default": "./dist/schedule/runtime/process.js"
-    },
     "./shell": {
       "types": "./dist/shell.d.ts",
       "import": "./dist/shell.js",
@@ -1006,11 +996,6 @@
       "types": "./dist/workspace/cloudflare.d.ts",
       "import": "./dist/workspace/cloudflare.js",
       "default": "./dist/workspace/cloudflare.js"
-    },
-    "./workspace/files": {
-      "types": "./dist/workspace/files.d.ts",
-      "import": "./dist/workspace/files.js",
-      "default": "./dist/workspace/files.js"
     },
     "./workspace/lineage": {
       "types": "./dist/workspace/lineage.d.ts",

@@ -7924,8 +7924,8 @@ cli_auth_credentials_store = "keyring"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
       let observedSignal: AbortSignal | undefined
       const session = {
-        async close(options?: { abortSignal?: AbortSignal }) {
-          observedSignal = options?.abortSignal
+        async close(options?: { signal?: AbortSignal }) {
+          observedSignal = options?.signal
           if (!observedSignal) throw new Error("Expected bounded Workspace cleanup signal.")
           await new Promise<void>((_resolve, reject) => {
             const abort = () => reject(observedSignal!.reason)

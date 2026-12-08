@@ -71,7 +71,7 @@ export const supportMatrixHosts: SupportMatrixHost[] = [
     id: "nitro",
     label: "Nitro / UnJS",
     icon: "i-unjs-nitro-mark",
-    to: "/docs/frameworks-hosts/nitro-unjs",
+    to: "/docs/frameworks/nitro",
   },
   {
     id: "node",
@@ -206,7 +206,7 @@ const serverPrimitives: SupportMatrixGroup = {
     ), "sandbox"),
     featureRow("schedule", "Static schedules and schedules that code starts", cell(
       "available",
-      "Nitro Provider Wake, or the process runtime on a long-lived host. `startSchedule()` needs KV.",
+      "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
     featureRow("workflow", "Durable execution", cell(

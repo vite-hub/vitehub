@@ -94,12 +94,16 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/runtime/duration",
   "@vite-hub/runtime/execution",
   "@vite-hub/runtime/grammar",
+  "@vite-hub/blob/capabilities",
   "@vite-hub/kv/capabilities",
   "@vite-hub/kv/config",
   "@vite-hub/workflow/capabilities",
   "@vite-hub/database/capabilities",
   "@vite-hub/queue/capabilities",
+  "@vite-hub/schedule/capabilities",
   "@vite-hub/sandbox/capabilities",
+  "@vite-hub/sandbox/task/capabilities",
+  "@vite-hub/browser/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
@@ -172,10 +176,10 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/kv/runtime/upstash-driver",
   "@vite-hub/queue/runtime/hosted",
   "@vite-hub/rate-limit/runtime",
-  "@vite-hub/sandbox/task/runtime/empty-registry",
-  "@vite-hub/sandbox/task/runtime/provider-loader",
-  "@vite-hub/sandbox/task/runtime/state",
-  "@vite-hub/schedule/runtime/static",
+  "@vite-hub/sandbox/internal/task/runtime/empty-registry",
+  "@vite-hub/sandbox/internal/task/runtime/provider-loader",
+  "@vite-hub/sandbox/internal/task/runtime/state",
+  "@vite-hub/schedule/internal/runtime/static",
   "@vite-hub/workflow/runtime/openworkflow",
   "@vite-hub/workflow/runtime/state",
 ]);
@@ -308,7 +312,13 @@ describe("framework package contract", () => {
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/internal/agent-invocations-libsql.ts`, "utf8")))
       .toEqual(["@vite-hub/agent/internal/default-invocations-libsql"]);
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/page/pill.ts`, "utf8")))
-      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-account", "@vite-hub/internal/runtime/page-tools-shared"]);
+      .toEqual([
+        "@vite-hub/internal/runtime/page-pill",
+        "@vite-hub/internal/runtime/page-account",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-tools-shared",
+      ]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
     const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
     expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());
