@@ -616,12 +616,15 @@ function rawMarkdownPath(path: string) {
   return `/raw${path}.md`;
 }
 
+export const workerRawMarkdownRedirects = new Map(
+  Object.entries(docsPageRedirects).map(([from, to]) => [rawMarkdownPath(from), rawMarkdownPath(to)]),
+);
+
 export function createDocsRedirectRouteRules(redirects: Record<string, string> = docsPageRedirects) {
   const routeRules: Record<string, { redirect: { status: 301, to: string } }> = {};
 
   for (const [from, to] of Object.entries(redirects)) {
     routeRules[from] = { redirect: { status: 301, to } };
-    routeRules[rawMarkdownPath(from)] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
   }
 
   for (const [from, to] of Object.entries({

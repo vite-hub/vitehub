@@ -115,7 +115,7 @@ Pick Blob for uploads and binary files. Pick KV for keyed settings, or Database 
   `direct: true` skips host body caps. Needs `VITEHUB_SECRET`, CORS, R2 S3 keys, a Vercel token. Netlify posts through your app.
   :::
 
-  :::product-feature-item{title="Serve private files safely" icon="i-lucide-lock" to="/docs/blob/server-api#signed-requests"}
+  :::product-feature-item{title="Serve private files safely" icon="i-lucide-lock" to="/docs/blob/signed-requests"}
   Sign expiring links with `blob.sign()` on `fs`, R2, S3-style stores. Vercel signs uploads only. `serve` needs `access: "public"` or `authorize: true`.
   :::
 

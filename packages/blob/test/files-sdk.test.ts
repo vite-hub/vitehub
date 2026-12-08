@@ -28,9 +28,8 @@ describe("files-sdk driver", () => {
     vi.stubGlobal("Buffer", undefined)
 
     await expect(driver.list({ folded: true, limit: 1 })).resolves.toMatchObject({
-      blobs: [{ pathname: "a.txt" }],
-      hasMore: true,
-    })
+      items: [{ pathname: "a.txt" }],
+      })
   })
 
   it("creates the client again on the next call after a failed creation", async () => {

@@ -300,8 +300,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     }
   }
   const retained = unkeyed.size ? featureIds.filter(id => enabled(written.status, id).enabled !== "off") : remaining
-  const writtenKeys = written.code && project.configFile ? locateViteHubConfig(project.configFile, written.code) : project.config
-  const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, writtenKeys, retained)))
+  const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, written.config, retained)))
 
   const prod: string[] = []
   const dev: string[] = []

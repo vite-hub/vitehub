@@ -9,7 +9,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -632,6 +632,9 @@ export const noRemovedApis: DoctorRule = createRule({
     const methods = renamedMethodVisitors(ctx, importsModule)
     return {
       ...resultFieldVisitors(ctx, r),
+      Literal(node) {
+        checkErrorCode(ctx, node)
+      },
       Property: methods.Property,
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
@@ -663,7 +666,7 @@ export const noRemovedApis: DoctorRule = createRule({
         methods.CallExpression?.(node)
         checkNumberDurations(ctx, r, importsModule, node)
         const reference = r.callee(node)
-        if (reference && reference.path.length === 0) checkOptions(ctx, reference.module, reference.name, options)
+        if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))
         if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
         }

@@ -5,7 +5,8 @@ import { consoleRequestError } from "../../console/runtime/server/request.ts"
 import { getConsoleSections } from "../../console/runtime/server/sections.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
-import type { BlobErrorCode, BlobStorage, MediaFocalPoint, MediaRecord, MediaUpdate } from "@vite-hub/blob"
+import type { BlobErrorCode, BlobStorage } from "@vite-hub/blob"
+import type { MediaFocalPoint, MediaRecord, MediaUpdate } from "@vite-hub/blob/media"
 import type { Result } from "@vite-hub/runtime"
 
 /** The media actions that one Console request may call. */
@@ -168,13 +169,15 @@ function unwrap<T>(result: Result<T, BlobErrorCode>): T {
   throw error
 }
 
+const invalidMediaRequestCodes = new Set(["BLOB_IMAGE_INPUT_UNSUPPORTED", "BLOB_MEDIA_ARGUMENT_INVALID", "BLOB_PATHNAME_INVALID", "BLOB_RESERVED_PATH"])
+
 async function blobCall<T>(call: () => Promise<Result<T, BlobErrorCode>>): Promise<T> {
   try {
     return unwrap(await call())
   }
   catch (error) {
     const code: unknown = Reflect.get(Object(error), "code")
-    if (String(code) === code && /^BLOB_R\d+$/.test(code)) throw failure(400, code, error instanceof Error ? error.message : "Invalid media request.")
+    if (String(code) === code && invalidMediaRequestCodes.has(code)) throw failure(400, code, error instanceof Error ? error.message : "Invalid media request.")
     throw error
   }
 }
@@ -262,14 +265,14 @@ async function list(context: MediaContext, input: Record<string, unknown>): Prom
     let next: string | undefined
     do {
       const page = await blobCall(() => context.storage.list({ folded: false, limit: 1_000, prefix, ...(next ? { cursor: next } : {}) }))
-      scanned += page.blobs.length
-      for (const object of page.blobs) {
+      scanned += page.items.length
+      for (const object of page.items) {
         const name = baseName(object.pathname)
         if (name === ".keep" || isReservedPath(object.pathname) || !name.toLowerCase().includes(search)) continue
         if (type && consoleMediaType(object.contentType ?? "") !== type) continue
         found.push(object.pathname)
       }
-      next = page.hasMore ? page.cursor : undefined
+      next = page.cursor ?? undefined
     } while (next && scanned < searchScanLimit && found.length < searchResultLimit)
     const records = await Promise.all(found.slice(0, searchResultLimit).map(pathname => blobCall(() => context.storage.media.get(pathname))))
     const items = records.flatMap(record => record ? [mediaFile(record)] : [])
@@ -280,10 +283,10 @@ async function list(context: MediaContext, input: Record<string, unknown>): Prom
   const listing: ConsoleMediaListing = {
     ...base,
     folders: cursor ? [] : folders,
-    hasMore: page.hasMore,
+    hasMore: page.cursor !== null,
     items: page.items.map(mediaFile).filter(matches),
   }
-  if (page.hasMore && page.cursor) listing.cursor = page.cursor
+  if (page.cursor) listing.cursor = page.cursor
   return listing
 }
 

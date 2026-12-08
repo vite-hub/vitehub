@@ -24,7 +24,7 @@ const codes = {
   BLOB_PATHNAME_TOO_LONG: blobErrors.BLOB_PATHNAME_TOO_LONG({ bytes: 1025, limit: 1024 }),
   BLOB_REFERENCE_OPTION_INVALID: blobBrowserDiagnostics.BLOB_REFERENCE_OPTION_INVALID({ kind: "file", option: "store", value: "" }),
   BLOB_REFERENCE_SCHEMA_TARGET_UNSUPPORTED: blobBrowserDiagnostics.BLOB_REFERENCE_SCHEMA_TARGET_UNSUPPORTED({ target: "draft-04" }),
-  BLOB_RESERVED_PATH: blobErrorDiagnostics.BLOB_RESERVED_PATH({ operation: "put", pathname: "_vitehub/a" }),
+  BLOB_RESERVED_PATH: blobErrors.BLOB_RESERVED_PATH({ operation: "put", pathname: "_vitehub/a" }),
   BLOB_RESPONSIVE_IMAGE_URL_MISSING: blobBrowserDiagnostics.BLOB_RESPONSIVE_IMAGE_URL_MISSING(),
   BLOB_STORE_NOT_FOUND: blobErrorDiagnostics.BLOB_STORE_NOT_FOUND({ name: "nope", stores: "default" }),
   BLOB_UPLOAD_OPTION_INVALID: blobBrowserDiagnostics.BLOB_UPLOAD_OPTION_INVALID({ option: "partSize" }),

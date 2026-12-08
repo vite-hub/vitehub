@@ -26,7 +26,7 @@ async function buildNitroApp(root: string, blob: BlobOptions) {
     "import { blob } from '@vite-hub/blob'",
     "export default async () => {",
     "  const [error, result] = await blob.list()",
-    "  return error ? { error: String(error.cause?.message ?? error.message) } : { blobs: result.blobs.length }",
+    "  return error ? { error: String(error.cause?.message ?? error.message) } : { items: result.items.length }",
     "}",
   ].join("\n"))
   const builder = await createBuilder({
@@ -96,7 +96,7 @@ it("keeps S3 credentials from env out of the server bundle and reads them at run
     expect(await filesContaining(join(root, ".output"), [accessKeyId, secretAccessKey])).toEqual([])
     expect(await filesContaining(join(root, ".vitehub"), [accessKeyId, secretAccessKey])).toEqual([])
 
-    expect(await requestBuiltApp(root, env)).toBe(JSON.stringify({ blobs: 0 }))
+    expect(await requestBuiltApp(root, env)).toBe(JSON.stringify({ items: 0 }))
     expect(authorizations).toEqual([expect.stringContaining(`Credential=${accessKeyId}/`)])
 
     expect(await requestBuiltApp(root, {})).toContain("Missing runtime environment variable `VITEHUB_TEST_S3_KEY`")
