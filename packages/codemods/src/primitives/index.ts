@@ -320,7 +320,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
             }
           }
           const durationRow = present.find(entry => entry.kind === "number-duration" && entry.module === row.module && entry.call === row.call && entry.argument === (row.argument ?? 0) && entry.option === row.to)
-          if (durationRow && !(property.type === "ObjectProperty" && property.value.type === "NumericLiteral")) {
+          if (durationRow && !(property.type === "ObjectProperty" && property.value.type.endsWith("Literal"))) {
             followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. \`${row.to}\` takes a duration such as \`"10s"\`, not a number of milliseconds.` })
             continue
           }
