@@ -211,6 +211,7 @@ function messageHandle(name: string, adapter: ChannelAdapter<never, never, never
   const { delete: remove, react, update } = adapter
   // SAFETY: ChannelClient types the message and the options as the arguments of the adapter's methods.
   const adapterOptions = (options ?? {}) as never
+  // SAFETY: ChannelClient types the update message as the message of the adapter's `update()`.
   return {
     id,
     update: async message => await run("update", update && (() => update.call(adapter, id, message as never, adapterOptions)), () =>
@@ -248,6 +249,10 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
 
   const client = {
     name,
+    capabilities,
+    message(id: string, messageOptions?: unknown): ChannelMessageHandle<unknown> {
+      return messageHandle(name, adapter, capabilities, id, messageOptions)
+    },
     async receive(raw: unknown): Promise<ChannelReceiveOutcome> {
       const invalid = (detail: string, cause?: unknown): ChannelReceiveOutcome => [channelErrors.CHANNEL_INVALID_RECEIVE({ cause, detail }), undefined]
       let value: unknown

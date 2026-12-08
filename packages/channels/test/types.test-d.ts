@@ -74,6 +74,20 @@ describe("Channel types", () => {
     const message: ChannelMessage<typeof cardAdapter> = { card: { title: "Build" }, fallbackText: "Build finished." }
     void message
 
+    const editable = createChannel("chat", defineChannel({ adapter: {
+      kind: "chat",
+      send: (_message: string, _options: { recipient: string }) => ({}),
+      update: (_id: string, _message: string, _options: { recipient: string }) => ({}),
+      delete: (_id: string, _options: { recipient: string }) => {},
+    } }))
+    editable.message("m1", { recipient: "general" }).update("Done")
+    // @ts-expect-error The adapter's message options need a recipient.
+    editable.message("m1")
+    // @ts-expect-error The adapter's update takes only text.
+    editable.message("m1", { recipient: "general" }).update({ card: {} })
+    const updateFlag: boolean = editable.capabilities.update
+    void updateFlag
+
     async function checkSendTuple() {
       const [error, receipt] = await channel.send("Build finished.", { chatId: "chat-1", interval: "15m" })
       if (error) {

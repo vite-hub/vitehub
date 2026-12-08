@@ -65,7 +65,7 @@ For Channels-managed keys, a completed key answers repeats for one year, and a f
 
 The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable. If the adapter reports success but the store cannot save the receipt, `send()` returns `CHANNEL_RECEIPT_STORE_FAILED`. Do not retry it automatically.
 
-Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. The chat adapters manage their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior.
+Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. The chat adapters manage their own keys per recipient or thread, and use KV when available. `message(id, { recipient })` edits, deletes, or reacts to a message that they sent.
 
 The message type comes from the adapter's `send`. A message is non-empty text, or an object that the adapter accepts, such as a card from the chat adapters in `vite-hub/channels/adapters`. `ChannelMessage<typeof adapter>` names it.
 

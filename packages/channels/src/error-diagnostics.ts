@@ -16,6 +16,14 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass non-empty text and an options object. Send through a Channel whose adapter has `send`, such as `slack()` or `{ kind, send }`.",
     },
+    CHANNEL_INVALID_MESSAGE: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Pass the non-empty message ID from the receipt of `send()` to `message(id)`, and an options object, such as `{ recipient }` for a chat adapter. Pass non-empty text or an object that the adapter accepts to `update()`, and a non-empty emoji to `react()`.",
+    },
+    CHANNEL_MESSAGE_FAILED: {
+      why: ({ channel, kind, operation }: { channel: string, kind: string, operation: string }) => `The "${kind}" adapter of Channel "${channel}" failed to ${operation} the message.`,
+      fix: "Read `error.cause` for the adapter error. Check that the message ID and the `recipient` come from the same send, and that the bot can still see the message.",
+    },
     CHANNEL_PULL_FAILED: {
       why: ({ channel, kind }: { channel: string, kind: string }) => `The "${kind}" adapter of Channel "${channel}" failed to pull events.`,
       fix: "Read `error.cause` for the adapter error. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`.",

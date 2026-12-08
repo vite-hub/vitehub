@@ -46,4 +46,22 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("Rename `ackTimeoutMs` to `ackTimeout`")
     expect(text).toContain("`webhook()` no longer takes the number 5000")
   })
+
+  it("reports a message handle result used as a value", async () => {
+    const files = {
+      "server/api/status.ts": lines(
+        "import { useChannel } from \"vite-hub/channels/server\"",
+        "export default async (id: string) => {",
+        "  const slack = useChannel(\"slack\")",
+        "  const edited = await slack.message(id, { recipient: \"slack:C1\" }).update(\"Done\")",
+        "  const [error] = await slack.message(id, { recipient: \"slack:C1\" }).delete()",
+        "  return [edited, error]",
+        "}",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("returns `[error, data]`")
+    expect(text).toContain("update()")
+    expect(text).not.toContain("delete()")
+  })
 })

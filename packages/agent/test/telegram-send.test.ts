@@ -21,7 +21,7 @@ describe("telegram() send", () => {
       userName: () => "option-bot",
     })
 
-    await expect(channel.send("Build finished.", { recipient: "telegram:123" })).resolves.toEqual({ id: "telegram-1" })
+    await expect(channel.send("Build finished.", { recipient: "telegram:123" })).resolves.toEqual({ id: "telegram-1", recipient: "telegram:123" })
     expect(token).toHaveBeenCalledOnce()
     expect(createTelegramAdapter).toHaveBeenCalledWith({
       apiBaseUrl: "https://telegram.example",

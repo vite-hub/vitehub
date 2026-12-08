@@ -364,9 +364,7 @@ if (error) throw error
 | --- | --- |
 | `recipient` | A Chat SDK thread ID, such as a channel or thread where the bot got a message, or `{ user: '<id>' }` for a direct message to that platform user. `user:<id>` is the same as `{ user: '<id>' }`. |
 | `thread` | Optional. Sends with the same `key` reply under one root. ViteHub posts the root once, from `root` or the first message, and stores it in KV. The recipient must be a channel without a message ID. |
-| `idempotencyKey` | Optional. Without `update`, a repeated key for the same recipient and thread reuses the stored provider receipt and posts nothing, even if the platform posted the message without returning its ID. The Channel response has a new `deliveryId`. |
-| `update` | Optional. With `idempotencyKey`, a repeated key edits the stored message and reuses the provider receipt. Without a stored receipt, it posts as usual. |
-| `replace` | Optional. Needs `idempotencyKey`. Set it to the `idempotencyKey` of an earlier send to the same `recipient` and `thread`, not this send's key. After this send posts or edits, ViteHub deletes that message and its receipt. Without a stored receipt, it deletes nothing. |
+| `idempotencyKey` | Optional. A repeated key for the same recipient and thread reuses the stored provider receipt and posts nothing, even if the platform posted the message without returning its ID. The Channel response has a new `deliveryId`. |
 
 Post from a Schedule to a Slack thread, and send a direct message by user ID, through the `slack()` Channel of an Agent:
 
@@ -390,7 +388,7 @@ export default defineSchedule({
 })
 ```
 
-If the platform posts a message without returning its ID, the receipt has no `id`. The Channel client returns `CHANNEL_SEND_FAILED` with `AGENT_CHANNEL_MESSAGE_ID_MISSING` on `error.cause` if `update` or `replace` targets that message. With `replace`, the new message is already posted or edited, but the old message stays. Retrying with the same key does not post the new message again.
+The receipt has the message `id` and the `recipient` that holds it. If the platform posts a message without returning its ID, the receipt has no `id`.
 
 Send a card with `fallbackText` for notifications and clients that cannot show it. The `ChatMessage` type from `vite-hub/channels/adapters` lists every form.
 
@@ -404,34 +402,38 @@ if (error) throw error
 
 On Teams, `send()` also takes a raw Adaptive Card, `{ adaptiveCard, fallbackText }`, for card features that Chat SDK cards do not cover, such as `Badge`. The Teams adapter sends it as is. `TeamsChatMessage` from `vite-hub/channels/adapters` is the message type of a Teams Channel.
 
+`useChannel(name).message(id, { recipient })` gives a handle on a message that the Channel sent. Pass the `id` and `recipient` from the send receipt. Each method returns `[error, data]`:
+
+| Method | Does |
+| --- | --- |
+| `update(message)` | Edits the message. |
+| `delete()` | Deletes the message. A message that the platform no longer has counts as deleted. |
+| `react(emoji)` | Adds a reaction, such as `thumbsup`. |
+
 Use `update` to keep one message current, such as a status card:
 
 ```ts fragment
-const [error] = await useChannel('teams').send(`Build ${buildId}: ${status}`, {
-  recipient: teamsChannelThreadId,
-  idempotencyKey: `build:${buildId}:status`,
-  update: true,
-})
+const teams = useChannel('teams')
+const [sendError, sent] = await teams.send(`Build ${buildId}: running`, { recipient: teamsChannelThreadId })
+if (sendError) throw sendError
+if (!sent.id) throw new Error('Teams returned no message ID')
+const [error] = await teams.message(sent.id, { recipient: sent.recipient }).update(`Build ${buildId}: ${status}`)
 if (error) throw error
 ```
 
-Teams and Slack do not notify users of edits. To notify, post the result as new and use `replace` to delete the temporary message:
+Teams and Slack do not notify users of edits. To notify, post the result as new and delete the temporary message:
 
 ```ts fragment
+const teams = useChannel('teams')
 const options = { recipient: teamsChannelThreadId, thread: { key: `ticket:${ticketId}`, root: `Ticket ${ticketId}` } }
-const [draftingError] = await useChannel('teams').send('Drafting a suggested reply...', { ...options, idempotencyKey: `ticket:${ticketId}:drafting` })
+const [draftingError, drafting] = await teams.send('Drafting a suggested reply...', options)
 if (draftingError) throw draftingError
-const [error] = await useChannel('teams').send(suggestion, {
-  ...options,
-  idempotencyKey: `ticket:${ticketId}:suggestion`,
-  replace: `ticket:${ticketId}:drafting`,
-})
+const [error] = await teams.send(suggestion, options)
 if (error) throw error
+if (drafting.id) await teams.message(drafting.id, { recipient: drafting.recipient }).delete()
 ```
 
-Set `thread.root` on the first send so the temporary message is a reply, not the root. Replacing the root throws a `TypeError` before any post or edit, so the thread and receipts stay.
-
-ViteHub stores the new receipt, then deletes the old message. A failed delete returns the error, and a retry with the same options deletes again. A message the platform no longer has counts as deleted.
+Set `thread.root` on the first send so the temporary message is a reply, not the root. `useChannel(name).capabilities` tells which operations the adapter supports. An operation that the adapter does not support returns `CHANNEL_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`.
 
 ViteHub stores roots and receipts in KV under the channel name, such as `teams:` or `slack:`, and keeps them until you remove them. Sends with the same key run one after another within one process. Two processes that send with the same new key at the same time can each post a root, so keep one sender per key or one replica.
 
@@ -545,7 +547,7 @@ The page uses no logo, font, or asset of the chat app and loads nothing from the
 
 ## Errors
 
-`send()`, `receive()`, and `pull()` return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
+`send()`, `receive()`, `pull()`, and the `message(id)` methods return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
 
 ### CHANNEL_DEFINITION_FAILED
 
@@ -559,9 +561,21 @@ The text is empty or the options are not an object. `error.why` names the proble
 
 The adapter could not read the event, the event has no `name` or `id` or lacks JSON-safe `data`, or its `on` target is a trigger. `error.why` names the problem.
 
+### CHANNEL_INVALID_MESSAGE
+
+The message ID is empty, the options are not an object, or the new message or emoji is empty. `error.why` names the problem.
+
+### CHANNEL_MESSAGE_FAILED
+
+The adapter's `update()`, `delete()`, or `react()` threw. `error.cause` keeps the reason, and `error.data.operation` names the method.
+
+### CHANNEL_OPERATION_UNSUPPORTED
+
+The adapter cannot do the operation, such as `send()` through `stripe()` or `pull()` through `slack()`. `error.data` has `driver`, `operation`, and `reason`. `useChannel(name).capabilities` tells which operations the adapter supports before you call one.
+
 ### CHANNEL_PULL_FAILED
 
-The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`. `pull()` returns `CHANNEL_INVALID_RECEIVE` for an adapter without `pull()`.
+The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`.
 
 ### CHANNEL_RECEIVE_FAILED
 

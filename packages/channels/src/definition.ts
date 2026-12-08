@@ -89,7 +89,7 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
   if (!isRecord(adapter) || typeof adapter.kind !== "string" || !adapter.kind.trim()) {
     throw channelsErrorDiagnostics.CHANNELS_C0007({ message: "`defineChannel()` needs an `adapter` with a non-empty `kind`, such as `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or `{ kind, send }`." })
   }
-  for (const method of ["send", "receive"] as const) {
+  for (const method of ["send", "receive", "pull", "update", "delete", "react"] as const) {
     if (adapter[method] !== undefined && typeof adapter[method] !== "function") {
       throw channelsErrorDiagnostics.CHANNELS_C0008({ message: `The "${adapter.kind}" adapter \`${method}\` must be a function.` })
     }

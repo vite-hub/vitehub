@@ -8,8 +8,10 @@ type MaybePromise<T> = T | Promise<T>
 
 /** What an adapter's `send()` returns. */
 export interface ChannelSendReceipt {
-  /** The provider's message ID. */
+  /** The provider's message ID. Pass it to `message(id)`. */
   id?: string
+  /** Where the adapter posted, such as a Chat SDK thread ID. Pass it to `message(id, { recipient })`. */
+  recipient?: string
   raw?: unknown
 }
 
@@ -126,9 +128,15 @@ export interface ChannelStore {
  * The connection of a Channel to one platform, such as Slack, Teams, Stripe, or your own API.
  * `send` sends one outbound message. Adapters that receive messages carry more data that the Agent package reads.
  */
-export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
+export interface ChannelAdapter<TSendOptions = never, TMessage = string, TMessageOptions = never> {
   /** The platform, such as `"slack"` or `"stripe"`. Logs and the Console show it. */
   readonly kind: string
+  /**
+   * What the adapter can do, from `defineDriverCapabilities()`. `useChannel(name).capabilities` returns it. Without it,
+   * each flag tells whether the adapter has the method of the same name, and `thread` is `true`, because Channels then
+   * passes `thread` to the adapter as is.
+   */
+  readonly channelCapabilities?: ChannelCapabilities
   /**
    * Sends one message: text, or any object that the adapter accepts, such as a card. Without it,
    * `useChannel(name).send()` returns `CHANNEL_INVALID_SEND`.
@@ -152,6 +160,12 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
    * reconciles what a live feed missed. `useChannel(name).pull()` gives each event to `receive()`.
    */
   pull?: (options: ChannelPullOptions) => MaybePromise<ChannelPullPage>
+  /** Edits the message `id` to `message`. `useChannel(name).message(id, options).update(message)` calls it. */
+  update?: (id: string, message: TMessage, options: TMessageOptions) => MaybePromise<ChannelSendReceipt>
+  /** Removes the message `id`. A message that the platform no longer has counts as removed. */
+  delete?: (id: string, options: TMessageOptions) => MaybePromise<void>
+  /** Adds the reaction `emoji`, such as `"thumbs_up"` or `"👍"`, to the message `id`. */
+  react?: (id: string, emoji: string, options: TMessageOptions) => MaybePromise<void>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -355,8 +369,61 @@ type SendArguments<TOptions> = [TOptions] extends [never]
   ? [options?: Record<string, unknown> & ChannelDeliveryOptions]
   : undefined extends TOptions ? [options?: TOptions & ChannelDeliveryOptions] : [options: TOptions & ChannelDeliveryOptions]
 
-export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent = ChannelEvent> {
+/** The options of `message(id)`: what the adapter's `update`, `delete`, and `react` take, such as `{ recipient }`. */
+export type ChannelMessageOptions<TAdapter> = TAdapter extends { update?: infer TUpdate }
+  ? NonNullable<TUpdate> extends (id: string, message: never, options: infer TOptions) => unknown ? TOptions : MessageOptionsOfDelete<TAdapter>
+  : MessageOptionsOfDelete<TAdapter>
+
+type MessageOptionsOfDelete<TAdapter> = TAdapter extends { delete?: infer TDelete }
+  ? NonNullable<TDelete> extends (id: string, options: infer TOptions) => unknown ? TOptions : never
+  : never
+
+type MessageArguments<TOptions> = [TOptions] extends [never]
+  ? [options?: Record<string, unknown>]
+  : undefined extends TOptions ? [options?: TOptions] : [options: TOptions]
+
+/** What the methods of `message(id)` return on success. */
+export interface ChannelMessageResult {
+  channel: string
+  /** The provider's message ID. */
+  id: string
+  raw?: unknown
+}
+
+/** The error that the methods of `message(id)` return. */
+export type ChannelMessageError = ResultError<Exclude<ChannelMessageErrorCode, "CHANNEL_OPERATION_UNSUPPORTED">> | ChannelOperationUnsupportedError
+
+/** What the methods of `message(id)` return: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelMessageOutcome = [error: ChannelMessageError, data: undefined] | [error: undefined, data: ChannelMessageResult]
+
+/** One sent message. `capabilities.update`, `delete`, and `react` tell which methods the adapter supports. */
+export interface ChannelMessageHandle<TMessage = string> {
+  readonly id: string
+  /** Edits the message to `message`. */
+  update: (message: TMessage) => Promise<ChannelMessageOutcome>
+  /** Removes the message. A message that the platform no longer has counts as removed. */
+  delete: () => Promise<ChannelMessageOutcome>
+  /** Adds the reaction `emoji`, such as `"thumbs_up"` or `"👍"`. */
+  react: (emoji: string) => Promise<ChannelMessageOutcome>
+}
+
+export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent = ChannelEvent, TMessageOptions = never> {
   readonly name: string
+  /**
+   * What the Channel's adapter can do. An operation whose flag is `false` returns `CHANNEL_OPERATION_UNSUPPORTED` with
+   * the reason. `useChannel(name)` loads the Channel on its first call, so before that each flag is `false`.
+   */
+  readonly capabilities: ChannelCapabilities
+  /**
+   * The message `id` from the receipt of `send()`. Chat adapters also need `{ recipient }`, the `recipient` of the
+   * receipt.
+   *
+   * ```ts
+   * const [, sent] = await channel.send("Drafting…", { recipient })
+   * await channel.message(sent.id, { recipient: sent.recipient }).update("Done")
+   * ```
+   */
+  message: (id: string, ...options: MessageArguments<TMessageOptions>) => ChannelMessageHandle<TMessage>
   send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<ChannelSendOutcome>
   /**
    * Gives the Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that
