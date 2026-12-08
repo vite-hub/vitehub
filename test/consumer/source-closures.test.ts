@@ -150,7 +150,7 @@ const remote = github({ auth: false, repo: "vite-hub/vitehub" })
 const matches = glob({ include: "**/*.md" })
 const document = markdown({ content: "# ok", workspacePath: "readme.md" })
 
-export default { fetch: async () => new Response(await useSource(local).read("ok") + await useSource(inline).read("inline.txt") + remote.name + matches.name + document.name) }
+export default { fetch: async () => new Response((await useSource(local).read("ok"))[1] + (await useSource(inline).read("inline.txt"))[1] + remote.name + matches.name + document.name) }
 `),
         writeFile(join(appDir, "src/mcp.ts"), `
 import { mcpResources } from "vite-hub/source/mcp"
@@ -188,11 +188,12 @@ const transport = {
   },
 }
 const source = mcpResources({ server: { transport } })
-const item = await useSource(source).get("packed/readme.txt")
+const [itemError, item] = await useSource(source).get("packed/readme.txt")
+if (itemError) throw itemError
 const inline = useSource(file({ workspacePath: "readme.md", content: "direct reader ok" }))
-if (await inline.read("readme.md") !== "direct reader ok") throw new Error("Direct file reader failed")
+if ((await inline.read("readme.md"))[1] !== "direct reader ok") throw new Error("Direct file reader failed")
 const records = useSource(defineSource({ name: "records", getKeys: async () => ["one"], getItem: async key => ({ key, data: { count: 1 } }) }))
-if ((await records.get("one")).data.count !== 1) throw new Error("Direct record reader failed")
+if ((await records.get("one"))[1]?.data.count !== 1) throw new Error("Direct record reader failed")
 if (item.content !== "packed MCP runtime ok") throw new Error(String(item.content))
 console.log(item.content)
 `),

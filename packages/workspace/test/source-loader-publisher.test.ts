@@ -1196,9 +1196,9 @@ describe("sources and loaders", () => {
           async getKeys(ctx) {
             probing()
             await new Promise<void>((_resolve, reject) => {
-              const abort = () => reject(ctx.abortSignal?.reason)
-              if (ctx.abortSignal?.aborted) abort()
-              else ctx.abortSignal?.addEventListener("abort", abort, { once: true })
+              const abort = () => reject(ctx.signal?.reason)
+              if (ctx.signal?.aborted) abort()
+              else ctx.signal?.addEventListener("abort", abort, { once: true })
             })
             return []
           },
@@ -1223,9 +1223,9 @@ describe("sources and loaders", () => {
           async getKeys(ctx) {
             loading()
             await new Promise<void>((_resolve, reject) => {
-              const abort = () => reject(ctx.abortSignal?.reason)
-              if (ctx.abortSignal?.aborted) abort()
-              else ctx.abortSignal?.addEventListener("abort", abort, { once: true })
+              const abort = () => reject(ctx.signal?.reason)
+              if (ctx.signal?.aborted) abort()
+              else ctx.signal?.addEventListener("abort", abort, { once: true })
             })
             return []
           },

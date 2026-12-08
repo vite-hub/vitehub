@@ -1,6 +1,9 @@
-import { sourceError } from "./errors.ts"
+import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
+
+import { sourceError, sourceResultError, sourceUnsupported } from "./errors.ts"
 import { decodeSourceContent, normalizeSafeSourcePath, normalizeSourcePath } from "./path.ts"
 
+import type { SourceCapabilities } from "../capabilities.ts"
 import type {
   ReadSourceOptions,
   ReadSourceResult,
@@ -9,12 +12,14 @@ import type {
   SourceItem,
   SourceListEntry,
   SourceReader,
+  SourceListOptions,
+  SourceResult,
   SourceRevision,
 } from "./types.ts"
 
 function createSourceContext(name: string, context: Partial<SourceContext> = {}): SourceContext {
   return {
-    abortSignal: context.abortSignal,
+    signal: context.signal,
     revision: context.revision,
     rootDir: context.rootDir || process.cwd(),
     source: context.source || name,
@@ -53,6 +58,35 @@ export function createSource(source: Source, context?: Partial<SourceContext>) {
   return openSource(() => source, source.name, context)
 }
 
+const maxListLimit = 1000
+
+function customCapabilities(source: Source): SourceCapabilities {
+  return defineDriverCapabilities(source.name, { files: true, revision: Boolean(source.resolveRevision), meta: Boolean(source.getMeta) }, {
+    files: `The Source "${source.name}" reads the content of its items. An item without content fails with SOURCE_FAILED.`,
+    meta: `The Source "${source.name}" defines no getMeta().`,
+    revision: `The Source "${source.name}" defines no resolveRevision().`,
+  })
+}
+
+function capabilitiesOf(source: Source): SourceCapabilities {
+  return source.capabilities ?? customCapabilities(source)
+}
+
+async function attempt<TData>(run: () => Promise<TData>): Promise<SourceResult<TData>> {
+  try {
+    return [undefined, await run()]
+  }
+  catch (error) {
+    return [sourceResultError(error), undefined]
+  }
+}
+
+function listLimit(options: SourceListOptions | undefined): number {
+  const limit = options?.limit ?? maxListLimit
+  if (Number.isInteger(limit) && limit >= 1 && limit <= maxListLimit) return limit
+  throw sourceError(`[vitehub] Source list \`limit\` must be a whole number from 1 to ${maxListLimit}. Received ${JSON.stringify(limit)}.`)
+}
+
 /** A reader whose Source loads on its first operation, such as the file of a Source name. */
 export function openSource(load: () => Source | Promise<Source>, name: string, context?: Partial<SourceContext>): SourceReader<Source> {
   const ctx = createSourceContext(name, context)
@@ -80,60 +114,72 @@ export function openSource(load: () => Source | Promise<Source>, name: string, c
     return await (await prepared()).getKeys(ctx)
   }
 
-  async function get(
-    key: string,
-  ): Promise<SourceItem> {
+  async function get(key: string): Promise<SourceItem> {
     return await (await prepared()).getItem(key, ctx)
   }
 
+  async function unsupported(operation: keyof SourceCapabilities): Promise<SourceResult<never> | undefined> {
+    const [error, source] = await attempt(async () => await load())
+    if (error) return [error, undefined]
+    const capabilities = capabilitiesOf(source)
+    return capabilities[operation] ? undefined : [sourceUnsupported(capabilities, operation), undefined]
+  }
+
+  async function list(prefix: string, options: SourceListOptions | undefined) {
+    const limit = listLimit(options)
+    await prepared()
+    const normalizedPrefix = prefix
+      ? normalizeSafeSourcePath(prefix, { allowEmpty: true }).split("/").filter(Boolean).join("/")
+      : ""
+    const sourceKeys = await keys()
+    const directories = createDirectorySet(sourceKeys, normalizedPrefix)
+    const result = new Map<string, SourceListEntry<string>>()
+
+    for (const directory of directories) {
+      result.set(directory, { key: directory, type: "directory" })
+    }
+
+    for (const key of sourceKeys) {
+      const normalizedKey = normalizeSourcePath(key).split("/").filter(Boolean).join("/")
+      if (normalizedKey === normalizedPrefix) continue
+      if (!isNestedUnder(normalizedKey, normalizedPrefix)) continue
+      const rest = normalizedKey.slice(normalizedPrefix.length).replace(/^\//, "")
+      if (rest.includes("/")) continue
+      result.delete(normalizedKey)
+      result.set(key, { key, type: "file" })
+    }
+
+    const entries = [...result.values()].sort((left, right) => left.key.localeCompare(right.key))
+    const cursor = options?.cursor
+    const start = cursor === undefined ? 0 : entries.findIndex(entry => entry.key.localeCompare(cursor) > 0)
+    const items = start === -1 ? [] : entries.slice(start, start + limit)
+    const last = items.at(-1)
+    return { items, cursor: last && start + limit < entries.length ? last.key : null }
+  }
+
   const reader = {
-    revision,
-    keys,
-    get,
-    async items() {
+    capabilities: async () => await attempt(async () => capabilitiesOf(await load())),
+    revision: async () => await unsupported("revision") ?? await attempt(revision),
+    keys: async () => await attempt(keys),
+    get: async (key: string) => await attempt(async () => await get(key)),
+    items: async () => await attempt(async () => {
       const source = await prepared()
       if (source.getItems) return await source.getItems(ctx)
       return await Promise.all((await keys()).map(get))
-    },
+    }),
     async read<TOptions extends ReadSourceOptions | undefined = undefined>(
       key: string,
       options?: TOptions,
-    ): Promise<ReadSourceResult<TOptions>> {
-      const item = await get(key)
-      if (item.content === undefined) throw createMissingContentError(key)
-      return decodeSourceContent(item.content, options)
+    ): Promise<SourceResult<ReadSourceResult<TOptions>>> {
+      return await unsupported("files") ?? await attempt(async () => {
+        const item = await get(key)
+        if (item.content === undefined) throw createMissingContentError(key)
+        return decodeSourceContent(item.content, options)
+      })
     },
-    async meta(key: string) {
-      return await (await prepared()).getMeta?.(key, ctx)
-    },
-    async exists(key: string) {
-      return (await keys()).includes(key)
-    },
-    async list(prefix = "") {
-      await prepared()
-      const normalizedPrefix = prefix
-        ? normalizeSafeSourcePath(prefix, { allowEmpty: true }).split("/").filter(Boolean).join("/")
-        : ""
-      const sourceKeys = await keys()
-      const directories = createDirectorySet(sourceKeys, normalizedPrefix)
-      const result = new Map<string, SourceListEntry<string>>()
-
-      for (const directory of directories) {
-        result.set(directory, { key: directory, type: "directory" })
-      }
-
-      for (const key of sourceKeys) {
-        const normalizedKey = normalizeSourcePath(key).split("/").filter(Boolean).join("/")
-        if (normalizedKey === normalizedPrefix) continue
-        if (!isNestedUnder(normalizedKey, normalizedPrefix)) continue
-        const rest = normalizedKey.slice(normalizedPrefix.length).replace(/^\//, "")
-        if (rest.includes("/")) continue
-        result.delete(normalizedKey)
-        result.set(key, { key, type: "file" })
-      }
-
-      return [...result.values()].sort((left, right) => left.key.localeCompare(right.key))
-    },
+    meta: async (key: string) => await unsupported("meta") ?? await attempt(async () => await (await prepared()).getMeta?.(key, ctx)),
+    exists: async (key: string) => await attempt(async () => (await keys()).includes(key)),
+    list: async (prefix = "", options?: SourceListOptions) => await unsupported("files") ?? await attempt(async () => await list(prefix, options)),
   }
   return reader
 }

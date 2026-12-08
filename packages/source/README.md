@@ -22,10 +22,16 @@ import { glob, useSource } from "@vite-hub/source"
 export const docs = glob({ cwd: "docs", include: "**/*.md" })
 
 const reader = useSource(docs, { rootDir: process.cwd() })
-const revision = await reader.revision()
-const keys = await reader.keys()
-const first = await reader.read(keys[0]!)
+const [revisionError, revision] = await reader.revision()
+const [keysError, keys = []] = await reader.keys()
+const [readError, first] = await reader.read(keys[0]!)
 ```
+
+Every reader method returns a `[error, value]` tuple. The error is a
+Diagnostic with a `SOURCE_*` code. An operation that the loader does not
+support returns `SOURCE_OPERATION_UNSUPPORTED`. Call `reader.capabilities()`
+first to check `files`, `revision`, and `meta`. `list(prefix?, { cursor, limit })`
+returns a page `{ items, cursor }`. Pass `cursor` back to read the next page.
 
 `useSource(definition, context?)` infers keys, items, and metadata from the
 Source definition. It resolves a revision and prepares the Source once per
@@ -64,7 +70,7 @@ const articles = defineSource({
   },
 })
 
-const article = await useSource(articles).get("article_123")
+const [error, article] = await useSource(articles).get("article_123")
 article.data.title
 article.metadata.version
 ```
@@ -170,7 +176,7 @@ export default glob({ cwd: "docs", include: "**/*.md" })
 ```ts fragment
 import { useSource } from "vite-hub/source"
 
-await useSource("docs").read("intro.md")
+const [error, intro] = await useSource("docs").read("intro.md")
 ```
 
 The Vite integration finds each file in `server/sources/`. It registers the

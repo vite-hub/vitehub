@@ -170,7 +170,8 @@ export default file({ content: "hello", workspacePath: "intro.md" })
     await writeFile(join(root, "server/middleware/source.ts"), `import { useSource } from "vite-hub/source"
 const docs = useSource("docs")
 export default async event => {
-  event.res.headers.set("x-source", await docs.read("intro.md"))
+  const [, intro = ""] = await docs.read("intro.md")
+  event.res.headers.set("x-source", intro)
 }
 `);
     await writeFile(join(root, "server/routes/status.get.ts"), `export default () => "ok"\n`);

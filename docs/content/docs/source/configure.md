@@ -77,7 +77,8 @@ const articles = defineSource({
 })
 
 const reader = useSource(articles)
-const article = await reader.get('article_123')
+const [error, article] = await reader.get('article_123')
+if (error) throw error
 article.data.title
 article.metadata.version
 ```
@@ -110,5 +111,5 @@ article.metadata.version
 | `sourceRootDir` | `string` | None | Optional root for this Source. Built-in file loaders use `rootDir` when it is unset. |
 | `source` | `string` | Definition name, or registered name for `useSource()` | Names the active Source. |
 | `workspace` | `string` | None | Names the Workspace that uses the Source. |
-| `abortSignal` | `AbortSignal` | None | Cancels running work. Your loaders must pass it to fetches and other operations that can stop. |
+| `signal` | `AbortSignal` | None | Cancels running work. Your loaders must pass it to fetches and other operations that can stop. |
 | `revision` | `SourceRevision` | None | The revision that `resolveRevision()` pinned for later operations of this reader or Workspace. |

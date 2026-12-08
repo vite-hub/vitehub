@@ -1,3 +1,4 @@
+import { fileSourceCapabilities } from "../capabilities.ts"
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
 import { lookup } from "mrmime"
 
@@ -77,6 +78,7 @@ export function file<const TKey extends string = string>(input: FileSourceInput<
   const mediaType = Object.hasOwn(options, "mediaType") && options.mediaType ? options.mediaType : lookup(key)
   return {
     name: "file",
+    capabilities: fileSourceCapabilities,
     key,
     async getKeys() {
       return [key]

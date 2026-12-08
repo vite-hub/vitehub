@@ -42,15 +42,15 @@ describe("splitSource()", () => {
     const split = vi.fn((item: { content: string }) => [{ key: item.content, content: item.content }])
     const definition = splitSource({ source, split })
     const oldReader = useSource(definition)
-    await expect(oldReader.keys()).resolves.toEqual(["entry#old"])
+    await expect(oldReader.keys()).resolves.toEqual([undefined, ["entry#old"]])
 
     revision = "new"
     const newReader = useSource(definition)
-    await expect(newReader.meta("entry#new")).resolves.toEqual({ revision: "new" })
-    await expect(newReader.items()).resolves.toEqual([{ key: "entry#new", content: "new" }])
-    await expect(newReader.get("entry#new")).resolves.toEqual({ key: "entry#new", content: "new" })
-    await expect(oldReader.get("entry#old")).resolves.toEqual({ key: "entry#old", content: "old" })
-    await expect(oldReader.meta("entry#new")).rejects.toThrow("could not find")
+    await expect(newReader.meta("entry#new")).resolves.toEqual([undefined, { revision: "new" }])
+    await expect(newReader.items()).resolves.toEqual([undefined, [{ key: "entry#new", content: "new" }]])
+    await expect(newReader.get("entry#new")).resolves.toEqual([undefined, { key: "entry#new", content: "new" }])
+    await expect(oldReader.get("entry#old")).resolves.toEqual([undefined, { key: "entry#old", content: "old" }])
+    await expect(oldReader.meta("entry#new")).resolves.toMatchObject([{ why: expect.stringContaining("could not find") }, undefined])
     expect(split).toHaveBeenCalledTimes(2)
   })
 
@@ -60,8 +60,8 @@ describe("splitSource()", () => {
       .mockResolvedValue([{ key: "part", content: "recovered" }])
     const definition = splitSource({ source: docs, split })
 
-    await expect(useSource(definition).get("bars.md#part")).rejects.toThrow("split failed")
-    await expect(useSource(definition).get("bars.md#part")).resolves.toMatchObject({ content: "recovered" })
+    await expect(useSource(definition).get("bars.md#part")).resolves.toMatchObject([{ why: expect.stringContaining("split failed") }, undefined])
+    await expect(useSource(definition).get("bars.md#part")).resolves.toMatchObject([undefined, { content: "recovered" }])
     expect(split).toHaveBeenCalledTimes(2)
   })
 
@@ -71,16 +71,16 @@ describe("splitSource()", () => {
       split: item => sections(String(item.content)),
     }))
 
-    await expect(reader.keys()).resolves.toEqual(["bars.md#bars", "bars.md#lines"])
-    await expect(reader.items()).resolves.toEqual([
+    await expect(reader.keys()).resolves.toEqual([undefined, ["bars.md#bars", "bars.md#lines"]])
+    await expect(reader.items()).resolves.toEqual([undefined, [
       { key: "bars.md#bars", path: "docs/bars.md", data: { title: "Bars", body: "one" } },
       { key: "bars.md#lines", path: "docs/bars.md", data: { title: "Lines", body: "two" } },
-    ])
-    await expect(reader.get("bars.md#lines")).resolves.toEqual({
+    ]])
+    await expect(reader.get("bars.md#lines")).resolves.toEqual([undefined, {
       key: "bars.md#lines",
       path: "docs/bars.md",
       data: { title: "Lines", body: "two" },
-    })
+    }])
   })
 
   it("reads only the parent item for one part", async () => {
@@ -110,13 +110,13 @@ describe("splitSource()", () => {
       split: () => [{ key: "part", metadata: { shared: "part" } }],
     }))
 
-    await expect(reader.items()).resolves.toEqual([{
+    await expect(reader.items()).resolves.toEqual([undefined, [{
       key: "entry#part",
       metadata: { shared: "part", inherited: true },
-    }])
-    await expect(reader.meta("entry#part")).resolves.toEqual({ digest: "parent", shared: "parent" })
+    }]])
+    await expect(reader.meta("entry#part")).resolves.toEqual([undefined, { digest: "parent", shared: "parent" }])
     expect(getMeta).toHaveBeenCalledWith("entry", expect.any(Object))
-    await expect(reader.meta("entry#missing")).rejects.toThrow("could not find \"entry#missing\"")
+    await expect(reader.meta("entry#missing")).resolves.toMatchObject([{ why: expect.stringContaining("could not find \"entry#missing\"") }, undefined])
     expect(getMeta).toHaveBeenCalledOnce()
   })
 
@@ -133,7 +133,7 @@ describe("splitSource()", () => {
       split,
     }))
 
-    await expect(reader.meta("entry#part")).resolves.toEqual({ digest: "parent" })
+    await expect(reader.meta("entry#part")).resolves.toEqual([undefined, { digest: "parent" }])
     expect(split).not.toHaveBeenCalled()
     expect(getMeta).toHaveBeenCalledWith("entry", expect.any(Object))
   })
@@ -144,8 +144,8 @@ describe("splitSource()", () => {
       split: item => sections(String(item.content)).map(part => ({ key: part.key, content: part.data.body })),
     }))
 
-    await expect(reader.keys()).resolves.toEqual(["guide.md#start", "guide.md#end"])
-    await expect(reader.read("guide.md#end")).resolves.toBe("Bye")
+    await expect(reader.keys()).resolves.toEqual([undefined, ["guide.md#start", "guide.md#end"]])
+    await expect(reader.read("guide.md#end")).resolves.toEqual([undefined, "Bye"])
   })
 
   it("rejects part keys that are empty, contain #, or repeat", async () => {
@@ -154,14 +154,14 @@ describe("splitSource()", () => {
       split: item => item.key === "bars.md" ? keys.map(key => ({ key })) : [],
     }))
 
-    await expect(reader([""]).items()).rejects.toThrow("must be a non-empty string without \"#\"")
-    await expect(reader(["a#b"]).items()).rejects.toThrow("must be a non-empty string without \"#\"")
-    await expect(reader(["a", "a"]).items()).rejects.toThrow("returned the part key \"a\" twice")
+    await expect(reader([""]).items()).resolves.toMatchObject([{ why: expect.stringContaining("must be a non-empty string without \"#\"") }, undefined])
+    await expect(reader(["a#b"]).items()).resolves.toMatchObject([{ why: expect.stringContaining("must be a non-empty string without \"#\"") }, undefined])
+    await expect(reader(["a", "a"]).items()).resolves.toMatchObject([{ why: expect.stringContaining("returned the part key \"a\" twice") }, undefined])
   })
 
   it("names a missing part", async () => {
     const reader = useSource(splitSource({ source: docs, split: () => [] }))
 
-    await expect(reader.get("bars.md#area")).rejects.toThrow("could not find \"bars.md#area\"")
+    await expect(reader.get("bars.md#area")).resolves.toMatchObject([{ why: expect.stringContaining("could not find \"bars.md#area\"") }, undefined])
   })
 })

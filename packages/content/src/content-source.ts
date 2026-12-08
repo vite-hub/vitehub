@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { comarkContent, memory } from "comark-content"
 import type { CacheDriver, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
-import type { Source, SourceItem, SourceName, SourceRevision } from "@vite-hub/source"
+import type { Source, SourceItem, SourceName, SourceResult, SourceRevision } from "@vite-hub/source"
 
 import { withComarkFrontmatter } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
@@ -94,8 +94,9 @@ type ContentSourceState = {
   latestSequence: number
   nextSequence: number
 }
+/** A reader with `items()`, such as `useSource(name)`, whose `items()` returns `[error, items]`, or one that returns the items. */
 export interface ContentSourceReader {
-  items(): Promise<ContentSourceItem[]>
+  items(): Promise<ContentSourceItem[] | SourceResult<ContentSourceItem[]>>
 }
 
 export const parsedContentCacheVersion = 4
@@ -275,7 +276,7 @@ function createContentSourceFactory(
                 : isRuntimeFunction(sourceInput)
                   ? sourceInput()
                   : sourceInput
-            for (const item of revision ? await options.commits!.files(revision) : await currentReader().items()) {
+            for (const item of revision ? await options.commits!.files(revision) : await readerItems(currentReader())) {
               const path = contentPath(item)
               if (nextItems.has(path)) {
                 throw contentErrorDiagnostics.CONTENT_R0003({ message: `[vitehub] contentSource() received duplicate content path ${JSON.stringify(path)}.` })
@@ -292,20 +293,16 @@ function createContentSourceFactory(
         return itemsPromise
       }
 
-      let knownReader: { get(key: string): Promise<ContentSourceItem> } | undefined
+      let knownReader: { get(key: string): Promise<SourceResult<ContentSourceItem>> } | undefined
       async function readKnownItem(path: string) {
         const known = state.latestItems?.get(path)
         if (!known || itemsPromise || options.commits) return
         knownReader ??= isSourceName(sourceInput) ? useSource(sourceInput) : isSourceDefinition(sourceInput) ? useSource(sourceInput) : undefined
         if (!knownReader) return
-        try {
-          const item = await knownReader.get(known.key)
-          if (contentPath(item) !== path) return
-          state.latestItems?.set(path, item)
-          return item
-        } catch {
-          return undefined
-        }
+        const [error, item] = await knownReader.get(known.key)
+        if (error || contentPath(item) !== path) return
+        state.latestItems?.set(path, item)
+        return item
       }
 
       const source: ComarkContentSource = {
@@ -384,7 +381,22 @@ export function contentSourceKind(input: ContentSourceInput): string | undefined
  */
 export async function contentSourceKeys(input: ContentSourceInput): Promise<string[]> {
   const definition = contentSourceDefinition(input)
-  return definition ? await useSource(definition).keys() : []
+  if (!definition) return []
+  const [error, keys] = await useSource(definition).keys()
+  if (error) throw error
+  return keys
+}
+
+function isSourceResult(value: ContentSourceItem[] | SourceResult<ContentSourceItem[]>): value is SourceResult<ContentSourceItem[]> {
+  return value.length === 2 && (value[0] === undefined ? Array.isArray(value[1]) : value[1] === undefined)
+}
+
+async function readerItems(reader: ContentSourceReader): Promise<ContentSourceItem[]> {
+  const result = await reader.items()
+  if (!isSourceResult(result)) return result
+  const [error, items] = result
+  if (error) throw error
+  return items
 }
 
 /** Adapt a Source to Comark Content, opening a fresh reader for each definition load. */

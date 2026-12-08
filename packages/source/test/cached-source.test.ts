@@ -62,6 +62,17 @@ describe("cached Source readers", () => {
     })
   })
 
+  it("returns a failed result without caching it", async () => {
+    const failure = { code: "SOURCE_FAILED" }
+    const get = vi.fn(async (key: string): Promise<[typeof failure, undefined] | [undefined, string]> => get.mock.calls.length === 1 ? [failure, undefined] : [undefined, key])
+    const source = cachedSource({ get }, { name: "failure" })
+
+    await expect(source.get("news")).resolves.toEqual([failure, undefined])
+    await expect(source.get("news")).resolves.toEqual([undefined, "news"])
+    await expect(source.get("news")).resolves.toEqual([undefined, "news"])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it("isolates cached readers by name", async () => {
     const news = cachedSource({
       async get(key: string) {

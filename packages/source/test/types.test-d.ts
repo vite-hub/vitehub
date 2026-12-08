@@ -1,5 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest"
 import type { AccessAuthorizeOption, ViteHubContext } from "@vite-hub/runtime"
+import type { Page } from "@vite-hub/runtime/grammar"
 import * as v from "valibot"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -18,6 +19,9 @@ import {
   type SourceItem,
   type SourceMetadata,
   type SourceRevision,
+  type SourceCapabilities,
+  type SourceErrorCode,
+  type SourceListEntry,
   useSource,
 } from "../src/index.ts"
 import { file, github, glob } from "../src/index.ts"
@@ -65,13 +69,14 @@ describe("@vite-hub/source types", () => {
       async getMeta() { return { revision: "1" } },
     })
     const reader = useSource(records)
-    const item = await reader.get("article_1")
+    const [error, item] = await reader.get("article_1")
+    if (error) return
     expectTypeOf(item.data).toEqualTypeOf<{ title: string; count: number }>()
     expectTypeOf(item.metadata).toEqualTypeOf<{ revision: string }>()
     expectTypeOf<SourceData<typeof records>>().toEqualTypeOf<{ title: string; count: number }>()
     expectTypeOf<SourceMetadata<typeof records>>().toEqualTypeOf<{ revision: string }>()
     expectTypeOf(reader).toEqualTypeOf<SourceReader<typeof records>>()
-    expectTypeOf(await reader.items()).toEqualTypeOf<Array<typeof item>>()
+    expectTypeOf((await reader.items())[1]).toEqualTypeOf<Array<typeof item> | undefined>()
     // @ts-expect-error Record readers have no readable content guarantee.
     reader.read("article_1")
     // @ts-expect-error Record keys are not filesystem directories.
@@ -80,8 +85,14 @@ describe("@vite-hub/source types", () => {
     reader.get("other")
 
     const docs = useSource(file("README.md"))
-    expectTypeOf(await docs.read("README.md")).toBeString()
-    expectTypeOf(await docs.read("README.md", { encoding: "binary" })).toEqualTypeOf<Uint8Array>()
+    expectTypeOf((await docs.read("README.md"))[1]).toEqualTypeOf<string | undefined>()
+    const [pageError, page] = await docs.list("", { limit: 10 })
+    if (!pageError) expectTypeOf(page).toEqualTypeOf<Page<SourceListEntry>>()
+    const [capabilitiesError, capabilities] = await docs.capabilities()
+    if (!capabilitiesError) expectTypeOf(capabilities).toEqualTypeOf<SourceCapabilities>()
+    const [readError] = await docs.read("README.md")
+    if (readError) expectTypeOf(readError.code).toEqualTypeOf<SourceErrorCode>()
+    expectTypeOf((await docs.read("README.md", { encoding: "binary" }))[1]).toEqualTypeOf<Uint8Array | undefined>()
     // @ts-expect-error File keys stay inferred without a global map.
     docs.read("missing.md")
     // @ts-expect-error Definitions describe loaders; keyed readers are plain objects.
@@ -93,7 +104,7 @@ describe("@vite-hub/source types", () => {
   it("accepts only shared keys when a direct definition is a union", async () => {
     const definition = Math.random() > 0.5 ? file("a.md") : file("b.md")
     const reader = useSource(definition)
-    expectTypeOf(await reader.keys()).toEqualTypeOf<"a.md"[] | "b.md"[]>()
+    expectTypeOf((await reader.keys())[1]).toEqualTypeOf<"a.md"[] | "b.md"[] | undefined>()
     // @ts-expect-error A key must be valid for every possible definition.
     reader.get("a.md")
     // @ts-expect-error File helpers retain the same safe input keys.
@@ -111,16 +122,16 @@ describe("@vite-hub/source types", () => {
       } : {}),
     })
     const reader = useSource(source)
-    expectTypeOf(await reader.items()).toEqualTypeOf<
-      Array<{ key: string; data: { title: string } }> | Array<{ key: string; data: { count: number } }>
+    expectTypeOf((await reader.items())[1]).toEqualTypeOf<
+      Array<{ key: string; data: { title: string } }> | Array<{ key: string; data: { count: number } }> | undefined
     >()
-    expectTypeOf(await reader.meta("one")).toEqualTypeOf<{ revision: string } | undefined>()
+    expectTypeOf((await reader.meta("one"))[1]).toEqualTypeOf<{ revision: string } | undefined | undefined>()
     const noMeta = useSource(defineSource({
       name: "records",
       async getKeys() { return ["one"] },
       async getItem(key: string) { return { key, data: { title: "One" } } },
     }))
-    expectTypeOf(await noMeta.meta("one")).toEqualTypeOf<undefined>()
+    expectTypeOf((await noMeta.meta("one"))[1]).toEqualTypeOf<undefined | undefined>()
   })
 
   it("infers Collection source rows, transformed items, cursors, and queries", async () => {
@@ -249,25 +260,26 @@ describe("@vite-hub/source types", () => {
     const docs = useSource("docs")
     const dynamic = useSource("dynamic")
 
-    expectTypeOf(await docs.keys()).toEqualTypeOf<Array<"README.md" | "guide/setup.md">>()
-    expectTypeOf(await docs.get("README.md")).toEqualTypeOf<SourceFile<"README.md" | "guide/setup.md">>()
-    expectTypeOf(await docs.read("README.md")).toEqualTypeOf<string>()
-    expectTypeOf(await docs.read("README.md", { encoding: "binary" })).toEqualTypeOf<Uint8Array>()
-    expectTypeOf(await docs.exists("guide/setup.md")).toEqualTypeOf<boolean>()
-    expectTypeOf(await docs.meta("README.md")).toEqualTypeOf<Record<string, unknown> | undefined>()
-    expectTypeOf(await docs.revision()).toEqualTypeOf<SourceRevision | undefined>()
-    expectTypeOf(await dynamic.keys()).toEqualTypeOf<string[]>()
-    expectTypeOf(await useSource(github({ auth: false, repo: "acme/app" })).keys()).toEqualTypeOf<string[]>()
+    expectTypeOf((await docs.keys())[1]).toEqualTypeOf<Array<"README.md" | "guide/setup.md"> | undefined>()
+    expectTypeOf((await docs.get("README.md"))[1]).toEqualTypeOf<SourceFile<"README.md" | "guide/setup.md"> | undefined>()
+    expectTypeOf((await docs.read("README.md"))[1]).toEqualTypeOf<string | undefined>()
+    expectTypeOf((await docs.read("README.md", { encoding: "binary" }))[1]).toEqualTypeOf<Uint8Array | undefined>()
+    expectTypeOf((await docs.exists("guide/setup.md"))[1]).toEqualTypeOf<boolean | undefined>()
+    expectTypeOf((await docs.meta("README.md"))[1]).toEqualTypeOf<Record<string, unknown> | undefined | undefined>()
+    expectTypeOf((await docs.revision())[1]).toEqualTypeOf<SourceRevision | undefined | undefined>()
+    expectTypeOf((await dynamic.keys())[1]).toEqualTypeOf<string[] | undefined>()
+    expectTypeOf((await useSource(github({ auth: false, repo: "acme/app" })).keys())[1]).toEqualTypeOf<string[] | undefined>()
     expectTypeOf<SourceData<ViteHubSourceMap["meals"]>>().toEqualTypeOf<Meal>()
     expectTypeOf<SourceMetadata<ViteHubSourceMap["meals"]>>().toEqualTypeOf<MealMetadata>()
 
-    const meal = await useSource("meals").get("meal_123")
+    const [mealError, meal] = await useSource("meals").get("meal_123")
+    if (mealError) return
     expectTypeOf(meal).toEqualTypeOf<SourceItem<`meal_${string}`, Meal, MealMetadata>>()
     expectTypeOf(meal.data).toEqualTypeOf<Meal | undefined>()
     expectTypeOf(meal.metadata).toEqualTypeOf<MealMetadata | undefined>()
-    expectTypeOf(await useSource("meals").meta("meal_123")).toEqualTypeOf<MealMetadata | undefined>()
-    expectTypeOf(await useSource("meals").items()).toEqualTypeOf<
-      Array<SourceItem<`meal_${string}`, Meal, MealMetadata>>
+    expectTypeOf((await useSource("meals").meta("meal_123"))[1]).toEqualTypeOf<MealMetadata | undefined | undefined>()
+    expectTypeOf((await useSource("meals").items())[1]).toEqualTypeOf<
+      Array<SourceItem<`meal_${string}`, Meal, MealMetadata>> | undefined
     >()
 
     // @ts-expect-error source names are inferred from the global source map
