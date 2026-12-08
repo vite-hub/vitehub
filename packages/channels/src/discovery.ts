@@ -141,7 +141,9 @@ export function receivesChannelWebhooks(file: string): boolean {
   return receivesWebhooks
 }
 
-const knownAdapterNames: ReadonlySet<string> = new Set<KnownChannelAdapter>(["bluesky", "stripe", "webhook"])
+function isKnownAdapter(name: string | undefined): name is KnownChannelAdapter {
+  return name === "bluesky" || name === "stripe" || name === "webhook"
+}
 
 /**
  * The built-in adapter that a Channel module calls, such as `webhook()` imported from `vite-hub/channels/adapters`, or
@@ -160,21 +162,21 @@ export function readKnownChannelAdapter(file: string): KnownChannelAdapter | und
       if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type") names.set(specifier.local.name, exportName(specifier.imported))
     }
   }
-  const found = new Set<string>()
+  const found = new Set<KnownChannelAdapter>()
   walk(module.program, (node) => {
     if (node.type !== "CallExpression") return
     const callee = unwrapExpression(node.callee)
     if (callee.type === "Identifier") {
       const name = names.get(callee.name)
-      if (name && knownAdapterNames.has(name)) found.add(name)
+      if (isKnownAdapter(name)) found.add(name)
     }
     if (callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)) {
       const name = callee.computed ? staticString(callee.property) : callee.property.type === "Identifier" ? callee.property.name : undefined
-      if (name && knownAdapterNames.has(name)) found.add(name)
+      if (isKnownAdapter(name)) found.add(name)
     }
   })
   const [only] = found
-  return found.size === 1 ? only as KnownChannelAdapter : undefined
+  return found.size === 1 ? only : undefined
 }
 
 function discoverServerChannels(scanDirs: string[]): DiscoveredChannelDefinition[] {
