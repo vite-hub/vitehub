@@ -58,6 +58,7 @@ const runtimeEntries = [
   ...distributionEntries,
   "src/_internal/auth/internal/server.ts",
   "src/_internal/auth/runtime/server.ts",
+  "src/_internal/realtime/internal/server.ts",
   "src/_internal/runtime/browser-errors.ts",
   "src/_internal/runtime/internal/h3.ts",
   "src/_internal/runtime/request-policy.ts",

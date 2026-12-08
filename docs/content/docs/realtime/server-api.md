@@ -11,19 +11,16 @@ icon: i-lucide-code-2
 | Import | Use |
 | --- | --- |
 | `defineRealtime` from `vite-hub/realtime` | Declare a room file in `server/realtime`. |
-| `defineRealtimeEditor`, `realtimeMarkdownEditor` from `vite-hub/realtime` | Declare an editor schema and Markdown codec, or use the built-in kit. |
+| `defineRealtimeEditor`, `realtimeMarkdownEditor` from `vite-hub/realtime/editor` | Declare an editor schema and Markdown codec, or use the built-in kit. |
 | `RealtimeDocumentConflict` from `vite-hub/realtime` | Throw from a document adapter when `ifDigest` no longer matches. |
-| `realtimeDocumentLayout`, `readRealtimeStatus` from `vite-hub/realtime` | Read a room document's `body`, `fields`, and `status` root types. |
+| `realtimeDocumentLayout`, `readRealtimeStatus` from `vite-hub/realtime/editor` | Read a room document's `body`, `fields`, and `status` root types. |
 | `useRealtimeTiptap` from `vite-hub/realtime/vue` | Connect a Vue TipTap editor, fields, presence, saves, and resets. |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join one room for [presence without an editor](#presence-without-an-editor), in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module, for a script on [another site](#from-another-site) that has no bundler. |
-| `refreshRealtimeDocument` from `vite-hub/realtime/server` | Tell a document's open room that its stored copy changed. |
-| `requestRealtimeRoom` from `vite-hub/realtime/server` | Ask the one browser in a room and wait for its answer ([Requests to a browser](#requests-to-a-browser)). |
-| `notifyRealtimeRoom` from `vite-hub/realtime/server` | Tell every browser in a room that something changed ([Notices to every browser](#notices-to-every-browser)). |
+| `useRealtime` from `vite-hub/realtime/server` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, and `people()` return `[error, data]` ([Requests to a browser](#requests-to-a-browser), [Notices to every browser](#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
 | `isRealtimeAvailable` from `vite-hub/realtime/server` | Check if this build has a room driver ([Builds without Realtime](/docs/realtime/configure#builds-without-realtime)). |
 | `workspaceDocument` from `vite-hub/realtime/server` | The Workspace document adapter, to wrap or combine. |
 | `blobDocument` from `vite-hub/realtime/server` | A document adapter that stores each document as one Blob file ([Blob documents](#blob-documents)). |
-| `createRealtimeHandler` from `vite-hub/realtime/server` | Build a handler for a manual server setup. ViteHub generates this route for normal apps. |
 
 ViteHub generates `.vitehub/nitro/realtime/registry.mjs` and
 `.vitehub/nitro/realtime/handler.ts`. Read them to inspect the build, but do
@@ -169,7 +166,7 @@ that read and the save's write also throws `RealtimeDocumentConflict`, and the
 outside write stays. The store must support conditional writes: see
 [Write only if unchanged](/docs/blob/server-api#write-only-if-unchanged).
 
-After you change the file outside the room, call `refreshRealtimeDocument()`
+After you change the file outside the room, call `useRealtime(name).room(id).refresh()`
 so the room loads it.
 
 ## Editor codecs
@@ -180,7 +177,7 @@ creates an editor view, so a codec must not depend on the DOM. All functions
 can be async.
 
 ```ts [shared/editor.ts] fragment
-import { defineRealtimeEditor } from 'vite-hub/realtime'
+import { defineRealtimeEditor } from 'vite-hub/realtime/editor'
 
 export const pagesEditor = defineRealtimeEditor({
   extensions: () => [/* the same TipTap extensions the browser uses */],
@@ -384,7 +381,7 @@ export default defineRealtime({
 })
 ```
 
-A client that sends a document update to such a room is disconnected. `save()`, `refresh()`, and `history.checkpoint()` requests get HTTP 404, and `refreshRealtimeDocument()` returns `false`. `editor`, `history`, and `persistence` are type errors with `document: false`.
+A client that sends a document update to such a room is disconnected. `save()`, `refresh()`, and `history.checkpoint()` requests get HTTP 404, and `room.refresh()` returns `{ reseeded: false }`. `editor`, `history`, and `persistence` are type errors with `document: false`.
 
 ```ts fragment
 import { connectRealtimeRoom } from 'vite-hub/realtime/client'
@@ -408,7 +405,7 @@ room.onChange(change => reload(change))
 | `onUpdate(listener)` | Runs when people, their fields, the status, or the save status change. Returns a function that removes it. |
 | `destroy()` | Leaves the room. |
 
-`saveStatus()` lets a page follow a room document without the editor. For example, a page can show a "new version" notice when the `digest` changes after `refreshRealtimeDocument()`:
+`saveStatus()` lets a page follow a room document without the editor. For example, a page can show a "new version" notice when the `digest` changes after `room.refresh()`:
 
 ```ts fragment
 import { connectRealtimeRoom } from 'vite-hub/realtime/client'
@@ -444,20 +441,20 @@ const room = connectRealtimeRoom('tabs', tab)
 room.onRequest(body => ({ title: document.title, asked: body }))
 ```
 
-Server code asks it with `requestRealtimeRoom(definition, room, body, options?)`:
+Server code asks it with `useRealtime(definition).room(id).request(body, options?)`:
 
 ```ts fragment
-import { requestRealtimeRoom } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime/server'
 
-const [error, answer] = await requestRealtimeRoom('tabs', tab, { want: 'title' })
+const [error, answer] = await useRealtime('tabs').room(tab).request({ want: 'title' })
 if (error) console.warn(error.code, error.why)
 ```
 
 - One browser answers. A room with two browsers returns `REALTIME_ROOM_CROWDED`, so give each tab its own random room id.
-- A room without a browser waits `wait` milliseconds, 5 seconds by default, for one to join, such as after a reload. Then it returns `REALTIME_ROOM_EMPTY`.
-- The browser has `timeout` milliseconds to answer, 30 seconds by default. `signal` stops the request.
+- A room without a browser waits `wait`, `"5s"` by default, for one to join, such as after a reload. Then it returns `REALTIME_ROOM_EMPTY`.
+- The browser has `timeout` to answer, `"30s"` by default. `signal` stops the request.
 - An answer only counts from the browser that was asked. A browser that leaves fails its requests at once.
-- On Cloudflare the request goes to the Durable Object that holds the rooms. On Node it reaches the rooms of this process. With Redis or Postgres, a browser on another instance gives `REALTIME_ROOM_ELSEWHERE`.
+- On Cloudflare the request goes to the Durable Object that holds the rooms. On Node it reaches the rooms of this process. With Redis or Postgres, a browser on another instance gives `REALTIME_ROOM_ELSEWHERE`, and `capabilities.crossInstanceRequests` is `false`.
 - The room id is the only key. Anyone who knows it can join the room of a public definition, so use a random id and keep it out of URLs and logs, or keep a room per person with `scope: "user"`.
 
 #### A room per person
@@ -473,7 +470,7 @@ export default defineRealtime({ access: 'public', document: false, requests: tru
 The person is the signed-in [Auth](/docs/auth) user of the tab. The definition reads the session when the app has Auth and does not require one: everyone without a session shares one anonymous scope. With `identify` or `authorize: true`, those decide who the person is. Server code then names the person, and asks only their room:
 
 ```ts fragment
-const [error, answer] = await requestRealtimeRoom('tabs', tab, { want: 'title' }, { user: session.user.id })
+const [error, answer] = await useRealtime('tabs').room(tab, { user: session.user.id }).request({ want: 'title' })
 ```
 
 `user: null` asks the anonymous room. A request without `user` returns `REALTIME_ROOM_REFUSED`. A tab joins with the identity it has when it connects, so a tab that signs in reaches its new scope after it reconnects. The [page bridge](/docs/agents/capabilities/page) keeps its rooms this way.
@@ -485,9 +482,9 @@ const [error, answer] = await requestRealtimeRoom('tabs', tab, { want: 'title' }
 Server code can tell every browser in a room that something changed, and not wait for an answer. Use it when the server changes data that open pages show, so they load it again:
 
 ```ts fragment
-import { notifyRealtimeRoom } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime/server'
 
-await notifyRealtimeRoom('tabs', tab, { type: 'orders' })
+const [error, sent] = await useRealtime('tabs').room(tab).notify({ type: 'orders' })
 ```
 
 The browser reads it with `onNotice()`:
@@ -497,11 +494,11 @@ room.onNotice(() => void loadOrders())
 ```
 
 - Every browser in the room gets the notice. A room without a browser drops it.
-- A room of a document definition gets it too. The room document stays as it is: unlike `refreshRealtimeDocument()`, a notice does not re-seed the room, so the browsers do not join again and `authorize` does not run again. Use it for small, frequent changes, and `refreshRealtimeDocument()` when the stored document changed.
-- It needs no `requests: true`, and it never throws.
+- A room of a document definition gets it too. The room document stays as it is: unlike `refresh()`, a notice does not re-seed the room, so the browsers do not join again and `authorize` does not run again. Use it for small, frequent changes, and `refresh()` when the stored document changed.
+- It needs no `requests: true`, and it never throws. `sent.delivered` counts direct sends only. With Redis or Postgres it can be `0` even when browsers on another instance get the notice.
 - Set `awareness: false` on a presence definition when its rooms should carry notices without sharing presence or cursors.
 - On Cloudflare the notice goes to the Durable Object that holds the rooms. With Redis or Postgres it also reaches browsers on the other instances.
-- A definition with `scope: "user"` needs `{ user }`, as with requests.
+- A definition with `scope: "user"` needs `room(id, { user })`, as with requests. `notify(body, { users })` reaches several people at once.
 
 ### From another site
 
@@ -558,21 +555,21 @@ stored document changed, the server answers `409` and the call returns
 `onReset()` to tell when the editor's document is replaced.
 
 When server code changes a stored document, for example in a route that an
-Agent calls, call `refreshRealtimeDocument(definition, documentId)` after the
+Agent calls, call `useRealtime(definition).room(documentId).refresh()` after the
 write. The open room re-seeds and resets its clients at once, so people see
 the change without a browser `refresh()`:
 
 ```ts [server/api/pages/[id].put.ts] fragment
-import { refreshRealtimeDocument } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime/server'
 
 await db.pages.update(id, { body })
-await refreshRealtimeDocument('pages', id)
+const [error, refreshed] = await useRealtime('pages').room(id).refresh()
 ```
 
-It resolves `true` when a room re-seeded, and never throws. A room with
+`refreshed.reseeded` is `true` when a room re-seeded. It never throws. A room with
 unsaved edits finds the change at its next save. A room that is not open loads
 the new copy when it opens. On Cloudflare it reaches rooms through the Worker's
-`$DurableObject` binding. Pass `{ durableObjects }` only to use another one.
+`$DurableObject` binding.
 Content calls it after every save from outside a live room.
 
 Listen for resets to tell people what happened and recover unsaved text:

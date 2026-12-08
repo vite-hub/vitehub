@@ -1,4 +1,4 @@
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import type { ConnectionsErrorCode } from "./errors.ts"
@@ -67,24 +67,24 @@ export interface ConnectionRequestPolicy {
    * two keys for the same provider account. Default: the Connection name.
    */
   bucket?: string
-  /** Space request starts evenly. `{ limit: 5, perMs: 1000 }` starts one request every 200 ms. */
-  rate?: { intervalMs: number } | { limit: number, perMs: number }
+  /** Space request starts evenly. `{ limit: 5, per: "1s" }` starts one request every 200 ms. */
+  rate?: { interval: Duration } | { limit: number, per: Duration }
   /** Retry failed requests. Omit to send each request once. */
   retry?: {
     /** Attempts in total, including the first. Default: `3`. */
     attempts?: number
     /** Methods retried after a network error or a 5xx response. Default: `["GET", "HEAD", "OPTIONS"]`. */
     methods?: readonly string[]
-    /** First backoff after a network error or a 5xx response. It doubles per attempt. Default: `250`. */
-    delayMs?: number
+    /** First backoff after a network error or a 5xx response. It doubles per attempt. Default: `"250ms"`. */
+    delay?: Duration
     /**
      * A 429 is retried for every method after `Retry-After`, and pauses every request in the
-     * bucket until then. `minDelayMs` sets the shortest pause, for providers that require one.
+     * bucket until then. `minDelay` sets the shortest pause, for providers that require one.
      */
-    on429?: { minDelayMs?: number }
+    on429?: { minDelay?: Duration }
   }
-  /** Abort each attempt after this many milliseconds, also while the caller reads the body. */
-  timeoutMs?: number
+  /** Abort each attempt after this time, also while the caller reads the body. */
+  timeout?: Duration
 }
 
 interface ConnectionProviderOptions<TApis extends object> {
@@ -308,8 +308,8 @@ export type ConnectionsDatabaseLoader = () => Promise<EnvStoreDatabase>
  * provider request. Each limit is a positive integer.
  */
 export interface ConnectionActivityRetention {
-  /** Delete events older than this many milliseconds. Defaults to 14 days. */
-  maxAgeMs?: number
+  /** Delete events older than this time. Default: `"14d"`. */
+  maxAge?: Duration
   /** Keep at most this many events, the newest first. Defaults to 10,000. */
   maxRecords?: number
 }
@@ -367,10 +367,10 @@ export type ConnectionClient<TApis extends object = object, TSelection = Connect
    */
   fetch: (input: string | URL, init?: ConnectionFetchInit) => Promise<Result<Response, ConnectionsErrorCode>>
   /**
-   * The Connection status, for example "connected". An unknown name, or a store without its key or
+   * Returns `[error, status]`. The status is for example "connected". An unknown name, or a store without its key or
    * database, is "disconnected". Other failures, such as a database that cannot open, reject.
    */
-  status: () => Promise<ConnectionStatus>
+  status: () => Promise<Result<ConnectionStatus, ConnectionsErrorCode>>
 } & {
   readonly [TApi in keyof TApis & keyof TSelection]: ConnectionClientTree<SelectedMethods<TApis[TApi], SelectionPatterns<TSelection, TApi>>, TDryRun>
 }

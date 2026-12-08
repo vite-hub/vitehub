@@ -9,7 +9,7 @@ import { useConnection } from "../src/runtime/state.ts"
 import type { GmailClassificationLabelFieldValue, GmailClassificationLabelValue, GmailDraft, GmailLabel, GmailMessagePartBody, GmailMethods } from "../src/google.ts"
 import type { ConnectionAccessRule } from "../src/index.ts"
 import type { ConnectionDefinitionName } from "../src/registry-types.ts"
-import type { ConnectionClient, ConnectionDefinition, ConnectionFetchInit, ConnectionInstancesDefinition, ConnectionMethod, ConnectionProvider, ConnectionStatus } from "../src/types.ts"
+import type { ConnectionClient, ConnectionDefinition, ConnectionFetchInit, ConnectionInstancesDefinition, ConnectionMethod, ConnectionProvider, ConnectionRequestPolicy, ConnectionStatus } from "../src/types.ts"
 
 const connection = defineConnection({
   access: {
@@ -210,7 +210,13 @@ describe("Connection types", () => {
       provider: { authorizationEndpoint: "https://auth.example.com/authorize", clientId: "client-id", id: "example", tokenEndpoint: "https://auth.example.com/token" },
       scopes: [],
     })
-    expectTypeOf(client.status).returns.toEqualTypeOf<Promise<ConnectionStatus>>()
+    expectTypeOf(client.status).returns.toEqualTypeOf<Promise<Result<ConnectionStatus, ConnectionsErrorCode>>>()
+  })
+
+  it("takes Durations in the request policy", () => {
+    expectTypeOf<{ timeout: "15s", retry: { delay: "250ms" } }>().toMatchTypeOf<ConnectionRequestPolicy>()
+    expectTypeOf<{ timeout: 15_000 }>().not.toMatchTypeOf<ConnectionRequestPolicy>()
+    expectTypeOf<{ rate: { limit: 5, perMs: 1000 } }>().not.toMatchTypeOf<ConnectionRequestPolicy>()
   })
 
   it("names each instance of a keyed Connection", () => {
