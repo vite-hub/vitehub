@@ -3,10 +3,27 @@ import { afterEach, describe, expect, it } from "vitest"
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { useWorkspace } from "../src/core/use-tools.ts"
+import { normalizeWorkspaceOptions } from "../src/config.ts"
+import { getWorkspaceRuntimeConfig, setWorkspaceRuntimeConfig } from "../src/runtime/config.ts"
 
 afterEach(() => resetWorkspaceRegistry())
 
 describe("useWorkspace() results", () => {
+  it("selects the host Store on first use, not at handle construction", async () => {
+    const previous = getWorkspaceRuntimeConfig()
+    try {
+      setWorkspaceRuntimeConfig(false)
+      registerWorkspace("results", defineWorkspace({}))
+      const workspace = useWorkspace("results", { mode: "write" })
+      setWorkspaceRuntimeConfig(normalizeWorkspaceOptions({ store: { driver: "memory" } }))
+      expect(await workspace.fs.exists("unwritten.txt")).toEqual([undefined, false])
+      expect(workspace.capabilities.persistent).toBe(false)
+    }
+    finally {
+      setWorkspaceRuntimeConfig(previous)
+    }
+  })
+
   it("keeps renamed write tools disabled when old options opt out", () => {
     registerWorkspace("results", defineWorkspace({ store: { driver: "memory" } }))
     const workspace = useWorkspace("results", { mode: "write" })

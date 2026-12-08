@@ -5,6 +5,7 @@ import { channelsRenames } from "./channels.ts"
 import { connectionsRenames } from "./connections.ts"
 import { databaseRenames } from "./database.ts"
 import { emailRenames } from "./email.ts"
+import { envRenames } from "./env.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { rateLimitRenames } from "./rate-limit.ts"
@@ -26,6 +27,7 @@ export type {
   RemovedMethod,
   RemovedOption,
   RenamedErrorCode,
+  RenamedHandleField,
   RenamedMethod,
   RenamedOption,
   RenamedResultField,
@@ -41,6 +43,7 @@ export const renames: readonly RenameRow[] = [
   ...connectionsRenames,
   ...databaseRenames,
   ...emailRenames,
+  ...envRenames,
   ...kvRenames,
   ...queueRenames,
   ...rateLimitRenames,
