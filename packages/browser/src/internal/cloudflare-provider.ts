@@ -52,13 +52,13 @@ export function createCloudflareBrowser(
     isolation: "provider",
     name: "cloudflare",
     async open(openOptions = {}) {
+      const keepAlive = openOptions.idleTimeout === undefined ? undefined : parseDuration(openOptions.idleTimeout, "idleTimeout")
       const binding = typeof bindingOption === "string"
         ? await options.resolveBinding?.(bindingOption) ?? await runtimeBinding(bindingOption)
         : bindingOption
       if (typeof (binding as { fetch?: unknown } | null | undefined)?.fetch !== "function") {
         throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: String(bindingOption) })
       }
-      const keepAlive = openOptions.idleTimeout === undefined ? undefined : parseDuration(openOptions.idleTimeout, "idleTimeout")
       if (fitsKitesurf(openOptions)) {
         return {
           close() {},

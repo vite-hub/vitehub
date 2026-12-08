@@ -264,7 +264,7 @@ describe("Browser Sessions", () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
-  it("passes an idle timeout to the driver in milliseconds", async () => {
+  it("passes an idle timeout to the driver as a duration string", async () => {
     const { provider } = fixture()
     const open = vi.spyOn(provider, "open")
     const session = await ok(createBrowser({ driver: provider, policy: { idleTimeout: "2m" } }).open())

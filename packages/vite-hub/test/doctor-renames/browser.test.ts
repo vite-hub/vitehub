@@ -46,7 +46,7 @@ describe("vitehub/no-removed-apis: browser", () => {
         "import { createBrowser, runBrowser } from \"vite-hub/browser\"",
         "import { localBrowser } from \"vite-hub/browser/drivers/local\"",
         "export const a = () => runBrowser(\"page\", {})",
-        "export const a = async () => {",
+        "export const b = async () => {",
         "  const browser = createBrowser({ driver: localBrowser() })",
         "  const opened = await browser.open()",
         "  const [, session] = await browser.open()",

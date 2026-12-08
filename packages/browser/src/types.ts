@@ -142,7 +142,7 @@ export interface BrowserDriverInfo {
 export interface BrowserDriverOpenOptions {
   /** Unpacked Chromium extensions to load. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
-  /** How long an idle session stays open, such as `"2m"`. A bare number fails with `RUNTIME_DURATION_INVALID`. */
+  /** How long an idle session stays open, such as `"2m"`. Only Cloudflare Browser Run supports it. A bare number fails with `RUNTIME_DURATION_INVALID`. */
   idleTimeout?: Duration
   /**
    * The capabilities that the session needs, such as `["liveHandoff"]`. The driver picks a browser that has them, and

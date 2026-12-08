@@ -1,5 +1,5 @@
 import { isPlainObject } from "@vite-hub/internal/object"
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
 
 import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
@@ -144,6 +144,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
     name: "cdp",
     async open(openOptions = {}) {
       if (openOptions.idleTimeout !== undefined) {
+        parseDuration(openOptions.idleTimeout, "idleTimeout")
         throw browserProviderError("cdp", "configure an idle timeout for a remote CDP browser")
       }
       const id = `cdp:${++nextSession}`

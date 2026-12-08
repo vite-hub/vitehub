@@ -307,6 +307,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
     name: "local",
     async open(openOptions = {}) {
       if (openOptions.idleTimeout !== undefined) {
+        parseDuration(openOptions.idleTimeout, "idleTimeout")
         throw browserProviderError("local", "configure an idle timeout for a local Chromium")
       }
       const paths = extensionPaths(openOptions.extensions)

@@ -218,6 +218,14 @@ describe("cloudflareBrowser", () => {
     expect(driver.acquire).not.toHaveBeenCalled()
   })
 
+  it("validates the idle timeout before looking up the binding", async () => {
+    const resolveBinding = vi.fn()
+    const provider = cloudflareBrowser({ resolveBinding })
+
+    await expect(provider.open({ idleTimeout: 120_000 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    expect(resolveBinding).not.toHaveBeenCalled()
+  })
+
   it("retries provider termination after a transient connection failure", async () => {
     const send = vi.fn()
     const driver = {
