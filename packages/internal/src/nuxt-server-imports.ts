@@ -27,7 +27,7 @@ export const viteHubServerImports = {
   queue: { "vite-hub/queue": ["defineQueue", "useQueue"] },
   rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"] },
   realtime: { "vite-hub/realtime": ["defineRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable", "useRealtime"] },
-  sandboxTask: { "vite-hub/sandbox/task": ["useSandboxTask"] },
+  sandbox: { "vite-hub/sandbox/task": ["useSandboxTask"] },
   schedule: { "vite-hub/schedule": ["useSchedule"] },
   seo: { "vite-hub/seo": ["defineSitemap"] },
   source: { "vite-hub/source": ["useSource"] },

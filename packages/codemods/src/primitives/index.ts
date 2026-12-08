@@ -50,7 +50,7 @@ function importedFunction(path: NodePath, callee: Node, module: string, name: st
   const { imported } = binding.node
   const declaration = binding.parentPath
   return imported.type === "Identifier" && imported.name === name && declaration.isImportDeclaration()
-    && declaration.node.importKind !== "type" && [`vite-hub/${module}`, `@vite-hub/${module}`].includes(declaration.node.source.value)
+    && declaration.node.importKind !== "type" && (module ? [`vite-hub/${module}`, `@vite-hub/${module}`] : ["vite-hub"]).includes(declaration.node.source.value)
 }
 
 function optionCall(handler: NodePath, keys: readonly string[]): NodePath | undefined {
@@ -311,6 +311,10 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         if (row.kind === "renamed-option" && key === row.from && property.type !== "SpreadElement") {
           if (row.call === "workspace.tools.write" && (property.computed || options.properties.some(option => propertyKey(option) === row.to || propertyKey(option) === undefined))) {
             followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. Keep the tool disabled if either option is false.` })
+            continue
+          }
+          if (row.to.includes(".")) {
+            followUps.push({ line: line(property), message: `Move \`${row.from}\` to \`${row.to}\` by hand.` })
             continue
           }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)

@@ -38,7 +38,7 @@ export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubQueue: { sources: ["@vite-hub/queue/vite"], key: "queue", form: "feature" },
   hubRateLimit: { sources: ["@vite-hub/rate-limit/vite"], key: "rateLimit", form: "feature" },
   hubRealtime: { sources: ["@vite-hub/realtime/vite"], key: "realtime", form: "feature" },
-  hubSandboxTask: { sources: ["@vite-hub/sandbox/task/vite"], key: "sandboxTask", form: "feature" },
+  hubSandboxTask: { sources: ["@vite-hub/sandbox/task/vite"], key: "sandbox", form: "object" },
   hubSchedule: { sources: ["@vite-hub/schedule/vite"], key: "schedule", form: "feature" },
   hubSource: { sources: ["@vite-hub/source/vite", "vite-hub/source/vite"] },
   hubSync: { sources: ["@vite-hub/sync/vite"] },

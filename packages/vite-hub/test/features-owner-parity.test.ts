@@ -40,14 +40,14 @@ describe("feature catalog parity with owner resolution", () => {
 
   it.each(presets)("preserves the %s Deployment Plan for development Queue and Sandbox", (preset) => {
     const plan = resolveDeploymentPlan(preset)
-    for (const [id, service] of [["queue", "queue"], ["sandboxTask", "sandbox"]] as const) {
+    for (const [id, service] of [["queue", "queue"], ["sandbox", "sandbox"]] as const) {
       const support = featureSupport(id, "dev", preset)
       const policy = plan.services[service]
       if (!policy.supported) {
-        expect(support.level, id).toBe(id === "sandboxTask" && preset === "netlify" ? "explicit" : "unsupported")
+        expect(support.level, id).toBe(id === "sandbox" && preset === "netlify" ? "explicit" : "unsupported")
         continue
       }
-      expect(support, id).toMatchObject({ driver: id === "sandboxTask" ? "container" : policy.driver, level: "native" })
+      expect(support, id).toMatchObject({ driver: id === "sandbox" ? "container" : policy.driver, level: "native" })
       const queue = plan.services.queue
       if (id === "queue" && support.level === "native" && queue.supported) {
         expect(support.driver).toBe(normalizeQueueOptions({ driver: queue.driver }, { hosting: plan.nitroPreset })?.driver)

@@ -65,7 +65,7 @@ Select it for Sandbox Tasks with the `vercel` host:
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'vercel', sandboxTask: true },
+  vitehub: { host: 'vercel', sandbox: { tasks: true } },
 })
 ```
 :::
@@ -77,7 +77,7 @@ import { vitehub } from 'vite-hub'
 
 export default defineConfig({
   plugins: [
-    vitehub({ host: 'vercel', sandboxTask: true }),
+    vitehub({ host: 'vercel', sandbox: { tasks: true } }),
   ],
 })
 ```
@@ -119,7 +119,7 @@ Select it for Sandbox Tasks with the `cloudflare` host:
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'cloudflare', sandboxTask: true },
+  vitehub: { host: 'cloudflare', sandbox: { tasks: true } },
 })
 ```
 :::
@@ -131,7 +131,7 @@ import { vitehub } from 'vite-hub'
 
 export default defineConfig({
   plugins: [
-    vitehub({ host: 'cloudflare', sandboxTask: true }),
+    vitehub({ host: 'cloudflare', sandbox: { tasks: true } }),
   ],
 })
 ```

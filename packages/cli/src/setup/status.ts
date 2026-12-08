@@ -125,7 +125,7 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   const hasKey = features[id].configKey !== false
   const value = hasKey ? config.site.keys[id] : undefined
   if (value?.kind === "expression") return { enabled: "unknown", reason: "config" }
-  if (value) return { enabled: value.value === false ? "off" : "on", reason: "config" }
+  if (value) return { enabled: value.value === false || (id === "sandbox" && isRecord(value.value) && !value.value.tasks) ? "off" : "on", reason: "config" }
   if (hasKey && config.site.spread) return { enabled: "unknown", reason: "config" }
   if (features[id].enabledByDefault) return { enabled: "on", reason: "default" }
   if (withoutDefinitions?.has(id)) return { enabled: "off", reason: "default" }
@@ -169,7 +169,7 @@ function kvStores(value: unknown) {
 }
 
 export function missingProviderOption(project: SetupProject, option: string, value?: unknown): string | undefined {
-  const [id, key] = option.split(".") as [string, string]
+  const [id, ...path] = option.split(".") as [string, ...string[]]
   const configured = project.config?.ok ? project.config.site.keys[id] : undefined
   if (configured?.kind === "expression") return
   const options = value ?? configured?.value
@@ -180,7 +180,8 @@ export function missingProviderOption(project: SetupProject, option: string, val
     if (driver !== "upstash" && driver !== "redis" && driver !== "database") return kvDefaultStoreOption
     return
   }
-  if (!isRecord(options) || !(key in options)) return option
+  const found = path.reduce<unknown>((current, key) => isRecord(current) ? current[key] : undefined, options)
+  if (found === undefined) return option
 }
 
 export function rateLimitUsesVercelKV(host: ViteHubHost | "unknown", value: JsonValue | undefined): boolean {

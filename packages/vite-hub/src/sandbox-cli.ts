@@ -92,7 +92,7 @@ async function serve(args: string[], context: ViteHubCliContext): Promise<number
   }
   const { env } = context;
   const drainTimeoutMs = drainTimeout(values, env);
-  assertFeaturePackages(["sandboxTask"]);
+  assertFeaturePackages(["sandbox"]);
   const { serveSsh } = await import("@vite-hub/sandbox/ssh");
   const server = await serveSsh({
     authorizedKeyFile: required(values, "authorized-key", env, "SSH_AUTHORIZED_KEY"),
@@ -158,7 +158,7 @@ async function check(args: string[], context: ViteHubCliContext): Promise<number
   const timeout = Number(option(values, "timeout", env) ?? 25_000);
   if (!Number.isInteger(timeout) || timeout < 1)
     throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_CLI_TIMEOUT_INVALID();
-  assertFeaturePackages(["agent", "gateways", "sandboxTask"]);
+  assertFeaturePackages(["agent", "gateways", "sandbox"]);
   const [{ claudeCodeDriver, codexDriver, defineAgent }, { cliproxy }, { createAgentStatusReader }, { sshLaunch }] = await Promise.all([
     import("@vite-hub/agent"),
     import("@vite-hub/gateways"),
@@ -250,7 +250,7 @@ async function status(args: string[], context: ViteHubCliContext): Promise<numbe
     context.stderr.write(`${problem}\nUsage: ${statusUsage}\n`);
     return 1;
   }
-  assertFeaturePackages(["sandboxTask"]);
+  assertFeaturePackages(["sandbox"]);
   const { useSandbox } = await import("@vite-hub/sandbox");
   const fail = (error: unknown) => {
     const code = typeof error === "object" && error !== null && "code" in error ? `${String(error.code)}: ` : "";

@@ -101,7 +101,7 @@ function rerunCommand(args: SetupRemoveArgs): string {
 }
 
 function runtimeModule(id: FeatureId): string {
-  return `vite-hub/${id === "sandboxTask" ? "sandbox/task" : id.replace(/[A-Z]/gu, char => `-${char.toLowerCase()}`)}`
+  return `vite-hub/${id === "sandbox" ? "sandbox/task" : id.replace(/[A-Z]/gu, char => `-${char.toLowerCase()}`)}`
 }
 
 function packageName(specifier: string): string {

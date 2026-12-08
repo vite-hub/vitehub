@@ -205,7 +205,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("kv", "KV", consoleSectionDetails.kv.icon, "kv", "Store and read small values by key through one key-value API.", { feature: "kv" }),
   primitive("cache", "Cache", consoleSectionDetails.cache.icon, "reference/config-options", "Keep the results of cached functions and handlers in a store of your host.", { feature: "cache", setup: "kv/configure" }),
   primitive("rate-limits", "Rate limits", "i-vitehub-rate-limit", "rate-limit", "Require request budgets through an H3 guard and atomic drivers.", { feature: "rateLimit" }),
-  primitive("sandbox-tasks", "Sandbox tasks", "i-vitehub-sandbox", "sandbox", "Run named package projects as Sandbox Tasks in an isolated Cloudflare or Vercel Sandbox.", { feature: "sandboxTask", setup: "sandbox/tasks#define-a-task" }),
+  primitive("sandbox-tasks", "Sandbox tasks", "i-vitehub-sandbox", "sandbox", "Run named package projects as Sandbox Tasks in an isolated Cloudflare or Vercel Sandbox.", { feature: "sandbox", setup: "sandbox/tasks#define-a-task" }),
   primitive("workspaces", "Workspaces", "i-vitehub-workspace", "workspace", "Build persistent file-tree state with rules, Source Bindings, snapshots, and diffs.", { feature: "workspace" }),
   primitive("workflows", "Workflows", "i-vitehub-workflow", "workflows", "Start provider-tracked long-running work with run ids, durable state, and steps.", { feature: "workflow" }),
   primitive("queues", "Queues", "i-vitehub-queue", "queue", "Define Queue Definitions, enqueue jobs, and choose a Cloudflare or Vercel driver.", { feature: "queue", setup: "queue/configure#define-a-queue" }),

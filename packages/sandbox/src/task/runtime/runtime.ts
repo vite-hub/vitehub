@@ -35,7 +35,8 @@ import { runtimeErrorDiagnostics } from '@vite-hub/runtime/internal/error-diagno
 import { Diagnostic } from 'nostics'
 import type { SandboxSnapshot } from '../../use-sandbox.ts'
 import type { Sandbox } from '../../index.ts'
-import type { SandboxTaskCapabilities } from '../capabilities.ts'
+import { cloudflareTaskCapabilities, containerTaskCapabilities, localTaskCapabilities, type SandboxTaskCapabilities, vercelTaskCapabilities } from '../capabilities.ts'
+import { unresolvedSandboxTaskCapabilities } from '../unresolved-capabilities.ts'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 import type { SandboxTaskDefinitionName, SandboxTaskPayload, SandboxTaskRegistryDefinition, SandboxTaskResult } from './registry-types'
 
@@ -319,7 +320,7 @@ async function resolveSandboxTaskRunner(name: string): Promise<SandboxTaskRunner
   if (!definition)
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0053({ message: getSandboxTaskRuntimeRegistry()
       ? `[vitehub] Unknown Sandbox Task "${name}".`
-      : `[vitehub] Unknown Sandbox Task "${name}". Sandbox Tasks are not enabled in this build. Set \`sandboxTask: true\` on a preset that supports Sandbox.` })
+      : `[vitehub] Unknown Sandbox Task "${name}". Sandbox Tasks are not enabled in this build. Set \`sandbox: { tasks: true }\` on a preset that supports Sandbox.` })
   if (!hasValidSandboxTaskBundle(definition))
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0054({ message: `[vitehub] Sandbox "${name}" is invalid.` })
 
@@ -352,9 +353,30 @@ async function settle<T>(signal: AbortSignal | undefined, run: () => Promise<T>)
   }
 }
 
+const driverCapabilities: Record<SandboxTaskExecutionProvider, SandboxTaskCapabilities> = {
+  cloudflare: cloudflareTaskCapabilities,
+  container: containerTaskCapabilities,
+  local: localTaskCapabilities,
+  vercel: vercelTaskCapabilities,
+}
+
+function resolveSandboxTaskCapabilities(): SandboxTaskCapabilities {
+  const config = getSandboxTaskRuntimeConfig()
+  if (getSandboxTaskRuntimeLocalProvider() && !(config && config.remote))
+    return config && config.unsafeHostProcess ? localTaskCapabilities : containerTaskCapabilities
+  try {
+    return driverCapabilities[resolveRuntimeProvider(getSandboxTaskFeatureDriver(config))]
+  }
+  catch {
+    return unresolvedSandboxTaskCapabilities
+  }
+}
+
 /** The handle of a named Sandbox Task. Each method resolves the Task again, so a reloaded Definition takes effect. */
 export interface SandboxTask<TPayload = unknown, TResult = unknown> {
   readonly name: string
+  /** What the driver of this build can do. It is all `false`, with a reason, when the driver is not known yet. It never throws. */
+  readonly capabilities: SandboxTaskCapabilities
   /** Runs the Task with `payload`. A failure returns the real code, such as `SANDBOX_TASK_TIMEOUT`, as `error.code`. */
   run: (...args: SandboxTaskRunArguments<TPayload>) => Promise<SandboxTaskRunResult<TResult>>
   /** Checks that the driver can run the Task, without a run. `data` names the driver, its capabilities, and the isolation it gives. */
@@ -381,6 +403,9 @@ export function useSandboxTask<const TName extends string>(name: TName): Sandbox
 export function useSandboxTask(name: string): SandboxTask {
   return Object.freeze({
     name,
+    get capabilities() {
+      return resolveSandboxTaskCapabilities()
+    },
     async run(payload?: unknown, options: SandboxTaskExecutionOptions = {}): Promise<SandboxTaskRunResult<unknown>> {
       return await settle(options.signal, async () => await (await resolveSandboxTaskRunner(name)).run(payload, options))
     },
@@ -388,7 +413,7 @@ export function useSandboxTask(name: string): SandboxTask {
       return await settle(options.signal, async () => {
         const runner = await resolveSandboxTaskRunner(name)
         await runner.check(options)
-        return { provider: runner.provider, capabilities: runner.capabilities, executionAuthority: runner.executionAuthority }
+        return { driver: runner.provider, capabilities: runner.capabilities, executionAuthority: runner.executionAuthority }
       })
     },
     async snapshot(options: SandboxTaskSnapshotOptions = {}): Promise<SandboxTaskSnapshotResult> {
@@ -397,7 +422,7 @@ export function useSandboxTask(name: string): SandboxTask {
   })
 }
 
-export type SandboxTaskCheckResult = [error: SandboxTaskError, data: undefined] | [error: undefined, data: { provider: SandboxTaskExecutionProvider, capabilities: SandboxTaskCapabilities, executionAuthority: ExecutionAuthority }]
+export type SandboxTaskCheckResult = [error: SandboxTaskError, data: undefined] | [error: undefined, data: { driver: SandboxTaskExecutionProvider, capabilities: SandboxTaskCapabilities, executionAuthority: ExecutionAuthority }]
 
 /** What `useSandboxTask(name).snapshot()` returns: `[error, { id }]`. */
 export type SandboxTaskSnapshotResult = [error: SandboxTaskError, data: undefined] | [error: undefined, data: SandboxSnapshot]

@@ -707,19 +707,17 @@ export interface ViteHubOptions {
    */
   docker?: boolean
   /**
-   * The Sandbox of `useSandbox()`. `driver` is the driver of each call that passes none, such as `"vercel"`,
-   * `"container"`, or `{ kind: "vercel", ports: [3000] }`. Without it, `useSandbox()` uses the Sandbox of the host.
-   */
-  sandbox?: SandboxOptions
-  /**
-   * Sandbox Tasks in `server/sandbox-tasks/` and `*.sandbox-task.ts` files. Each run starts an isolated Sandbox:
-   * Cloudflare Sandbox on `cloudflare`, Vercel Sandbox on `vercel`, and a Docker container on `node`. `true` uses the
-   * Sandbox of the host. An object sets the driver options, such as `{ driver: "cloudflare", keepAlive: true }`,
+   * Sandbox. `driver` is the driver of each `useSandbox()` call that passes none, such as `"vercel"`, `"container"`, or
+   * `{ kind: "vercel", ports: [3000] }`. Without it, `useSandbox()` uses the Sandbox of the host.
+   *
+   * `tasks` turns on Sandbox Tasks in `server/sandbox-tasks/` and `*.sandbox-task.ts` files. Each run starts an isolated
+   * Sandbox: Cloudflare Sandbox on `cloudflare`, Vercel Sandbox on `vercel`, and a Docker container on `node`. `true`
+   * uses the Sandbox of the host. An object sets the driver options, such as `{ driver: "cloudflare", keepAlive: true }`,
    * `{ driver: "vercel", networkPolicy: "deny-all" }`, or `{ driver: "container", image: "node:24-bookworm" }`.
    * `driver: "vercel"` also works on `node` and `netlify` with Vercel credentials. `vite dev` runs each task in a local
    * Docker container on every host; `remote: true` uses the host's Sandbox in dev too.
    */
-  sandboxTask?: boolean | ViteHubSandboxTaskOptions
+  sandbox?: ViteHubSandboxOptions
   schedule?: boolean | ScheduleOptions
   /**
    * Search engine files. `seo: { sitemap: true }` serves `/sitemap.xml` with the Nuxt pages without a dynamic part, the
@@ -743,18 +741,22 @@ export type ViteHubQueueOptions = QueueOptions
 /** Sandbox Task options accepted by the framework distribution: the options of `hubSandboxTask()`. */
 export type ViteHubSandboxTaskOptions = Exclude<SandboxTaskOptions, false>
 
+export interface ViteHubSandboxOptions extends SandboxOptions {
+  tasks?: boolean | ViteHubSandboxTaskOptions
+}
+
 /**
  * The Sandbox driver of the app, or undefined when Sandbox Tasks are off or the host has no Sandbox. An explicit
  * `driver` wins over the host's Sandbox. Cloudflare Sandbox needs the Cloudflare host for its Container binding.
  */
-export function resolveSandboxTaskDriver(sandboxTask: ViteHubOptions["sandboxTask"], plan: DeploymentPlan): "cloudflare" | "container" | "vercel" | undefined {
+export function resolveSandboxTaskDriver(sandboxTask: ViteHubSandboxOptions["tasks"], plan: DeploymentPlan): "cloudflare" | "container" | "vercel" | undefined {
   if (!sandboxTask) return
   const driver = sandboxTask === true ? undefined : sandboxTask.driver
   if (driver === "cloudflare" && plan.host !== "cloudflare") {
-    throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED({ message: `[vitehub] sandboxTask.driver "cloudflare" works with the "cloudflare" host only, because Cloudflare Sandbox needs the Container and Durable Object binding of a Worker. The "${plan.host}" host cannot provide them.` })
+    throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED({ message: `[vitehub] sandbox.tasks.driver "cloudflare" works with the "cloudflare" host only, because Cloudflare Sandbox needs the Container and Durable Object binding of a Worker. The "${plan.host}" host cannot provide them.` })
   }
   if (driver === "container" && plan.host !== "node") {
-    throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED({ message: `[vitehub] sandboxTask.driver "container" works with the "node" host only, because it starts Docker containers on the server. The "${plan.host}" host has no Docker daemon. \`vite dev\` uses Docker on every host without this option.` })
+    throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED({ message: `[vitehub] sandbox.tasks.driver "container" works with the "node" host only, because it starts Docker containers on the server. The "${plan.host}" host has no Docker daemon. \`vite dev\` uses Docker on every host without this option.` })
   }
   if (driver) return driver
   return plan.services.sandbox.supported ? plan.services.sandbox.driver : undefined
@@ -1082,8 +1084,7 @@ function assertNodeScheduleWake(schedule: ViteHubOptions["schedule"]): void {
 }
 
 function assertNoProviderKey(options: ViteHubOptions): void {
-  for (const key of ["queue", "rateLimit", "sandboxTask"] as const) {
-    const feature: unknown = options[key]
+  for (const [key, feature] of [["queue", options.queue], ["rateLimit", options.rateLimit], ["sandbox.tasks", options.sandbox?.tasks]] as const) {
     if (!feature || typeof feature !== "object" || Reflect.get(feature, "driver") !== undefined || !Object.hasOwn(feature, "provider")) continue
     const provider: unknown = Reflect.get(feature, "provider")
     throw viteHubErrorDiagnostics.VITE_HUB_RENAMED_PROVIDER_KEY({ key, value: JSON.stringify(provider) ?? String(provider) })
@@ -1237,9 +1238,9 @@ function deploymentPlugins(
             })
           }
           if (requestedServices.includes("sandbox") && plan.services.sandbox.supported) {
-            const configuredSandboxTask = options.sandboxTask && options.sandboxTask !== true ? options.sandboxTask : undefined
+            const configuredSandboxTask = options.sandbox?.tasks === true ? undefined : options.sandbox?.tasks || undefined
             const configuredSandboxName = configuredSandboxTask && "name" in configuredSandboxTask ? configuredSandboxTask.name : undefined
-            setResolvedFeatureOptions(config, "sandboxTask", {
+            setResolvedFeatureOptions(config, "sandbox", {
               ...configuredSandboxTask,
               ...(plan.services.sandbox.driver === "cloudflare" && configuredSandboxName === undefined
                 ? { name: cloudflareResourceScope(name) + "-sandbox" }
@@ -1337,7 +1338,7 @@ function deploymentPlugins(
                   drainMs: agentDrainMs(options.agent),
                   ...(options.health ? { healthRoute: options.health === true ? defaultHealthRoute : options.health.route ?? defaultHealthRoute } : {}),
                   name,
-                  ...(resolveSandboxTaskDriver(options.sandboxTask, plan) === "container" ? { dockerSandbox: true } : {}),
+                  ...(resolveSandboxTaskDriver(options.sandbox?.tasks, plan) === "container" ? { dockerSandbox: true } : {}),
                 }
               : undefined
             const viteRoot = resolve(config.root ?? process.cwd())
@@ -1604,7 +1605,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }
   const browserWarning = browserProviderWarning(plan.host, options.browser)
   if (browserWarning) console.warn(formatDiagnostic(browserWarning))
-  const sandboxTaskDriver = resolveSandboxTaskDriver(options.sandboxTask, plan)
+  const sandboxTaskDriver = resolveSandboxTaskDriver(options.sandbox?.tasks, plan)
   const sandboxTaskEnabled = sandboxTaskDriver !== undefined
   const blobEnabled = Boolean(options.blob) && (plan.services.blob.supported || hasExplicitBlobStore(options.blob))
   const queueEnabled = options.queue !== undefined && options.queue !== false
@@ -1633,7 +1634,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["rateLimit", options.rateLimit],
     ["mcp", options.mcp],
     ["realtime", options.realtime],
-    ["sandboxTask", sandboxTaskEnabled],
+    ["sandbox", sandboxTaskEnabled],
     ["schedule", options.schedule],
     ["webContainer", options.webContainer],
     ["workflow", workflowEnabled],
@@ -1655,7 +1656,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (queueEnabled) requestedServices.push("queue")
   if (usesHostRateLimit(options.rateLimit)) requestedServices.push("rateLimit")
   const hostSandbox = plan.services.sandbox
-  if (options.sandboxTask && (options.sandboxTask === true || !options.sandboxTask.driver || (hostSandbox.supported && options.sandboxTask.driver === hostSandbox.driver))) requestedServices.push("sandbox")
+  const sandboxTasks = options.sandbox?.tasks
+  if (sandboxTasks && (sandboxTasks === true || !sandboxTasks.driver || (hostSandbox.supported && sandboxTasks.driver === hostSandbox.driver))) requestedServices.push("sandbox")
   const manifestServices = hasExplicitBlobStore(options.blob)
     ? { ...plan.services, blob: { configured: true, supported: true } }
     : plan.services
@@ -1695,7 +1697,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const kvHosting = options.kv ? plan.nitroPreset : undefined
   configureProviderOptionalImportAliases(providerImportAliases, options, configuredKV, kvHosting)
   const workspaceDependencyRuntimeImports = frameworkWorkspaceDependencyRuntimeImports(
-    sandboxTaskEnabled ? requireOptionalOwner(sandboxTaskVite, "sandboxTask").sandboxTaskRuntimeStateModule : undefined,
+    sandboxTaskEnabled ? requireOptionalOwner(sandboxTaskVite, "sandbox").sandboxTaskRuntimeStateModule : undefined,
   )
   if (workspaceDependencyRuntimeImports.shellWorkspace && (options.agent || workflowEnabled || sandboxTaskEnabled)) {
     plugins.push(workspaceShellPlugin(workspaceDependencyRuntimeImports))
@@ -1821,16 +1823,16 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ))
   }
   const sandbox = options.sandbox
-  if (sandbox) plugins.push(requireOptionalOwner(ownerModules.sandboxVite, "sandboxTask").hubSandbox(sandbox))
+  if (sandbox?.driver !== undefined) plugins.push(requireOptionalOwner(ownerModules.sandboxVite, "sandbox").hubSandbox(sandbox))
   if (sandboxTaskEnabled) {
     const sandboxTaskPluginOptions = {
-      ...options.sandboxTask === true ? {} : options.sandboxTask,
+      ...(options.sandbox?.tasks === true ? {} : options.sandbox?.tasks),
       driver: sandboxTaskDriver,
       providerImportAliases,
       providerImportSpecifier: "vite-hub/sandbox/task",
     }
     // SAFETY: hubSandboxTask() removes the two package-private integration fields before it reads the public options.
-    plugins.push(afterApplicationConfig(requireOptionalOwner(sandboxTaskVite, "sandboxTask").hubSandboxTask(sandboxTaskPluginOptions as SandboxTaskOptions)))
+    plugins.push(afterApplicationConfig(requireOptionalOwner(sandboxTaskVite, "sandbox").hubSandboxTask(sandboxTaskPluginOptions as SandboxTaskOptions)))
   }
   if (options.agent) {
     const { invocations: _invocations, ...agentOptions } = options.agent === true ? {} : options.agent

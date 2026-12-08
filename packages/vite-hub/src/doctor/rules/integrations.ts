@@ -364,7 +364,7 @@ export const noOwnerPlugins: DoctorRule = createRule({
 })
 
 
-const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandboxTask", "workflow", "workspace"]
+const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandbox", "workflow", "workspace"]
 
 function literalOptionProperties(options: unknown, properties = new Map<string, AstNode>()): Map<string, AstNode> {
   for (const property of objectProperties(options)) {

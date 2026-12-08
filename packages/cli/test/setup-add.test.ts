@@ -113,7 +113,7 @@ describe("vitehub add", () => {
     ["cloudflare", "@cloudflare/sandbox", "@vercel/sandbox"],
   ] as const)("installs the %s Sandbox SDK with Sandbox Tasks", async (host, sdk, other) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "${host}" }`) })
-    const result = await add(["sandboxTask", "--dry-run"], root)
+    const result = await add(["sandbox", "--dry-run"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.install.packages).toContain(sdk)
     expect(result.json.install.packages).not.toContain(other)
@@ -159,10 +159,10 @@ describe("vitehub add", () => {
 
   it("writes Sandbox Task provider options to the framework config", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "cloudflare" }') })
-    const result = await add(["sandboxTask", "--option", "sandboxTask.driver=cloudflare", "--option", "sandboxTask.keepAlive=true", "--option", "sandboxTask.migrationTag=v2", "--no-install", "--yes"], root)
+    const result = await add(["sandbox", "--option", "sandbox.tasks.driver=cloudflare", "--option", "sandbox.tasks.keepAlive=true", "--option", "sandbox.tasks.migrationTag=v2", "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     const config = locateViteHubConfig("vite.config.ts", await readFile(join(root, "vite.config.ts"), "utf8"))
-    expect(config.ok && config.site.keys.sandboxTask).toMatchObject({ value: { driver: "cloudflare", keepAlive: true, migrationTag: "v2" } })
+    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { tasks: { driver: "cloudflare", keepAlive: true, migrationTag: "v2" } } })
   })
 
   it("enables Server Env and installs PostHog when selected", async () => {

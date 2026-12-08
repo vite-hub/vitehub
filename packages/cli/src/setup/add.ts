@@ -69,7 +69,7 @@ const optionChoices: Partial<Record<string, { values: readonly [string, ...strin
   "email.driver": { values: ["resend", "log"] },
   "kv.driver": { values: ["upstash"] },
   "realtime.driver": { values: ["memory"] },
-  "sandboxTask.driver": { values: ["vercel"] },
+  "sandbox.tasks.driver": { values: ["vercel"] },
   "workflow.driver": { values: ["openworkflow"] },
 }
 
@@ -83,6 +83,7 @@ const providerKeys = ["driver", "store"]
 
 function selectsProvider(id: FeatureId, value: JsonValue | undefined, host?: ViteHubHost): boolean {
   if (!isRecord(value)) return false
+  if (id === "sandbox") return isRecord(value.tasks) && value.tasks.driver !== undefined
   if (id === "workflow" && host !== "netlify") {
     const configured = (storage: JsonValue | undefined, key: string) => isRecord(storage) && (typeof storage[key] === "string" ? !!storage[key].trim() : isRecord(storage[key]))
     if (configured(value.postgres, "url") || configured(value.sqlite, "path")) return true
@@ -96,7 +97,7 @@ function hostSupport(id: FeatureId, host: ViteHubHost, env: NodeJS.ProcessEnv): 
   return support.envOverrides?.find(override => env[override.env]?.trim())?.support ?? support
 }
 
-const enabledValues: Partial<Record<FeatureId, JsonValue>> = { env: {} }
+const enabledValues: Partial<Record<FeatureId, JsonValue>> = { env: {}, sandbox: { tasks: true } }
 
 function installSpecifiers(packages: readonly string[]): string[] {
   const manifest: JsonValue = JSON.parse(readFileSync(new URL(import.meta.resolve("@vite-hub/cli/package.json")), "utf8"))

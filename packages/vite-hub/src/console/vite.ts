@@ -372,7 +372,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       }
       const database = getResolvedFeatureOptions<unknown>(config, "database")
       const rateLimit = getResolvedFeatureOptions<unknown>(config, "rateLimit")
-      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandboxTask")
+      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandbox")
       resolveBlobRegistration(getResolvedFeatureOptions(config, "blob"))
       resolveKVRegistration(undefined)
       resolveQueueRegistration(getResolvedFeatureOptions(config, "queue"))
@@ -443,7 +443,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       const viteConfig = config as typeof config & { nitro?: ConsoleNitroConfig }
       const database = getResolvedFeatureOptions<unknown>(config, "database")
       const rateLimit = getResolvedFeatureOptions<unknown>(config, "rateLimit")
-      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandboxTask")
+      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandbox")
       resolveBlobRegistration(getResolvedFeatureOptions(config, "blob"))
       resolveKVRegistration(undefined, config.plugins)
       resolveQueueRegistration(getResolvedFeatureOptions(config, "queue"))
