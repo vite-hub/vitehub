@@ -10,25 +10,43 @@ export interface ChannelConformanceFailure {
   arm: () => void
 }
 
-export interface ConformanceMessageOptions {
-  recipient?: string
-}
-
-export interface ConformanceSendOptions extends ConformanceMessageOptions {
+export interface ConformanceSendOptions {
   thread?: { key: string }
   idempotencyKey?: string
 }
 
 export interface ConformanceChannel {
   readonly capabilities: ChannelCapabilities
-  send(message: string, options?: ConformanceSendOptions): ChannelOutcome
+  send(message: string, options: object): ChannelOutcome
   pull(): ChannelOutcome
-  message(id: string, options?: ConformanceMessageOptions): {
+  message(id: string, options: object): {
     update(message: string): ChannelOutcome
     delete(): ChannelOutcome
     react(emoji: string): ChannelOutcome
   }
   receive(raw: unknown): ChannelOutcome
+}
+
+export interface OptionlessChannel {
+  readonly capabilities: ChannelCapabilities
+  send(message: string): ChannelOutcome
+  pull(): ChannelOutcome
+  message(id: string): {
+    update(message: string): ChannelOutcome
+    delete(): ChannelOutcome
+    react(emoji: string): ChannelOutcome
+  }
+  receive(raw: unknown): ChannelOutcome
+}
+
+export function withoutOptions(channel: OptionlessChannel): ConformanceChannel {
+  return {
+    capabilities: channel.capabilities,
+    message: id => channel.message(id),
+    pull: () => channel.pull(),
+    receive: raw => channel.receive(raw),
+    send: message => channel.send(message),
+  }
 }
 
 export interface ChannelConformanceHost {

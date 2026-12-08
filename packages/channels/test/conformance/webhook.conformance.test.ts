@@ -1,7 +1,7 @@
 import { webhookCapabilities } from "../../src/capabilities.ts"
 import { webhook } from "../../src/adapters.ts"
 import { createChannel, defineChannel } from "../../src/index.ts"
-import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "./spec.ts"
+import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler, withoutOptions } from "./spec.ts"
 
 const tracked = trackedHandler()
 const channel = createChannel("hooks", defineChannel({ adapter: webhook({ secret: false }), on: { webhook: tracked.handler } }))
@@ -9,12 +9,12 @@ const channel = createChannel("hooks", defineChannel({ adapter: webhook({ secret
 defineChannelConformanceSuite({
   calls: () => 0,
   capabilities: webhookCapabilities,
-  channel,
+  channel: withoutOptions(channel),
   name: "webhook",
 })
 
 defineChannelInboundConformanceSuite({
-  channel,
+  channel: withoutOptions(channel),
   event: id => ({ data: { id }, id, name: "webhook" }),
   failure: tracked.failure,
   handled: tracked.handled,
