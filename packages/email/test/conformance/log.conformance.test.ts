@@ -9,7 +9,7 @@ const info = vi.spyOn(console, "info").mockImplementation(() => {})
 
 defineEmailConformanceSuite({
   capabilities: logCapabilities,
-  client: () => createEmail({ driver: log() }),
+  client: definition => createEmail({ ...definition, driver: log() }),
   delivered: () => info.mock.calls.length,
   name: "log",
 })

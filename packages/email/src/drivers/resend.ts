@@ -11,11 +11,16 @@ import {
   validateAttachments,
 } from "./shared.ts";
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object";
+import { parseDelay } from "@vite-hub/runtime/duration";
 
 import type {
   EmailAttachment,
   EmailDriver,
+  EmailDriverBatchResult,
+  EmailDriverContext,
+  EmailDriverResult,
   EmailMessage,
+  EmailProviderError,
   EmailProviderErrorCode,
 } from "../types.ts";
 
@@ -28,6 +33,7 @@ export interface ResendEmailDriverOptions {
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const RESPONSE_READ_TIMEOUT_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+const BATCH_SIZE = 100;
 
 function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
   return signal?.aborted === true || (
@@ -38,15 +44,6 @@ function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
 
 function isString(value: unknown): value is string {
   return Object.prototype.toString.call(value) === "[object String]" && !(value instanceof String);
-}
-
-function isDate(value: unknown): value is Date {
-  try {
-    Date.prototype.getTime.call(value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function readResponseText(
@@ -105,6 +102,15 @@ async function readResponseText(
     clearTimeout(timeout);
     signal.removeEventListener("abort", abortRead);
     reader.releaseLock();
+  }
+}
+
+function parseRecord(text: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = text ? JSON.parse(text) : {};
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
   }
 }
 
@@ -211,13 +217,8 @@ function payload(message: EmailMessage): Record<string, unknown> {
     ...(message.replyTo && addresses(message.replyTo).length > 0
       ? { reply_to: addresses(message.replyTo).map(formatAddress) }
       : {}),
-    ...(message.scheduledAt
-      ? {
-          scheduled_at:
-            isDate(message.scheduledAt)
-              ? message.scheduledAt.toISOString()
-              : message.scheduledAt,
-        }
+    ...(message.delay !== undefined
+      ? { scheduled_at: new Date(Date.now() + parseDelay(message.delay, { option: "delay" })).toISOString() }
       : {}),
     subject: message.subject,
     ...(message.tags ? { tags: message.tags } : {}),
@@ -267,23 +268,13 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
   )
     throw emailProviderError("resend", "NOT_CONFIGURED", "endpoint must be a valid HTTP or HTTPS URL.");
   const endpoint = url.href.replace(/\/+$/, "");
-  return {
-    capabilities: resendCapabilities,
-    name: "resend",
-    async send(message, context) {
+  async function send(message: EmailMessage, context: EmailDriverContext): Promise<EmailDriverResult> {
       let body: string;
       let idempotencyKey: string | undefined;
       try {
         message = applyUnsubscribe(message, "resend");
         validateAttachments("resend", message);
         idempotencyKey = validateIdempotencyKey(message.idempotencyKey);
-        if (
-          message.scheduledAt !== undefined &&
-          !isDate(message.scheduledAt) &&
-          message.scheduledAt.trim() === ""
-        ) {
-          throw emailProviderError("resend", "INVALID_OPTIONS", "scheduledAt cannot be empty.");
-        }
         body = JSON.stringify(payload(message));
       } catch (cause) {
         if (isEmailProviderError(cause)) return [cause, undefined];
@@ -372,6 +363,98 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
       return isString(responseBody.id) && responseBody.id.trim() !== ""
         ? [undefined, { at: new Date(), driver: "resend", id: responseBody.id, provider: responseBody }]
         : [emailProviderError("resend", "PROVIDER", "Resend returned no message id."), undefined];
-    },
-  };
+  }
+
+  async function postBatch(
+    payloads: Record<string, unknown>[],
+    context: EmailDriverContext,
+  ): Promise<{ failure: EmailProviderError } | { ids: string[]; errors: Map<number, string> }> {
+    if (context.signal?.aborted)
+      return { failure: emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", { cause: context.signal.reason, retryable: false }) };
+    const controller = new AbortController();
+    const abort = () => controller.abort(context.signal?.reason);
+    context.signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await request(`${endpoint}/emails/batch`, {
+        body: JSON.stringify(payloads),
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+          "x-batch-validation": "permissive",
+        },
+        method: "POST",
+        signal: controller.signal,
+      });
+      const text = await readResponseText(response, controller.signal, false);
+      const body = parseRecord(text);
+      if (!response.ok) return { failure: responseError(response, undefined, body, body.message) };
+      const data = Array.isArray(body.data) ? body.data : [];
+      const errors = new Map<number, string>();
+      for (const item of Array.isArray(body.errors) ? body.errors : []) {
+        if (isRecord(item) && typeof item.index === "number")
+          errors.set(item.index, isString(item.message) ? item.message : "Resend rejected the message.");
+      }
+      const ids = data.map((item) => (isRecord(item) && isString(item.id) ? item.id : ""));
+      return { errors, ids };
+    } catch (cause) {
+      if (isEmailProviderError(cause)) return { failure: cause };
+      if (cancelled(context.signal, cause))
+        return { failure: emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", { cause, retryable: false }) };
+      return { failure: emailProviderError("resend", "NETWORK", "Resend request failed.", { cause }) };
+    } finally {
+      clearTimeout(timer);
+      context.signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  async function sendBatch(
+    messages: readonly EmailMessage[],
+    context: EmailDriverContext,
+  ): Promise<EmailDriverBatchResult> {
+    const result: EmailDriverBatchResult = { created: [], errors: [] };
+    const eligible: { index: number; payload: Record<string, unknown> }[] = [];
+    for (const [index, original] of messages.entries()) {
+      try {
+        const message = applyUnsubscribe(original, "resend");
+        if (message.attachments?.length || message.delay !== undefined) {
+          const [error, sent] = await send(message, context);
+          if (error) result.errors.push({ error, index });
+          else result.created.push({ index, result: sent });
+          continue;
+        }
+        validateAttachments("resend", message);
+        eligible.push({ index, payload: payload(message) });
+      } catch (cause) {
+        result.errors.push({
+          error: isEmailProviderError(cause)
+            ? cause
+            : emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", { cause }),
+          index,
+        });
+      }
+    }
+    for (let start = 0; start < eligible.length; start += BATCH_SIZE) {
+      const chunk = eligible.slice(start, start + BATCH_SIZE);
+      const posted = await postBatch(chunk.map((item) => item.payload), context);
+      if ("failure" in posted) {
+        for (const item of chunk) result.errors.push({ error: posted.failure, index: item.index });
+        continue;
+      }
+      let next = 0;
+      for (const [position, item] of chunk.entries()) {
+        const rejected = posted.errors.get(position);
+        if (rejected !== undefined) {
+          result.errors.push({ error: emailProviderError("resend", "PROVIDER", rejected), index: item.index });
+          continue;
+        }
+        const id = posted.ids[next++];
+        if (id) result.created.push({ index: item.index, result: { at: new Date(), driver: "resend", id } });
+        else result.errors.push({ error: emailProviderError("resend", "PROVIDER", "Resend returned no message id."), index: item.index });
+      }
+    }
+    return result;
+  }
+
+  return { capabilities: resendCapabilities, name: "resend", send, sendBatch };
 }

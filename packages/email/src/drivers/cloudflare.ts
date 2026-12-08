@@ -131,7 +131,7 @@ export default function cloudflareEmailDriver(options: CloudflareEmailDriverOpti
         }
         rejectTransportOwnedHeaders(message.headers);
         const unsupportedPayloads = [
-          ["scheduledAt", "scheduled delivery"],
+          ["delay", "delayed delivery"],
           ["idempotencyKey", "idempotency keys"],
         ] as const;
         for (const [key, description] of unsupportedPayloads) {

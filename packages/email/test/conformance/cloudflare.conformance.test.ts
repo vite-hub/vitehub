@@ -27,7 +27,7 @@ const binding = {
 
 defineEmailConformanceSuite({
   capabilities: cloudflareCapabilities,
-  client: () => createEmail({ driver: cloudflare({ binding }) }),
+  client: definition => createEmail({ ...definition, driver: cloudflare({ binding }) }),
   delivered: () => sent,
   failure: { arm: () => { failNext = true }, code: "EMAIL_PROVIDER_FAILED", retryable: false },
   name: "cloudflare",

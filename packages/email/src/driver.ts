@@ -23,6 +23,7 @@ function withInitialization(driver: EmailDriver): EmailDriver {
       return initialization
     },
     send: (message, context) => driver.send(message, context),
+    ...(driver.sendBatch ? { sendBatch: (messages, context) => driver.sendBatch!(messages, context) } : {}),
   }
 }
 

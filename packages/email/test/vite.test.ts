@@ -257,6 +257,18 @@ describe("hubEmail", () => {
     expect(source).toContain("runWithCloudflareEnv(env,()=>resolveServerEnv(registry))")
   })
 
+  it("passes withIdempotency of the Database to the Email definition", async () => {
+    const root = await createTempProject()
+    const database = join(root, "database.mjs")
+    await writeFile(database, "export const withIdempotency = async () => []\n")
+    const plugin = hubEmail({ driver: "log", databaseImport: database } as Parameters<typeof hubEmail>[0])
+    await resolvePlugin(plugin, root)
+
+    const source = await loadConfiguredDefinition(plugin)
+    expect(source).toContain("idempotency:")
+    expect(source).toContain("withIdempotency")
+  })
+
   it("wires the Cloudflare Email driver to its Worker binding", async () => {
     const root = await createTempProject()
     const plugin = hubEmail({ driver: "cloudflare" })

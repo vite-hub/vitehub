@@ -1,15 +1,17 @@
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { parseDelay } from "@vite-hub/runtime/duration"
 
 import { emailProviderError, isEmailProviderError } from "./provider.ts"
 import { createEmailDriverResolver } from "./driver.ts"
 import { customEmailCapabilities, unresolvedEmailCapabilities } from "./driver-capabilities.ts"
+import { withStoredIdempotency } from "./capabilities.ts"
 import { readTimeout, runWithSendOptions } from "./send-options.ts"
 import { applyUnsubscribe } from "./drivers/shared.ts"
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
 
-import type { ResultError } from "@vite-hub/runtime"
+import type { Duration, ResultError } from "@vite-hub/runtime"
 import type { EmailCapabilities } from "./capabilities.ts"
-import type { EmailClient, EmailDefinition, EmailDriver, EmailDriverResult, EmailError, EmailErrorCode, EmailMessage, EmailProviderError, EmailProviderErrorCode } from "./types.ts"
+import type { EmailBatchResult, EmailClient, EmailDefinition, EmailDriver, EmailDriverResult, EmailError, EmailErrorCode, EmailMessage, EmailProviderError, EmailProviderErrorCode, EmailResult, EmailSendResult } from "./types.ts"
 
 const errorCodes: Record<Exclude<EmailProviderErrorCode, "NOT_CONFIGURED">, Exclude<EmailErrorCode, "EMAIL_OPERATION_UNSUPPORTED" | "EMAIL_TEMPLATE_RENDER_FAILED">> = {
   AUTH: "EMAIL_AUTHENTICATION",
@@ -36,6 +38,7 @@ const removedFields: Record<string, string> = {
   personalizations: "Send one message per recipient with `to`, `cc`, `bcc`, and `subject`.",
   preheader: "Put the preview text at the start of `html`.",
   raw: "Pass `text`, `html`, `headers`, and `attachments`.",
+  scheduledAt: "Use `delay`, a duration such as `\"1h\"`.",
   react: renderFirst,
   sandbox: "Use a test recipient or a test account of the provider.",
   stream: "Remove it.",
@@ -47,6 +50,16 @@ function invalidMessage(message: unknown, driver: string): EmailProviderError | 
   if (!message || typeof message !== "object") return emailProviderError(driver, "INVALID_OPTIONS", "The message must be an object.")
   const removed = Object.entries(message).find(([field, value]) => value !== undefined && Object.hasOwn(removedFields, field))?.[0]
   if (removed) return emailProviderError(driver, "INVALID_OPTIONS", `ViteHub Email does not send \`${removed}\`. ${removedFields[removed]}`)
+  const delay = "delay" in message ? message.delay : undefined
+  if (delay !== undefined) {
+    try {
+      if (typeof delay !== "string") throw new TypeError("delay must be a string.")
+      parseDelay(delay as Duration, { option: "delay" })
+    }
+    catch (cause) {
+      return emailProviderError(driver, "INVALID_OPTIONS", "`delay` must be a duration such as \"1h\".", { cause })
+    }
+  }
   const html = "html" in message ? message.html : undefined
   const text = "text" in message ? message.text : undefined
   if (typeof html !== "string" && typeof text !== "string") return emailProviderError(driver, "INVALID_OPTIONS", "The message has no body. Set `text`, `html`, or both.")
@@ -63,7 +76,7 @@ export function markRetryable(error: ResultError<EmailErrorCode>, retryable: boo
   return Object.assign(error, { retryable })
 }
 
-const optionFlags = ["idempotencyKey", "metadata", "scheduledAt", "tags"] as const
+const optionFlags = ["idempotencyKey", "metadata", "delay", "tags"] as const
 
 function recipientCount(message: EmailMessage): number {
   return [message.to, message.cc, message.bcc].reduce((count, list) => count + (list === undefined ? 0 : Array.isArray(list) ? list.length : 1), 0)
@@ -82,6 +95,18 @@ export function sendError(error: unknown, driver: string): EmailError {
   return markRetryable(emailErrorDiagnostics[errorCodes[error.code]]({ cause: error, driver: error.driver }), error.retryable === true)
 }
 
+const storedTtl = "1d"
+
+function toOutcome(driverName: string, result: EmailDriverResult): EmailResult<EmailSendResult> {
+  const [failure, sent] = result
+  if (failure) return [sendError(failure, driverName), undefined]
+  if (typeof sent.id !== "string" || sent.id.trim().length === 0) {
+    const cause = new Error(`The ${driverName} Email driver returned an invalid message id.`)
+    return [markRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause, driver: driverName }), false), undefined]
+  }
+  return [undefined, { driver: driverName, id: sent.id }]
+}
+
 export function createEmail(options: EmailDefinition): EmailClient {
   return createEmailClient(options)
 }
@@ -90,11 +115,63 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
   if (!options || typeof options !== "object" || !Object.hasOwn(options, "driver")) throw emailErrorDiagnostics.EMAIL_INVALID_DRIVER({ problem: "definition" })
   const resolveDriver = createEmailDriverResolver(options.driver)
   const declared = options.capabilities ?? (typeof options.driver === "function" ? undefined : options.driver.capabilities ?? customEmailCapabilities)
+  const store = options.idempotency
+  const derived = new WeakMap<EmailCapabilities, EmailCapabilities>()
+  const withStore = (capabilities: EmailCapabilities): EmailCapabilities => {
+    if (!store || capabilities === unresolvedEmailCapabilities) return capabilities
+    const stored = derived.get(capabilities) ?? withStoredIdempotency(capabilities)
+    derived.set(capabilities, stored)
+    return stored
+  }
   let resolved: EmailCapabilities | undefined
+
+  async function resolve(signal: AbortSignal | undefined): Promise<{ driver: EmailDriver, native: EmailCapabilities }> {
+    const capture = testDriver?.()
+    const configured = capture && declared ? capture : await resolveDriver()
+    signal?.throwIfAborted()
+    const driver = capture ?? configured
+    const native = declared ?? configured.capabilities ?? customEmailCapabilities
+    resolved = native
+    return { driver, native }
+  }
+
+  function precheck(message: EmailMessage, driver: string, native: EmailCapabilities): EmailError | undefined {
+    const invalid = invalidMessage(message, driver)
+    if (invalid) return sendError(invalid, driver)
+    const capabilities = withStore(native)
+    const unsupported = unsupportedOption(message, capabilities)
+    return unsupported ? markRetryable(unsupportedOperation("EMAIL", capabilities, unsupported), false) : undefined
+  }
+
+  async function deliver(driver: EmailDriver, native: EmailCapabilities, message: EmailMessage, signal: AbortSignal | undefined): Promise<EmailDriverResult> {
+    const key = message.idempotencyKey
+    const stored = key !== undefined && !native.idempotencyKey && store !== undefined
+    const outgoing = { ...message }
+    if (stored) delete outgoing.idempotencyKey
+    const run = async () => await driver.send(applyUnsubscribe(outgoing, driver.name), { attempt: 1, driver: driver.name, meta: {}, signal })
+    if (!stored) return await run()
+    let failure: EmailProviderError | undefined
+    try {
+      const [storeError, sent] = await store(`email:${key}`, async () => {
+        const [error, data] = await run()
+        if (error) {
+          failure = error
+          throw error
+        }
+        return { at: data.at.toISOString(), driver: data.driver, id: data.id }
+      }, { ttl: storedTtl })
+      if (storeError) return [emailProviderError(driver.name, "PROVIDER", "The idempotency key is in use or the Database failed.", { cause: storeError, retryable: true }), undefined]
+      return [undefined, { at: new Date(sent.at), driver: sent.driver, id: sent.id }]
+    }
+    catch (error) {
+      if (failure && error === failure) return [failure, undefined]
+      throw error
+    }
+  }
 
   return {
     get capabilities() {
-      return declared ?? resolved ?? unresolvedEmailCapabilities
+      return withStore(declared ?? resolved ?? unresolvedEmailCapabilities)
     },
     async send(message, sendOptions) {
       const timeout = readTimeout(sendOptions)
@@ -107,36 +184,84 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
           () => driverName,
           () => !delivering,
           async (signal): Promise<{ early: EmailError } | { result: EmailDriverResult }> => {
-            const capture = testDriver?.()
-            const configured = capture && declared ? capture : await resolveDriver()
-            signal?.throwIfAborted()
-            const driver = capture ?? configured
+            const { driver, native } = await resolve(signal)
             driverName = driver.name
-            const capabilities = declared ?? configured.capabilities ?? customEmailCapabilities
-            resolved = capabilities
-            const invalid = invalidMessage(message, driver.name)
-            if (invalid) return { early: sendError(invalid, driverName) }
-            const unsupported = unsupportedOption(message, capabilities)
-            if (unsupported) return { early: markRetryable(unsupportedOperation("EMAIL", capabilities, unsupported), false) }
+            const early = precheck(message, driver.name, native)
+            if (early) return { early }
             await driver.initialize?.()
             signal?.throwIfAborted()
-            const preparedMessage = applyUnsubscribe(message, driver.name)
             delivering = true
-            return { result: await driver.send(preparedMessage, { attempt: 1, driver: driver.name, meta: {}, signal }) }
+            return { result: await deliver(driver, native, message, signal) }
           },
         )
         if ("early" in outcome) return [outcome.early, undefined]
-        const [failure, sent] = outcome.result
-        if (failure) return [sendError(failure, driverName), undefined]
-        if (typeof sent.id !== "string" || sent.id.trim().length === 0) {
-          const cause = new Error(`The ${driverName} Email driver returned an invalid message id.`)
-          return [markRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause, driver: driverName }), false), undefined]
-        }
-        return [undefined, { driver: driverName, id: sent.id }]
+        return toOutcome(driverName, outcome.result)
       }
       catch (error) {
         return [sendError(error, driverName), undefined]
       }
+    },
+    async sendBatch(messages, sendOptions) {
+      const timeout = readTimeout(sendOptions)
+      const created: EmailBatchResult["created"] = []
+      const errors: EmailBatchResult["errors"] = []
+      const settled = new Set<number>()
+      const settle = (index: number, outcome: EmailResult<EmailSendResult>) => {
+        settled.add(index)
+        const [error, data] = outcome
+        if (error) errors.push({ error, index })
+        else created.push({ ...data, index })
+      }
+      let driverName = "unknown"
+      let delivering = false
+      try {
+        await runWithSendOptions(sendOptions, timeout, () => driverName, () => !delivering, async (signal) => {
+          const { driver, native } = await resolve(signal)
+          driverName = driver.name
+          const batched: number[] = []
+          const single: number[] = []
+          messages.forEach((message, index) => {
+            const early = precheck(message, driver.name, native)
+            if (early) settle(index, [early, undefined])
+            else if (message.idempotencyKey === undefined && driver.sendBatch) batched.push(index)
+            else single.push(index)
+          })
+          await driver.initialize?.()
+          signal?.throwIfAborted()
+          delivering = true
+          const prepared: { index: number, message: EmailMessage }[] = []
+          for (const index of batched) {
+            try {
+              prepared.push({ index, message: applyUnsubscribe(messages[index]!, driver.name) })
+            }
+            catch (error) {
+              settle(index, [sendError(error, driver.name), undefined])
+            }
+          }
+          if (prepared.length > 0 && driver.sendBatch) {
+            const result = await driver.sendBatch(prepared.map(item => item.message), { attempt: 1, driver: driver.name, meta: {}, signal })
+            for (const item of result.created) settle(prepared[item.index]!.index, toOutcome(driver.name, [undefined, item.result]))
+            for (const item of result.errors) settle(prepared[item.index]!.index, [sendError(item.error, driver.name), undefined])
+          }
+          for (const index of single) {
+            signal?.throwIfAborted()
+            try {
+              settle(index, toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal)))
+            }
+            catch (error) {
+              if (signal?.aborted) throw error
+              settle(index, [sendError(error, driver.name), undefined])
+            }
+          }
+        })
+      }
+      catch (error) {
+        const failure = sendError(error, driverName)
+        messages.forEach((_message, index) => {
+          if (!settled.has(index)) settle(index, [failure, undefined])
+        })
+      }
+      return { created: created.sort((a, b) => a.index - b.index), errors: errors.sort((a, b) => a.index - b.index) }
     },
   }
 }

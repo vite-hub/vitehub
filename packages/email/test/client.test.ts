@@ -23,7 +23,7 @@ const message: EmailMessage = {
   headers: { "X-Trace-Id": "trace-1" },
   html: "<p>Hello</p>",
   replyTo: "support@example.com",
-  scheduledAt: new Date("2026-08-09T15:00:00.000Z"),
+  delay: "1h",
   subject: "Welcome",
   tags: [{ name: "kind", value: "welcome" }],
   text: "Hello",

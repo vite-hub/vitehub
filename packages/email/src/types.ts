@@ -1,4 +1,4 @@
-import type { Duration, ResultError } from "@vite-hub/runtime"
+import type { Duration, Result, ResultError } from "@vite-hub/runtime"
 import type { EmailCapabilities } from "./capabilities.ts"
 
 export type MaybePromise<T> = T | Promise<T>
@@ -46,15 +46,18 @@ export interface EmailEnvelope {
   headers?: Record<string, string>
   attachments?: readonly EmailAttachment[]
   tags?: readonly EmailTag[]
+  /** Sends one message for each key. Native on Resend. With a Database, other drivers keep the key for one day. */
   idempotencyKey?: string
-  scheduledAt?: string | Date
+  /** Sends the message after this time, such as `"1h"`. Native on Resend, which accepts up to 30 days. */
+  delay?: Duration
   unsubscribe?: EmailUnsubscribeOptions
   metadata?: Record<string, string>
 }
 
 /**
- * A message that ViteHub Email sends. `tags`, `metadata`, `scheduledAt`, and `idempotencyKey` are sent only by the
- * Resend driver. The Cloudflare Email driver rejects them.
+ * A message that ViteHub Email sends. `tags`, `metadata`, and `delay` are sent only by the Resend driver.
+ * `idempotencyKey` works on every driver when the app has a Database. Read `email.capabilities` to see what the driver
+ * accepts.
  */
 export type EmailMessage = EmailBody & EmailEnvelope
 
@@ -159,10 +162,21 @@ export interface EmailDriver {
   readonly capabilities?: EmailCapabilities
   initialize?: () => MaybePromise<void>
   send: (message: EmailMessage, context: EmailDriverContext) => MaybePromise<EmailDriverResult>
+  /** Sends many messages in one request. Without it, `email.sendBatch()` sends them one by one. */
+  sendBatch?: (messages: readonly EmailMessage[], context: EmailDriverContext) => MaybePromise<EmailDriverBatchResult>
 }
 
 export type EmailDriverFactory = () => MaybePromise<EmailDriver>
 export type EmailDriverSource = EmailDriver | EmailDriverFactory
+
+/** The result of `driver.sendBatch()`. `index` is the position of the message in the list that the driver got. */
+export interface EmailDriverBatchResult {
+  created: { index: number, result: EmailProviderResult }[]
+  errors: { index: number, error: EmailProviderError }[]
+}
+
+/** Runs `fn` once for `key`. `withIdempotency()` of `vite-hub/database` has this contract. */
+export type EmailIdempotencyStore = <T>(key: string, fn: () => Promise<T>, options: { ttl: Duration }) => Promise<Result<T>>
 
 export interface EmailSendResult {
   driver: string
@@ -173,6 +187,8 @@ export interface EmailDefinition {
   driver: EmailDriverSource
   /** What a driver factory can do. Set it when `driver` is a function, because `email.capabilities` cannot call the factory. */
   capabilities?: EmailCapabilities
+  /** Lets `idempotencyKey` work on drivers that have no native key. `vitehub()` sets it when the app has a Database. */
+  idempotency?: EmailIdempotencyStore
 }
 
 /** Codes that `send()` returns in the `[error, data]` tuple. Config errors throw instead. */
@@ -199,6 +215,12 @@ export type EmailResult<TData> =
   | [error: EmailError, data: undefined]
   | [error: undefined, data: TData]
 
+/** What `sendBatch()` returns. `index` is the position of the message in the list that you passed. */
+export interface EmailBatchResult {
+  created: (EmailSendResult & { index: number })[]
+  errors: { index: number, error: EmailError }[]
+}
+
 /** The options of `send()`. */
 export interface EmailSendOptions {
   /** Stops the send when it aborts. `send()` returns `EMAIL_PROVIDER_FAILED`, and the provider can have accepted the message. */
@@ -217,4 +239,11 @@ export interface EmailClient<TMessage = EmailMessage> {
    * duration throws `RUNTIME_DURATION_INVALID`.
    */
   send: (message: TMessage, options?: EmailSendOptions) => Promise<EmailResult<EmailSendResult>>
+  /**
+   * Sends many messages and returns `{ created, errors }`, one entry for each message. Resend sends up to 100 messages in
+   * one request. Other drivers send them one by one. A message with an `idempotencyKey` is sent on its own. When the
+   * `signal` aborts or the `timeout` passes, the messages that were not sent get the error, and the provider can have
+   * accepted one that was in flight.
+   */
+  sendBatch: (messages: readonly TMessage[], options?: EmailSendOptions) => Promise<EmailBatchResult>
 }
