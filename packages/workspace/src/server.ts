@@ -325,6 +325,7 @@ export async function readWorkspaceFileResponse<Name extends WorkspaceName>(
 
   const workspace = await resolveWorkspace(options.workspace)
   try {
+    // SAFETY: `filePath` passed `normalizeSafeWorkspacePath()` and `allow`, and the Workspace checks the path again.
     const [content, stat] = await Promise.all([
       workspace.fs.readFile(filePath as never, { encoding: "binary" }).then(value => workspaceValue<Uint8Array>(value)),
       workspace.fs.stat(filePath as never).then(value => workspaceValue(value)),
