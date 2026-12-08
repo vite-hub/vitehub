@@ -18,7 +18,7 @@ The section opens on the dashboard:
 - **Needs publishing** lists each unpublished change, newest first. **Publish** in the header publishes all of them, exactly as shown. Writers see the list without the button.
 - **Scheduled** lists [scheduled publishes](/docs/content/scheduling), soonest first, if any.
 - **Recent activity** shows who saved, deleted, restored, or published which document, and when. It shows the latest eight. **Show all** shows the rest.
-- **Collections** lists each collection with its draft, changed, and published counts, and **New** when you may edit it. A last **Settings** row counts the singletons and opens the Settings page.
+- **Collections** lists each collection with its draft, changed, and published counts, and **New** when you may edit it. Under each collection, the three documents changed last link to their editors with the time of the change. A last **Settings** row counts the singletons and opens the Settings page.
 
 The sidebar lists the dashboard, each collection with its draft and changed counts, and **Settings** and **Media** under **Manage**. **Settings** appears when you define a [singleton](/docs/content/configure#singletons-and-data-files), and lists each one with its state. Singletons are not listed with the collections. Lists name a singleton by its `label`, not its file name. **Media** appears when Blob is on and opens the [media library](#media-library).
 

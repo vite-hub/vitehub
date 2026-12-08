@@ -24,6 +24,7 @@ import type {
   ViteHubConsoleDocumentSearchResult,
   ViteHubConsoleDocumentSchedule,
   ViteHubConsoleDocumentScheduled,
+  ViteHubConsoleDocumentRecent,
   ViteHubConsoleDocumentScheduledChange,
   ViteHubConsoleDocumentPresence,
   ViteHubConsoleDocumentSession,
@@ -53,6 +54,7 @@ const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report"
 const documentStates: readonly ViteHubConsoleDocumentState[] = ["draft", "published", "changed", "deleted"]
 const maximumListLimit = 200
 const maximumActivity = 50
+const maximumRecent = 3
 const maximumActivityScanPerRef = 500
 const maximumSearchLimit = 50
 const maximumReferencePathnames = 100
@@ -902,7 +904,15 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           const scheduled: ViteHubConsoleDocumentScheduledChange[] = withSchedule
             .flatMap(status => status.schedule ? [{ id: status.id, title: titleOf(collection, found.get(status.id)?.data, status.id), schedule: scheduleView(status.schedule) }] : [])
             .sort((left, right) => left.schedule.at.localeCompare(right.schedule.at) || left.id.localeCompare(right.id))
-          return { name: collection.name, states, changes, scheduled }
+          const recent: ViteHubConsoleDocumentRecent[] = []
+          for (const entry of activity) {
+            for (const document of entry.documents) {
+              if (document.collection !== collection.name || recent.length === maximumRecent || recent.some(item => item.id === document.id)) continue
+              const state = byId.get(document.id)?.state
+              if (state && state !== "deleted" && visible.includes(document.id)) recent.push({ id: document.id, title: titleOf(collection, found.get(document.id)?.data, document.id), updatedAt: entry.createdAt })
+            }
+          }
+          return { name: collection.name, states, changes, scheduled, recent }
         }))
         const visibleActivity = activity.flatMap((entry) => {
           const documents = entry.documents.filter(document => readableMentions.get(document.collection)?.has(document.id))
