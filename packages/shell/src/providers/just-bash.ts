@@ -2,7 +2,7 @@ import type { BashOptions, CommandName, ExecResult } from "just-bash/browser"
 import type { IFileSystem } from "just-bash"
 
 import { analyzeShellCommand } from "../command/analyze.ts"
-import { justBashCapabilities } from "../capabilities.ts"
+import { justBashCapabilitiesFor } from "../internal/capabilities.ts"
 
 import type {
   ShellBoundary,
@@ -85,7 +85,7 @@ export function createJustBashDriver(options: JustBashDriverOptions): ShellDrive
   return {
     analyze: analyzeShellCommand,
     boundary,
-    capabilities: justBashCapabilities(options.fs.writeFs),
+    capabilities: justBashCapabilitiesFor(options.fs.writeFs),
     async exec(command: string, execOptions: ShellDriverExecOptions = {}) {
       const cwd = execOptions.cwd ?? options.cwd ?? "/workspace"
       const result = await withDriverTimeout(command, { ...execOptions, cwd }, async (runOptions) => {

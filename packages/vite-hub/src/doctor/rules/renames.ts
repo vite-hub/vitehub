@@ -1,8 +1,8 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
+import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow, TupleResult } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
-import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, parentOf, propertyName, unwrap } from "../ast.ts"
+import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectProperty, parentOf, propertyName, semanticParent, unwrap } from "../ast.ts"
 import type { Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 
@@ -18,6 +18,7 @@ const errorCodeRows = new Map(rowsOf("renamed-error-code").map(row => [row.from,
 const methodRows = rowsOf("renamed-method")
 const removedMethodRows = rowsOf("removed-method")
 const contextFieldRows = rowsOf("context-field")
+const tupleRows = rowsOf("tuple-result")
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -289,6 +290,93 @@ export function renamedMethodVisitors(ctx: RuleContext, r: Resolver, imports: (m
       if (!isNodeType(object, "ObjectExpression") || owner?.type !== "Property" || propertyName(owner) === undefined) return
       const row = rows.find(entry => entry.receiver === propertyName(owner) && entry.from === propertyName(node))
       if (row && isNode(node)) reportMethod(ctx, row, node.key)
+    },
+  }
+}
+
+type TupleOwner = { module: string, use: string, path: string[] }
+
+function extend(owner: TupleOwner | undefined, segment: string | undefined): TupleOwner | undefined {
+  return owner && segment ? { ...owner, path: [...owner.path, segment] } : undefined
+}
+
+function tupleOwner(r: Resolver, node: unknown, seen: Set<unknown>): TupleOwner | undefined {
+  const target = unwrap(node)
+  if (seen.has(target)) return
+  seen.add(target)
+  if (isNodeType(target, "CallExpression")) {
+    const entry = r.callee(target)
+    return entry && entry.path.length === 0 ? { module: entry.module, use: entry.name, path: [] } : undefined
+  }
+  if (isNodeType(target, "MemberExpression")) return extend(tupleOwner(r, target.object, seen), memberName(target))
+  if (!isIdentifier(target)) return
+  const declaration = r.binding(target)?.declaration
+  if (!isNodeType(declaration, "VariableDeclarator") || parentOf(declaration)?.kind !== "const") return
+  const { id } = declaration
+  if (isIdentifier(id)) return tupleOwner(r, declaration.init, seen)
+  if (isNodeType(id, "ObjectPattern") && Array.isArray(id.properties)) {
+    const property = id.properties.find(entry => isNode(entry) && isIdentifier(entry.value, target.name))
+    return extend(tupleOwner(r, declaration.init, seen), propertyName(property))
+  }
+  if (!isNodeType(id, "ArrayPattern") || !Array.isArray(id.elements) || !isIdentifier(id.elements[1], target.name)) return
+  const awaited = unwrap(declaration.init)
+  const call = unwrap(isNodeType(awaited, "AwaitExpression") ? awaited.argument : undefined)
+  const callee = isNodeType(call, "CallExpression") ? unwrap(call.callee) : undefined
+  const method = memberName(callee)
+  return isNodeType(callee, "MemberExpression") && method ? extend(tupleOwner(r, callee.object, seen), `${method}()`) : undefined
+}
+
+function tupleCall(r: Resolver, call: unknown): { row: TupleResult, label: string } | undefined {
+  if (!isNodeType(call, "CallExpression")) return
+  const direct = r.callee(call)
+  const own = direct && direct.path.length === 0 ? tupleRows.find(row => !row.methods && row.module === direct.module && row.use === direct.name) : undefined
+  if (own) return { row: own, label: own.use }
+  const callee = unwrap(call.callee)
+  const method = memberName(callee)
+  const owner = isNodeType(callee, "MemberExpression") && method ? tupleOwner(r, callee.object, new Set()) : undefined
+  if (!owner || !method) return
+  const receiver = owner.path.join(".")
+  const row = tupleRows.find(entry => entry.module === owner.module && entry.use === owner.use && (entry.receiver ?? "") === receiver && entry.methods?.includes(method))
+  return row && { row, label: (memberPath(callee) ?? [...owner.path, method]).join(".") }
+}
+
+function usedAsValue(node: unknown): boolean {
+  const { parent, child } = semanticParent(node)
+  if (!parent) return false
+  switch (parent.type) {
+    case "VariableDeclarator":
+      return parent.init === child && !isNodeType(parent.id, "ArrayPattern")
+    case "AssignmentExpression":
+      return parent.right === child && !isNodeType(parent.left, "ArrayPattern")
+    case "IfStatement":
+    case "WhileStatement":
+    case "DoWhileStatement":
+    case "ForStatement":
+    case "ConditionalExpression":
+      return parent.test === child
+    case "LogicalExpression":
+      return parent.left === child
+    case "UnaryExpression":
+      return parent.operator !== "void"
+    case "BinaryExpression":
+    case "TemplateLiteral":
+      return true
+    case "MemberExpression":
+      return parent.object === child && !(parent.computed === true && numberValue(parent.property) !== undefined)
+    default:
+      return false
+  }
+}
+
+export function tupleResultVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
+  return {
+    AwaitExpression(node) {
+      const found = isNodeType(node, "AwaitExpression") ? tupleCall(r, unwrap(node.argument)) : undefined
+      if (!found || !usedAsValue(node)) return
+      ctx.report(diagnostics.VHUB0033({
+        why: `\`${found.label}()\` of \`vite-hub/${found.row.module}\` returns \`[error, data]\`. An array is always truthy, so a check on it always passes and its fields are undefined.`,
+        fix: `Destructure the result: \`const [error, data] = await ${found.label}(...)\`. Check \`error\` first, then use \`data\`.`,
+      }), { range: ctx.range(node) })
     },
   }
 }

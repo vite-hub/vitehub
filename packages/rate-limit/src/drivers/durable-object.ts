@@ -1,6 +1,7 @@
 import { toResultError } from "@vite-hub/runtime"
 
-import { durableObjectRateLimitCapabilities, rateLimitAlgorithmsOf } from "../capabilities.ts"
+import { durableObjectRateLimitCapabilities } from "../capabilities.ts"
+import { rateLimitAlgorithmsOf } from "../internal/algorithms.ts"
 import { rateLimitDurableObjectName } from "../internal/durable-object-counter.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
