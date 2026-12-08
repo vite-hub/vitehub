@@ -2,6 +2,7 @@ import { createServer } from "node:http"
 import { once } from "node:events"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { ok } from "./result.ts"
 
 import { createBrowser } from "../src/client.ts"
 import { cdp } from "../src/controllers/cdp.ts"
@@ -84,8 +85,8 @@ describe("cdpBrowser", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const { sockets, dispose } = stubSocket()
     dispose.mockReturnValueOnce("fail").mockReturnValueOnce("stall")
-    const session = await createBrowser({ driver: cdpBrowser({ url: "wss://chromium.example?token=fixture" }) }).open()
-    const control = await session.attach(cdp())
+    const session = await ok(createBrowser({ driver: cdpBrowser({ url: "wss://chromium.example?token=fixture" }) }).open())
+    const control = await ok(session.attach(cdp()))
     expect(control.client.preferredTargetId).toBe("target-1")
     await control.release()
     expect(sockets).toHaveLength(1)
@@ -128,15 +129,15 @@ describe.skipIf(!findChromiumExecutable())("shared Chromium", () => {
         const socket = new URL(chromium.connection.endpoint)
         const driver = cdpBrowser({ url: endpointType === "HTTP" ? `http://${socket.host}` : socket.href })
         const browser = createBrowser({ driver })
-        const first = await browser.open()
-        const firstControl = await first.attach(cdp())
+        const first = await ok(browser.open())
+        const firstControl = await ok(first.attach(cdp()))
         try {
           const firstPage = await attachCDPPage(firstControl.client)
           await firstPage.page.goto(url)
           await firstPage.send("Runtime.evaluate", { expression: "document.cookie = 'session=first'" })
           {
-            const second = await browser.open()
-            const secondControl = await second.attach(cdp())
+            const second = await ok(browser.open())
+            const secondControl = await ok(second.attach(cdp()))
             try {
               expect(secondControl.client.preferredTargetId).not.toBe(firstControl.client.preferredTargetId)
               const secondPage = await attachCDPPage(secondControl.client)

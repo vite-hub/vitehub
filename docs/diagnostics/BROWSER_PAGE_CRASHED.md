@@ -18,8 +18,10 @@ On Cloudflare, open the session with full Chromium on Browser Run:
 import { defineBrowser } from 'vite-hub/browser'
 
 export default defineBrowser({
-  handler: async (input: { url: string }, { browser }) => {
-    const { page } = await browser.open({ require: ['fullChromium'] })
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open({ require: ['fullChromium'] })
+    if (error) throw error
+    const { page } = session
     await page.goto(input.url)
     return await page.content()
   },

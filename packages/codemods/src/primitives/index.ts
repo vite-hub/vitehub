@@ -89,7 +89,7 @@ function isContextReceiver(path: NodePath, object: Node, row: Extract<RenameRow,
   const bound = member
     ? context === binding.identifier
     : context?.type === "ObjectPattern" && context.properties.some(property => property.type === "ObjectProperty" && propertyKey(property) === row.receiver && property.value === binding.identifier)
-  const call = bound ? optionCall(handler, ["handler"]) : undefined
+  const call = bound ? optionCall(handler, ["handler", "run"]) : undefined
   return call?.isCallExpression() === true && importedFunction(call, call.node.callee, row.module, row.definition)
 }
 

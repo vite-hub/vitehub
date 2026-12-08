@@ -587,7 +587,7 @@ export interface FsBlobStoreConfig {
 export interface VercelBlobStoreConfig extends HostedBlobStoreConfig {
   access?: "private" | "public"
   allowOverwrite?: boolean
-  downloadTimeoutMs?: number
+  downloadTimeout?: Duration
   driver: "vercel"
   token?: string
 }

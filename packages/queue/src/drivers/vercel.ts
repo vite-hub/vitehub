@@ -131,7 +131,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
     throw queueErrorDiagnostics.QUEUE_VERCEL_SDK_INVALID()
   }
   return {
-    provider: "vercel",
+    driver: "vercel",
     native: client,
     topic,
     async send(payload, options) {

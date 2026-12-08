@@ -147,13 +147,15 @@ describe("vitehub/no-module-scope-dispatch", () => {
         'import { useQueue } from "vite-hub/queue"',
         'import { useWorkflow } from "vite-hub/workflow"',
         'import { useSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useBrowser } from "vite-hub/browser"',
         'await useQueue("warmup").send({})',
         'const queue = useQueue("warmup")',
         "queue.sendBatch([])",
         'useWorkflow("sync").defer({})',
         'await useSandboxTask("warmup").run({})',
+        'await useBrowser("warmup").run({})',
       ].join("\n"),
-    })).toEqual(["VHUB0017", "VHUB0017", "VHUB0017", "VHUB0017"])
+    })).toEqual(["VHUB0017", "VHUB0017", "VHUB0017", "VHUB0017", "VHUB0017"])
   })
 
   it("accepts dispatch calls in handlers and test files, and a useQueue() client at module scope", async () => {
@@ -173,27 +175,29 @@ describe("vitehub/no-destructure-non-tuples", () => {
         'import { useWorkflow } from "vite-hub/workflow"',
         'import { useQueue } from "vite-hub/queue"',
         'import { useSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useBrowser } from "vite-hub/browser"',
         "export async function run() {",
         '  const [workflowError, workflow] = useWorkflow("onboard")',
         '  const [error, queue] = useQueue("welcome-email")',
         '  const [awaitedError, awaited] = await useQueue("welcome-email")',
         '  const [taskError, task] = useSandboxTask("resize")',
-        "  return { workflowError, workflow, error, queue, awaitedError, awaited, taskError, task }",
+        '  const [browserError, browser] = useBrowser("page")',
+        "  return { workflowError, workflow, error, queue, awaitedError, awaited, taskError, task, browserError, browser }",
         "}",
       ].join("\n"),
-    })).toEqual(Array(4).fill("VHUB0018"))
+    })).toEqual(Array(5).fill("VHUB0018"))
   })
 
   it("accepts the tuple form of the calls that returned their value before", async () => {
     expect(await codes(noDestructureNonTuples, {
       "server/api/a.ts": [
         'import { listAuthEvents } from "vite-hub/auth/server"',
-        'import { runBrowser, runBrowserContent } from "vite-hub/browser"',
+        'import { useBrowser } from "vite-hub/browser"',
         'import { typesafe } from "vite-hub/gateways"',
         "export async function run() {",
         "  const [eventsError, events] = await listAuthEvents({})",
-        '  const [browserError, page] = await runBrowser("page-html", {})',
-        '  const [contentError, html] = await runBrowserContent("https://example.com")',
+        '  const [browserError, page] = await useBrowser("page-html").run({})',
+        '  const [contentError, html] = await useBrowser().content("https://example.com")',
         '  const [askError, answers] = await typesafe().ask("text", {})',
         "  return { eventsError, events, browserError, page, contentError, html, askError, answers }",
         "}",

@@ -38,7 +38,7 @@ async function runWithStore<T>(flags: QueueCapabilities, operation: "jobs" | "st
   }
   catch (error) {
     if (isQueueError(error, ["QUEUE_JOBS_CURSOR_INVALID"])) return [error, undefined]
-    return [queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause: error, operation, provider: store.provider }), undefined]
+    return [queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause: error, operation, provider: store.driver }), undefined]
   }
 }
 
