@@ -64,13 +64,12 @@
     },
     "./fetch": {
       "types": "./dist/fetch.d.ts",
-      "import": "./dist/fetch.js",
+      "workerd": "./dist/fetch.js",
+      "worker": "./dist/fetch.js",
+      "browser": "./dist/fetch.js",
+      "edge-light": "./dist/fetch.js",
+      "node": "./dist/fetch.node.js",
       "default": "./dist/fetch.js"
-    },
-    "./fetch.node": {
-      "types": "./dist/fetch.node.d.ts",
-      "import": "./dist/fetch.node.js",
-      "default": "./dist/fetch.node.js"
     },
     "./grammar": {
       "types": "./dist/grammar.d.ts",
