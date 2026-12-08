@@ -356,7 +356,6 @@ function toBlobObject(
   const metadataSize = envelope === "files-sdk"
     ? metadata.__size
     : envelope === "legacy" ? metadata.size : undefined
-  const size = metadataSize ?? 0
   const uploadedAt = envelope === "files-sdk"
     ? new Date(metadata.__lastModified!)
     : envelope === "legacy" ? new Date(metadata.uploadedAt!) : new Date(0)
@@ -365,7 +364,7 @@ function toBlobObject(
     etag,
     metadata: customMetadata,
     pathname,
-    size,
+    ...(metadataSize === undefined ? {} : { size: metadataSize }),
     uploadedAt,
   }
 }

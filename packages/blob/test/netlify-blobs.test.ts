@@ -455,9 +455,9 @@ describe("Netlify Blobs driver", () => {
 
     expect(head).toMatchObject({
       metadata: metadata,
-      size: 0,
       uploadedAt: new Date(0),
     })
+    expect(head).not.toHaveProperty("size")
     expect(listed.items[0]).toMatchObject({
       metadata: {},
       size: 7,
@@ -486,9 +486,9 @@ describe("Netlify Blobs driver", () => {
         size: "large",
         uploadedAt: "eventually",
       },
-      size: 0,
       uploadedAt: new Date(0),
     })
+    expect(result).not.toHaveProperty("size")
   })
 
   it("lists only what the list answer holds", async () => {

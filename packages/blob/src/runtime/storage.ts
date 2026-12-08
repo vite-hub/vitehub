@@ -215,9 +215,9 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       return error ? [error, undefined] : [undefined, withServedMultipartUrl(name, upload)]
     },
     delete: deleteObjects,
-    async get(pathname) {
+    async get(pathname, options) {
       const [error, storage] = await resolveStorageResult("get", name)
-      return error ? [error, undefined] : storage.get(pathname)
+      return error ? [error, undefined] : storage.get(pathname, options)
     },
     async head(pathname) {
       const [resolutionError, storage] = await resolveStorageResult("head", name)

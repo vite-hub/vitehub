@@ -12,12 +12,13 @@ export { createLazyBlobMedia } from "./media/lazy.ts"
 export { blobStoreMode, readonlyBlobStorage } from "./readonly.ts"
 
 import { parseDuration } from "@vite-hub/runtime"
+import { readBody } from "@vite-hub/runtime/body"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { byteRangeBounds } from "./internal/byte-range.ts"
 import type { Result } from "@vite-hub/runtime"
 
 import type { BlobCapabilities } from "./capabilities.ts"
-import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
+import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobGetOptions, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
 import type { BlobImagesOptions, BlobImageTransformer } from "./media/types.ts"
 import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
 import { blobDriverCapabilities } from "./internal/driver-capabilities.ts"
@@ -373,11 +374,34 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       ))
     },
     delete: deleteObjects,
-    async get(pathname: string) {
+    async get(pathname: string, { maxBytes }: BlobGetOptions = {}) {
       const [pathError, normalizedPathname] = checkRequestPathname(pathname)
       if (pathError) return [pathError, undefined]
+      if (maxBytes !== undefined && !(Number.isSafeInteger(maxBytes) && maxBytes >= 0))
+        return [blobErrors.BLOB_READ_LIMIT_INVALID({ maxBytes: String(maxBytes) }), undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
-      return blobResult("get", store, () => driver.get(normalizedPathname))
+      if (maxBytes === undefined) return blobResult("get", store, () => driver.get(normalizedPathname))
+      return blobResult("get", store, async () => {
+        const tooLarge = () => blobErrors.BLOB_READ_TOO_LARGE({ maxBytes, pathname: normalizedPathname })
+        if (driver.getStream) {
+          const read = await driver.getStream(normalizedPathname)
+          if (!read) return null
+          if (read.object.size > maxBytes) {
+            await read.body.cancel()
+            throw tooLarge()
+          }
+          const bytes = await readBody(new Response(read.body), { as: "bytes", maxBytes }).catch((error: unknown) => {
+            throw Reflect.get(Object(error), "code") === "RUNTIME_BODY_TOO_LARGE" ? tooLarge() : error
+          })
+          return new Blob([bytes], { type: read.object.contentType ?? "" })
+        }
+        const object = await driver.head(normalizedPathname)
+        if (!object) return null
+        if (object.size !== undefined && object.size > maxBytes) throw tooLarge()
+        const file = await driver.get(normalizedPathname)
+        if (file && file.size > maxBytes) throw tooLarge()
+        return file
+      })
     },
     async stream(pathname, options = {}) {
       const [pathError, normalizedPathname] = checkRequestPathname(pathname)
