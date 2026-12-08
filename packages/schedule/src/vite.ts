@@ -70,7 +70,7 @@ const generatedNitroProviderRegistry = ".vitehub/nitro/schedule/provider-registr
 const generatedNitroStaticRegistry = ".vitehub/nitro/schedule/static-registry.js"
 const generatedNitroStartedRegistry = ".vitehub/nitro/schedule/started-registry.js"
 const generatedNitroInventoryRegistry = ".vitehub/nitro/schedule/inventory-registry.js"
-const defaultCatchUpMs = 60 * 60 * 1000
+const defaultCatchUp: Duration = "1h"
 const generatedNitroScheduleModule = "./.vitehub/nitro/schedule/module.mjs"
 const generatedNitroNetlifyEntry = ".vitehub/nitro/schedule/netlify-entry.mjs"
 const generatedNitroScheduleRunner = ".vitehub/nitro/schedule/runner.mjs"
@@ -79,12 +79,12 @@ const generatedNitroVercelRoutes = ".vitehub/nitro/schedule/vercel"
 const mergeNoExternal = createNoExternalMerger(schedulePackageName)
 
 export interface ScheduleProcessRuntimeOptions {
-  catchUpMs?: number
+  catchUp?: Duration
   concurrency?: number
   driver: "process"
-  intervalMs?: number
-  /** Milliseconds that a server holds an occurrence after it stops, before another server may run it. Defaults to `60000`. */
-  leaseTtlMs?: number
+  interval?: Duration
+  /** How long a server holds an occurrence after it stops, before another server may run it. Defaults to `"1m"`. */
+  leaseTtl?: Duration
   prefix?: string
 }
 
@@ -175,6 +175,14 @@ function resolveSchedulePluginRoots(root: string, options: Pick<ScheduleOptions,
   return { projectRoot: resolvedProjectRoot, viteRoot: resolvedViteRoot }
 }
 
+function durationOption(value: unknown, option: string): Duration | undefined {
+  if (value === undefined) return
+  // SAFETY: parseDuration() checks the value at runtime and throws RUNTIME_DURATION_INVALID for a wrong one.
+  const duration = value as Duration
+  parseDuration(duration, option)
+  return duration
+}
+
 function resolveProcessRuntimeOptions(value: unknown): ScheduleProcessRuntimeOptions | undefined {
   if (value === undefined) return
   if (!isObject(value) || value.driver !== "process") {
@@ -183,38 +191,38 @@ function resolveProcessRuntimeOptions(value: unknown): ScheduleProcessRuntimeOpt
   if (value.prefix !== undefined && typeof value.prefix !== "string") {
     throw scheduleErrorDiagnostics.SCHEDULE_B0002({ message: "Schedule Process Runtime prefix must be a string." })
   }
-  if (value.catchUpMs !== undefined && (typeof value.catchUpMs !== "number" || !Number.isFinite(value.catchUpMs) || value.catchUpMs < 0)) {
-    throw scheduleErrorDiagnostics.SCHEDULE_RUNTIME_CATCH_UP_INVALID()
-  }
-  if (value.intervalMs !== undefined && (typeof value.intervalMs !== "number" || !Number.isFinite(value.intervalMs) || value.intervalMs <= 0 || value.intervalMs > 60_000)) {
-    throw scheduleErrorDiagnostics.SCHEDULE_B0003({ message: "Schedule Process Runtime intervalMs must be a positive number no greater than 60000." })
+  const catchUp = durationOption(value.catchUp, "catchUp")
+  const interval = durationOption(value.interval, "interval")
+  if (interval !== undefined && (parseDuration(interval) <= 0 || parseDuration(interval) > 60_000)) {
+    throw scheduleErrorDiagnostics.SCHEDULE_B0003({ message: "Schedule Process Runtime interval must be longer than zero and at most 1 minute." })
   }
   if (value.concurrency !== undefined && (typeof value.concurrency !== "number" || !Number.isInteger(value.concurrency) || value.concurrency < 1)) {
     throw scheduleErrorDiagnostics.SCHEDULE_B0004({ message: "Schedule Process Runtime concurrency must be a positive integer." })
   }
-  if (value.leaseTtlMs !== undefined && (typeof value.leaseTtlMs !== "number" || !Number.isFinite(value.leaseTtlMs) || value.leaseTtlMs <= 0)) {
-    throw scheduleErrorDiagnostics.SCHEDULE_B0009({ message: "Schedule Process Runtime leaseTtlMs must be a positive number." })
+  const leaseTtl = durationOption(value.leaseTtl, "leaseTtl")
+  if (leaseTtl !== undefined && parseDuration(leaseTtl) <= 0) {
+    throw scheduleErrorDiagnostics.SCHEDULE_B0009({ message: "Schedule Process Runtime leaseTtl must be longer than zero." })
   }
   return {
-    ...(value.catchUpMs !== undefined ? { catchUpMs: value.catchUpMs } : {}),
+    ...(catchUp !== undefined ? { catchUp } : {}),
     ...(value.concurrency !== undefined ? { concurrency: value.concurrency } : {}),
     driver: "process",
-    ...(value.intervalMs !== undefined ? { intervalMs: value.intervalMs } : {}),
-    ...(value.leaseTtlMs !== undefined ? { leaseTtlMs: value.leaseTtlMs } : {}),
+    ...(interval !== undefined ? { interval } : {}),
+    ...(leaseTtl !== undefined ? { leaseTtl } : {}),
     ...(value.prefix !== undefined ? { prefix: value.prefix } : {}),
   }
 }
 
 function resolveScheduleRetention(value: unknown, processRuntime: ScheduleProcessRuntimeOptions | undefined): Duration | undefined {
-  const catchUpMs = processRuntime?.catchUpMs ?? defaultCatchUpMs
+  const catchUp = processRuntime?.catchUp ?? defaultCatchUp
+  const catchUpMs = parseDuration(catchUp, "catchUp")
   if (value === undefined) {
-    return catchUpMs > parseDuration(DEFAULT_SCHEDULE_RETENTION) ? `${catchUpMs}ms` : undefined
+    return catchUpMs > parseDuration(DEFAULT_SCHEDULE_RETENTION) ? catchUp : undefined
   }
-  // SAFETY: parseDuration() checks the value at runtime and throws RUNTIME_DURATION_INVALID for a wrong one.
-  const retention = value as Duration
-  const milliseconds = parseDuration(retention, "retention")
+  const retention = durationOption(value, "retention")!
+  const milliseconds = parseDuration(retention)
   if (milliseconds <= 0 || (processRuntime && milliseconds < catchUpMs)) {
-    throw scheduleErrorDiagnostics.SCHEDULE_RETENTION_TOO_SHORT({ catchUpMs, retention: JSON.stringify(retention) })
+    throw scheduleErrorDiagnostics.SCHEDULE_RETENTION_TOO_SHORT({ catchUp, retention: JSON.stringify(retention) })
   }
   return retention
 }
@@ -384,10 +392,10 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   const processRuntime = options.processRuntime
   const processRuntimeOptions = processRuntime
       ? {
-        ...(processRuntime.catchUpMs !== undefined ? { catchUpMs: processRuntime.catchUpMs } : {}),
+        ...(processRuntime.catchUp !== undefined ? { catchUp: processRuntime.catchUp } : {}),
         ...(processRuntime.concurrency !== undefined ? { concurrency: processRuntime.concurrency } : {}),
-        ...(processRuntime.intervalMs !== undefined ? { intervalMs: processRuntime.intervalMs } : {}),
-        ...(processRuntime.leaseTtlMs !== undefined ? { leaseTtlMs: processRuntime.leaseTtlMs } : {}),
+        ...(processRuntime.interval !== undefined ? { interval: processRuntime.interval } : {}),
+        ...(processRuntime.leaseTtl !== undefined ? { leaseTtl: processRuntime.leaseTtl } : {}),
         ...(processRuntime.prefix !== undefined ? { prefix: processRuntime.prefix } : {}),
         ...(options.processTimings && Object.keys(options.processTimings).length ? { timings: options.processTimings } : {}),
       }

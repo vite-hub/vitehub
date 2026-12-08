@@ -737,7 +737,7 @@ Read the complete [Auth guide](https://vitehub.dev/docs/auth), [Auth Users and A
 
 ## Auth event log
 
-Opt in with `events: { store: createDatabaseAuthEventStore({ db }) }` in `defineAuth()`. The store uses the existing SQLite Drizzle `run` and `all` contract. Node SQLite and Cloudflare D1 use the same table and queries. No event database is needed when the option is absent or `false`.
+Opt in with `events: { store: createDatabaseAuthEventStore({ db }) }` in `defineAuth()`. The store takes a SQLite or Postgres Drizzle database. Node SQLite, libSQL, Cloudflare D1, and Postgres use the same table and queries. No event database is needed when the option is absent or `false`.
 
 The default retention is 90 days and 100,000 records, with cleanup after each append. Override `retention.maxAgeMs` or `retention.maxRecords`, or use `retention: false`. IP addresses are discarded. User agents become a coarse device class. Admin updates store field names, not secret values.
 

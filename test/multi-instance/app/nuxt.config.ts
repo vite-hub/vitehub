@@ -12,7 +12,7 @@ export default {
     queue: true,
     rateLimit: true,
     realtime: { driver: "memory" },
-    schedule: { runtime: { driver: "process", intervalMs: 1000 } },
+    schedule: { runtime: { driver: "process", interval: "1s" } },
     workflow: { driver: "openworkflow" },
   },
 }
