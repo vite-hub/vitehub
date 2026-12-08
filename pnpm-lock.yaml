@@ -3535,6 +3535,9 @@ importers:
 
   packages/presets:
     dependencies:
+      '@vite-hub/channels':
+        specifier: workspace:*
+        version: link:../channels
       '@vite-hub/forge':
         specifier: workspace:*
         version: link:../forge
