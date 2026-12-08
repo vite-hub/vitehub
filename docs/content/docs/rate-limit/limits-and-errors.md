@@ -43,6 +43,7 @@ The build reads the policy of each `checkRateLimit()` and `requireRateLimit()` c
 | `RATE_LIMIT_R0031`, `RATE_LIMIT_R0032` | `window` is not a string, or it is not greater than zero. A string that is not a duration, such as `10s`, `1m`, `1h`, or `1d`, fails with [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). |
 | `RATE_LIMIT_R0033`, `RATE_LIMIT_R0034` | The policy is not an object, or `limit` is not a positive integer. |
 | `RATE_LIMIT_R0035`, `RATE_LIMIT_R0036` | `enforcement` is not `'best-effort'` or `'strict'`, or `failure` is not `'allow'` or `'deny'`. |
+| `RATE_LIMIT_ALGORITHM_INVALID` | `algorithm` is not `'fixed-window'`, `'sliding-window'`, or `'token-bucket'`. |
 
 ### Calls
 
@@ -51,12 +52,14 @@ The build reads the policy of each `checkRateLimit()` and `requireRateLimit()` c
 | `RATE_LIMIT_R0010` | `checkRateLimit()` or `requireRateLimit()` has an empty ID. |
 | `RATE_LIMIT_R0011`, `RATE_LIMIT_R0012` | The call has an unknown option, or `key` is an empty string. |
 | `RATE_LIMIT_R0030`, `RATE_LIMIT_R0038` | A direct Rate Limiter call has an empty key. |
+| `RATE_LIMIT_COST_INVALID` | `cost` is not a positive whole number. |
 
 ### Drivers
 
 | Code | Cause |
 | --- | --- |
 | `RATE_LIMIT_R0027` | The policy asks for `enforcement: 'strict'`, and the driver is best-effort. |
+| `RATE_LIMIT_ALGORITHM_UNSUPPORTED` | The driver cannot count with the `algorithm` of the policy. The message gives the reason and lists the algorithms of the driver. |
 | `RATE_LIMIT_R0028` | The driver does not support the window of the policy. The message lists the windows it supports. |
 | `RATE_LIMIT_R0029` | `createRateLimiter()` has no driver, or its options cannot be read. |
 | `RATE_LIMIT_R0004` to `RATE_LIMIT_R0006` | The `cloudflare-binding` driver has no binding, the binding failed, or it returned an invalid result. A failed binding follows the `failure` of the policy. |
