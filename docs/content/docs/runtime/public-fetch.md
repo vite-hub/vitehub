@@ -1,7 +1,7 @@
 ---
 title: Fetch URLs that users supply
 navigation.title: Public fetch
-description: Use publicFetch() from vite-hub/runtime/fetch so a URL from a user, a post, or a web page cannot reach your private network.
+description: Use publicFetch() from vite-hub/runtime/fetch to check each URL before sending it. On Node.js, it also checks DNS answers.
 navigation.order: 3
 navigation.group: Start
 icon: i-lucide-shield-check
@@ -9,7 +9,7 @@ icon: i-lucide-shield-check
 
 When your server fetches a URL that a user supplies, the user chooses where your server connects. A link to `http://169.254.169.254/` reads the cloud metadata service. A public name with a DNS record that points to `10.0.0.5`, or a public page that redirects to `http://localhost:5432/`, reaches a service that only your server can reach. This is server-side request forgery (SSRF).
 
-`publicFetch()` has the same signature as `fetch()` and reaches only servers on the public internet.
+`publicFetch()` checks the URL of each request and redirect. On Node.js it also checks the addresses returned by DNS. On hosts without DNS access, it cannot stop a public name that resolves to a private address.
 
 ```ts [server/api/preview.post.ts]
 import { publicFetch } from 'vite-hub/runtime/fetch'
@@ -24,6 +24,8 @@ export default defineEventHandler(async (event) => {
 ```
 
 Replace `fetch(url, { redirect: 'follow' })` with `publicFetch(url)`. Keep `fetch()` for URLs that your code controls, such as your own API or a provider endpoint.
+
+Pass a URL string, a `URL`, or a `Request`. The supported options are `body`, `cache`, `headers`, `method`, `redirect`, and `signal`. Cache modes depend on the host. `only-if-cached` is not supported because it requires the `mode` option. Non-empty `integrity` metadata throws a `TypeError` before the request is sent.
 
 ## What it refuses
 
