@@ -1,7 +1,7 @@
 import { AtpAgent, BlobRef, RichText } from "@atproto/api"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { bluesky as blueskyProvider } from "../../connections/src/bluesky.ts"
 import { defineConnection } from "../../connections/src/definition.ts"
@@ -32,7 +32,7 @@ function created(): Array<{ collection: string, record: unknown, repo: string }>
   return pds.hits.filter(hit => hit.path === "com.atproto.repo.createRecord").map(hit => JSON.parse(hit.body.toString()))
 }
 
-function channel(options: { replyTo?: { dids: string[] } } = {}, on: Record<string, ChannelHandler> = {}) {
+function channel(options: { maxReplay?: "30m", replyTo?: { dids: string[] } } = {}, on: Record<string, ChannelHandler> = {}) {
   return createChannel("bluesky", defineChannel({ adapter: bluesky({ connection: "bluesky", ...options }), on }))
 }
 
@@ -267,13 +267,52 @@ describe("receive()", () => {
 
 describe("pull()", () => {
   const item = (rkey: string, indexedAt: string, reason = "mention") => ({ ...mentionFixtures().notification, uri: `at://${OWNER}/app.bsky.feed.post/${rkey}`, reason, indexedAt })
+  const listed = () => pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-06T10:10:00.000Z") })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("starts at now on the first pull and keeps the cursor for the next one", async () => {
+    pds.state.notifications = [item("3kold", "2026-12-06T09:30:00.000Z"), item("3kolder", "2026-12-05T10:00:00.000Z")]
+    const seen: string[] = []
+    const mentions = channel({}, { mention: event => void seen.push(event.id.split("/").at(-1) ?? "") })
+
+    const [error, first] = await mentions.pull()
+    expect(error).toBeUndefined()
+    expect(first).toEqual({ channel: "bluesky", cursor: "2026-12-06T10:10:00.000Z", results: [] })
+    expect(listed()).toHaveLength(0)
+
+    vi.setSystemTime(new Date("2026-12-06T10:12:00.000Z"))
+    pds.state.notifications.unshift(item("3knew", "2026-12-06T10:11:00.000Z"))
+    const [, second] = await mentions.pull()
+    expect(seen).toEqual(["3knew"])
+    expect(second?.cursor).toBe("2026-12-06T10:11:00.000Z")
+
+    const [, third] = await mentions.pull()
+    expect(third?.results.map(result => result.status)).toEqual(["duplicate"])
+  })
+
+  it("reads at most maxReplay back after a long stop", async () => {
+    pds.state.notifications = [item("3kwin", "2026-12-06T09:40:00.000Z"), item("3kfar", "2026-12-06T08:50:00.000Z")]
+    const seen: string[] = []
+    const mentions = channel({ maxReplay: "30m" }, { mention: event => void seen.push(event.id.split("/").at(-1) ?? "") })
+
+    const [error] = await mentions.pull({ cursor: "2026-12-06T08:00:00.000Z" })
+    expect(error).toBeUndefined()
+    expect(seen).toEqual(["3kwin"])
+  })
 
   it("reads late and equal-time mentions oldest first and deduplicates what it saw", async () => {
     pds.state.notifications = [item("3kc", "2026-12-06T10:03:00.000Z"), item("3kl", "2026-12-06T10:02:30.000Z", "like"), item("3kb", "2026-12-06T10:02:00.000Z"), item("3ka", "2026-12-06T10:01:00.000Z")]
     const seen: string[] = []
     const mentions = channel({}, { mention: event => void seen.push(event.id) })
 
-    const [error, first] = await mentions.pull()
+    const [error, first] = await mentions.pull({ cursor: "2026-12-06T10:00:30.000Z" })
     expect(error).toBeUndefined()
     expect(first?.results.map(result => result.status)).toEqual(["handled", "handled", "handled"])
     expect(first?.cursor).toBe("2026-12-06T10:03:00.000Z")
@@ -320,7 +359,7 @@ describe("pull()", () => {
 
   it("returns CHANNEL_PULL_FAILED when the PDS fails", async () => {
     pds.state.offline = true
-    const [error] = await channel().pull()
+    const [error] = await channel().pull({ cursor: "2026-12-06T10:05:00.000Z" })
     expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED" })
   })
 

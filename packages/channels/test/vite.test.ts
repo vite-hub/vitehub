@@ -149,7 +149,8 @@ describe("hubChannels", () => {
     await expect(registry([])).resolves.toContain("export const store = undefined")
     const withDatabase = await registry([{ name: "@vite-hub/database/vite" }])
     expect(withDatabase).toContain('import { useLeases, withIdempotency } from "vite-hub/database"')
-    expect(withDatabase).toContain("export const store = { useLeases, withIdempotency }")
+    expect(withDatabase).toContain('import { useScheduleStorage } from "vite-hub/database/schedule-storage"')
+    expect(withDatabase).toContain("export const store = { cursors: useScheduleStorage(), useLeases, withIdempotency }")
   })
 
   it("preserves prototype-like Channel names in the generated registry", async () => {

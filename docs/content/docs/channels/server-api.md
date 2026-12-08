@@ -318,15 +318,15 @@ Anyone can mention a public account. Set `replyTo: { dids }` and the adapter ref
 await useChannel('bluesky').receive(event)
 ```
 
-`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. Without a cursor, it reads only the newest page. With a cursor, it also reads from five minutes before that cursor to catch late mentions. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
+`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. The Channel keeps the cursor, so a Schedule calls `pull()` and writes no cursor code. With a Database, the cursor lives in the app Database and survives restarts and deploys. Without one, it lives in memory. The first pull has no cursor: it reads nothing and starts at now, so old mentions are not replayed. Each pull reads from five minutes before the cursor to catch late mentions. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
 
-Save the cursor only after a successful pull. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Keep the old cursor and try a larger `limit` (up to 100 per page).
+After a long stop, `pull()` reads at most `maxReplay` back, `"1h"` by default, such as `bluesky({ connection: 'bluesky', maxReplay: '6h' })`. Mentions older than that are skipped.
+
+The Channel moves the cursor only after every event of the pull went through `receive()`. If a handler fails, the next pull reads the same events again. A `cursor` option overrides the kept cursor for one call and the Channel does not keep it. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Try a larger `limit` (up to 100 per page).
 
 ```ts [server/schedules/mentions.ts] fragment
-const cursor = await kv.get('bluesky:cursor')
-const [error, pulled] = await useChannel('bluesky').pull({ cursor })
+const [error] = await useChannel('bluesky').pull()
 if (error) throw error
-await kv.set('bluesky:cursor', pulled.cursor)
 ```
 
 The Connection actor needs `read` and `write` access to `bsky.notification.listNotifications`, `atproto.repo.createRecord`, `atproto.repo.uploadBlob`, and `atproto.identity.resolveHandle`. Pass `actor` to `bluesky()` for a Schedule or Queue actor.
@@ -587,7 +587,7 @@ Read `channel.capabilities` synchronously once `channel.capabilitiesLoaded` is `
 
 ### CHANNEL_PULL_FAILED
 
-The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`.
+The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again. The Channel kept the last cursor. Events that `receive()` already took are `duplicate`.
 
 ### CHANNEL_RECEIVE_FAILED
 

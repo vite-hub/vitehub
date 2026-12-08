@@ -190,10 +190,10 @@ export default defineChannel({
 
 `replyTo: { dids }` refuses a reply to a post of any other DID, before it calls the PDS. `send()` returns `CHANNEL_SEND_FAILED` with `error.cause.code` `BLUESKY_REPLY_NOT_ALLOWED`. Anyone can mention a public account, so set it when the Channel answers mentions.
 
-`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once. `pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
+`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once. `pull()` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. The Channel keeps the cursor, in the app Database when there is one, and moves it only after every event went through `receive()`. The first pull starts at now. No pull reads further back than `maxReplay` (default `"1h"`). `pull({ cursor })` overrides the kept cursor for one call. If 10 pages do not cover the overlap, the pull fails without advancing the cursor.
 
 ```ts fragment
-const [error, pulled] = await useChannel("bluesky").pull({ cursor });
+const [error, pulled] = await useChannel("bluesky").pull();
 ```
 
 Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.

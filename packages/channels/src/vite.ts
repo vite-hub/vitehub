@@ -84,7 +84,7 @@ export function renderChannelsQueue(queueImport: string, serverImport: string): 
 function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannels: boolean, databaseImport: string | undefined, queueImport: string | undefined): string {
   const receiveQueue = queueImport && definitions.length > 0
   return [
-    ...(databaseImport ? [`import { useLeases, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
+    ...(databaseImport ? [`import { useLeases, withIdempotency } from ${JSON.stringify(databaseImport)}`, `import { useScheduleStorage } from ${JSON.stringify(`${databaseImport}/schedule-storage`)}`] : []),
     ...(receiveQueue ? [`import { useQueue } from ${JSON.stringify(queueImport)}`] : []),
     "const registry = Object.create(null)",
     ...definitions.map(definition => `registry[${JSON.stringify(definition.name)}] = () => import(${JSON.stringify(definition.handler)})`),
@@ -92,7 +92,7 @@ function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannel
     agentChannels
       ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
       : "export const loadAgentChannel = undefined",
-    databaseImport ? "export const store = { useLeases, withIdempotency }" : "export const store = undefined",
+    databaseImport ? "export const store = { cursors: useScheduleStorage(), useLeases, withIdempotency }" : "export const store = undefined",
     receiveQueue ? `export const enqueue = job => useQueue(${JSON.stringify(CHANNELS_QUEUE_NAME)}).send(job)` : "export const enqueue = undefined",
     "export default registry",
     "",

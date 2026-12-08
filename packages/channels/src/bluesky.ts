@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { parseDuration, type Duration } from "@vite-hub/runtime"
 
 import type { BlueskyApis, BlueskyPostRecord } from "@vite-hub/connections/bluesky"
 import type { ConnectionClient } from "@vite-hub/connections"
@@ -114,6 +115,11 @@ export interface BlueskyAdapterOptions {
    * Without it, replies go to any account. A function can read the list from Server Env.
    */
   replyTo?: { dids: readonly string[] | (() => MaybePromise<readonly string[]>) }
+  /**
+   * How far back `pull()` reads mentions, such as `"6h"`. The first pull has no cursor and starts at now. After a long
+   * stop, the pull reads at most this window, not the whole backlog. Defaults to `"1h"`.
+   */
+  maxReplay?: Duration
 }
 
 /** The adapter from `bluesky()`. */
@@ -203,7 +209,8 @@ function mentionsDid(record: unknown, did: string): boolean {
  *
  * `send()` takes text or `{ text, card, images, labels, reply }`. `receive()` reads a Jetstream or Firehose post event,
  * or an item of `listNotifications`, into a `mention` event with the post URI as its ID. `pull()` reads the mention
- * notifications with a five-minute overlap at the cursor, for a Schedule.
+ * notifications with a five-minute overlap at the cursor, for a Schedule. The Channel keeps the cursor. The first pull
+ * starts at now, and no pull reads further back than `maxReplay`.
  *
  * @example
  * export default defineChannel({
@@ -213,6 +220,7 @@ function mentionsDid(record: unknown, did: string): boolean {
  */
 export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
   const { connection, actor } = options
+  const maxReplayMs = parseDuration(options.maxReplay ?? "1h", "maxReplay")
   let account: Promise<string> | undefined
 
   async function client(): Promise<ConnectionClient<BlueskyApis>> {
@@ -319,9 +327,11 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
     },
 
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
-      const checkpoint = cursor === undefined ? -Infinity : Date.parse(cursor)
+      const now = Date.now()
+      if (cursor === undefined) return { events: [], cursor: new Date(now).toISOString() }
+      const checkpoint = Date.parse(cursor)
       if (Number.isNaN(checkpoint)) throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
-      const since = checkpoint - pullOverlapMs
+      const since = Math.max(checkpoint - pullOverlapMs, now - maxReplayMs)
       const { bsky } = await client()
       const events: BlueskyNotificationInput[] = []
       let newest = checkpoint
@@ -340,7 +350,7 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
           }
         }
         page = listed.cursor
-        if (!page || cursor === undefined) return { events: events.reverse(), cursor: nextCursor }
+        if (!page) return { events: events.reverse(), cursor: nextCursor }
       }
       throw blueskyErrors.BLUESKY_PULL_INCOMPLETE({ pages: pullPageBudget })
     },
