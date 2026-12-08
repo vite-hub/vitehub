@@ -14,6 +14,18 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
 
     // Published numbered errors.
+    RATE_LIMIT_ALGORITHM_INVALID: {
+      ...dynamicError,
+      fix: "Set `algorithm` to `\"fixed-window\"`, `\"sliding-window\"`, or `\"token-bucket\"`, or remove it to count fixed windows.",
+    },
+    RATE_LIMIT_ALGORITHM_UNSUPPORTED: {
+      ...dynamicError,
+      fix: "Set `rateLimit: { driver: 'memory' }` or `rateLimit: { driver: 'kv' }` for a Rate Limit that counts with another algorithm, or remove `algorithm` to count fixed windows. Read `capabilities.algorithms` of a driver to see what it counts with.",
+    },
+    RATE_LIMIT_COST_INVALID: {
+      ...dynamicError,
+      fix: "Pass `cost` as a positive whole number, such as `5` for a request that does the work of five, or remove it to use one request.",
+    },
     RATE_LIMIT_R0001: {
       ...dynamicError,
       fix: "Call `requireRateLimit()` or `checkRateLimit()` at the place that the message names with a static string ID and an object literal of static `limit`, `window`, `enforcement`, and `failure` options, without spreads. `key` can stay a runtime value.",
@@ -193,18 +205,6 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     RATE_LIMIT_DURABLE_OBJECT_FAILED: {
       why: "The Rate Limit Durable Object request failed.",
       fix: "Read `error.cause` for the Durable Object error. A retry can help when Cloudflare reset or overloaded the object. Until it answers, `consume()` applies the `failure` policy of the Rate Limit.",
-    },
-    RATE_LIMIT_ALGORITHM_INVALID: {
-      ...dynamicError,
-      fix: "Set `algorithm` to `\"fixed-window\"`, `\"sliding-window\"`, or `\"token-bucket\"`, or remove it to count fixed windows.",
-    },
-    RATE_LIMIT_ALGORITHM_UNSUPPORTED: {
-      ...dynamicError,
-      fix: "Set `rateLimit: { driver: 'memory' }` or `rateLimit: { driver: 'kv' }` for a Rate Limit that counts with another algorithm, or remove `algorithm` to count fixed windows. Read `capabilities.algorithms` of a driver to see what it counts with.",
-    },
-    RATE_LIMIT_COST_INVALID: {
-      ...dynamicError,
-      fix: "Pass `cost` as a positive whole number, such as `5` for a request that does the work of five, or remove it to use one request.",
     },
     RATE_LIMIT_KV_RUNTIME_STORE_UNSUPPORTED: {
       ...dynamicError,

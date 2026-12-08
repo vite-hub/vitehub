@@ -103,13 +103,13 @@ With `failure: 'allow'`, an unavailable driver returns a decision with `cause` s
 
 `cost` sets how many requests one call uses. Use it when a call does more work than the rest, such as an export of 20 pages. A call with a cost above `limit` is always refused. `cost` is a runtime value, so it can change for each call.
 
-```ts
+```ts fragment
 const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100, window: '1h' })
 ```
 
 `algorithm` sets how the Rate Limit counts. The default is `fixed-window`. With `sliding-window`, a burst at the end of one window does not pass again at the start of the next. With `token-bucket`, a client can burst up to `limit`, then continues at `limit` requests for each `window`. `memory` counts all three. `kv` counts `fixed-window` and `sliding-window`, where its sliding window is an estimate from two counters. The Durable Object and the Cloudflare binding count `fixed-window`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
 
-```ts
+```ts fragment
 const [error] = await checkRateLimit(event, 'search', { algorithm: 'sliding-window', limit: 30, window: '1m' })
 ```
 

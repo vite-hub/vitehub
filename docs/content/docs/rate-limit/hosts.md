@@ -1,6 +1,6 @@
 ---
 title: Rate Limit hosts
-description: Compare what each Rate Limit driver supports, inspect the Rate Limit manifest, share counts across instances through KV on every host, and count Rate Limits in a Durable Object on Cloudflare.
+description: Compare what each Rate Limit driver supports, share counts through KV on every host, and count Rate Limits in a Durable Object on Cloudflare.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
