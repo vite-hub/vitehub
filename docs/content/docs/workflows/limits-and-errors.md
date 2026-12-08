@@ -67,6 +67,8 @@ These throw at build time or when the server starts. They do not return in a tup
 - `WORKFLOW_VERCEL_RUN_UNSUPPORTED`: The file breaks a [rule for code in `run`](/docs/workflows/steps#rules-for-code-in-run). The build checks it for every host.
 - `WORKFLOW_C0015`: `defineWorkflow()` got a removed option, such as `handler`, or the `(name, handler)` form.
 - `WORKFLOW_STEP_FILES_REMOVED`: A Workflow folder still has numbered step files.
+- `WORKFLOW_DEFINITION_DUPLICATE`: A plugin in `vitehub.workflows` adds a Workflow with a name that a file or another plugin already uses.
+- `WORKFLOW_CONTRIBUTION_INVALID`: A `vitehub.workflows` entry is invalid, or its module is not a file.
 - `WORKFLOW_CONCURRENCY_INVALID`: `concurrency` is not a whole number of 1 or more.
 - `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`: A Workflow sets `concurrency` on Vercel.
 - `WORKFLOW_RENAMED_PROVIDER_KEY`: The config sets the old key instead of `driver`.
