@@ -12,7 +12,12 @@ type Answer = [error: { code: string, why: string }, data: undefined] | [error: 
 
 function realtime(answer: Answer = [undefined, { ok: true }]) {
   const request = vi.fn(async (..._args: unknown[]) => answer)
-  return { available: () => true, request }
+  const useRealtime = (name: string) => ({
+    room: (id: string, { user }: { user: string | null }) => ({
+      request: (body: unknown, options: { timeout: string }) => request(name, id, body, { timeout: options.timeout, user }),
+    }),
+  })
+  return { available: () => true, request, useRealtime }
 }
 
 const noRules = { deny: [], requireApproval: [] }
@@ -54,7 +59,7 @@ describe("page()", () => {
 
   it("names the Realtime fix when the app has no Realtime", () => {
     expect(() => tools({ header: "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6" })).toThrow(expect.objectContaining({ code: "AGENT_R1045" }))
-    expect(() => tools({ header: "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6", realtime: { available: () => false, request: vi.fn() } })).toThrow(expect.objectContaining({ code: "AGENT_R1045" }))
+    expect(() => tools({ header: "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6", realtime: { available: () => false, useRealtime: vi.fn() } })).toThrow(expect.objectContaining({ code: "AGENT_R1045" }))
   })
 
   it("asks the page of the request header, with a longer wait for page_act", async () => {
@@ -66,8 +71,8 @@ describe("page()", () => {
     await expect(set.page_act!.execute!(steps)).resolves.toEqual({ ok: true, changed: 1 })
     await set.page_snapshot!.execute!({})
     expect(handle.request.mock.calls).toEqual([
-      ["agent-pages", "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6", { method: "act", input: steps, rules: noRules }, { timeout: 330_000, user: null }],
-      ["agent-pages", "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6", { method: "snapshot", input: {}, rules: noRules }, { timeout: 30_000, user: null }],
+      ["agent-pages", "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6", { method: "act", input: steps, rules: noRules }, { timeout: "330000ms", user: null }],
+      ["agent-pages", "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6", { method: "snapshot", input: {}, rules: noRules }, { timeout: "30000ms", user: null }],
     ])
   })
 
@@ -83,7 +88,7 @@ describe("page()", () => {
     const rules = { deny: [{ label: "Project name" }], requireApproval: [{ confirm: true }] }
     const set = tools({ header: "4f1c2a0e-1b2c-4d5e-8f90-a1b2c3d4e5f6", realtime: handle, user: "user-ada", options: rules })!
     await set.page_snapshot!.execute!({})
-    expect(handle.request.mock.calls[0]?.slice(2)).toEqual([{ method: "snapshot", input: {}, rules }, { timeout: 30_000, user: "user-ada" }])
+    expect(handle.request.mock.calls[0]?.slice(2)).toEqual([{ method: "snapshot", input: {}, rules }, { timeout: "30000ms", user: "user-ada" }])
   })
 
   it("names a refused step for the model, and lists what changed", async () => {

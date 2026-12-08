@@ -94,3 +94,5 @@ export const realtimeMarkdownEditor: RealtimeEditor = defineRealtimeEditor({
     }
   },
 })
+
+export { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"

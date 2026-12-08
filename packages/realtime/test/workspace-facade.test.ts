@@ -4,7 +4,7 @@ import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files";
 import { registerWorkspace } from "@vite-hub/workspace/test";
 import { workspaceDocument } from "../src/server.ts";
 import { readRealtimeWorkspaceDocument } from "../src/internal/server.ts";
-import { realtimeMarkdownEditor as packagedEditor } from "../dist/index.js";
+import { realtimeMarkdownEditor as packagedEditor } from "../dist/editor.js";
 import { workspaceDocument as packagedWorkspaceDocument } from "../dist/server.js";
 import { createRealtimeYDoc as packagedCreateYDoc, readRealtimeYDoc as packagedReadYDoc } from "../dist/internal/server.js";
 

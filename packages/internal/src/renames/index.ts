@@ -7,6 +7,7 @@ import { emailRenames } from "./email.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { rateLimitRenames } from "./rate-limit.ts"
+import { realtimeRenames } from "./realtime.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
@@ -41,6 +42,7 @@ export const renames: readonly RenameRow[] = [
   ...kvRenames,
   ...queueRenames,
   ...rateLimitRenames,
+  ...realtimeRenames,
   ...sandboxRenames,
   ...sandboxTaskRenames,
   ...scheduleRenames,

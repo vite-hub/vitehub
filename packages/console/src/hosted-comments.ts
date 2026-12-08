@@ -8,7 +8,7 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 import { commentsRoleAllows, defineComments } from "vite-hub/comments"
 import { createCommentsHandler } from "vite-hub/comments/runtime"
 import { commentActions, commentsOperations, hostedCommentNoticeRoom, hostedCommentsChangeNotice, hostedCommentsEndedNotice, hostedCommentsNoticeDefinition, installComments } from "vite-hub/comments/server"
-import { isRealtimeAvailable, notifyRealtimeRoom } from "vite-hub/realtime/server"
+import { isRealtimeAvailable, useRealtime } from "vite-hub/realtime/server"
 
 import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import { renderHostedCommentsSignIn } from "./hosted-comments-page.ts"
@@ -449,8 +449,8 @@ async function notifyHostedSessions(db: ConsoleDatabase, projectId: string, thre
     }
   }
   await Promise.all([
-    readers.length && notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsChangeNotice(thread.subject), { user: readers }),
-    ended.length && endHostedCommentsSessions(db, ended).then(() => notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsEndedNotice, { user: ended })),
+    readers.length && useRealtime(hostedCommentsNoticeDefinition).room(room).notify(hostedCommentsChangeNotice(thread.subject), { users: readers }),
+    ended.length && endHostedCommentsSessions(db, ended).then(() => useRealtime(hostedCommentsNoticeDefinition).room(room).notify(hostedCommentsEndedNotice, { users: ended })),
   ])
 }
 
