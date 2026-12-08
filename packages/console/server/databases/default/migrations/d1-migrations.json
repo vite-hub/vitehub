@@ -10,5 +10,6 @@
   "20261124092954_hosted_comments_sessions": "0008_hosted_comments_sessions.sql",
   "20261204100915_drop_admin_plugin_columns": "0009_drop_admin_plugin_columns.sql",
   "20261205150000_cli_account_wide_keys": "0010_cli_account_wide_keys.sql",
-  "20261206155021_member_apps": "0011_member_apps.sql"
+  "20261206155021_member_apps": "0011_member_apps.sql",
+  "20261206183050_invitation_apps": "0012_invitation_apps.sql"
 }
