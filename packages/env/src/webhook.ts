@@ -1,10 +1,10 @@
 import { githubHmacSignatureFormat, verifyViteHubHmacSignature, verifyViteHubStripeSignature, viteHubHmacSha256 } from "@vite-hub/internal/secret"
-import { defineErrors } from "@vite-hub/runtime"
+import { defineErrors, parseDuration } from "@vite-hub/runtime"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { runtimeEnv, standardSource } from "./internal/runtime-env.ts"
 
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import type { RequestEvent } from "./internal/runtime-env.ts"
 import type { StandardSchemaV1 } from "./schema.ts"
 
@@ -30,7 +30,7 @@ const webhookErrors = /*#__PURE__*/ defineErrors({
     ENV_WEBHOOK_SIGNATURE_INVALID: {
       docs: "https://vitehub.dev/docs/env/diagnostics/env_webhook_signature_invalid",
       why: ({ header, name }: { header: string, name: string }) => `The \`${header}\` header is missing, or it does not match the body signed with a secret in \`${name}\`.`,
-      fix: "Set the variable to the signing secret of this endpoint, and do not change the body before `verifyWebhook()` reads it. A Stripe signature also fails when it is older than `toleranceSeconds` (default 300), so check the server clock. Answer with `400`, so the provider shows the failed delivery and sends it again.",
+      fix: "Set the variable to the signing secret of this endpoint, and do not change the body before `verifyWebhook()` reads it. A Stripe signature also fails when it is older than `tolerance` (default `\"5m\"`), so check the server clock. Answer with `400`, so the provider shows the failed delivery and sends it again.",
     },
   },
 })
@@ -45,8 +45,8 @@ export type VerifyWebhookOptions =
     provider: "stripe"
     /** The name of the server variable with the endpoint's signing secret (`whsec_...`), such as `"STRIPE_WEBHOOK_SECRET"`. */
     secret: string
-    /** How old the signed time can be, in seconds. Default: `300`, as in Stripe's SDKs. */
-    toleranceSeconds?: number
+    /** How old the signed time can be. Default: `"5m"`, as in Stripe's SDKs. */
+    tolerance?: Duration
   }
   | {
     /** `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>`. */
@@ -85,8 +85,8 @@ function signatureHeader(options: VerifyWebhookOptions): string {
   return options.header.toLowerCase()
 }
 
-function verifySignature(options: VerifyWebhookOptions, secret: string, header: string, body: Uint8Array<ArrayBuffer>): Promise<boolean> {
-  if (options.provider === "stripe") return verifyViteHubStripeSignature(secret, header, body, { toleranceSeconds: options.toleranceSeconds })
+function verifySignature(options: VerifyWebhookOptions, secret: string, header: string, body: Uint8Array<ArrayBuffer>, toleranceSeconds: number | undefined): Promise<boolean> {
+  if (options.provider === "stripe") return verifyViteHubStripeSignature(secret, header, body, { toleranceSeconds })
   if (options.provider === "github") return verifyViteHubHmacSignature(secret, header, body, githubHmacSignatureFormat)
   return verifyViteHubHmacSignature(secret, header, body, options)
 }
@@ -120,6 +120,7 @@ function webhookJson(options: VerifyWebhookOptions, headers: Headers, text: stri
 export function verifyWebhook<TBody>(event: RequestEvent, options: VerifyWebhookSchemaOptions<TBody>): Promise<Result<TBody, WebhookErrorCode>>
 export function verifyWebhook(event: RequestEvent, options: VerifyWebhookOptions): Promise<Result<unknown, WebhookErrorCode>>
 export async function verifyWebhook(event: RequestEvent, options: VerifyWebhookOptions & { schema?: StandardSchemaV1 }): Promise<Result<unknown, WebhookErrorCode>> {
+  const toleranceSeconds = options.provider === "stripe" && options.tolerance !== undefined ? parseDuration(options.tolerance, "tolerance", undefined, "s") / 1000 : undefined
   const source = standardSource(event)
   const name = options.secret
   const secrets = readSecrets(runtimeEnv(source)[name])
@@ -130,7 +131,7 @@ export async function verifyWebhook(event: RequestEvent, options: VerifyWebhookO
   if (!header) return [webhookErrors.ENV_WEBHOOK_SIGNATURE_INVALID({ header: headerName, name }), undefined]
   const body = new Uint8Array(await request.arrayBuffer())
   let valid = false
-  for (const secret of secrets) valid = await verifySignature(options, secret, header, body) || valid
+  for (const secret of secrets) valid = await verifySignature(options, secret, header, body, toleranceSeconds) || valid
   if (!valid) return [webhookErrors.ENV_WEBHOOK_SIGNATURE_INVALID({ header: headerName, name }), undefined]
   const json = webhookJson(options, request.headers, new TextDecoder().decode(body))
   if (json === null) return [webhookErrors.ENV_WEBHOOK_BODY_INVALID(), undefined]

@@ -1,6 +1,6 @@
 import * as v from "valibot"
 import { describe, expectTypeOf, it } from "vitest"
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import type { Plugin } from "vite"
 
 import {
@@ -19,6 +19,7 @@ import {
   verifyWebhook,
   type WebhookErrorCode,
 } from "../src/index.ts"
+import type { SealOptions, VerifyWebhookOptions } from "../src/index.ts"
 import { loadServerEnv } from "../src/server.ts"
 import { hubEnv } from "../src/vite.ts"
 
@@ -157,5 +158,13 @@ describe("types", () => {
     expectTypeOf(options).toMatchTypeOf<EnvDeclarations>()
     expectTypeOf(hubEnv(options)).toMatchTypeOf<Plugin>()
     expectTypeOf(hubEnv({ providers: { secrets: "./server/env/secrets.ts" } })).toMatchTypeOf<Plugin>()
+  })
+})
+
+describe("durations", () => {
+  it("takes Duration strings for seal ttl and webhook tolerance", () => {
+    expectTypeOf<SealOptions["ttl"]>().toEqualTypeOf<Duration | undefined>()
+    expectTypeOf<{ provider: "stripe", secret: string, tolerance: "10m" }>().toMatchTypeOf<VerifyWebhookOptions>()
+    expectTypeOf<{ provider: "stripe", secret: string, tolerance: 600 }>().not.toMatchTypeOf<VerifyWebhookOptions>()
   })
 })
