@@ -86,6 +86,7 @@ const integrationMocks = vi.hoisted(() => ({
 vi.mock("@vite-hub/agent/vite", () => ({
   agentRuntimeModule: (entry: string) => `/agent/dist/${entry}.js`,
   discoverAgentDefinitionEntries: integrationMocks.discoverAgentDefinitionEntries,
+  findDiscordGatewayChannel: () => undefined,
   hubAgent: integrationMocks.hubAgent,
 }))
 vi.mock("@vite-hub/internal/build/deno-runtime-packages", () => ({

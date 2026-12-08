@@ -4407,6 +4407,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ message, status }: { message: string, status: number }) => `The dev server answered the Agent Dev Loop with HTTP ${status}: ${message}`,
       fix: "Fix the error that the message names, for example an Agent module that does not load, and run the command again.",
     },
+    AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT: {
+      why: ({ channels }: { channels: string[] }) => `[vitehub] Discord Channels ${channels.map(name => JSON.stringify(name)).join(", ")} all have an \`on.mention\` handler and use the same Gateway bot token.`,
+      fix: "Keep one Discord Channel with an on.mention handler and route mentions in that handler.",
+    },
     AGENT_DISPATCH_DRY_RUN_WITH_QUEUE: {
       why: ({ channelId }: { channelId: string }) => `[vitehub] Channel "${channelId}" cannot combine dispatch dryRun with queue.`,
       fix: "Remove `dryRun` or `queue` from the `dispatch()` options. A queued dispatch cannot be a dry run.",
