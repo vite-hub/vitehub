@@ -47,7 +47,7 @@ afterEach(() => {
 
 describe("useSandboxTask().check", () => {
   it("returns the provider when it is configured, and opens no Sandbox", async () => {
-    expect(await useSandboxTask("review").check()).toEqual([undefined, { provider: "cloudflare", capabilities: { exec: true }, executionAuthority: unknownExecutionAuthority }])
+    expect(await useSandboxTask("review").check()).toEqual([undefined, { driver: "cloudflare", capabilities: { exec: true }, executionAuthority: unknownExecutionAuthority }])
     expect(providerMocks.check).toHaveBeenCalledOnce()
     expect(providerMocks.open).not.toHaveBeenCalled()
   })

@@ -2,6 +2,7 @@ import { sandboxErrorDiagnostics, withRetryable } from "../error-diagnostics.ts"
 import { readCloudflareFailure } from "./cloudflare-failure.ts";
 import { writeCommandInput } from "./command-input.ts";
 import { decodeBase64, encodeBase64 } from "./file-stream.ts";
+import { stdinUnsupported } from "./driver-capabilities.ts";
 
 export interface CloudflareContainerExecProcess {
   readonly exitCode: Promise<number>;
@@ -350,7 +351,7 @@ export function createCloudflareSandboxDurableObject(
         }
         let output: Awaited<ReturnType<CloudflareContainerExecProcess["output"]>>;
         try {
-          if (options.stdin !== undefined && !process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+          if (options.stdin !== undefined && !process.stdin) throw stdinUnsupported("cloudflare", "The Container process has no writable stdin.");
           [output] = await Promise.all([
             process.output(),
             options.stdin === undefined ? undefined : writeCommandInput(process.stdin!, options.stdin),

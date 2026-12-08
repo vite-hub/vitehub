@@ -1,4 +1,4 @@
-import { createCloudflareQueueClient } from "../../providers/cloudflare.ts"
+import { createCloudflareQueueClient } from "../../drivers/cloudflare.ts"
 
 import type { QueueClient, QueueDriverOptions } from "../../types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
