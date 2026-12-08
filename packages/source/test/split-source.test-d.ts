@@ -13,7 +13,8 @@ describe("splitSource() types", () => {
       source: pages,
       split: item => [{ key: "intro", data: { title: String(item.content) } }],
     }))
-    const section = await sections.get("a.md#intro")
+    const [error, section] = await sections.get("a.md#intro")
+    if (error) return
     expectTypeOf(section.key).toEqualTypeOf<`a.md#${string}`>()
     expectTypeOf(section.data).toEqualTypeOf<{ title: string }>()
     // @ts-expect-error A part key starts with a parent key.
@@ -23,6 +24,6 @@ describe("splitSource() types", () => {
       source: glob({ include: "**/*.md" }),
       split: item => [{ key: "first", content: String(item.content) }],
     }))
-    expectTypeOf(await blocks.read("a.md#first")).toEqualTypeOf<string>()
+    expectTypeOf((await blocks.read("a.md#first"))[1]).toEqualTypeOf<string | undefined>()
   })
 })

@@ -8,7 +8,7 @@ export default defineNuxtConfig({
   app: { head: { title: "Jobs", htmlAttrs: { lang: "en" } } },
   vite: { plugins: [tailwindcss()] },
   vitehub: {
-    sandboxTask: true,
+    sandbox: { tasks: true },
     email: { driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) } },
     env: {
       server: {

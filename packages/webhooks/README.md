@@ -180,6 +180,7 @@ The Webhooks section of the Console shows each webhook with its host, signature,
 | `@vite-hub/webhooks/runtime` | The delivery functions above, `installWebhooks()` for tests, and the Queue handler |
 | `@vite-hub/webhooks/operations` | `webhooksOperations`, the operations of the Console, `vitehub webhooks`, and MCP |
 | `@vite-hub/webhooks/database` | The tables as `webhooksSchema` and `webhookEndpointsSchema`, as SQL in `webhooksTables`, `createDrizzleWebhookStore(db)`, and `createDrizzleWebhookEndpointStore(db)` |
+| `@vite-hub/webhooks/verify` | `verifyInboundWebhook({ signature, secret, header, rawBody })` checks a bearer, token, GitHub, Stripe, or HMAC signature of a received webhook. Channels and Agent use it. |
 | `@vite-hub/webhooks/vite` | `hubWebhooks()`, which `vitehub()` adds for you, and `webhooksConsoleSection`. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 
 In a ViteHub app, import the same functions from `vite-hub/webhooks`.

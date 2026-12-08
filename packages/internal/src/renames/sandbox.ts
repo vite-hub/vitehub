@@ -34,4 +34,5 @@ export const sandboxRenames: readonly RenameRow[] = [
   { kind: "renamed-method", module: "sandbox", receiver: "files", from: "move", to: "rename" },
   { kind: "renamed-handle-field", module: "sandbox", use: "useSandbox", receiver: "", from: "files", to: "fs" },
   { kind: "renamed-handle-field", module: "sandbox", use: "useSandbox", receiver: "open()", from: "files", to: "fs" },
+  { kind: "renamed-error-code", module: "sandbox", from: "SANDBOX_EXEC_STDIN_UNSUPPORTED", to: ["SANDBOX_OPERATION_UNSUPPORTED"] },
 ]

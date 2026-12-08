@@ -18,13 +18,13 @@ In this tutorial, you create an `alerts` Channel that writes "Build finished." t
 ::tutorial-step{title="Install and enable Channels"}
 ## Install and enable Channels
 
-Add Channels and the Agent package, which serves the webhook route:
+Add Channels. It serves the webhook route itself:
 
 ```bash pm [commands/install]
-pnpm add @vite-hub/channels @vite-hub/agent
+pnpm add @vite-hub/channels
 ```
 
-You add no option. The Channel files in `server/channels` turn on Channels, and a Channel that receives webhooks turns on the webhook route of the Agent package. Keep `vitehub()` in `vite.config.ts`, or `vite-hub/nuxt` in `nuxt.config.ts`, as in [Installation](/docs/getting-started/installation).
+You add no option. The Channel files in `server/channels` turn on Channels, and each Channel that receives webhooks gets its webhook route. Add a Database to keep delivery IDs across restarts and instances, and a Queue to retry a handler that throws. Keep `vitehub()` in `vite.config.ts`, or `vite-hub/nuxt` in `nuxt.config.ts`, as in [Installation](/docs/getting-started/installation).
 
 
 :::details{summary="How ViteHub finds Channel files"}
@@ -132,7 +132,7 @@ BUILDS_WEBHOOK_SECRET=local-secret
 
 - `on.webhook` runs the handler for each delivery. `webhook` is the default event name.
 
-Stop the dev server and run `pnpm dev` again. ViteHub enables the webhook host at startup when it finds your first inbound Channel.
+Stop the dev server and run `pnpm dev` again. ViteHub adds the webhook route of a new inbound Channel at startup.
 
 Every Channel that receives webhooks has the route `/_vitehub/channels/<name>`. Send the same body twice:
 

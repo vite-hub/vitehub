@@ -52,6 +52,20 @@ describe("vitehub remove", () => {
     expect(existsSync(join(root, "server"))).toBe(false)
   })
 
+  it("removes only sandbox.tasks and keeps the package that Sandbox imports need", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "app", private: true, type: "module", dependencies: { "@vite-hub/sandbox": "^0.0.1", "vite-hub": "^0.0.1" } }),
+      "server/api/run.ts": "import { useSandbox } from \"vite-hub/sandbox\"\nexport default () => useSandbox\n",
+      "vite.config.ts": viteConfig('{ host: "node", sandbox: { driver: "container", tasks: true } }'),
+    })
+    const { exitCode, json } = await remove(["sandbox", "--yes", "--no-uninstall"], root)
+    expect(exitCode, JSON.stringify(json.error)).toBe(0)
+    expect(json.uninstall.packages).toEqual([])
+    const config = await readFile(join(root, "vite.config.ts"), "utf8")
+    expect(config).toContain('sandbox: { driver: "container" }')
+    expect(config).not.toContain("tasks")
+  })
+
   it("removes a Workflow starter without adding an opt-out when Agent stays on", async () => {
     const config = viteConfig('{ host: "cloudflare", agent: true }')
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })

@@ -20,4 +20,18 @@ describe("vitehub/no-removed-apis: queue", () => {
       ),
     })).toEqual(Array(5).fill("VHUB0033"))
   })
+
+  it("reports the folded error code without suggesting driver fields on Queue results", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/send.ts": lines(
+        "import { useQueue } from \"vite-hub/queue\"",
+        "export default async () => {",
+        "  const [error, sent] = await useQueue(\"welcome\").send({})",
+        "  const [, batch] = await useQueue(\"welcome\").sendBatch([{ payload: {} }])",
+        "  const [, stats] = await useQueue(\"welcome\").stats()",
+        "  if (error?.code === \"QUEUE_UNSUPPORTED_OPTION\") return [sent?.provider, batch?.provider, stats?.provider]",
+        "}",
+      ),
+    })).toEqual(["VHUB0033"])
+  })
 })

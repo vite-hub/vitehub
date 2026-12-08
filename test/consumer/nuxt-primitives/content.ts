@@ -35,7 +35,9 @@ export const content: PrimitiveRow[] = [
 
         export default defineEventHandler(async () => {
           const reader = useSource("primitive-notes")
-          return { keys: await reader.keys(), text: await reader.read("intro.md") }
+          const [, keys] = await reader.keys()
+          const [, text] = await reader.read("intro.md")
+          return { keys, text }
         })
       `,
     },

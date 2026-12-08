@@ -33,7 +33,7 @@ function recordQueueTestMessage(test: ViteHubTestMode, queue: string, input: Nor
 export function createTestQueueClient(test: ViteHubTestMode, queue: string, provider: QueueDriver, defaultDatabase = false): LocalQueueClient {
   return {
     native: undefined,
-    provider: "local",
+    driver: "local",
     queue,
     async send(payload, options) {
       const input = normalizeQueueEnqueueInput(payload, options)
