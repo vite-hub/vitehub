@@ -495,7 +495,7 @@ room.onNotice(() => void loadOrders())
 
 - Every browser in the room gets the notice. A room without a browser drops it.
 - A room of a document definition gets it too. The room document stays as it is: unlike `refresh()`, a notice does not re-seed the room, so the browsers do not join again and `authorize` does not run again. Use it for small, frequent changes, and `refresh()` when the stored document changed.
-- It needs no `requests: true`, and it never throws. `sent.delivered` counts the browsers that got it.
+- It needs no `requests: true`, and it never throws. `sent.delivered` counts direct sends only. With Redis or Postgres it can be `0` even when browsers on another instance get the notice.
 - Set `awareness: false` on a presence definition when its rooms should carry notices without sharing presence or cursors.
 - On Cloudflare the notice goes to the Durable Object that holds the rooms. With Redis or Postgres it also reaches browsers on the other instances.
 - A definition with `scope: "user"` needs `room(id, { user })`, as with requests. `notify(body, { users })` reaches several people at once.

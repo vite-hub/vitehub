@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { dirname, relative, resolve } from "node:path"
 
@@ -26,5 +27,9 @@ function createRealtimeTypes(file: string, definitions: DiscoveredRealtimeDefini
 
 export async function writeRealtimeTypes(root: string, definitions: DiscoveredRealtimeDefinition[], importBase: string): Promise<void> {
   const file = resolve(root, realtimeTypesFile)
+  if (definitions.length === 0) {
+    await rm(file, { force: true })
+    return
+  }
   await writeFileIfChanged(file, createRealtimeTypes(file, definitions, importBase))
 }

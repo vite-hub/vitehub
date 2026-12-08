@@ -91,6 +91,7 @@ export async function inspectRealtimeDefinitions(options: RealtimeInspectionOpti
 }
 
 interface NitroConfig extends Record<string, unknown> {
+  baseURL?: string
   cloudflare?: Record<string, unknown>
   features?: Record<string, unknown>
   handlers?: Array<Record<string, unknown>>
@@ -304,7 +305,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       ]
       inspectionContributed = definitions.filter(definition => definition.source === "contributed")
       handlerFiles = undefined
-      if (definitions.length === 0) return
+      if (definitions.length === 0) {
+        await writeRealtimeTypes(root, definitions, importBase)
+        return
+      }
 
       config.resolve = {
         ...config.resolve,
@@ -361,8 +365,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       nitro.features = { ...nitro.features, websocket: true }
       if (build) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), configureNitro]
       const kit = createNitroServerKit(nitro)
-      const { base, mount } = viteHubPageToolsBase(config)
-      routeBase = base
+      const baseURL = nitro.baseURL ?? (process.env.NITRO_APP_BASE_URL || applicationBaseURL(config.base))
+      const { mount } = viteHubPageToolsBase({ ...config, nitro: { baseURL } })
+      const { base: nitroBase } = viteHubPageToolsBase({ base: baseURL })
+      routeBase = `${nitroBase}${mount}`
       kit.addHandler({ handler: handlerFile, lazy: !nodeDriver, meta: { ...ownAccessRouteMeta }, route: `${mount}/_vitehub/realtime/**` })
       if (durablePlugin) kit.addPlugin(durablePlugin)
       if (busPlugin) kit.addPlugin(busPlugin)
