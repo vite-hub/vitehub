@@ -313,7 +313,7 @@ export function consoleFieldIssueMessage(label: string, message: string): string
     const limit = { "<": "less than", "<=": "at most", ">": "more than", ">=": "at least" }[bound[1]!]
     return `${label} must be ${limit} ${bound[2]}${unit}.`
   }
-  if (/\bhex color\b/i.test(text)) return `${label} must be a hex color with six digits after the #.`
+  if (text.startsWith("Expected a hex color, such as")) return `${label} must be a hex color with six digits after the #.`
   if (/\burl\b/i.test(text)) return `${label} must be a valid URL.`
   if (/\bemail\b/i.test(text)) return `${label} must be a valid email address.`
   if (/\b(date|datetime|iso)\b/i.test(text)) return `${label} must be a valid date.`
