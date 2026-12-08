@@ -31,8 +31,7 @@ export function defineStoreConformance({ capabilities, create, skip = false, tit
     })
 
     it("returns the capabilities that the Store declares", async () => {
-      const [error, actual] = await workspace.capabilities()
-      expect(error).toBeUndefined()
+      const actual = workspace.capabilities
       expect(actual).toEqual(capabilities)
     })
 

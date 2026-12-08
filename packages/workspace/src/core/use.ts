@@ -14,8 +14,8 @@ import { workspaceError } from "./errors.ts"
 import { deleteWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead, requireWorkspaceHistory, validateHistoryMessage } from "./history.ts"
 import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
 import { normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, sha256 } from "./path.ts"
-import { useRegisteredWorkspace } from "./registry.ts"
-import { createWorkspace } from "./workspace.ts"
+import { peekRegisteredWorkspaceDefinition, useRegisteredWorkspace } from "./registry.ts"
+import { createWorkspace, workspaceDefinitionCapabilities } from "./workspace.ts"
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { attachWorkspaceReplacement, requireWorkspaceReplacement } from "../storage/replacement.ts"
@@ -221,6 +221,7 @@ export interface WorkspaceHistory extends History<WorkspaceSnapshot>, WorkspaceR
 
 export interface WritableWorkspaceFiles<Name extends WorkspaceLookupName = WorkspaceName> {
   capabilities(): Promise<WorkspaceCapabilities>
+  readonly storeCapabilities?: WorkspaceCapabilities
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
   fs: WritableWorkspaceFs<Name>
   history: WorkspaceHistory
@@ -272,13 +273,23 @@ async function materializeWorkspaceSources(workspace: Workspace, options?: Works
 
 function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean } = {}): Workspace {
   let workspacePromise: Promise<Workspace> | undefined
+  let resolved: Workspace | undefined
 
   async function resolveWorkspace() {
-    workspacePromise ||= (definition ? Promise.resolve(createWorkspace(definition, options)) : useRegisteredWorkspace(name, options)).catch((error: unknown) => {
+    workspacePromise ||= (definition ? Promise.resolve(createWorkspace(definition, options)) : useRegisteredWorkspace(name, options)).then((workspace) => {
+      resolved = workspace
+      return workspace
+    }).catch((error: unknown) => {
       workspacePromise = undefined
       throw error
     })
     return await workspacePromise
+  }
+
+  function peekStoreCapabilities() {
+    if (resolved) return resolved.storeCapabilities
+    const known = definition ?? peekRegisteredWorkspaceDefinition(name)
+    return known ? workspaceDefinitionCapabilities(known) : undefined
   }
 
   async function resolveSyncedWorkspace(abortSignal?: AbortSignal) {
@@ -356,6 +367,9 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
         if ((head?.id ?? null) !== options.ifHead) rejectHistoryHead(options, historyConflict(ref, options.ifHead, head?.id ?? null))
         return await requireWorkspaceHistory(await resolveSyncedWorkspace()).commit(options)
       },
+    },
+    get storeCapabilities() {
+      return peekStoreCapabilities()
     },
     async capabilities() {
       return await (await resolveWorkspace()).capabilities()
@@ -624,6 +638,9 @@ export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(nam
     const workspace = createLazyWorkspace(name, options.definition)
     const facade: WritableWorkspaceFiles<Name> = {
       capabilities: async () => await workspace.capabilities!(),
+      get storeCapabilities() {
+        return workspace.storeCapabilities
+      },
       diff: async options => await workspace.diff(options),
       fs: createWritableFs(name, workspace),
       history: {
