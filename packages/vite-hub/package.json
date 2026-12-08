@@ -997,11 +997,6 @@
       "import": "./dist/workspace/checkout.js",
       "default": "./dist/workspace/checkout.js"
     },
-    "./workspace/cloudflare": {
-      "types": "./dist/workspace/cloudflare.d.ts",
-      "import": "./dist/workspace/cloudflare.js",
-      "default": "./dist/workspace/cloudflare.js"
-    },
     "./workspace/lineage": {
       "types": "./dist/workspace/lineage.d.ts",
       "import": "./dist/workspace/lineage.js",

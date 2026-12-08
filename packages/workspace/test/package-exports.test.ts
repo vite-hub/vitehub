@@ -28,7 +28,7 @@ describe("workspace package exports", () => {
 
       await import("#vitehub-workspace-assets-registry")
       await import("#vitehub-workspace-registry")
-      await import("@vite-hub/workspace/cloudflare")
+      await import("@vite-hub/workspace/internal/runtime/hosted-database")
       await import("@vite-hub/workspace/internal/runtime/hosted-vercel-blob")
     `
     const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
