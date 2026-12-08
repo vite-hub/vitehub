@@ -1,14 +1,7 @@
-import { and, eq, gt, inArray, lt, ne, sql } from "drizzle-orm"
-
-import { contentSessionsSchema } from "./database.ts"
+import { sql } from "drizzle-orm"
 
 import type { BlobDatabaseWorkspaceStoreTarget } from "@vite-hub/workspace/blob-database"
 import type { SQL } from "drizzle-orm"
-import type { BatchItem } from "drizzle-orm/batch"
-
-const { contentSessions: table } = contentSessionsSchema
-
-const now: SQL = sql`cast((julianday('now') - 2440587.5) * 86400000 as integer)`
 
 export interface SessionTimeouts {
   presence: number
@@ -58,36 +51,104 @@ export interface ReportInput extends SessionKey {
   takeover: boolean
 }
 
-type Database = Extract<BlobDatabaseWorkspaceStoreTarget, { dialect: "sqlite" }>["database"]
+/** The Database of the Workspace history, as the Blob + Database Store target names it. */
+export type SessionDatabase = Pick<Extract<BlobDatabaseWorkspaceStoreTarget, { dialect: "sqlite" }>, "dialect" | "database">
+  | Pick<Extract<BlobDatabaseWorkspaceStoreTarget, { dialect: "postgresql" }>, "dialect" | "database">
 
-const selection = {
-  collection: table.collection,
-  document: table.document,
-  session: table.session,
-  userId: table.userId,
-  userName: table.userName,
-  userImage: table.userImage,
-  kind: table.kind,
-  acquiredAt: table.acquiredAt,
-  renewedAt: table.renewedAt,
-  expiresAt: table.expiresAt,
-  lastInputAt: table.lastInputAt,
-  now: sql<number>`${now}`.as("now"),
+interface Dialect {
+  now: SQL
+  greatest: (left: SQL, right: SQL) => SQL
+  least: (left: SQL, right: SQL) => SQL
+  atomic: (lock: string, statements: [SQL, ...SQL[]], select: SQL) => Promise<unknown[]>
+  all: (query: SQL) => Promise<unknown[]>
 }
 
-/** Content sessions in one Database. Each method is one atomic batch or statement. */
-export function createSessionStore(database: Database, workspace: string, timeouts: SessionTimeouts): {
+function rowsOf(result: unknown): unknown[] {
+  if (Array.isArray(result)) return result
+  const rows: unknown = Reflect.get(Object(result), "rows")
+  return Array.isArray(rows) ? rows : []
+}
+
+function dialectOf(target: SessionDatabase): Dialect {
+  if (target.dialect === "postgresql") {
+    const { database } = target
+    return {
+      now: sql`(extract(epoch from statement_timestamp()) * 1000)::bigint`,
+      greatest: (left, right) => sql`greatest(${left}, ${right})`,
+      least: (left, right) => sql`least(${left}, ${right})`,
+      atomic: async (lock, statements, select) => await database.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`)
+        for (const statement of statements) await tx.execute(statement)
+        return rowsOf(await tx.execute(select))
+      }),
+      all: async query => rowsOf(await database.execute(query)),
+    }
+  }
+  const { database } = target
+  return {
+    now: sql`cast((julianday('now') - 2440587.5) * 86400000 as integer)`,
+    greatest: (left, right) => sql`max(${left}, ${right})`,
+    least: (left, right) => sql`min(${left}, ${right})`,
+    atomic: async (_lock, [first, ...rest], select) => {
+      const results = await database.batch([database.run(first), ...rest.map(statement => database.run(statement)), database.all(select)])
+      return rowsOf(results.at(-1))
+    },
+    all: async query => rowsOf(await database.all(query)),
+  }
+}
+
+const kinds = new Set<unknown>(["view", "edit", "live"])
+
+function text(value: unknown): string {
+  return String(value)
+}
+
+function optionalText(value: unknown): string | null {
+  return value === null || value === undefined ? null : String(value)
+}
+
+function optionalNumber(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value)
+}
+
+function sessionRow(value: unknown): SessionRow {
+  const row = Object(value)
+  const kind: unknown = Reflect.get(row, "kind")
+  if (!kinds.has(kind)) throw new TypeError(`Content sessions read an unknown session kind ${JSON.stringify(kind)}.`)
+  return {
+    collection: text(Reflect.get(row, "collection")),
+    document: text(Reflect.get(row, "document")),
+    session: text(Reflect.get(row, "session")),
+    userId: text(Reflect.get(row, "userId")),
+    userName: optionalText(Reflect.get(row, "userName")),
+    userImage: optionalText(Reflect.get(row, "userImage")),
+    kind: kind === "edit" ? "edit" : kind === "live" ? "live" : "view",
+    acquiredAt: optionalNumber(Reflect.get(row, "acquiredAt")),
+    renewedAt: Number(Reflect.get(row, "renewedAt")),
+    expiresAt: Number(Reflect.get(row, "expiresAt")),
+    lastInputAt: optionalNumber(Reflect.get(row, "lastInputAt")),
+    now: Number(Reflect.get(row, "now")),
+  }
+}
+
+/** Content sessions in one SQLite or Postgres Database. Each method is one atomic batch, transaction, or statement. */
+export function createSessionStore(target: SessionDatabase, workspace: string, timeouts: SessionTimeouts): {
   report(input: ReportInput): Promise<SessionRow[]>
   release(key: SessionKey): Promise<void>
   list(collection?: string): Promise<SessionRow[]>
   holder(key: SessionKey): Promise<SessionRow | undefined>
   renew(key: SessionKey): Promise<void>
 } {
+  const { now, greatest, least, atomic, all } = dialectOf(target)
+  const table = sql`vitehub_content_sessions`
+  const columns = sql`collection, document, session, user_id as "userId", user_name as "userName", user_image as "userImage", kind,
+    acquired_at as "acquiredAt", renewed_at as "renewedAt", expires_at as "expiresAt", last_input_at as "lastInputAt", ${now} as "now"`
   const document = (key: Pick<SessionKey, "collection" | "document">) =>
-    and(eq(table.workspace, workspace), eq(table.collection, key.collection), eq(table.document, key.document))
-  const mine = (key: SessionKey) => and(document(key), eq(table.session, key.session))
+    sql`workspace = ${workspace} and collection = ${key.collection} and document = ${key.document}`
+  const mine = (key: SessionKey) => sql`${document(key)} and session = ${key.session}`
+  const leaseKinds = sql`kind in ('edit', 'live')`
   /** A lease that blocks others: an edit or live row that has not expired and had input in the idle window. */
-  const liveLease = sql`${table.kind} in ('edit', 'live') and ${table.expiresAt} > ${now} and ${table.lastInputAt} > ${now} - ${timeouts.idle}`
+  const liveLease = sql`(${leaseKinds} and expires_at > ${now} and last_input_at > ${now} - ${timeouts.idle})`
   /** Another session of the document holds a live lease. The alias keeps the subquery apart from the updated row. */
   const otherHolds = (key: SessionKey) => sql`exists (
     select 1 from ${table} as other
@@ -95,90 +156,70 @@ export function createSessionStore(database: Database, workspace: string, timeou
       and other.session <> ${key.session} and other.kind in ('edit', 'live')
       and other.expires_at > ${now} and other.last_input_at > ${now} - ${timeouts.idle}
   )`
+  const select = (where: SQL, limit?: number) =>
+    sql`select ${columns} from ${table} where ${where}${limit === undefined ? sql`` : sql` limit ${limit}`}`
 
   return {
     async report(input) {
       const key: SessionKey = { collection: input.collection, document: input.document, session: input.session }
       const presenceUntil = sql`${now} + ${timeouts.presence}`
-      const statements: BatchItem<"sqlite">[] = []
-      if (input.lease) {
-        statements.push(database.update(table).set({ kind: "view", acquiredAt: null }).where(and(mine(key), inArray(table.kind, ["edit", "live"]), sql`not (${liveLease})`)))
-      }
-      statements.push(database.insert(table).values({
-          workspace,
-          collection: key.collection,
-          document: key.document,
-          session: key.session,
-          userId: input.user.id,
-          userName: input.user.name,
-          userImage: input.user.image,
-          kind: input.lease ? "view" : input.kind,
-          acquiredAt: !input.lease && input.kind !== "view" ? now : null,
-          renewedAt: now,
-          expiresAt: presenceUntil,
-          lastInputAt: input.input ? now : null,
-        }).onConflictDoUpdate({
-          target: [table.workspace, table.collection, table.document, table.session],
-          set: {
-            userId: sql`excluded.user_id`,
-            userName: sql`excluded.user_name`,
-            userImage: sql`excluded.user_image`,
-            renewedAt: sql`excluded.renewed_at`,
-            ...(input.input ? { lastInputAt: sql`excluded.last_input_at` } : {}),
-            ...(input.kind === "view" || !input.lease
-              ? {
-                  kind: input.kind,
-                  acquiredAt: input.kind !== "view" ? sql`coalesce(${table.acquiredAt}, excluded.renewed_at)` : null,
-                  expiresAt: sql`excluded.expires_at`,
-                }
-              : { expiresAt: sql`max(${table.expiresAt}, excluded.expires_at)` }),
-          },
-        }))
+      const statements: SQL[] = input.lease
+        ? [sql`update ${table} set kind = 'view', acquired_at = null where ${mine(key)} and ${leaseKinds} and not ${liveLease}`]
+        : []
+      const kind = input.lease ? "view" : input.kind
+      const holding = !input.lease && input.kind !== "view"
+      const update = [
+        sql`user_id = excluded.user_id`,
+        sql`user_name = excluded.user_name`,
+        sql`user_image = excluded.user_image`,
+        sql`renewed_at = excluded.renewed_at`,
+        ...(input.input ? [sql`last_input_at = excluded.last_input_at`] : []),
+        ...(input.kind === "view" || !input.lease
+          ? [
+              sql`kind = ${input.kind}`,
+              input.kind !== "view" ? sql`acquired_at = coalesce(${table}.acquired_at, excluded.renewed_at)` : sql`acquired_at = null`,
+              sql`expires_at = excluded.expires_at`,
+            ]
+          : [sql`expires_at = ${greatest(sql`${table}.expires_at`, sql`excluded.expires_at`)}`]),
+      ]
+      statements.push(sql`insert into ${table} (workspace, collection, document, session, user_id, user_name, user_image, kind, acquired_at, renewed_at, expires_at, last_input_at)
+        values (${workspace}, ${key.collection}, ${key.document}, ${key.session}, ${input.user.id}, ${input.user.name}, ${input.user.image}, ${kind},
+          ${holding ? now : sql`null`}, ${now}, ${presenceUntil}, ${input.input ? now : sql`null`})
+        on conflict (workspace, collection, document, session) do update set ${sql.join(update, sql`, `)}`)
       if (input.lease && input.kind !== "view") {
         if (input.takeover) {
-          statements.push(database.update(table).set({ kind: "view", acquiredAt: null, expiresAt: sql`min(${table.expiresAt}, ${presenceUntil})` })
-            .where(and(document(key), ne(table.session, key.session), inArray(table.kind, ["edit", "live"]))))
+          statements.push(sql`update ${table} set kind = 'view', acquired_at = null, expires_at = ${least(sql`expires_at`, presenceUntil)}
+            where ${document(key)} and session <> ${key.session} and ${leaseKinds}`)
         }
         if (input.claim) {
-          statements.push(database.update(table).set({
-            kind: input.kind,
-            acquiredAt: sql`case when ${liveLease} then ${table.acquiredAt} else ${now} end`,
-            expiresAt: sql`${now} + ${timeouts.lease}`,
-            lastInputAt: now,
-          }).where(and(mine(key), input.takeover ? undefined : sql`not ${otherHolds(key)}`)))
+          statements.push(sql`update ${table} set kind = ${input.kind}, acquired_at = case when ${liveLease} then acquired_at else ${now} end,
+            expires_at = ${now} + ${timeouts.lease}, last_input_at = ${now}
+            where ${mine(key)}${input.takeover ? sql`` : sql` and not ${otherHolds(key)}`}`)
         }
         else {
-          statements.push(database.update(table).set({ expiresAt: sql`${now} + ${timeouts.lease}` }).where(and(mine(key), inArray(table.kind, ["edit", "live"]))))
+          statements.push(sql`update ${table} set expires_at = ${now} + ${timeouts.lease} where ${mine(key)} and ${leaseKinds}`)
         }
       }
-      statements.push(database.delete(table).where(and(eq(table.workspace, workspace), lt(table.expiresAt, sql`${now} - 3600000`))))
-      const results = await database.batch([
-        ...statements,
-        database.select(selection).from(table).where(and(document(key), gt(table.expiresAt, now))),
-      ])
-      // SAFETY: The last statement of the batch is the select above.
-      return results.at(-1) as SessionRow[]
+      const sweep = sql`delete from ${table} where workspace = ${workspace} and expires_at < ${now} - 3600000`
+      return (await atomic(JSON.stringify(["vitehub_content_sessions", workspace, key.collection, key.document]), [sweep, ...statements], select(sql`${document(key)} and expires_at > ${now}`))).map(sessionRow)
     },
 
     async release(key) {
-      await database.delete(table).where(mine(key))
+      await all(sql`delete from ${table} where ${mine(key)}`)
     },
 
     async list(collection) {
-      return await database.select(selection).from(table).where(and(
-        eq(table.workspace, workspace),
-        collection === undefined ? undefined : eq(table.collection, collection),
-        gt(table.expiresAt, now),
-      ))
+      const filter = collection === undefined ? sql`` : sql` and collection = ${collection}`
+      return (await all(select(sql`workspace = ${workspace}${filter} and expires_at > ${now}`))).map(sessionRow)
     },
 
     async holder(key) {
-      const [row] = await database.select(selection).from(table).where(and(document(key), ne(table.session, key.session), liveLease)).limit(1)
-      return row
+      const [row] = await all(select(sql`${document(key)} and session <> ${key.session} and ${liveLease}`, 1))
+      return row === undefined ? undefined : sessionRow(row)
     },
 
     async renew(key) {
-      await database.update(table).set({ expiresAt: sql`${now} + ${timeouts.lease}`, lastInputAt: now }).where(and(mine(key), liveLease))
+      await all(sql`update ${table} set expires_at = ${now} + ${timeouts.lease}, last_input_at = ${now} where ${mine(key)} and ${liveLease}`)
     },
   }
 }
