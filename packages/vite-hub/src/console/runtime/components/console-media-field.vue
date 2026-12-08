@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
+import { Progress } from "@vite-hub/ui";
 import { computed, ref, shallowRef, watch } from "vue";
 
 import { useConsoleMediaPicker } from "../client/media";
@@ -211,7 +212,7 @@ const meta = computed(() => {
         @keydown.enter.prevent="saveAlt"
       />
     </div>
-    <span v-if="uploading" class="vitehub-media-field__progress" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(progress * 100)"><span :style="{ width: `${progress * 100}%` }" /></span>
+    <Progress v-if="uploading" class="mx-2.5" :value="progress" label="Upload progress" />
     <p v-if="refusal" class="px-2.5 text-xs text-warning" role="status">{{ refusal }}</p>
   </div>
 </template>
@@ -233,20 +234,5 @@ const meta = computed(() => {
 .vitehub-media-field[data-dragging] {
   border-radius: var(--radius);
   box-shadow: 0 0 0 2px var(--ring);
-}
-
-.vitehub-media-field__progress {
-  background: var(--muted);
-  border-radius: 9999px;
-  display: block;
-  height: 2px;
-  margin-inline: 0.625rem;
-  overflow: hidden;
-}
-
-.vitehub-media-field__progress > span {
-  background: var(--foreground);
-  display: block;
-  height: 100%;
 }
 </style>
