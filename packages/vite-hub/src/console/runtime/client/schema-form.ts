@@ -313,7 +313,7 @@ export function consoleFieldIssueMessage(label: string, message: string): string
     const limit = { "<": "less than", "<=": "at most", ">": "more than", ">=": "at least" }[bound[1]!]
     return `${label} must be ${limit} ${bound[2]}${unit}.`
   }
-  if (/\bhex color\b/i.test(text)) return `${label} must be a hex color with six digits after the #.`
+  if (text === "Expected a hex color, such as #1e90ff.") return `${label} must be a hex color with six digits after the #.`
   if (/\burl\b/i.test(text)) return `${label} must be a valid URL.`
   if (/\bemail\b/i.test(text)) return `${label} must be a valid email address.`
   if (/\b(date|datetime|iso)\b/i.test(text)) return `${label} must be a valid date.`
@@ -354,7 +354,8 @@ function emptyValue(value: unknown): boolean {
  */
 export function consoleFieldValueIssue(field: ConsoleSchemaField, value: unknown): string | undefined {
   if (field.kind === "object" || field.kind === "blob" || field.kind === "json" || field.kind === "list") return undefined
-  if (emptyValue(value)) return field.required && field.kind !== "boolean" ? `${field.label} is required.` : undefined
+  const empty = field.kind === "color" ? value === "" || value === null || value === undefined : emptyValue(value)
+  if (empty) return field.required && field.kind !== "boolean" ? `${field.label} is required.` : undefined
   if ((field.kind === "string" || field.kind === "text") && String(value) === value) {
     if (field.maxLength !== undefined && value.length > field.maxLength) return `${field.label} must be at most ${field.maxLength} characters.`
     const minLength = Number(field.schema.minLength)

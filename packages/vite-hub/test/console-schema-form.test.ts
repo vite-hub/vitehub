@@ -122,7 +122,7 @@ describe("Console schema form model", () => {
     ])
     expect(fields.productMenu?.fields?.[0]).toMatchObject({ kind: "list", item: { kind: "object" } })
     expect(fields.rows).toMatchObject({ kind: "list", item: { kind: "string-list" } })
-    expect(fields.menus).toMatchObject({ kind: "list", item: { kind: "enum", enum: ["product", "company"] } })
+    expect(fields.menus).toMatchObject({ kind: "enum-list", enum: ["product", "company"] })
     expect(fields.menus?.item).toBeUndefined()
   })
 
@@ -261,11 +261,20 @@ describe("Console schema form model", () => {
     expect(["1e90ff", "#fff", "blue", undefined].map(consoleHexColor)).toEqual([undefined, undefined, undefined, undefined])
     expect(consoleFieldValueIssue(accent!, "#1e90ff")).toBeUndefined()
     expect(consoleFieldValueIssue(accent!, "blue")).toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(accent!, "#11223380")).toBe("Accent must be a hex color with six digits after the #.")
     expect(consoleFieldValueIssue(accent!, "")).toBe("Accent is required.")
     expect(consoleFieldValueIssue(background!, "")).toBeUndefined()
     expect(consoleSchemaItemValue(accent!)).toBe("")
     expect(humanizeConsoleFieldIssues([accent!], [{ field: "accent", message: "Expected a hex color, such as #1e90ff.", path: [] }])[0]?.message)
       .toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(background!, "   ")).toBe("Background must be a hex color with six digits after the #.")
+    expect(compactConsoleFieldValues([background!], { background: "" })).toEqual({})
+    expect(compactConsoleFieldValues([background!], { background: "   " })).toEqual({ background: "   " })
+  })
+
+  it("keeps custom color validation messages with different constraints", () => {
+    const message = "Expected a hex color with an alpha channel."
+    expect(consoleFieldIssueMessage("Accent", message)).toBe(message)
   })
 
   it("shows a markdown() field as a full-width Markdown editor", () => {
