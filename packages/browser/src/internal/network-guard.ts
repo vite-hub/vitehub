@@ -42,6 +42,7 @@ export async function guardPublicNetwork(client: CDPClient, sessionId: string, o
   const guarded = new Set([sessionId])
   client.on("Fetch.requestPaused", (params, eventSessionId) => {
     if (!eventSessionId || !guarded.has(eventSessionId)) return
+    // SAFETY: CDP sends `Fetch.requestPaused` with `requestId` and `request.url`. Both are checked before use.
     const { request, requestId } = params as PausedRequest
     if (!requestId) return
     const url = request?.url ?? ""
@@ -52,6 +53,7 @@ export async function guardPublicNetwork(client: CDPClient, sessionId: string, o
     }).catch(() => {})
   })
   client.on("Target.attachedToTarget", (params, eventSessionId) => {
+    // SAFETY: CDP sends `Target.attachedToTarget` with the `sessionId` of the child. It is checked before use.
     const child = (params as AttachedTarget).sessionId
     if (!eventSessionId || !guarded.has(eventSessionId) || !child) return
     guarded.add(child)
@@ -62,6 +64,7 @@ export async function guardPublicNetwork(client: CDPClient, sessionId: string, o
     })().catch(() => {})
   })
   client.on("Target.detachedFromTarget", (params, eventSessionId) => {
+    // SAFETY: CDP sends `Target.detachedFromTarget` with the `sessionId` of the child. It is checked before use.
     const child = (params as AttachedTarget).sessionId
     if (eventSessionId && guarded.has(eventSessionId) && child) guarded.delete(child)
   })
