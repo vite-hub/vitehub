@@ -15,13 +15,13 @@ function appsOf(member: Pick<ConsoleMemberEntry, "projectIds">): string {
 }
 
 function invitationRows(invitations: readonly ConsoleInvitation[]): string {
-  return `${table([["id", "invitee", "role", "expires", "link"], ...invitations.map(item => [item.id, item.invitee, item.role, item.expiresAt, item.link])])}\n`
+  return `${table([["id", "invitee", "role", "apps", "expires", "link"], ...invitations.map(item => [item.id, item.invitee, item.role, appsOf(item), item.expiresAt, item.link])])}\n`
 }
 
 export const presenters: ConsolePresenters = {
   "invitations.accept": async (call) => {
     const result = await callConsole(call, "invitations.accept")
-    return write(call, result, `Joined ${result.team.name} as ${result.member.role}.\n`)
+    return write(call, result, `Joined ${result.team.name} as ${result.member.role}${result.member.projectIds ? `, with access to ${appsOf(result.member)} of the team` : ""}.\n`)
   },
   "invitations.cancel": async (call) => {
     const result = await callConsole(call, "invitations.cancel")
@@ -29,7 +29,7 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.create": async (call) => {
     const result = await callConsole(call, "invitations.create")
-    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}.\n${result.next}\n`)
+    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}${result.invitation.projectIds ? ` for ${appsOf(result.invitation)} of the team` : ""}.\n${result.next}\n`)
   },
   "invitations.list": async (call) => {
     const { invitations, team } = await callConsole(call, "invitations.list")

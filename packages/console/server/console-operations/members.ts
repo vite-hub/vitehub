@@ -4,6 +4,7 @@ import { useAuth } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
 import { githubInvitationEmail, isGitHubInvitationEmail, isPasskeyEmail } from "../../src/accounts.ts"
+import { acceptConsoleInvitation, consoleInvitationApps, writeInvitationApps } from "../../src/invitation-apps.ts"
 import { invitationLogin } from "../../src/invitation-privacy.ts"
 import { consoleMemberApps, isPlainMember, memberAppsFor, setMemberApps } from "../../src/member-apps.ts"
 import { listConsoleProjects } from "../../src/projects.ts"
@@ -16,7 +17,6 @@ const { account, invitation, member, organization, session, user } = authSqliteS
 
 const invitationLifetime = 48 * 3_600_000
 const invitationLimit = 100
-const membershipLimit = 100
 const githubLoginPattern = /^[a-z\d](?:[a-z\d-]{0,38})$/iu
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u
 
@@ -49,12 +49,12 @@ function writer(caller: ConsoleMember, identity: ConsoleOperationIdentity, what:
   return manager(caller, what)
 }
 
-function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string, projectIds: string[] | null }): ConsoleMemberEntry {
+function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string, image?: string | null, projectIds: string[] | null }): ConsoleMemberEntry {
   const projectIds = memberAppsFor(rolesOf(row.role), row.projectIds)
-  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, projectIds, role: row.role, userId: row.userId }
+  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, image: row.image ?? null, name: row.name, projectIds, role: row.role, userId: row.userId }
 }
 
-const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, name: user.name, projectIds: consoleMemberApps.projectIds, role: member.role, userId: member.userId }
+const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, image: user.image, name: user.name, projectIds: consoleMemberApps.projectIds, role: member.role, userId: member.userId }
 
 function memberRows() {
   return db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
@@ -68,6 +68,17 @@ async function findMember(teamId: string, id: string): Promise<ConsoleMemberEntr
   return memberEntry(row)
 }
 
+async function requireTeamApps(teamId: string, role: string, projectIds: readonly string[] | null | undefined): Promise<void> {
+  if (!projectIds) return
+  if (!isPlainMember(rolesOf(role))) {
+    throw problem(400, "CONSOLE_MEMBER_APPS_ROLE_INVALID", "Only a member with the role member can be limited to some apps. Owners and admins reach every app.", "Pass role member with projectIds, or omit projectIds.")
+  }
+  if (!projectIds.length) return
+  const known = new Set((await listConsoleProjects(db(), teamId)).map(project => project.id))
+  const unknown = projectIds.filter(projectId => !known.has(projectId))
+  if (unknown.length) throw problem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`, "Use ids from list_apps.")
+}
+
 async function ownerCount(teamId: string): Promise<number> {
   const rows = await db().select({ role: member.role }).from(member).where(eq(member.organizationId, teamId))
   return rows.filter(row => rolesOf(row.role).includes("owner")).length
@@ -78,14 +89,19 @@ function inviteeOf(row: { id: string, email: string }): string {
   return login ? `@${login}` : row.email
 }
 
-function invitationEntry(row: { id: string, organizationId: string, email: string, role: string | null, status: string, expiresAt: Date }, origin: string): ConsoleInvitation {
-  return { invitee: inviteeOf(row), expiresAt: row.expiresAt.toISOString(), id: row.id, link: `${origin}/invite/${encodeURIComponent(row.id)}`, role: row.role ?? "member", status: row.status, teamId: row.organizationId }
+function invitationEntry(row: { id: string, organizationId: string, email: string, role: string | null, status: string, expiresAt: Date }, projectIds: string[] | null, origin: string): ConsoleInvitation {
+  return { invitee: inviteeOf(row), expiresAt: row.expiresAt.toISOString(), id: row.id, link: `${origin}/invite/${encodeURIComponent(row.id)}`, projectIds, role: row.role ?? "member", status: row.status, teamId: row.organizationId }
+}
+
+function invitationRows() {
+  return db().select({ invitation, projectIds: consoleInvitationApps.projectIds }).from(invitation)
+    .leftJoin(consoleInvitationApps, eq(consoleInvitationApps.invitationId, invitation.id))
 }
 
 async function findInvitation(teamId: string, id: string, origin: string): Promise<ConsoleInvitation> {
-  const [row] = await db().select().from(invitation).where(and(eq(invitation.organizationId, teamId), eq(invitation.id, id), eq(invitation.status, "pending"))).limit(1)
+  const [row] = await invitationRows().where(and(eq(invitation.organizationId, teamId), eq(invitation.id, id), eq(invitation.status, "pending"))).limit(1)
   if (!row) throw problem(404, "CONSOLE_INVITATION_NOT_FOUND", "The team has no pending invitation with this id.", "Use an id from list_invitations.")
-  return invitationEntry(row, origin)
+  return invitationEntry(row.invitation, row.projectIds, origin)
 }
 
 function requireOwnerFor(role: string, owner: boolean, what: string): void {
@@ -159,17 +175,10 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     const newRole = role ?? target.role
     requireOwnerFor(target.role, owner, "change an owner")
     requireOwnerFor(newRole, owner, "make an owner")
-    if (projectIds && !isPlainMember(rolesOf(newRole))) {
-      throw problem(400, "CONSOLE_MEMBER_APPS_ROLE_INVALID", "Only a member with the role member can be limited to some apps. Owners and admins reach every app.", "Pass role member with projectIds, or omit projectIds.")
-    }
     if (rolesOf(target.role).includes("owner") && !rolesOf(newRole).includes("owner") && await ownerCount(caller.teamId) <= 1) {
       throw problem(400, "CONSOLE_TEAM_OWNER_REQUIRED", "A team keeps one owner, so its last owner cannot change role.", "Make another member an owner first.")
     }
-    if (projectIds?.length) {
-      const known = new Set((await listConsoleProjects(db(), caller.teamId)).map(project => project.id))
-      const unknown = projectIds.filter(projectId => !known.has(projectId))
-      if (unknown.length) throw problem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`, "Use ids from list_apps.")
-    }
+    await requireTeamApps(caller.teamId, newRole, projectIds)
     if (projectIds !== undefined) await setMemberApps(db(), id, projectIds)
     if (role !== undefined) await db().update(member).set({ role }).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
     if (!isPlainMember(rolesOf(newRole))) await setMemberApps(db(), id, null)
@@ -190,10 +199,10 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
   "invitations.list": async (_input, { member: callerOf, origin }) => {
     const caller = await callerOf()
     manager(caller, "see invitations")
-    const rows = await db().select().from(invitation)
+    const rows = await invitationRows()
       .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
       .orderBy(invitation.createdAt)
-    return { invitations: rows.map(row => invitationEntry(row, origin)), team: caller.team }
+    return { invitations: rows.map(row => invitationEntry(row.invitation, row.projectIds, origin)), team: caller.team }
   },
   "invitations.create": async (input, { identity, member: callerOf, origin, request }) => {
     const caller = await callerOf()
@@ -210,15 +219,23 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()), sql`lower(${invitation.email}) = ${email}`, addressType)).limit(1)
     if (pending) {
       requireOwnerFor(pending.role ?? "member", owner, "renew an invitation for an owner")
-      await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, pending.id))
-      const renewed = invitationEntry({ ...pending, expiresAt }, origin)
+      await requireTeamApps(caller.teamId, pending.role ?? "member", input.projectIds)
+      const database = db()
+      const renew = database.update(invitation).set({ expiresAt }).where(and(eq(invitation.id, pending.id), eq(invitation.status, "pending"))).returning({ id: invitation.id })
+      const [renewedRows] = input.projectIds === undefined ? [await renew] : await database.batch([renew, writeInvitationApps(database, pending.id, input.projectIds)])
+      if (!renewedRows.length) throw problem(409, "CONSOLE_INVITATION_NOT_PENDING", "This invitation is no longer pending.")
+      const renewed = await findInvitation(caller.teamId, pending.id, origin)
       return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. ${signInHint(invitee, email)} The Console sends no email.` }
     }
     const [{ total = 0 } = {}] = await db().select({ total: count() }).from(invitation).where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
     if (total >= invitationLimit) throw problem(403, "CONSOLE_INVITATION_LIMIT", `The team has ${invitationLimit} pending invitations.`, "Cancel an invitation first.")
+    await requireTeamApps(caller.teamId, input.role, input.projectIds)
     const row = { createdAt: new Date(), email, expiresAt, id: invitationId, inviterId: caller.user.id, organizationId: caller.teamId, role: input.role, status: "pending" }
-    await db().insert(invitation).values(row)
-    const created = invitationEntry(row, origin)
+    const database = db()
+    const insert = database.insert(invitation).values(row)
+    if (input.projectIds) await database.batch([insert, writeInvitationApps(database, invitationId, input.projectIds)])
+    else await insert
+    const created = await findInvitation(caller.teamId, invitationId, origin)
     return { created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. ${signInHint(invitee, email)} The Console sends no email.` }
   },
   "invitations.resend": async ({ id }, { identity, member: callerOf, origin }) => {
@@ -241,29 +258,17 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
   "invitations.mine": async (_input, { identity, origin }) => {
     const email = await ownEmail(personId(identity), true)
     if (!email) return { invitations: [] }
-    const rows = await db().select({ invitation, teamName: organization.name }).from(invitation).innerJoin(organization, eq(organization.id, invitation.organizationId))
+    const rows = await db().select({ invitation, projectIds: consoleInvitationApps.projectIds, teamName: organization.name }).from(invitation).innerJoin(organization, eq(organization.id, invitation.organizationId))
+      .leftJoin(consoleInvitationApps, eq(consoleInvitationApps.invitationId, invitation.id))
       .where(and(sql`lower(${invitation.email}) = ${email}`, eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()))).orderBy(invitation.createdAt)
-    return { invitations: rows.map((row): ConsoleMyInvitation => ({ ...invitationEntry(row.invitation, origin), teamName: row.teamName })) }
+    return { invitations: rows.map((row): ConsoleMyInvitation => ({ ...invitationEntry(row.invitation, row.projectIds, origin), teamName: row.teamName })) }
   },
   "invitations.accept": async ({ id }, { identity, origin }) => {
-    const userId = personId(identity)
-    const [found] = await db().select({ invitation, team: { id: organization.id, name: organization.name } }).from(invitation).innerJoin(organization, eq(organization.id, invitation.organizationId))
-      .where(and(eq(invitation.id, id), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()))).limit(1)
-    if (!found) throw problem(404, "CONSOLE_INVITATION_NOT_FOUND", "There is no pending invitation with this id, or it expired.", "Ask a team owner or admin to resend it.")
-    const email = await ownEmail(userId)
-    if (!email || found.invitation.email.toLowerCase() !== email) throw problem(403, "CONSOLE_INVITATION_RECIPIENT", "This invitation was sent to another email address than the one of your Console account.", "Sign in with the invited email, or ask for a new invitation.")
-    const teamId = found.team.id
-    const [already] = await db().select({ id: member.id }).from(member).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
-    if (already) throw problem(409, "CONSOLE_INVITATION_MEMBER", `You are already a member of ${found.team.name}.`)
-    const [{ total = 0 } = {}] = await db().select({ total: count() }).from(member).where(eq(member.organizationId, teamId))
-    if (total >= membershipLimit) throw problem(403, "CONSOLE_TEAM_FULL", `${found.team.name} has ${membershipLimit} members.`)
-    await db().update(invitation).set({ status: "accepted" }).where(and(eq(invitation.id, id), eq(invitation.status, "pending")))
-    const joined = { createdAt: new Date(), id: crypto.randomUUID(), organizationId: teamId, role: found.invitation.role ?? "member", userId }
-    await db().insert(member).values(joined)
-    const [self] = await db().select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId)).limit(1)
+    const found = await acceptConsoleInvitation(db(), id, personId(identity))
+    if (found.error) throw problem(found.error.status, found.error.code, found.error.message, "fix" in found.error ? found.error.fix : undefined)
     return {
-      invitation: { ...invitationEntry(found.invitation, origin), status: "accepted" },
-      member: memberEntry({ ...joined, email: self?.email ?? email, name: self?.name ?? "", projectIds: null }),
+      invitation: invitationEntry(found.invitation, found.projectIds, origin),
+      member: memberEntry({ ...found.member, ...found.person, projectIds: found.projectIds }),
       team: found.team,
     }
   },

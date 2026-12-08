@@ -31,7 +31,7 @@ export default defineConfig({
       "src/checkout.ts",
       "src/cloudflare.ts",
       "src/durability.ts",
-      "src/files.ts",
+      "src/internal/files.ts",
       "src/hosted.ts",
       "src/hosted-vercel-blob.ts",
       "src/index.ts",

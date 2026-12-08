@@ -58,7 +58,7 @@ export async function searchDocs() {
 
 `shell.exec()` returns `[error, observation]`. The observation has `event`, `exitCode`, `stdout`, and `stderr`. A non-zero exit code is an observation, not an error. This Shell has no network access, background processes, or interactive processes, and it cannot write to the Workspace. Pass `mode: "write"` with a writable Workspace to allow writes. Read `shell.capabilities` for what it can do, and call `shell.close()` when you are done.
 
-For writable access, pass `useWorkspace(name, { mode: "write" }).fs` directly to `createWritableWorkspaceFs()`. The adapter accepts Workspace writes that return revision receipts. Its `writeFile()` and `appendFile()` methods wait for the write and return `void`.
+`useShell()` takes the `useWorkspace()` handle, whose methods return `[error, data]`. It unwraps each result for the commands. For writable access, pass `useWorkspace(name, { mode: "write" })` and `mode: "write"`. `createWritableWorkspaceFs()` and `createReadonlyWorkspaceFs()` take a filesystem whose methods throw. The writable adapter accepts writes that return revision receipts. Its `writeFile()` and `appendFile()` methods wait for the write and return `void`.
 
 ## Drivers and boundaries
 

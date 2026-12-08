@@ -24,7 +24,7 @@ Workspace filesystem rules:
 
 - A move to the same source and destination changes nothing. A missing source fails. A move into its own descendant fails before content changes.
 - Redirection and `tee` keep binary output. Read, write, and append use Just Bash encoding options.
-- `createWritableWorkspaceFs(useWorkspace(name, { mode: "write" }).fs)` takes the public writable Workspace directly. Workspace writes can return revision receipts. The adapter waits for each write and returns `void` from `writeFile()` and `appendFile()`.
+- `useShell({ workspace: useWorkspace(name, { mode: "write" }), mode: "write" })` takes the public writable Workspace directly and unwraps its `[error, data]` results. `createWritableWorkspaceFs()` takes a filesystem whose methods throw. Workspace writes can return revision receipts. The adapter waits for each write and returns `void` from `writeFile()` and `appendFile()`.
 - Append creates a missing file. If reading an existing file fails, the append fails before content changes.
 
 Custom drivers can return Shell Processes and Shell Observations as class instances. A Shell reads the process ID, command, and working directory from the driver handle when inspected. These fields are readonly. A failed read does not block process cleanup. A Shell keeps every declared observation field, also fields from getters.

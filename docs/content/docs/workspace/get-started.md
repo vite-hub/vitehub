@@ -70,12 +70,15 @@ import { useWorkspace } from 'vite-hub/workspace'
 
 export default defineEventHandler(async () => {
   const workspace = useWorkspace('docs')
-  return workspace.fs.glob('**/*.md')
+  const [error, files] = await workspace.fs.glob('**/*.md')
+  if (error) throw error
+  return files
 })
 ```
 
 - `useWorkspace('docs')` opens the Workspace in read-only mode by default.
 - `workspace.fs.glob('**/*.md')` lists the Markdown files, including files from the Source.
+- Every Workspace method returns `[error, data]` and does not throw. Check `error` before you use `data`.
 
 Create a second route that writes a draft:
 
@@ -88,11 +91,14 @@ export default defineEventHandler(async (event) => {
   const workspace = useWorkspace('docs', { mode: 'write' })
   const body = await readValidatedBody(event, body => v.parse(v.object({ text: v.string() }), body))
 
-  await workspace.fs.writeFile('drafts/summary.md', body.text, {
+  const [writeError] = await workspace.fs.writeFile('drafts/summary.md', body.text, {
     mediaType: 'text/markdown',
   })
+  if (writeError) throw writeError
 
-  return workspace.diff()
+  const [diffError, changes] = await workspace.diff()
+  if (diffError) throw diffError
+  return changes
 })
 ```
 

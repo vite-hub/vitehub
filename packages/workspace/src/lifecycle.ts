@@ -355,7 +355,7 @@ async function syncWorkspaceDefinitionInternal(definition: WorkspaceDefinition, 
     .filter(source => !bundledBuildSources?.has(source.key))
     .map(source => createMountedBuildSource(source, definition.name))
   const ctx: LoaderContext = {
-    abortSignal,
+    signal: abortSignal,
     workspace: definition.name,
     rootDir: ctxSource.rootDir,
     sourceRootDir: ctxSource.sourceRootDir,

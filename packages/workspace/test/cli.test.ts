@@ -352,7 +352,7 @@ describe("workspace CLI", () => {
     expect(materializeSources).toHaveBeenCalledWith(expect.objectContaining({
       path: "docs/README.md",
     }))
-    expect(workspace.startSession).toHaveBeenCalledWith({ abortSignal: undefined, paths: ["docs/README.md"] })
+    expect(workspace.startSession).toHaveBeenCalledWith({ signal: undefined, paths: ["docs/README.md"] })
     expect(progress).toEqual([
       expect.objectContaining({ id: "workspace.dev.materialize", status: "started" }),
       expect.objectContaining({ data: expect.objectContaining({ source: "docs" }), id: "workspace.dev.materialize.docs", status: "updating" }),
@@ -421,7 +421,7 @@ describe("workspace CLI", () => {
     })
 
     expect(exec).toHaveBeenCalledWith("sh", ["-c", "echo ok"], {
-      abortSignal: undefined,
+      signal: undefined,
       timeout: undefined,
     })
     expect(diff).toHaveBeenCalledOnce()

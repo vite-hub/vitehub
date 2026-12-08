@@ -1,9 +1,11 @@
 import * as v from "valibot"
 import { Diagnostic } from "nostics"
-import { normalizeRateLimitPolicy } from "./policy.ts"
+import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
+import { normalizeRateLimitPolicy, rateLimitAlgorithms } from "./policy.ts"
 
 import type {
   CreateRateLimiterOptions,
+  RateLimitAlgorithm,
   RateLimitConsumeInput,
   RateLimitCounter,
   RateLimitDecision,
@@ -44,7 +46,9 @@ const driverVoidOutcomeSchema = v.pipe(
   v.strictTuple([v.optional(driverErrorSchema), v.undefined()]),
 )
 
-function resolveDriverCapabilities(options: CreateRateLimiterOptions, capabilities: RateLimitDriverCapabilities = options.driver.capabilities, driverName = options.driver.name): RateLimitDriverCapabilities {
+type ResolvedDriverCapabilities = RateLimitDriverCapabilities & { readonly algorithms: readonly RateLimitAlgorithm[] }
+
+function resolveDriverCapabilities(options: CreateRateLimiterOptions, capabilities: RateLimitDriverCapabilities = options.driver.capabilities, driverName = options.driver.name): ResolvedDriverCapabilities {
   if (!capabilities || typeof capabilities !== "object") {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0019({ message: `[vitehub] Rate Limit driver "${driverName}" must declare capabilities.` })
   }
@@ -60,7 +64,12 @@ function resolveDriverCapabilities(options: CreateRateLimiterOptions, capabiliti
   if (capabilities.windows !== undefined && hasInvalidSupportedWindows(capabilities.windows)) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0023({ message: `[vitehub] Rate Limit driver "${driverName}" windows must contain positive integer milliseconds.` })
   }
+  const algorithms = capabilities.algorithms ?? ["fixed-window"]
+  if (!Array.isArray(algorithms) || algorithms.length === 0 || algorithms.some(algorithm => !rateLimitAlgorithms.includes(algorithm))) {
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_ALGORITHM_INVALID({ message: `[vitehub] Rate Limit driver "${driverName}" algorithms must list "fixed-window", "sliding-window", or "token-bucket".` })
+  }
   return {
+    algorithms: [...algorithms],
     enforcement: capabilities.enforcement,
     rejectedAttempts: capabilities.rejectedAttempts,
     scope: capabilities.scope,
@@ -115,7 +124,12 @@ function normalizeDriverResult(
     : [rateLimitLimited(counts), undefined]
 }
 
-function assertDriverSupportsPolicy(options: CreateRateLimiterOptions, capabilities: RateLimitDriverCapabilities, windowMs: number, driverName = options.driver.name): void {
+function assertDriverSupportsPolicy(options: CreateRateLimiterOptions, capabilities: ResolvedDriverCapabilities, policy: ResolvedRateLimitPolicy, driverName = options.driver.name): void {
+  const reason = inspectCapabilities(options.driver.flags)?.reasons[policy.algorithm]
+  const { windowMs } = policy
+  if (!capabilities.algorithms.includes(policy.algorithm)) {
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_ALGORITHM_UNSUPPORTED({ message: `[vitehub] Rate Limit driver "${driverName}" cannot count with the ${policy.algorithm} algorithm. It counts with: ${capabilities.algorithms.join(", ")}.${reason ? ` ${reason}` : ""}` })
+  }
   const requestedEnforcement = options.enforcement ?? "best-effort"
   if (requestedEnforcement === "strict" && capabilities.enforcement !== "strict") {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0027({ message: `[vitehub] Rate Limit driver "${driverName}" provides best-effort enforcement, but this policy requires strict enforcement.` })
@@ -165,7 +179,7 @@ function isRateLimiterOptions(value: unknown): value is CreateRateLimiterOptions
   }
 }
 
-function ownOption(options: CreateRateLimiterOptions, key: "enforcement" | "failure" | "limit" | "window"): unknown {
+function ownOption(options: CreateRateLimiterOptions, key: "algorithm" | "enforcement" | "failure" | "limit" | "window"): unknown {
   return Object.hasOwn(options, key) ? Reflect.get(options, key) : undefined
 }
 
@@ -191,6 +205,7 @@ function inspectRateLimiterOptions(options: CreateRateLimiterOptions): {
     driver,
     limit: ownOption(options, "limit"),
     window: ownOption(options, "window"),
+    algorithm: ownOption(options, "algorithm"),
     enforcement: ownOption(options, "enforcement"),
     failure: ownOption(options, "failure"),
     name: Reflect.get(options, "name"),
@@ -208,12 +223,14 @@ function inspectRateLimiterOptions(options: CreateRateLimiterOptions): {
     }
   }
   const windows = Reflect.get(capabilities, "windows")
+  const algorithms = Reflect.get(capabilities, "algorithms")
   const inspectedCapabilities: RateLimitDriverCapabilities = {
     enforcement: Reflect.get(capabilities, "enforcement"),
     rejectedAttempts: Reflect.get(capabilities, "rejectedAttempts"),
     scope: Reflect.get(capabilities, "scope"),
   }
   if (windows !== undefined) Object.assign(inspectedCapabilities, { windows })
+  if (algorithms !== undefined) Object.assign(inspectedCapabilities, { algorithms })
   return {
     policy,
     capabilities: inspectedCapabilities,
@@ -240,6 +257,8 @@ const rateLimitDiagnosticCodes = new Set([
   "RATE_LIMIT_B0002",
   "RATE_LIMIT_B0003",
   "RATE_LIMIT_B0004",
+  "RATE_LIMIT_ALGORITHM_INVALID",
+  "RATE_LIMIT_ALGORITHM_UNSUPPORTED",
   "RUNTIME_DURATION_INVALID",
 ])
 
@@ -256,18 +275,20 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0029({ message: "[vitehub] createRateLimiter() requires inspectable Rate Limit options." })
   }
   let policy: ResolvedRateLimitPolicy
-  let capabilities: RateLimitDriverCapabilities
+  let capabilities: ResolvedDriverCapabilities
   try {
     policy = normalizeRateLimitPolicy(inspected.policy)
     capabilities = resolveDriverCapabilities(inspected.policy, inspected.capabilities, inspected.driverName)
-    assertDriverSupportsPolicy(inspected.policy, capabilities, policy.windowMs, inspected.driverName)
+    assertDriverSupportsPolicy(inspected.policy, capabilities, policy, inspected.driverName)
   }
   catch (error) {
     if (isRateLimitDiagnostic(error)) throw error
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0029({ message: "[vitehub] createRateLimiter() requires inspectable Rate Limit options." })
   }
 
-  const driverInput = (input: RateLimitConsumeInput): RateLimitDriverInput => ({
+  const driverInput = (input: RateLimitConsumeInput, cost = 1): RateLimitDriverInput => ({
+    algorithm: policy.algorithm,
+    cost,
     key: input.key,
     limit: policy.limit,
     name: inspected.policy.name,
@@ -310,7 +331,14 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
       if (!input || !v.is(v.string(), input.key) || input.key.length === 0) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0030({ message: "[vitehub] Rate Limiter consume() requires a non-empty key." })
       }
-      const consumedInput = driverInput(input)
+      const cost = input.cost ?? 1
+      if (!Number.isSafeInteger(cost) || cost <= 0) {
+        throw rateLimitErrorDiagnostics.RATE_LIMIT_COST_INVALID({ message: "[vitehub] Rate Limiter consume() cost must be a positive whole number." })
+      }
+      if (cost > policy.limit) {
+        return [rateLimitLimited({ limit: policy.limit, remaining: 0, retryAfter: Math.ceil(policy.windowMs / 1_000), windowMs: policy.windowMs }), undefined]
+      }
+      const consumedInput = driverInput(input, cost)
       const outcome = await consume.call(driver, { ...consumedInput })
       if (!v.is(driverOutcomeSchema, outcome)) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0044({ message: "[vitehub] Rate Limit driver consume() must return [undefined, value] or [error, undefined]." })
