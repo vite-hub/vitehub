@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { Element, Window } from "happy-dom"
 import { createApp, defineComponent, h, ref } from "vue"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -12,6 +13,7 @@ afterEach(() => { cleanup?.() })
 
 function mountField(kind: "file" | "image", pick: ConsoleMediaPicker["pick"]) {
   const model = ref<unknown>()
+  const { document } = globalThis as unknown as Pick<Window, "document">
   const host = document.createElement("div")
   document.body.append(host)
   const app = createApp(defineComponent({
@@ -20,7 +22,7 @@ function mountField(kind: "file" | "image", pick: ConsoleMediaPicker["pick"]) {
       return () => h(ConsoleMediaField, { inputId: "cover", kind, label: "Cover", modelValue: model.value, "onUpdate:modelValue": (value: unknown) => { model.value = value } })
     },
   }))
-  app.mount(host)
+  app.mount(host as never)
   cleanup = () => { app.unmount(); host.remove() }
   return { host, model }
 }
@@ -29,10 +31,10 @@ function transfer(files: File[], types: string[] = ["Files"]) {
   return { files, types }
 }
 
-function fire(target: Element, type: string, init: Record<string, unknown>) {
+function fire(target: Element | null, type: string, init: Record<string, unknown>) {
   const event = new Event(type, { bubbles: true, cancelable: true })
   Object.assign(event, init)
-  target.dispatchEvent(event)
+  ;(target as unknown as EventTarget).dispatchEvent(event)
   return event
 }
 
@@ -55,14 +57,14 @@ it("uploads a dropped image and sets the reference", async () => {
 it("uploads a pasted image", async () => {
   const pick = vi.fn<ConsoleMediaPicker["pick"]>(async () => [stored])
   const { host, model } = mountField("image", pick)
-  fire(host.firstElementChild!, "paste", { clipboardData: transfer([png()]) })
+  fire(host.firstElementChild, "paste", { clipboardData: transfer([png()]) })
   await vi.waitFor(() => expect(model.value).toMatchObject({ pathname: "images/cover.png" }))
 })
 
 it("refuses a file that is not an image with a sentence", async () => {
   const pick = vi.fn<ConsoleMediaPicker["pick"]>(async () => [stored])
   const { host, model } = mountField("image", pick)
-  fire(host.firstElementChild!, "drop", { dataTransfer: transfer([new File(["x"], "notes.pdf", { type: "application/pdf" })]) })
+  fire(host.firstElementChild, "drop", { dataTransfer: transfer([new File(["x"], "notes.pdf", { type: "application/pdf" })]) })
   await vi.waitFor(() => expect(host.textContent).toContain("notes.pdf is not an image."))
   expect(pick).not.toHaveBeenCalled()
   expect(model.value).toBeUndefined()
@@ -71,7 +73,7 @@ it("refuses a file that is not an image with a sentence", async () => {
 it("accepts any file on a file field", async () => {
   const pick = vi.fn<ConsoleMediaPicker["pick"]>(async () => [{ reference: { pathname: "docs/notes.pdf" }, src: "docs/notes.pdf" }])
   const { host, model } = mountField("file", pick)
-  fire(host.firstElementChild!, "drop", { dataTransfer: transfer([new File(["x"], "notes.pdf", { type: "application/pdf" })]) })
+  fire(host.firstElementChild, "drop", { dataTransfer: transfer([new File(["x"], "notes.pdf", { type: "application/pdf" })]) })
   await vi.waitFor(() => expect(model.value).toEqual({ pathname: "docs/notes.pdf" }))
 })
 
@@ -83,7 +85,7 @@ it("shows the upload progress while the picker uploads", async () => {
     finish = () => resolve([stored])
   }))
   const { host } = mountField("image", pick)
-  fire(host.firstElementChild!, "drop", { dataTransfer: transfer([png()]) })
+  fire(host.firstElementChild, "drop", { dataTransfer: transfer([png()]) })
   await vi.waitFor(() => expect(report).toBeDefined())
   report!(0.5)
   await vi.waitFor(() => expect(host.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")).toBe("50"))

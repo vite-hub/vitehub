@@ -548,3 +548,101 @@ test("A schema date field opens a compact calendar that takes the focus", { time
     await browser.close();
   }
 });
+
+test("A media field uploads a dropped or pasted file and refuses a file of the wrong type", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(output ? { recordVideo: { dir: `${output}/video`, size: { width: 1280, height: 800 } } } : {}) });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    const uploads = [];
+    const cover = { "x-vitehub-blob": { kind: "image" }, type: "object" };
+    const mediaCollection = {
+      ...collections[0],
+      name: "media-docs",
+      label: "Media docs",
+      schema: { ...collections[0].schema, properties: { ...collections[0].schema.properties, cover } },
+    };
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+      let value;
+      if (operation === "sections.list")
+        value = {
+          sections: ["content"],
+          contributions: [{ ...contribution, pages: [{ id: "media", label: "Media", icon: "i-lucide-image", view: { kind: "media-library" } }] }],
+          projectName: "Content playground",
+          scoped: true,
+          auth: false,
+        };
+      else if (operation === "definitions.list")
+        value = { section: "content", kind: "document-editor", collections: [mediaCollection] };
+      else if (operation === "media.action" && input.action === "info")
+        value = { access: { manage: true, read: true, write: true }, served: "/media/", store: "default" };
+      else if (operation === "media.action" && input.action === "get") value = null;
+      else if (operation === "media.upload") {
+        const [file] = input.files;
+        uploads.push(file.filename);
+        value = {
+          uploads: [{
+            duplicate: false,
+            file: { contentType: file.contentType, createdAt: "2026-10-28T10:00:00.000Z", name: file.filename, pathname: `images/${file.filename}`, size: 1, updatedAt: "2026-10-28T10:00:00.000Z" },
+          }],
+        };
+      } else return route.fallback();
+      return route.fulfill({ json: { t: "s", i, r: value } });
+    });
+    await page.goto(`${origin}/_vitehub/content/media-docs/weather`);
+    await page.getByRole("button", { name: "Show 1 more" }).click();
+    const field = page.locator(".vitehub-media-field");
+    await field.waitFor();
+    const send = (type, name, mime) =>
+      field.evaluate(
+        (element, [kind, filename, contentType]) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File(["x"], filename, { type: contentType }));
+          const init = { bubbles: true, cancelable: true };
+          const event = kind === "paste" ? new ClipboardEvent("paste", { ...init, clipboardData: transfer }) : new DragEvent(kind, { ...init, dataTransfer: transfer });
+          element.dispatchEvent(event);
+        },
+        [type, name, mime],
+      );
+    await captureMatrix(page, "media-field-idle", [".vitehub-media-field"]);
+    await send("dragover", "cover.png", "image/png");
+    await page.waitForTimeout(200);
+    assert.equal(await field.getAttribute("data-dragging"), "true");
+    assert.ok((await field.innerText()).includes("Drop to upload"));
+    await captureMatrix(page, "media-field-dragging", [".vitehub-media-field"]);
+    await page.waitForTimeout(600);
+    await send("drop", "cover.png", "image/png");
+    await page.getByText("cover.png", { exact: true }).waitFor();
+    await page.waitForTimeout(800);
+    assert.deepEqual(uploads, ["cover.png"]);
+    await page.getByRole("button", { name: "Remove cover" }).click({ force: true });
+    await field.waitFor();
+    await send("paste", "pasted.png", "image/png");
+    await page.getByText("pasted.png", { exact: true }).waitFor();
+    assert.deepEqual(uploads, ["cover.png", "pasted.png"]);
+    await page.getByRole("button", { name: "Remove cover" }).click({ force: true });
+    await send("drop", "notes.pdf", "application/pdf");
+    await page.getByText("notes.pdf is not an image.").waitFor();
+    assert.deepEqual(uploads, ["cover.png", "pasted.png"]);
+    await captureMatrix(page, "media-field-refused", [".vitehub-media-field"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+async function captureMatrix(page, name, selectors = []) {
+  for (const scheme of ["light", "dark"])
+    for (const width of [1280, 390]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      await page.waitForTimeout(300);
+      await capture(page, `${name}-${scheme}-${width}`, selectors);
+    }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
