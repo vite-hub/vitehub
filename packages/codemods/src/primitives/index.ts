@@ -319,6 +319,11 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
               continue
             }
           }
+          const durationRow = present.find(entry => entry.kind === "number-duration" && entry.module === row.module && entry.call === row.call && entry.argument === (row.argument ?? 0) && entry.option === row.to)
+          if (durationRow && !(property.type === "ObjectProperty" && property.value.type === "NumericLiteral")) {
+            followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. \`${row.to}\` takes a duration such as \`"10s"\`, not a number of milliseconds.` })
+            continue
+          }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
           changed = true
         }

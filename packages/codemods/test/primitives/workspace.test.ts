@@ -97,4 +97,18 @@ describe("primitives: workspace", () => {
       "",
     ].join("\n"))
   })
+
+  it("leaves a variable retryDelayMs for manual follow-up", () => {
+    const code = [
+      "import { createWorkspacePreparation } from \"vite-hub/workspace/runtime\"",
+      "const retryDelayMs = Number(process.env.PREPARATION_RETRY_MS ?? 1000)",
+      "export const preparation = createWorkspacePreparation({ workspace: \"docs\", retryDelayMs })",
+      "",
+    ].join("\n")
+    const plan = planRenames("a.ts", code, renames)
+    expect(plan?.after).toBeUndefined()
+    expect(plan?.followUps).toEqual([
+      { line: 3, message: expect.stringContaining("Replace `retryDelayMs` with `retryDelay` by hand") },
+    ])
+  })
 })
