@@ -2,7 +2,8 @@ import { vi } from "vitest"
 import { defineWorkflow } from "@vite-hub/workflow"
 import { resetWorkflowRuntime, setWorkflowRuntimeRegistry } from "@vite-hub/workflow/runtime/state"
 
-import { installStartedSchedules, scheduleTimerWorkflow } from "../src/runtime/started.ts"
+import { installStartedSchedules } from "../src/runtime/started.ts"
+import { scheduleTimerWorkflow } from "./timer-workflow.ts"
 import { scheduleTimerWorkflowName } from "../src/runtime/started-name.ts"
 
 import type { ScheduleDefinitionRegistry } from "../src/types.ts"

@@ -3,11 +3,12 @@ import { enterWorkflowRuntimeEvent, getCloudflareWorkflowBindingName, resetWorkf
 
 import { setVercelWorkflowRuntimeModules } from "../../../workflow/dist/runtime/vercel-vite.js"
 
-import { installStartedSchedules, isScheduleTimer, runScheduleTimerInstance, scheduleTimerWorkflow } from "../../src/runtime/started.ts"
+import { installStartedSchedules, isScheduleTimer } from "../../src/runtime/started.ts"
+import { runScheduleTimerInstance, scheduleTimerWorkflow } from "../timer-workflow.ts"
 import { scheduleTimerWorkflowName } from "../../src/runtime/started-name.ts"
 
 import type { CloudflareWorkflowBinding, CloudflareWorkflowInstance } from "@vite-hub/workflow/runtime/state"
-import type { ScheduleTimerStep } from "../../src/runtime/started.ts"
+import type { ScheduleTimerStep } from "../timer-workflow.ts"
 import type { ScheduleDefinitionRegistry } from "../../src/types.ts"
 
 export type TimerWorkflowDriver = "cloudflare" | "inline" | "vercel"

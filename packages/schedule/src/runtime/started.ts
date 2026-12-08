@@ -219,29 +219,3 @@ export async function runScheduleTimer(registry: ScheduleDefinitionRegistry, tim
     await Promise.allSettled(pending)
   }
 }
-
-const scheduleTimerRunRetries = { backoff: "constant", delay: "1m", limit: 5 } as const
-
-/** The steps of a Workflow that the `vitehub/schedule-timers` Workflow uses. */
-export interface ScheduleTimerStep {
-  do: (name: string, options: { retries: typeof scheduleTimerRunRetries }, run: () => Promise<unknown>) => Promise<unknown>
-  sleepUntil: (name: string, date: Date) => Promise<void>
-}
-
-/** Runs one instance of the `vitehub/schedule-timers` Workflow: each occurrence of its window, then the next window. */
-export async function runScheduleTimerInstance(registry: ScheduleDefinitionRegistry, timer: ScheduleTimer, step: ScheduleTimerStep): Promise<void> {
-  for (const at of scheduleTimerOccurrences(timer)) {
-    await step.sleepUntil("wait", new Date(at))
-    await step.do("run", { retries: scheduleTimerRunRetries }, async () => await runScheduleTimer(registry, timer, at))
-  }
-  const next = nextScheduleTimer(timer)
-  if (next) {
-    await step.sleepUntil("window", new Date(next.startAt))
-    await step.do("next window", { retries: scheduleTimerRunRetries }, async () => await startScheduleTimer(next))
-  }
-}
-
-/** The Definition of the `vitehub/schedule-timers` Workflow. The generated `.vitehub/schedule-started/timer.mjs` passes it to `defineWorkflow()`. */
-export function scheduleTimerWorkflow(registry: ScheduleDefinitionRegistry): { run: (event: { payload: ScheduleTimer }, step: ScheduleTimerStep) => Promise<void> } {
-  return { run: async (event, step) => await runScheduleTimerInstance(registry, event.payload, step) }
-}

@@ -2,7 +2,7 @@ export { createScheduleRun, executeSchedule, executeStaticSchedule, runScheduleF
 export { normalizeCron, unwrapScheduleDefinition } from "./runtime/static.ts"
 export { createScheduleKVStorage } from "./runtime/kv-storage.ts"
 export { createKVScheduleRunStore, createMemoryScheduleRunStore } from "./runtime/store.ts"
-export { installStartedSchedules, scheduleTimerWorkflow } from "./runtime/started.ts"
+export { installStartedSchedules, nextScheduleTimer, runScheduleTimer, scheduleTimerOccurrences, startScheduleTimer } from "./runtime/started.ts"
 export type { InstallStartedSchedulesOptions, ScheduleTimer } from "./runtime/started.ts"
 export { getScheduleRunStore, resetScheduleRuntime, setScheduleRunStore } from "./runtime/state.ts"
 

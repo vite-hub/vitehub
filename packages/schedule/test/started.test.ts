@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
+import { writeProviderEntries } from "../../workflow/src/internal/vite-build.ts"
 import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions, scheduleTimerWorkflowContributions } from "../src/discovery.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
 import { createStartedScheduleId, isStartedScheduleIdOf, startedScheduleNameOf } from "../src/runtime/started.ts"
@@ -59,8 +60,26 @@ describe("discovery of Definitions without cron", () => {
     const timerFile = join(rootDir, ".vitehub", "schedule-started", "timer.mjs")
     expect(scheduleTimerWorkflowContributions({ rootDir })).toMatchObject([{ definition: { export: "default", module: timerFile }, name: "vitehub/schedule-timers" }])
     const source = await readFile(timerFile, "utf8")
-    expect(source).toContain("export default defineWorkflow(scheduleTimerWorkflow(registry))")
+    expect(source).toContain("export default defineWorkflow({")
     expect(source).toContain("\"reminder\": () => import(")
+  })
+
+  it("contributes a timer Workflow that the Workflow build accepts on every provider", async () => {
+    const rootDir = await createTempDir("vitehub-schedule-started-build-")
+    await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
+    await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n")
+    const contributions = scheduleTimerWorkflowContributions({ rootDir }).map(({ name }) => ({ definition: { export: "default", module: join(rootDir, ".vitehub", "schedule-started", "timer.mjs") }, name, plugin: "@vite-hub/schedule" }))
+
+    for (const driver of ["cloudflare", "openworkflow"] as const) {
+      const generatedDir = join(rootDir, ".vitehub", driver)
+      await expect(writeProviderEntries(rootDir, { driver }, {}, undefined, false, undefined, rootDir, generatedDir, undefined, false, rootDir, undefined, contributions)).resolves.toBeDefined()
+    }
+    const generatedDir = join(rootDir, ".vitehub", "vercel")
+    await writeProviderEntries(rootDir, { driver: "vercel" }, {}, undefined, false, undefined, rootDir, generatedDir, undefined, true, rootDir, undefined, contributions)
+    const [file] = await readdir(join(generatedDir, "vercel-native"))
+    const native = await readFile(join(generatedDir, "vercel-native", String(file)), "utf8")
+    expect(native).toContain("\"use workflow\"")
+    expect(native).toContain("next window")
   })
 
   it("contributes no Workflow when every Definition has a cron", async () => {
