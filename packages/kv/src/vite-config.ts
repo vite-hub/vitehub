@@ -1,7 +1,7 @@
-import { normalizeKVOptions } from "./config.ts"
+import { normalizeKVOptions } from "./store-options.ts"
 import { resolveHostPreset } from "@vite-hub/internal/hosting"
 
-import type { KVResolutionInput } from "./config.ts"
+import type { KVResolutionInput } from "./store-options.ts"
 import type { KVOptions, ResolvedKVModuleOptions } from "./types.ts"
 
 export const KV_VITE_PLUGIN_NAME = "@vite-hub/kv/vite"

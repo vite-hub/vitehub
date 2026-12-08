@@ -59,6 +59,34 @@ async function setup() {
 }
 
 describe("slack() send", () => {
+  it.each([undefined, { key: "paced", root: "Topic" }])("spaces new posts but not receipt replays (thread: %j)", async (thread) => {
+    const adapter = createAdapter()
+    const { slack } = await import("../src/channels.ts")
+    const { createChannel } = await import("@vite-hub/channels")
+    const client = createChannel(thread ? "paced-thread" : "paced-recipient", { adapter: slack({ adapter: adapter as never }) })
+    const options = { recipient: channel, thread, idempotencyKey: "one", interval: "1s" } as const
+    vi.useFakeTimers()
+    try {
+      const [, first] = await client.send("First", options)
+      expect(first?.id).toBeDefined()
+      const [, replay] = await client.send("Edited", { ...options, update: true })
+      expect(replay?.id).toBe(first?.id)
+      expect(adapter.editMessage).toHaveBeenCalledOnce()
+      const [paced] = await client.send("Second", { ...options, idempotencyKey: "two" })
+      expect(paced?.code).toBe("CHANNEL_SEND_PACED")
+      expect(adapter.postMessage).toHaveBeenCalledOnce()
+
+      vi.advanceTimersByTime(1001)
+      expect((await client.send("Replay", options))[1]?.id).toBe(first?.id)
+      expect((await client.send("Second", { ...options, idempotencyKey: "two", replace: "one" }))[0]).toBeUndefined()
+      expect(adapter.postMessage).toHaveBeenCalledTimes(2)
+      expect(adapter.deleteMessage).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("posts to a channel and opens direct messages for user recipients", async () => {
     const { adapter, connector } = await setup()
     await expect(connector.send("Hello", { recipient: channel })).resolves.toEqual({ id: "1700000000.100" })

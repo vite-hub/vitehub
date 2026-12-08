@@ -750,16 +750,16 @@ describe("Content Console section", () => {
 
   it("names the fix for scheduled publishes when no Schedule Definition calls publishDue()", async () => {
     const root = await temporaryRoot()
-    await writeFile(join(root, "content.ts"), `import { defineContent } from "vite-hub/content"\nimport cms from "vite-hub/cms"\nexport default defineContent({ extends: cms })\n`)
+    await writeFile(join(root, "content.ts"), `import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n`)
     const schedule = async (name: string, source: string) => {
       const file = join(root, `${name}.ts`)
       await writeFile(file, source)
       return file
     }
-    const runner = await schedule("publish", `import { defineSchedule } from "vite-hub/schedule"\nimport content from "../content"\nexport default defineSchedule({ cron: "* * * * *", handler: () => content.publishDue() })\n`)
-    const optional = await schedule("optional", `import site from "~~/server/content"\nexport default defineSchedule({ cron: "* * * * *", async handler() { await site?.["publishDue"]({ now: new Date() }) } })\n`)
-    const comment = await schedule("comment", `// TODO: call content.publishDue() here\nexport default defineSchedule({ cron: "0 * * * *", handler: () => "publishDue" })\n`)
-    const other = await schedule("other", `export default defineSchedule({ cron: "0 * * * *", handler: () => cleanup() })\n`)
+    const runner = await schedule("publish", `import { defineSchedule } from "vite-hub/schedule"\nimport content from "../content"\nexport default defineSchedule({ cron: "* * * * *", run: () => content.publishDue() })\n`)
+    const optional = await schedule("optional", `import site from "~~/server/content"\nexport default defineSchedule({ cron: "* * * * *", async run() { await site?.["publishDue"]({ now: new Date() }) } })\n`)
+    const comment = await schedule("comment", `// TODO: call content.publishDue() here\nexport default defineSchedule({ cron: "0 * * * *", run: () => "publishDue" })\n`)
+    const other = await schedule("other", `export default defineSchedule({ cron: "0 * * * *", run: () => cleanup() })\n`)
     await expect(findContentPublishRunner([other, comment, runner])).resolves.toBe(runner)
     await expect(findContentPublishRunner([optional])).resolves.toBe(optional)
     await expect(findContentPublishRunner([other, comment, join(root, "missing.ts")])).resolves.toBeUndefined()

@@ -111,6 +111,34 @@ export default defineChannel({
     } finally { await vite.close() }
   }, 30_000)
 
+  it('runs the mention handler of a chat Channel once, without an Agent Definition', async () => {
+    vi.stubEnv('VITEHUB_CHANNELS', 'simulate')
+    vi.stubEnv('NODE_ENV', 'development')
+    const root = await app({ 'server/channels/discord.ts': `import { discord } from '@vite-hub/agent/channels'
+import { defineChannel } from '@vite-hub/channels'
+export default defineChannel({
+  adapter: discord(),
+  on: { mention: event => { (globalThis[Symbol.for('test.mentions')] ??= []).push(event.data.text) } },
+})
+` })
+    expect(discoverStandaloneChannels(root)).toMatchObject([{ agent: 'channel-discord', inbound: true, paths: ['/_vitehub/channels/discord'] }])
+    const mentions = Symbol.for('test.mentions')
+    const vite = await server(root)
+    try {
+      const { app } = await nitroApp(vite)
+      const body = JSON.stringify({ id: 'conversation-1', messages: [{ id: 'message-1', role: 'user', parts: [{ type: 'text', text: 'check https://example.com' }] }] })
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const delivered = await app.request('/_vitehub/channels/discord', { method: 'POST', body, headers: { 'content-type': 'application/json' } })
+        expect(delivered.status).toBe(200)
+        await delivered.text()
+      }
+      expect(Reflect.get(globalThis, mentions)).toEqual(['check https://example.com'])
+    } finally {
+      Reflect.deleteProperty(globalThis, mentions)
+      await vite.close()
+    }
+  }, 30_000)
+
   it('serves a suffix Channel at its default route and adapter path', async () => {
     const root = await app({ 'src/payments.channel.ts': `import { defineChannel } from '@vite-hub/channels'
     import { webhook } from '@vite-hub/channels/adapters'

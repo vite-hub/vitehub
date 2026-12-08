@@ -3,7 +3,7 @@ import { createError } from "nitro/h3"
 
 import { ensureBlob } from "../ensure.ts"
 import { blobError, isBlobResultError } from "../errors.ts"
-import { blobErrorDiagnostics } from "../error-diagnostics.ts"
+import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { readDerivedHeader } from "../internal/derived-header.ts"
 import { averageImageColor } from "./color.ts"
 import { probeImage } from "./probe.ts"
@@ -54,6 +54,7 @@ export interface BlobMediaContext {
 
 /** A planned image variant: the pathname to read and the transform that the derived cache stores. */
 export interface MediaVariantPlan {
+  fallbackOnPhotonRejection: boolean
   source: string
   transform: NonNullable<BlobServeResponseOptions["transform"]>
 }
@@ -63,7 +64,7 @@ export interface InternalBlobMedia extends BlobMedia {
 }
 
 function invalid(message: string): Error {
-  return blobErrorDiagnostics.BLOB_R0035({ message })
+  return blobErrorDiagnostics.BLOB_MEDIA_ARGUMENT_INVALID({ message })
 }
 
 function isString(value: unknown): value is string {
@@ -186,7 +187,7 @@ function assertUpdate(patch: MediaUpdate): void {
 
 function isFresh(record: MediaRecord, object: BlobObject): boolean {
   if (record.hash === undefined || record.contentType !== (object.contentType ?? record.contentType)) return false
-  return Boolean(object.httpEtag && record.etag === object.httpEtag)
+  return Boolean(object.etag && record.etag === object.etag)
 }
 
 function editorialFields(record: MediaRecord | undefined): Pick<MediaRecord, "alt" | "caption" | "crops" | "focal"> {
@@ -242,7 +243,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     catch (cause) {
       if (isBlobResultError(cause)) return [cause, undefined]
-      if (cause instanceof Error && "code" in cause && /^BLOB_R00(?:33|35)$/.test(String(cause.code))) throw cause
+      if (cause instanceof Error && "code" in cause && cause.code === "BLOB_MEDIA_ARGUMENT_INVALID") throw cause
       return [blobError("BLOB_OPERATION_FAILED", "media", store, { cause }), undefined]
     }
   }
@@ -302,7 +303,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     let color: string | undefined
     const type = (contentType || probe?.contentType || "").split(";")[0]!.trim().toLowerCase()
     if (probe && images && (transformableTypes.has(type) || type === "image/gif")) {
-      const transformer = await selectImageTransformer(images).catch(() => undefined)
+      const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
       if (transformer) color = await averageImageColor(transformer, new Blob([bytes], { type }))
     }
     return { color, hash, probe }
@@ -313,7 +314,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     delete next.width
     delete next.height
     delete next.color
-    if (object.httpEtag) next.etag = object.httpEtag
+    if (object.etag) next.etag = object.etag
     else delete next.etag
     if (analysis.probe) {
       next.width = analysis.probe.width
@@ -430,7 +431,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       }
     }
     const next: MediaRecord = { ...record, pathname: moved.pathname, size: moved.size ?? record.size, updatedAt: new Date().toISOString() }
-    if (moved.httpEtag) next.etag = moved.httpEtag
+    if (moved.etag) next.etag = moved.etag
     else delete next.etag
     if (crops) next.crops = crops
     await context.clearDerived(moved.pathname)
@@ -464,14 +465,14 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     const normalized = context.normalizePathname(pathname)
     if (!normalized || normalized.endsWith("/")) throw invalid("Media pathname must name a file, not a folder.")
-    if (isReservedPathname(normalized)) throw blobErrorDiagnostics.BLOB_R0033({ message: "Blob pathname uses a reserved ViteHub namespace." })
+    if (isReservedPathname(normalized)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: normalized })
     return normalized
   }
 
   function normalizeFolder(path: string): string {
     const folder = context.normalizePathname(path).replace(/\/+$/, "")
     if (!folder) throw invalid("Media folder must not be the store root.")
-    if (isReservedPathname(folder)) throw blobErrorDiagnostics.BLOB_R0033({ message: "Blob folder uses a reserved ViteHub namespace." })
+    if (isReservedPathname(folder)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: folder })
     return folder
   }
 
@@ -480,8 +481,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     let cursor: string | undefined
     do {
       const page = unwrap(await context.storage.list({ prefix, ...(cursor ? { cursor } : {}) }))
-      objects.push(...page.blobs)
-      cursor = page.hasMore ? page.cursor : undefined
+      objects.push(...page.items)
+      cursor = page.cursor ?? undefined
     } while (cursor)
     return objects
   }
@@ -608,17 +609,16 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw invalid("Media list `limit` must be an integer from 1 to 1000.")
       const prefix = options.prefix ? context.normalizePathname(options.prefix) : ""
       const page = unwrap(await context.storage.list({ folded: options.folded ?? true, limit, prefix, ...(options.cursor ? { cursor: options.cursor } : {}) }))
-      const objects = page.blobs.filter(object => !isReservedPathname(object.pathname) && baseName(object.pathname) !== mediaFolderMarker)
+      const objects = page.items.filter(object => !isReservedPathname(object.pathname) && baseName(object.pathname) !== mediaFolderMarker)
       const items = await Promise.all(objects.map(async (object) => {
         const stored = await readRecord(object.pathname)
         return withUrl(stored && isFresh(stored, object) ? stored : objectRecord(object, stored))
       }))
       const result: BlobMediaListResult = {
-        folders: (page.folders ?? []).filter(folder => !isReservedPathname(folder.replace(/\/$/, ""))),
-        hasMore: page.hasMore,
+        cursor: page.cursor,
+        folders: page.folders.filter(folder => !isReservedPathname(folder.replace(/\/$/, ""))),
         items,
       }
-      if (page.cursor) result.cursor = page.cursor
       return result
     }),
     move: (from, to, options = {}) => run(async () => withUrl(await moveMedia(normalizeTarget(from), normalizeTarget(to), options.overwrite ?? false))),
@@ -695,7 +695,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const object = await driver.head(pathname)
       const type = object?.contentType?.split(";")[0]!.trim().toLowerCase()
       if (!object || !type || !transformableTypes.has(type)) return undefined
-      const transformer = await selectImageTransformer(images)
+      const transformer = await selectImageTransformer(images, "variant")
       if (!transformer) return undefined
       const record = await load(pathname)
       if (!record?.width || !record.height) return undefined
@@ -717,6 +717,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const origin = crop ? `crop:${variant.crop}${replacement ? `:${replacement.hash.slice(0, 12)}` : ""}` : "original"
       const key = `image:v1;src=${origin};${region}out=${geometry.width}x${geometry.height};fmt=${format};${quality === undefined ? "" : `q=${quality};`}engine=${transformer.name}`
       return {
+        fallbackOnPhotonRejection: images.transformer === "auto" && transformer.name === "photon",
         source: source.pathname,
         transform: { key, run: original => transformer.transform(original, operation) },
       }

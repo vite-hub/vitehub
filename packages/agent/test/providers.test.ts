@@ -52,6 +52,7 @@ import { chatFinishDeliveryRegistrarKey } from "../src/internal/chat-finish-deli
 import { createAgentInvocationCancellationError } from "../src/internal/invocation-cancellation.ts"
 import { resolveProviderRuntimePackages } from "../src/internal/provider-runtime-packages.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
 import { getMessageText } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
@@ -67,7 +68,8 @@ import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { ViteHubError } from "@vite-hub/runtime"
-import { getCloudflareWorkflowBindingName, getWorkflowRun } from "@vite-hub/workflow"
+import { useWorkflow } from "@vite-hub/workflow"
+import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow/runtime/state"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig } from "@vite-hub/workflow/runtime/state"
 import { defineWorkspace, file, useWorkspace } from "@vite-hub/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/runtime"
@@ -620,7 +622,7 @@ describe("agent Vite plugin", () => {
     try {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(projectRoot, "nuxt.config.ts"), "export default {}\n", "utf8")
-      await writeFile(join(projectRoot, "cleanup.schedule.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', handler: () => 'ok' })\n", "utf8")
+      await writeFile(join(projectRoot, "cleanup.schedule.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })\n", "utf8")
       const artifacts = await generateProviderOutputs({ rootDir: projectRoot, clientOutDir: "dist/client" })
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ runtime: "deno" })
@@ -2010,7 +2012,7 @@ describe("agent Vite plugin", () => {
       expect(gatewayRoute).toContain("waitUntil: waitUntilFromContext(request)")
       expect(gatewayRoute).not.toContain("'h3'")
       expect(gatewayRoute).toContain("webhookUrl")
-      expect(gatewayRoute).not.toContain("@vite-hub/schedule/runtime")
+      expect(gatewayRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
       const handlerSource = gatewayRoute.slice(gatewayRoute.indexOf("const discordGatewayRoutePattern")).replace("export default ", "return ")
       const { code } = await transform(handlerSource, { loader: "ts" })
@@ -2120,7 +2122,7 @@ describe("agent Vite plugin", () => {
 
       for (const route of [webhookRoute, gatewayRoute]) {
         expect(route).not.toContain("#vitehub/schedule/registry")
-        expect(route).not.toContain("@vite-hub/schedule/runtime")
+        expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
         expect(route).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
         expect(route).toContain("const vitehubAgentRouteCapabilities = { connections: vitehubConnections }")
         expect(route).toContain("capabilities: vitehubAgentRouteCapabilities")
@@ -2140,7 +2142,7 @@ describe("agent Vite plugin", () => {
       }
       const denoServer = await readFile(join(root, ".vitehub/agent/deno-server.ts"), "utf8")
       expect(denoServer).not.toContain("schedule-registry.js")
-      expect(denoServer).not.toContain("@vite-hub/schedule/runtime")
+      expect(denoServer).not.toContain("@vite-hub/schedule/internal/runtime")
       expect(denoServer).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
       expect(denoServer).toContain('import { agentDb as vitehubDb } from "@vite-hub/database/runtime/registry"')
       expect(denoServer).toContain("vitehubSetAgentHostCapabilities(vitehubAgentRouteCapabilities)")
@@ -2166,7 +2168,7 @@ describe("agent Vite plugin", () => {
       for (const route of [wrapper, bundle]) {
         expect(route).not.toContain("#vitehub/schedule/registry")
         expect(route).not.toContain("schedule-registry.js")
-        expect(route).not.toContain("@vite-hub/schedule/runtime")
+        expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
       }
       expect(wrapper).toContain("Object.hasOwn(values, key)")
     } finally {
@@ -2653,7 +2655,7 @@ describe("agent Vite plugin", () => {
         "return await handler(toWebhookRequest(request), { agentIdentity: agentIdentities[agent], cloudflare, runtime: 'vite', event: request, waitUntil })",
       )
       expect(webhookRoute).toContain("return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
-      expect(webhookRoute).not.toContain("@vite-hub/schedule/runtime")
+      expect(webhookRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
       const patterns = webhookRoute.slice(webhookRoute.indexOf("const chatRoutePattern"), webhookRoute.indexOf("const webhookAliases"))
       const { code } = await transform(patterns, { loader: "ts", format: "esm" })
@@ -3304,7 +3306,7 @@ export default defineAgent({
       expect(denoServer).toContain(
         "return isWebhookRoute ? await handler(request, webhook, { agentIdentity: agentIdentities[agent], state: viteHubChatStateResolver, webhookState: viteHubChatStateResolver }) : await handler(request, { agentIdentity: agentIdentities[agent], state: viteHubChatStateResolver })",
       )
-      expect(denoServer).not.toContain("@vite-hub/schedule/runtime")
+      expect(denoServer).not.toContain("@vite-hub/schedule/internal/runtime")
       expect(denoServer).toContain("function resolveDenoServeOptions(args)")
       expect(denoServer).toContain("const serveOptions = resolveDenoServeOptions(Deno.args)")
       expect(denoServer).toContain("const stopWebhookQueues = resumeWebhookQueues()")
@@ -8663,7 +8665,7 @@ describe("server helpers", () => {
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
       releaseRun()
       await vi.waitFor(async () => {
-        const [, completedRun] = await getWorkflowRun("support-agent", "github:delivery-workflow")
+        const [, completedRun] = await useWorkflow("support-agent").get(await portableAgentWorkflowRunId("github:delivery-workflow"))
         expect(completedRun).toMatchObject({
           result: "accepted github delivery",
           status: "completed",
@@ -8927,7 +8929,7 @@ describe("server helpers", () => {
         run: () =>
           ({
             id: `workflow-${workflowStatus}`,
-            provider: "vercel",
+            driver: "vercel",
             status: workflowStatus,
           }) as never,
       },
@@ -14493,7 +14495,7 @@ describe("server helpers", () => {
             id: "accepted-before-overlap-journal-failure",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -14508,7 +14510,7 @@ describe("server helpers", () => {
             id: "overlap-after-journal-failure",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -14818,7 +14820,7 @@ describe("server helpers", () => {
   }, 10_000)
 
   it("restores the queued portable Capability mask from persistent State", async () => {
-    const blobList = vi.fn(async () => ({ blobs: [] }))
+    const blobList = vi.fn(async () => ({ items: [] }))
     const blobPrimitive = { list: blobList }
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-capabilities-"))
     const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
@@ -15012,7 +15014,7 @@ describe("server helpers", () => {
             id: "recovered-alpha",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => "completed",
         ),
@@ -15074,10 +15076,10 @@ describe("server helpers", () => {
         id: "expired-steer-start-retry",
         name: "calories",
         payload: workflowPayloads[0],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       const sideEffect = vi.fn(async () => "completed")
-      await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).rejects.toThrow("Workflow provider failed during create.")
+      await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).rejects.toThrow("Workflow driver failed during create.")
       expect(sideEffect).not.toHaveBeenCalled()
       expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(0)
       expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
@@ -15087,7 +15089,7 @@ describe("server helpers", () => {
 
       const recoveredAttempt = expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect))
       if (persistentOutage) {
-        await recoveredAttempt.rejects.toThrow("Workflow provider failed during create.")
+        await recoveredAttempt.rejects.toThrow("Workflow driver failed during create.")
       } else {
         await recoveredAttempt.resolves.toBeUndefined()
       }
@@ -15106,7 +15108,7 @@ describe("server helpers", () => {
       await expect(
         runAgentWorkflowDefinition(
           agent as never,
-          { id: "recovered-steer", name: "calories", payload: workflowPayloads.at(-1), provider: "cloudflare" },
+          { id: "recovered-steer", name: "calories", payload: workflowPayloads.at(-1), driver: "cloudflare" },
           sideEffect,
         ),
       ).resolves.toBe("completed")
@@ -15165,7 +15167,7 @@ describe("server helpers", () => {
       await expect(
         runAgentWorkflowDefinition(
           agent as never,
-          { id: "expired-steer-handoff-loss", name: "calories", payload: workflowPayloads[0], provider: "cloudflare" },
+          { id: "expired-steer-handoff-loss", name: "calories", payload: workflowPayloads[0], driver: "cloudflare" },
           vi.fn(async () => "must not run"),
         ),
       ).resolves.toBeUndefined()
@@ -15235,7 +15237,7 @@ describe("server helpers", () => {
             id: "stale-before-restore",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => "stale",
         ),
@@ -15263,7 +15265,7 @@ describe("server helpers", () => {
           id: "restored-primary",
           name: "calories",
           payload: workflowPayloads[1],
-          provider: "cloudflare",
+          driver: "cloudflare",
         },
         async (_agent, context) => {
           recoveredRunIds.push(context.run?.runId)
@@ -15285,7 +15287,7 @@ describe("server helpers", () => {
             id: "restored-primary-retry",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => {
             recoveredRunIds.push("unexpected retry")
@@ -15373,7 +15375,7 @@ describe("server helpers", () => {
           id: "completed-before-ack-failure",
           name: "calories",
           payload: workflowPayloads[0],
-          provider: "cloudflare",
+          driver: "cloudflare",
         },
         sideEffect,
       )
@@ -15395,7 +15397,7 @@ describe("server helpers", () => {
             id: "settlement-only-replay",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15466,7 +15468,7 @@ describe("server helpers", () => {
             id: "completed-before-owner-release-failure",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15484,7 +15486,7 @@ describe("server helpers", () => {
             id: "owner-release-settlement-retry",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15546,7 +15548,7 @@ describe("server helpers", () => {
             id: "before-merged-settlement",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15584,7 +15586,7 @@ describe("server helpers", () => {
             id: "merged-before-journal-failure",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15612,7 +15614,7 @@ describe("server helpers", () => {
             id: "merged-before-successor-read-failure",
             name: "calories",
             payload: workflowPayloads[2],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15629,7 +15631,7 @@ describe("server helpers", () => {
             id: "merged-settlement-only-retry",
             name: "calories",
             payload: workflowPayloads[3],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15744,7 +15746,7 @@ describe("server helpers", () => {
             | { message?: { settlementError?: string; settlementStatus?: string } }
             | null
           expect(failedPending?.message).toMatchObject({
-            settlementError: expect.stringContaining("Workflow provider failed during create."),
+            settlementError: expect.stringContaining("Workflow driver failed during create."),
             settlementStatus: "failed",
           })
           const sideEffect = vi.fn(async () => "must not run")
@@ -15756,7 +15758,7 @@ describe("server helpers", () => {
                 id: "failed-steer-settlement-recovery",
                 name: "calories",
                 payload: workflowPayloads[3],
-                provider: "cloudflare",
+                driver: "cloudflare",
               },
               sideEffect,
             ),
@@ -15900,7 +15902,7 @@ describe("server helpers", () => {
         | { message?: { settlementError?: string; settlementStatus?: string } }
         | null
       expect(pending?.message).toMatchObject({
-        settlementError: expect.stringContaining("Workflow provider failed during create."),
+        settlementError: expect.stringContaining("Workflow driver failed during create."),
         settlementStatus: "failed",
       })
       expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
@@ -15912,7 +15914,7 @@ describe("server helpers", () => {
         id: "failed-start-settlement-recovery",
         name: "calories",
         payload: workflowPayloads[2],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       await expect(
         runAgentWorkflowDefinition(
@@ -16502,7 +16504,7 @@ describe("server helpers", () => {
           id: "late-original",
           name: "calories",
           payload: workflowPayloads[0],
-          provider: "cloudflare",
+          driver: "cloudflare",
         },
         runAgentInline as never,
       )
@@ -16582,7 +16584,7 @@ describe("server helpers", () => {
       return await replaceQueueHead(...args)
     })
     const adapter = createTestChatAdapter()
-    const blobPrimitive = { list: vi.fn(async () => ({ blobs: [] })) }
+    const blobPrimitive = { list: vi.fn(async () => ({ items: [] })) }
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
@@ -16648,7 +16650,7 @@ describe("server helpers", () => {
         id: "completed-predecessor",
         name: "calories",
         payload: workflowPayloads[0],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       const predecessorExecution = runAgentWorkflowDefinition(
         agent as never,
@@ -16678,7 +16680,7 @@ describe("server helpers", () => {
                   id: "successor-fallback-settlement-recovery",
                   name: "calories",
                   payload: workflowPayloads[3],
-                  provider: "cloudflare",
+                  driver: "cloudflare",
                 },
             settlementSideEffect,
           ),
@@ -16694,10 +16696,10 @@ describe("server helpers", () => {
       expect(successor?.events).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            error: expect.stringContaining("Workflow provider failed during create."),
+            error: expect.stringContaining("Workflow driver failed during create."),
             type: "invocation.failed",
           }),
-          expect.objectContaining({ error: expect.stringContaining("Workflow provider failed during create."), type: "failed" }),
+          expect.objectContaining({ error: expect.stringContaining("Workflow driver failed during create."), type: "failed" }),
         ]),
       )
       expect(errorFallbackText).toHaveBeenCalledOnce()
@@ -16791,7 +16793,7 @@ describe("server helpers", () => {
         id: "ambiguous-steer-execution",
         name: "calories",
         payload: workflowPayloads[0],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       const inline = async (...args: Parameters<typeof runAgentInline>) => {
         await runAgentInline(...args)
@@ -16916,7 +16918,7 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-terminal-state-failure-"))
     const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
     const adapter = createTestChatAdapter()
-    const blobPrimitive = { list: vi.fn(async () => ({ blobs: [] })) }
+    const blobPrimitive = { list: vi.fn(async () => ({ items: [] })) }
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     let failDeliveryRead = false
     const originalGet = state.get.bind(state)
@@ -16976,7 +16978,7 @@ describe("server helpers", () => {
             id: "completed-before-terminal-state-failure",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => "completed",
         ),
@@ -17077,7 +17079,7 @@ describe("server helpers", () => {
           },
           waitUntil: (task) => waitUntilTasks.push(task),
         }),
-      ).rejects.toThrow("Workflow provider failed during create.")
+      ).rejects.toThrow("Workflow driver failed during create.")
 
       expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91108" })
       await expect(

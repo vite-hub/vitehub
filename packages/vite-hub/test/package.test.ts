@@ -89,6 +89,21 @@ const consolidatedOwnerExports = new Set(["@vite-hub/docs/navigation"]);
 const peerForwarders = new Map([["./server", "nitro/h3"]]);
 
 const lowLevelOwnerExports = new Set([
+  "@vite-hub/runtime/capabilities",
+  "@vite-hub/runtime/defer",
+  "@vite-hub/runtime/duration",
+  "@vite-hub/runtime/execution",
+  "@vite-hub/runtime/grammar",
+  "@vite-hub/blob/capabilities",
+  "@vite-hub/kv/capabilities",
+  "@vite-hub/kv/config",
+  "@vite-hub/workflow/capabilities",
+  "@vite-hub/database/capabilities",
+  "@vite-hub/queue/capabilities",
+  "@vite-hub/schedule/capabilities",
+  "@vite-hub/sandbox/capabilities",
+  "@vite-hub/sandbox/task/capabilities",
+  "@vite-hub/browser/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
@@ -161,10 +176,10 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/kv/runtime/upstash-driver",
   "@vite-hub/queue/runtime/hosted",
   "@vite-hub/rate-limit/runtime",
-  "@vite-hub/sandbox/task/runtime/empty-registry",
-  "@vite-hub/sandbox/task/runtime/provider-loader",
-  "@vite-hub/sandbox/task/runtime/state",
-  "@vite-hub/schedule/runtime/static",
+  "@vite-hub/sandbox/internal/task/runtime/empty-registry",
+  "@vite-hub/sandbox/internal/task/runtime/provider-loader",
+  "@vite-hub/sandbox/internal/task/runtime/state",
+  "@vite-hub/schedule/internal/runtime/static",
   "@vite-hub/workflow/runtime/openworkflow",
   "@vite-hub/workflow/runtime/state",
 ]);
@@ -207,7 +222,8 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
   if (subpath === "./package.json") return "package metadata";
   if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
-  if (specifier === "@vite-hub/cms/preset-discovery") return "static CMS discovery for tools that do not load Vite";
+  if (specifier === "@vite-hub/cms/store-discovery") return "static CMS discovery for tools that do not load Vite";
+  if (specifier === "@vite-hub/content/store") return "store option rules shared with the CMS build";
   if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";
@@ -221,7 +237,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
 describe("framework package contract", () => {
   it("keeps the root export intentionally small", () => {
-    expect(Object.keys(framework)).toEqual(["detectHost", "vitehub"]);
+    expect(Object.keys(framework)).toEqual(["defineVitehubConfig", "detectHost", "loadVitehubConfig", "vitehub"]);
   });
 
   it("forwards feature APIs from their owner packages", () => {
@@ -296,7 +312,13 @@ describe("framework package contract", () => {
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/internal/agent-invocations-libsql.ts`, "utf8")))
       .toEqual(["@vite-hub/agent/internal/default-invocations-libsql"]);
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/page/pill.ts`, "utf8")))
-      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-account", "@vite-hub/internal/runtime/page-tools-shared"]);
+      .toEqual([
+        "@vite-hub/internal/runtime/page-pill",
+        "@vite-hub/internal/runtime/page-account",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-tools-shared",
+      ]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
     const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
     expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());

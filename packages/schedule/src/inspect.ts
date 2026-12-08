@@ -55,7 +55,7 @@ function summarizeScheduleDefinition(
     )
   }
   if (definition.startable) {
-    fields.push({ label: "Starts", value: "When code calls startSchedule(), once or on a cron" })
+    fields.push({ label: "Starts", value: "When code calls useSchedule(name).start(), once or on a cron" })
   }
   if (definition.manual && !definition.startable) {
     fields.push({ label: "Manual", value: "Enabled" })
@@ -150,6 +150,6 @@ export const scheduleConsoleSection: ViteHubConsoleRuntimeRecordTableSection<Sch
       { key: "manual", label: "Manual" },
     ],
     kind: "record-table",
-    notice: "The host runs each Schedule on its cron, in its time zone (UTC by default). A Definition without cron runs when code starts it with `startSchedule()`; each started Schedule has its own row. Static Definitions can also run from the Console or `vitehub schedule run`, unless they set `manual: false`. A development server allows this. A deployed app allows it only when you set `console: { invoke: true }`.",
+    notice: "The host runs each Schedule on its cron, in its time zone (UTC by default). A Definition without cron runs when code starts it with `useSchedule(name).start()`; each started Schedule has its own row. Static Definitions can also run from the Console or `vitehub schedule run`, unless they set `manual: false`. A development server allows this. A deployed app allows it only when you set `console: { invoke: true }`.",
   },
 }

@@ -260,7 +260,7 @@ function buildScopes(root: unknown): WeakMap<object, Scope> {
     scopes.set(node, scope)
     if (isFunction) {
       if (node.type === "FunctionExpression") bind(node.id, scope)
-      if (Array.isArray(node.params)) for (const param of node.params) bind(param, scope)
+      if (Array.isArray(node.params)) for (const param of node.params) bind(param, scope, { declaration: node })
     }
     if (node.type === "ClassExpression" || node.type === "ClassDeclaration") bind(node.id, scope)
     if (node.type === "CatchClause") bind(node.param, scope)

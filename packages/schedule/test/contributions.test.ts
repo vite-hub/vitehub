@@ -17,7 +17,7 @@ import type { CollectedScheduleContribution, ScheduleContributingPlugin } from "
 
 const tempDirs: string[] = []
 const contentPlugin = "@vite-hub/content/vite"
-const reason = "server/content.ts uses the cms preset, which publishes scheduled documents."
+const reason = "server/content.ts uses the default store, which publishes scheduled documents."
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(path => rm(path, { force: true, recursive: true })))
@@ -31,7 +31,7 @@ async function createRoot(options: { cron?: string, definition?: string, file?: 
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "report.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
   }
@@ -39,7 +39,7 @@ async function createRoot(options: { cron?: string, definition?: string, file?: 
   await mkdir(join(root, ".vitehub", "content"), { recursive: true })
   await writeFile(definition, options.definition ?? [
     "import { defineSchedule } from '@vite-hub/schedule'",
-    `export default defineSchedule({ cron: '${options.cron ?? "*/5 * * * *"}', manual: true, handler: () => ({ published: 0 }) })`,
+    `export default defineSchedule({ cron: '${options.cron ?? "*/5 * * * *"}', manual: true, run: () => ({ published: 0 }) })`,
     "",
   ].join("\n"), "utf8")
   return { definition, root }
@@ -301,7 +301,7 @@ describe("contributed Schedules on every host", () => {
     const { definition, root } = await createRoot({
       definition: [
         "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '*/5 * * * *', manual: true, handler: () => {} })",
+        "export default defineSchedule({ cron: '*/5 * * * *', manual: true, run: () => {} })",
         "",
       ].join("\n"),
     })
@@ -376,9 +376,9 @@ describe("contributed Schedule inspection", () => {
   it("shows the declared time zone of a Static Schedule", async () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "brief.ts"), "export default defineSchedule({ cron: '15 6 * * 1-5', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "dynamic.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: zone, handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "utc.ts"), "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "brief.ts"), "export default defineSchedule({ cron: '15 6 * * 1-5', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "dynamic.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: zone, run: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "utc.ts"), "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n", "utf8")
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     const record = (name: string) => records.find(entry => entry.id === `definition:${name}`)!
@@ -395,10 +395,10 @@ describe("contributed Schedule inspection", () => {
   it("lists Definitions that host cron output rejects without a host cron", async () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "zone.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: 'Mars/Olympus', handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "range.ts"), "export default defineSchedule({ cron: '0 9 * JAN *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "days.ts"), "export default defineSchedule({ cron: '0 9 1 * 1', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "computed.ts"), "export default defineSchedule({ cron: every, handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "zone.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: 'Mars/Olympus', run: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "range.ts"), "export default defineSchedule({ cron: '0 9 * JAN *', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "days.ts"), "export default defineSchedule({ cron: '0 9 1 * 1', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "computed.ts"), "export default defineSchedule({ cron: every, run: () => {} })\n", "utf8")
 
     const listed = await inspectScheduleDefinitions({ projectRoot: root, rootDir: root, serverRootDir: root })
     const labels = (name: string) => listed.find(entry => entry.name === name)!.fields.map(field => field.label)
@@ -413,8 +413,8 @@ describe("contributed Schedule inspection", () => {
   it("names manual runs with the word of the detail panel", async () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "manual.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: true, handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "hosted.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: false, handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "manual.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: true, run: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "hosted.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: false, run: () => {} })\n", "utf8")
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     const record = (name: string) => records.find(entry => entry.id === `definition:${name}`)!
@@ -427,7 +427,7 @@ describe("contributed Schedule inspection", () => {
   it("enables manual runs for a Definition with cron that does not set manual", async () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n", "utf8")
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     expect(records.find(entry => entry.id === "definition:daily")?.cells.manual).toBe("Enabled")

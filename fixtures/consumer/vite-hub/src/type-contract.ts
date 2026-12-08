@@ -11,11 +11,10 @@ import * as agentEval from "vite-hub/agent/eval"
 import * as agentServer from "vite-hub/agent/server"
 import * as agentSqliteState from "vite-hub/agent/state"
 import * as authAgent from "vite-hub/auth/agent"
-import { resolveSandbox } from "vite-hub/sandbox"
+import { useSandbox } from "vite-hub/sandbox"
 import { env } from "vite-hub/env"
 import * as markdownTemplate from "vite-hub/markdown-template"
 import { requireRateLimit } from "vite-hub/rate-limit"
-import * as scheduleProcess from "vite-hub/schedule/runtime/process"
 import * as justBashShell from "vite-hub/shell/providers/just-bash"
 import { defineWorkflow } from "vite-hub/workflow"
 import { defineWorkspace } from "vite-hub/workspace"
@@ -29,7 +28,7 @@ export const contract = {
     driver: { run: () => ({ text: "typed" }) },
   }),
   builtInAgent: defineAgent({ driver: codexDriver(), runtime: false }),
-  sandbox: resolveSandbox({ runtime: "trusted-host" }, {}),
+  sandbox: useSandbox("contract", { driver: "trusted-host" }).capabilities,
   env: env({ default: "typed" }),
   extensions: [
     agentCloudflare,
@@ -38,7 +37,6 @@ export const contract = {
     agentSqliteState,
     authAgent,
     markdownTemplate,
-    scheduleProcess,
     justBashShell,
     cloudflareWorkspace,
     workspaceLoader,
@@ -54,7 +52,7 @@ export const contract = {
     host: "node",
   }),
   rateLimit: requireRateLimit,
-  workflow: defineWorkflow<{ marker: string }>({ handler: async ({ payload }) => payload.marker }),
+  workflow: defineWorkflow<{ marker: string }>({ run: async event => event.payload.marker }),
   workspace: defineWorkspace({ store: { driver: "memory" } }),
 }
 

@@ -295,7 +295,7 @@ describe("createAgentProcessHosts with a Lease", () => {
     roots.push(root)
     const state = createLibsqlAgentState({ url: `file:${join(root, "state.db")}` })
     const leases = createMemoryLeaseStore()
-    const [, other] = await leases.acquire(agentProcessHostLeaseKey("worker"), { owner: "other-server", ttl: 60 })
+    const [, other] = await leases.acquire(agentProcessHostLeaseKey("worker"), { owner: "other-server", ttl: "60s" })
     const handled: string[] = []
     const finishDelivery = deferred<void>()
     const finishClose = deferred<void>()

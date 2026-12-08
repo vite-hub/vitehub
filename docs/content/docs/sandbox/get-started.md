@@ -1,38 +1,36 @@
 ---
-title: Run a package in a Sandbox
-description: Run a package that counts image pixels in Vercel Sandbox and return its JSON result.
+title: Open your first Sandbox
+description: Open a Sandbox in a Docker container, run a command, write and read a file, and check the Sandbox with the CLI.
 layout: tutorial
 navigation.title: Get started
 navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-A Sandbox runs code on a separate, isolated machine, so that code cannot touch your server. You put the code in its own small package, send it input from your app, and get the result back.
-
-In this tutorial, you create a package that takes an image's width and height and returns the pixel count. It does not change an image. A simple calculation makes the first run easy to check. Then you call the package from an API route.
-
-Each Sandbox Task is a separate package project with its own `package.json`, not another server route.
+A Sandbox runs commands away from your server. The `container` driver in this tutorial isolates them in a Docker container. In this tutorial, you open a Sandbox from a route, run Node in it, write a file, and read it back. Then you check the Sandbox with the CLI.
 
 > [!NOTE] Before you start
-> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. The dev server runs the package in a Docker container, so you need the Docker CLI and a running Docker Engine 28 or newer. To run the built app, you need a Vercel project with Sandbox access. Each run on Vercel can cost money.
+> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. The tutorial uses the `container` driver, so you need the Docker CLI and a running Docker Engine 28 or newer. You need no account. The last step shows how to run the same code on Vercel or Cloudflare.
 
-::tutorial-step{title="Install and choose a provider"}
-## Install and choose a provider
+::tutorial-step{title="Install and choose a driver"}
+## Install and choose a driver
 
-Install the Sandbox package and the Vercel Sandbox SDK. Sandbox also uses the TypeScript from Installation to read your package at build time.
+:::copy-prompt
+Add a ViteHub Sandbox to this app and a route that runs a command in it. Follow https://vitehub.dev/docs/sandbox/get-started#install-and-choose-a-driver
+:::
 
 ```bash pm [commands/install]
-pnpm add @vite-hub/sandbox @vercel/sandbox
+pnpm add @vite-hub/sandbox
 ```
 
-Set `host: 'vercel'` and `sandboxTask: true` in your ViteHub options, keeping your other app options.
+Set the driver in your ViteHub options, keeping your other app options.
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'vercel', sandboxTask: true },
+  vitehub: { sandbox: { driver: 'container' } },
 })
 ```
 ::::
@@ -43,169 +41,140 @@ import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
 
 export default defineConfig({
-  plugins: [vitehub({ host: 'vercel', sandboxTask: true })],
+  plugins: [vitehub({ sandbox: { driver: 'container' } })],
 })
 ```
 ::::
 :::
 
-- `host: 'vercel'` runs the Sandbox on Vercel. On the `node` host, `sandboxTask: true` runs each task in a Docker container. In `vite dev`, every host uses a Docker container.
-
-If you run the built app, export your Vercel keys in the terminal where you start it, using the values from your Vercel project:
-
-```bash [commands/credentials]
-export VERCEL_TOKEN='your-vercel-token'
-export VERCEL_TEAM_ID='your-team-id'
-export VERCEL_PROJECT_ID='your-project-id'
-```
-
-On Vercel, the deployment signs in with its OIDC token and needs no keys. A build that finds no keys prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`, and a run without keys outside Vercel fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. Instead of a token, you can run `npx vercel link` and `npx vercel env pull`, then load `.env.local` where you start the app.
-
-To use Cloudflare instead, you need more than `host: 'cloudflare'`. Install `@cloudflare/sandbox` and follow the [Cloudflare host integration](/docs/frameworks-hosts/cloudflare). See [Hosts](/docs/sandbox/hosts) for the steps.
+The driver is the only line that depends on the host. Every `useSandbox()` call without a `driver` option uses it.
 
 ::
 
-::tutorial-step{title="Create the package project"}
-## Create the package project
+::tutorial-step{title="Run a command"}
+## Run a command
 
-:::copy-prompt
-Add a Sandbox Task to this app as a package project in `server/sandbox-tasks/`, and call it from a route. Follow https://vitehub.dev/docs/sandbox/get-started#create-the-package-project
-:::
+Create `server/api/node-version.get.ts`:
 
-Create the folder `server/sandbox-tasks/image-optimizer`. The folder name is the task name: `image-optimizer`. This folder is the package that runs in the Sandbox.
+```ts [server/api/node-version.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useSandbox } from 'vite-hub/sandbox'
 
-First, create its `package.json`:
-
-```json [server/sandbox-tasks/image-optimizer/package.json]
-{
-  "name": "image-optimizer",
-  "private": true,
-  "type": "module",
-  "exports": "./index.ts",
-  "vitehub": {
-    "sandboxTask": { "timeout": 30000 }
+export default defineEventHandler(async () => {
+  const sandbox = useSandbox()
+  try {
+    const [error, result] = await sandbox.exec('node', ['--version'], { timeout: '30s' })
+    if (error) throw error
+    return { exitCode: result.exitCode, version: result.stdout.trim() }
   }
-}
-```
-
-- `exports` points to the entry file, `index.ts`.
-- `timeout: 30000` stops the run after 30 seconds.
-
-Next, create `index.ts` to multiply the width and height:
-
-```ts [server/sandbox-tasks/image-optimizer/index.ts]
-type ImageInput = { width: number, height: number }
-
-export default async function optimize({ width, height }: ImageInput) {
-  return {
-    pixels: width * height,
-    format: 'webp',
+  finally {
+    await sandbox.close()
   }
-}
-```
-
-- The file is plain TypeScript with no ViteHub imports.
-- `format: 'webp'` is only a sample field. This function does not make an image.
-- If the package needs dependencies, add them to this `package.json`, not your app's root `package.json`. They are installed and bundled with the task.
-
-::
-
-::tutorial-step{title="Call it from a route"}
-## Call it from a route
-
-Create `server/api/image-optimizer.post.ts` to send input to the Sandbox and return its result.
-
-```ts [server/api/image-optimizer.post.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
-import { toResponse } from 'vite-hub/runtime'
-import { runSandboxTask } from 'vite-hub/sandbox/task'
-
-export default defineEventHandler(async (event) => {
-  const input = await readBody<{ width: number, height: number }>(event)
-  const [error, result] = await runSandboxTask('image-optimizer', input)
-
-  if (error)
-    return toResponse(error)
-
-  return result
 })
 ```
 
-- `runSandboxTask('image-optimizer', input)` runs the package with your input. It returns `[error, result]`.
-- If the run fails, `error` is set. `toResponse(error)` answers with its status and `{ code, why, fix }`.
+- `useSandbox()` returns a handle. It opens the Sandbox on the first call, not before.
+- Each method returns `[error, data]` and does not throw. `error` means that the command did not run or did not end.
+- A command that ran and failed has an `exitCode` other than `0`. That is a result, not an error.
+- `close()` removes the container. Put it in `finally`.
 
-With Docker Engine 28 or newer running, start the dev server. Each task run uses a new Docker container and does not need Vercel keys. Docker pulls the `node:24-bookworm` image if it is not already present:
-
-```bash [commands/dev]
-pnpm dev
-```
-
-Open a second terminal and send an image size to the route:
+Start the dev server and call the route:
 
 ```bash [commands/request]
-curl -X POST http://localhost:3000/api/image-optimizer \
-  -H 'content-type: application/json' \
-  -d '{"width":1024,"height":768}'
+pnpm dev
+curl http://localhost:3000/api/node-version
 ```
 
-The route returns:
-
-```json [output/image-optimizer.json]
-{ "pixels": 786432, "format": "webp" }
+```json [output/node-version.json]
+{ "exitCode": 0, "version": "v24.0.0" }
 ```
 
-This JSON is the response body, not a file that the Sandbox writes. If staging and execution take more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. The package install does not count against the 30 seconds; it has its own limit of 5 minutes. In dev, the container can access the network directly, but Docker does not mount your host filesystem. If the Docker CLI cannot reach the daemon, the route answers 500. The response's `why` field names `SANDBOX_TASK_DOCKER_UNAVAILABLE`, which is also available on the server as `error.data.code`. In a deployed app, the provider decides what the code can reach.
+Docker pulls the `node:24-bookworm` image on the first run. If the Docker CLI cannot reach a daemon, the route fails with `SANDBOX_OPEN_FAILED`, and `error.cause` names `SANDBOX_DOCKER_UNAVAILABLE`.
 
 ::
 
-::tutorial-step{title="Inspect and continue"}
-## Inspect and continue
+::tutorial-step{title="Write and read a file"}
+## Write and read a file
 
-Build the app and list the Sandbox tasks that ViteHub found:
+A Sandbox has its own files. Add a second route that writes a file and reads it back:
 
-```bash [commands/inspect]
-pnpm build
-pnpm vitehub inspect definitions --kind sandbox-task
+```ts [server/api/notes.post.ts]
+import { createError, defineEventHandler, readBody } from 'vite-hub/server'
+import { useSandbox } from 'vite-hub/sandbox'
+
+export default defineEventHandler(async (event) => {
+  const body = await readBody<{ text?: string }>(event)
+  if (!body?.text) throw createError({ statusCode: 400, statusMessage: 'text is required' })
+  const { text } = body
+  const sandbox = useSandbox()
+  try {
+    const [writeError] = await sandbox.files.writeFile('notes.txt', text)
+    if (writeError) throw writeError
+    const [error, notes] = await sandbox.files.readFile('notes.txt')
+    if (error) throw error
+    return { notes }
+  }
+  finally {
+    await sandbox.close()
+  }
+})
 ```
 
-The list shows your package:
+A relative path starts at the working folder of the Sandbox. [Files](/docs/sandbox/files) shows bytes, streams, and the other methods.
 
-```text [output/inspect.txt]
-Sandbox tasks (sandbox-task): 1
-  image-optimizer  server/sandbox-tasks/image-optimizer/index.ts  [server-sandbox-tasks]
-    Kind: Package entry
+::
+
+::tutorial-step{title="Check the Sandbox"}
+## Check the Sandbox
+
+`status()` reads the state of the handle. It changes when the handle opens and closes:
+
+```ts [server/api/status.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useSandbox } from 'vite-hub/sandbox'
+
+export default defineEventHandler(async () => {
+  const sandbox = useSandbox()
+  try {
+    const [beforeError, before] = await sandbox.status()
+    if (beforeError) throw beforeError
+    const [error] = await sandbox.exec('node', ['--version'], { timeout: '30s' })
+    if (error) throw error
+    const [afterError, after] = await sandbox.status()
+    if (afterError) throw afterError
+    return { before: before.state, after: after.state }
+  }
+  finally {
+    await sandbox.close()
+  }
+})
 ```
 
-The `vercel` host writes its output to `.vercel/output` instead of `.output`, so `pnpm start` does not apply. Stop the dev server. In the terminal with your Vercel keys, preview the build locally:
-
-```bash [commands/server]
-pnpm vite preview --port 4173
+```json [output/status.json]
+{ "before": "pending", "after": "running" }
 ```
 
-Call the route on port 4173 from your second terminal:
+The status describes this handle only. It cannot tell whether a Sandbox that another handle opened is still running. A driver with `capabilities.resume` opens that Sandbox again with `useSandbox(id)`.
 
-```bash [commands/request-built]
-curl -X POST http://localhost:4173/api/image-optimizer \
-  -H 'content-type: application/json' \
-  -d '{"width":1024,"height":768}'
-```
+To run the same routes on another host, change the `driver` line. Each remote driver needs more than the line:
 
-You get the same JSON response.
+- Vercel: install `@vercel/sandbox` and set the Vercel credentials. On Vercel, `useSandbox()` then needs no `driver`.
+- Cloudflare: the `SANDBOX` Durable Object binding must exist. Set `sandboxTask: { driver: 'cloudflare' }` on the `cloudflare` host, so that ViteHub generates the Container and the binding. [Hosts](/docs/sandbox/hosts) lists the setup and what each driver can do.
 
 ::
 
 ## Next steps
 
 ::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/sandbox/configure"}
-Set up package projects and review all task options.
+:::card{title="Commands" icon="i-lucide-terminal" to="/docs/sandbox/commands"}
+Run a command, stream a process, and send input.
 :::
 
-:::card{title="Limits and errors" icon="i-lucide-triangle-alert" to="/docs/sandbox/limits-and-errors"}
-Configure timeouts and handle failed runs.
+:::card{title="Files" icon="i-lucide-files" to="/docs/sandbox/files"}
+Read and write text, bytes, and streams.
 :::
 
 :::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/sandbox/hosts"}
-Compare Vercel and Cloudflare before switching providers.
+Compare the five drivers before you switch.
 :::
 ::

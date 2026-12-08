@@ -57,7 +57,7 @@ interface ParsedBlobArgs {
   yes: boolean
 }
 
-const usageError = (message: string) => blobErrorDiagnostics.BLOB_R0029({ message })
+const usageError = (message: string) => blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message })
 
 const missingPathError = v.object({ code: v.picklist(["ENOENT", "ENOTDIR"]) })
 
@@ -157,7 +157,7 @@ function parseArgs(command: BlobCommand, args: readonly string[]): ParsedBlobArg
     }
     const store = readCliOptionValue(args, index, "store", usageError)
     if (store) {
-      if (!store.value.trim()) throw blobErrorDiagnostics.BLOB_R0029({ message: "--store needs a nonempty name." })
+      if (!store.value.trim()) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "--store needs a nonempty name." })
       parsed.store = store.value
       index += store.consumed
       continue
@@ -174,22 +174,22 @@ function parseArgs(command: BlobCommand, args: readonly string[]): ParsedBlobArg
       break
     }
     if (matched) continue
-    if (arg.startsWith("-")) throw blobErrorDiagnostics.BLOB_R0029({ message: `Unknown option: ${arg}.` })
+    if (arg.startsWith("-")) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `Unknown option: ${arg}.` })
     positionals.push(arg)
   }
   const expected = (command.pathname ? 1 : 0) + (command.file ? 1 : 0)
-  if (positionals.length > expected) throw blobErrorDiagnostics.BLOB_R0029({ message: `Unexpected argument: ${positionals[expected]}.` })
+  if (positionals.length > expected) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `Unexpected argument: ${positionals[expected]}.` })
   if (command.pathname) parsed.pathname = positionals[0]
   if (command.file) parsed.file = positionals[1]
   if (parsed.help) return parsed
-  if (command.pathname && !parsed.pathname) throw blobErrorDiagnostics.BLOB_R0029({ message: "Missing pathname." })
-  if (command.file && !parsed.file) throw blobErrorDiagnostics.BLOB_R0029({ message: "Missing file." })
+  if (command.pathname && !parsed.pathname) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "Missing pathname." })
+  if (command.file && !parsed.file) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "Missing file." })
   if (parsed.limit !== undefined && parsed.limit > blobDevMaximumListLimit) {
-    throw blobErrorDiagnostics.BLOB_R0029({ message: `--limit must be at most ${blobDevMaximumListLimit}.` })
+    throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `--limit must be at most ${blobDevMaximumListLimit}.` })
   }
-  if (parsed.output !== undefined && !parsed.output.trim()) throw blobErrorDiagnostics.BLOB_R0029({ message: "--output needs a nonempty path." })
+  if (parsed.output !== undefined && !parsed.output.trim()) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "--output needs a nonempty path." })
   if (command.name === "get" && parsed.json && !parsed.output) {
-    throw blobErrorDiagnostics.BLOB_R0029({ message: "--json needs --output, because stdout carries the file bytes otherwise." })
+    throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "--json needs --output, because stdout carries the file bytes otherwise." })
   }
   return parsed
 }
@@ -233,10 +233,10 @@ function formatObject(object: BlobDevObject, store: string): string {
     ["Store", store],
     ["Size", formatSize(object.size)],
     ["Content type", object.contentType],
-    ["ETag", object.httpEtag],
+    ["ETag", object.etag],
+    ["Cache control", object.cacheControl],
     ["Uploaded", object.uploadedAt],
-    ["HTTP metadata", formatMetadata(object.httpMetadata)],
-    ["Custom metadata", formatMetadata(object.customMetadata)],
+    ["Metadata", formatMetadata(object.metadata)],
   ]
   const present = rows.filter((row): row is [string, string] => row[1] !== undefined)
   return `${formatTable(present)}\n`
@@ -276,12 +276,12 @@ type BlobCliResult =
   | { operation: "variants", value: BlobDevVariantsResult }
 
 const blobObjectSchema = v.object({
-  contentType: v.optional(v.string()), customMetadata: v.record(v.string(), v.unknown()), httpEtag: v.optional(v.string()),
-  httpMetadata: v.record(v.string(), v.unknown()), pathname: v.string(), size: v.optional(v.pipe(v.number(), v.finite())),
+  cacheControl: v.optional(v.string()), contentType: v.optional(v.string()), etag: v.optional(v.string()),
+  metadata: v.record(v.string(), v.unknown()), pathname: v.string(), size: v.optional(v.pipe(v.number(), v.finite())),
   uploadedAt: v.string(), urlAvailable: v.optional(v.literal(true)),
 })
 const resultSchemas = {
-  list: v.object({ blobs: v.array(blobObjectSchema), cursor: v.optional(v.string()), hasMore: v.boolean(), limit: v.pipe(v.number(), v.finite()), prefix: v.string(), store: v.string(), stores: v.array(v.string()) }),
+  list: v.object({ cursor: v.nullable(v.string()), folders: v.array(v.string()), items: v.array(blobObjectSchema), limit: v.pipe(v.number(), v.finite()), prefix: v.string(), store: v.string(), stores: v.array(v.string()) }),
   head: v.object({ object: blobObjectSchema, store: v.string() }),
   put: v.object({ created: v.boolean(), object: blobObjectSchema, store: v.string() }),
   delete: v.object({ deleted: v.boolean(), pathname: v.string(), store: v.string() }),
@@ -312,16 +312,15 @@ function writeResult(result: BlobCliResult, context: BlobCliContext): void {
   switch (result.operation) {
     case "list": {
       const page = result.value
-      if (page.blobs.length === 0 && page.cursor) context.stdout.write("No blobs on this page.\n")
-      else if (page.blobs.length === 0) context.stdout.write(`No blobs${page.prefix ? ` with prefix ${page.prefix}` : ""} in store ${page.store}.\n`)
+      if (page.items.length === 0 && page.cursor) context.stdout.write("No blobs on this page.\n")
+      else if (page.items.length === 0) context.stdout.write(`No blobs${page.prefix ? ` with prefix ${page.prefix}` : ""} in store ${page.store}.\n`)
       else {
         context.stdout.write(`${formatTable([
           ["PATHNAME", "SIZE", "CONTENT TYPE", "UPLOADED"],
-          ...page.blobs.map(object => [object.pathname, formatSize(object.size), object.contentType ?? "-", object.uploadedAt]),
+          ...page.items.map(object => [object.pathname, formatSize(object.size), object.contentType ?? "-", object.uploadedAt]),
         ])}\n`)
       }
       if (page.cursor) context.stderr.write(`More blobs exist. Next page: --cursor ${page.cursor}\n`)
-      else if (page.hasMore) context.stderr.write("More blobs exist, but the provider returned no cursor.\n")
       return
     }
     case "head": {

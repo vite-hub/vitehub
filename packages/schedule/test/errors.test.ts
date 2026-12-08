@@ -23,7 +23,7 @@ describe("Schedule errors", () => {
 
   it.each([
     [() => runScheduleFrom({}, "private-name-value"), "SCHEDULE_DEFINITION_NOT_FOUND"],
-    [() => executeSchedule({ definition: { cron: "0 9 * * *", handler: () => {} }, scheduleId: "report", scheduledAt: "private-date-value" as never, target: "report" }), "SCHEDULE_INVALID_SCHEDULED_AT"],
+    [() => executeSchedule({ definition: { cron: "0 9 * * *", run: () => {} }, scheduleId: "report", scheduledAt: "private-date-value" as never, target: "report" }), "SCHEDULE_INVALID_SCHEDULED_AT"],
   ])("returns ViteHubError code %s", async (run, code) => {
     const error = await Promise.resolve().then(run).then(() => undefined, cause => cause)
     expect(error).toBeInstanceOf(ViteHubError)

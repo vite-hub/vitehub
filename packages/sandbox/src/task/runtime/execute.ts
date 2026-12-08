@@ -26,7 +26,7 @@ import {
 } from './output-recovery'
 import { isOutputListenerError, type TaskSandbox } from './task-sandbox'
 
-import type { SandboxTaskDefinitionOptions, SandboxTaskExecutionOptions } from '../module-types'
+import type { ResolvedSandboxTaskOptions, SandboxTaskExecutionOptions } from '../module-types'
 
 const SANDBOX_CLEANUP_GRACE_MS = 1_000
 
@@ -57,13 +57,12 @@ function toJson(value: unknown, label: string, maxInputBytes: number) {
 async function executeSandboxTaskDefinitionOnce<TPayload>(
   sandbox: TaskSandbox,
   definitionName: string,
-  definitionOptions: SandboxTaskDefinitionOptions | undefined,
+  definitionOptions: ResolvedSandboxTaskOptions | undefined,
   source: SandboxTaskDefinitionSource,
   payload?: TPayload,
   context?: Record<string, unknown>,
   signal?: AbortSignal,
   lifecycle?: SandboxTaskDefinitionExecutionLifecycle,
-  deadline?: number,
   outsideRunTimeout: <T>(work: () => Promise<T>) => Promise<T> = work => work(),
 ) {
   const bundle = normalizeSandboxTaskDefinitionBundle(source)
@@ -205,11 +204,9 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
     throw error
   }
   finally {
-    if (sandbox.provider === 'cloudflare' && !sandbox.closesAfterRun) {
-      const cleanupTimeout = deadline === undefined ? undefined : SANDBOX_CLEANUP_GRACE_MS
-      const cleanupOptions = cleanupTimeout === undefined ? undefined : { timeout: cleanupTimeout }
+    if (sandbox.reused) {
       try {
-        const cleanup = await sandbox.exec('rm', ['-rf', '--', files.baseDir], cleanupOptions).catch((error: unknown) => {
+        const cleanup = await sandbox.exec('rm', ['-rf', '--', files.baseDir], { timeout: SANDBOX_CLEANUP_GRACE_MS }).catch((error: unknown) => {
           throw sandboxTaskError('Sandbox invocation cleanup failed.', {
             provider: sandbox.provider,
             cause: error,
@@ -235,7 +232,7 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
 export async function executeSandboxTaskDefinition<TPayload>(
   sandbox: TaskSandbox,
   definitionName: string,
-  definitionOptions: SandboxTaskDefinitionOptions | undefined,
+  definitionOptions: ResolvedSandboxTaskOptions | undefined,
   source: SandboxTaskDefinitionSource,
   payload?: TPayload,
   context?: Record<string, unknown>,
@@ -255,7 +252,6 @@ export async function executeSandboxTaskDefinition<TPayload>(
   externalSignal?.throwIfAborted()
   let timeoutId: ReturnType<typeof setTimeout> | undefined
   const abortController = new AbortController()
-  const deadline = timeout === undefined || timeout <= 0 ? undefined : Date.now() + timeout
   let timedOut = false
   let timeoutError: ReturnType<typeof createTimeoutError> | undefined
   const signal = timeout === undefined || timeout <= 0
@@ -306,7 +302,6 @@ export async function executeSandboxTaskDefinition<TPayload>(
       context,
       signal,
       lifecycle,
-      deadline,
       outsideRunTimeout,
     )
     lifecycle?.onExecution?.(currentExecution)

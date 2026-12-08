@@ -126,9 +126,9 @@ describe("database", () => {
     const statements: string[] = []
     const query = vi.fn(async (sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> => {
       statements.push(sql.trim().split(/\s+/)[0]!)
-      if (sql.startsWith("select 1 from")) return []
+      if (sql.startsWith("select metadata from")) return []
       if (sql.startsWith("insert")) {
-        for (let index = 0; index < params.length; index += 3) rows.set(String(params[index + 1]), String(params[index + 2]))
+        for (let index = 0; index < params.length; index += 4) rows.set(String(params[index + 1]), String(params[index + 2]))
         return []
       }
       if (sql.startsWith("select \"key\", value")) {

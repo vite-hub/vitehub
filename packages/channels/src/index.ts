@@ -5,6 +5,7 @@ export { sendChannelTrigger } from "./trigger.ts"
 export { useChannel } from "./runtime/state.ts"
 
 export type { ChannelTriggerDefiner, DefineChannelTrigger } from "./answers.ts"
+export type { CreateChannelOptions } from "./client.ts"
 export type { ChannelTriggerErrorCode, ChannelTriggerReceipt } from "./trigger.ts"
 export type {
   AgentChannelLoader,
@@ -16,11 +17,23 @@ export type {
   ChannelDeliveryOptions,
   ChannelErrorCode,
   ChannelEvent,
+  ChannelEventJob,
   ChannelExtensionOptions,
   ChannelHandler,
   ChannelHandlerContext,
+  ChannelInboundEvent,
   ChannelMessage,
+  ChannelPullOptions,
+  ChannelPullOutcome,
+  ChannelPullPage,
+  ChannelPullResult,
+  ChannelReceiveErrorCode,
+  ChannelReceiveOutcome,
+  ChannelReceiveResult,
+  ChannelSendError,
   ChannelSendOptions,
+  ChannelSendOutcome,
+  ChannelSendPacedError,
   ChannelSendReceipt,
   ChannelSendResult,
   ChannelStore,

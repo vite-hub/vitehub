@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/browser",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Browser Definitions and provider-backed sessions for ViteHub.",
   "keywords": [
     "browser",
@@ -42,9 +42,9 @@
       "default": "./dist/internal/runtime/unavailable.js"
     },
     "#vitehub/browser/local": {
-      "types": "./dist/providers/local.d.ts",
+      "types": "./dist/drivers/local.d.ts",
       "workerd": "./dist/internal/local.workerd.js",
-      "default": "./dist/providers/local.js"
+      "default": "./dist/drivers/local.js"
     },
     "#vitehub/browser/chromium": {
       "types": "./dist/internal/chromium.d.ts",
@@ -58,6 +58,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./controllers/cdp": {
       "types": "./dist/controllers/cdp.d.ts",
       "import": "./dist/controllers/cdp.js",
@@ -68,20 +73,20 @@
       "import": "./dist/controllers/playwright.js",
       "default": "./dist/controllers/playwright.js"
     },
-    "./providers/cdp": {
-      "types": "./dist/providers/cdp.d.ts",
-      "import": "./dist/providers/cdp.js",
-      "default": "./dist/providers/cdp.js"
+    "./drivers/cdp": {
+      "types": "./dist/drivers/cdp.d.ts",
+      "import": "./dist/drivers/cdp.js",
+      "default": "./dist/drivers/cdp.js"
     },
-    "./providers/cloudflare": {
-      "types": "./dist/providers/cloudflare.d.ts",
-      "import": "./dist/providers/cloudflare.js",
-      "default": "./dist/providers/cloudflare.js"
+    "./drivers/cloudflare": {
+      "types": "./dist/drivers/cloudflare.d.ts",
+      "import": "./dist/drivers/cloudflare.js",
+      "default": "./dist/drivers/cloudflare.js"
     },
-    "./providers/local": {
-      "types": "./dist/providers/local.d.ts",
-      "import": "./dist/providers/local.js",
-      "default": "./dist/providers/local.js"
+    "./drivers/local": {
+      "types": "./dist/drivers/local.d.ts",
+      "import": "./dist/drivers/local.js",
+      "default": "./dist/drivers/local.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",

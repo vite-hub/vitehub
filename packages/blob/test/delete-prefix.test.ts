@@ -23,7 +23,7 @@ async function fsStorage() {
 
 async function pathnames(storage: Awaited<ReturnType<typeof fsStorage>>) {
   const [, page] = await storage.list()
-  return page!.blobs.map(object => object.pathname).sort()
+  return page!.items.map(object => object.pathname).sort()
 }
 
 describe("blob.delete({ prefix }) on fs", () => {
@@ -63,7 +63,7 @@ describe("blob.delete({ prefix }) on fs", () => {
     const [, result] = await storage.delete({ prefix: "photos/" })
     expect(result).toEqual({ deleted: 1 })
     const [, after] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(after!.blobs).toEqual([])
+    expect(after!.items).toEqual([])
   })
 
   it("keeps reserved ViteHub objects unless the prefix names them", async () => {
@@ -83,11 +83,11 @@ describe("blob.delete({ prefix }) on fs", () => {
   it("rejects an empty or unsafe prefix before it lists anything", async () => {
     const storage = await fsStorage()
     await storage.put("a.txt", "x")
-    await expect(storage.delete({ prefix: "" })).rejects.toMatchObject({ code: "BLOB_R0034", status: 400 })
-    await expect(storage.delete({} as { prefix: string })).rejects.toMatchObject({ code: "BLOB_R0034" })
-    await expect(storage.delete({ prefix: "../a" })).rejects.toMatchObject({ code: "BLOB_R0034" })
+    expect((await storage.delete({ prefix: "" }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY", status: 400 })
+    expect((await storage.delete({} as { prefix: string }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY" })
+    expect((await storage.delete({ prefix: "../a" }))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
     for (const prefix of ["/", "///", "%2F"]) {
-      await expect(storage.delete({ prefix })).rejects.toMatchObject({ code: "BLOB_R0034", status: 400 })
+      expect((await storage.delete({ prefix }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY", status: 400 })
     }
     expect(await pathnames(storage)).toEqual(["a.txt"])
   })
@@ -113,7 +113,7 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
         if (!truncated) listing = false
         return {
           cursor: truncated ? String(start + page.length) : undefined,
-          objects: page.map(key => ({ customMetadata: {}, httpMetadata: {}, key, size: 1, uploaded: new Date(0) })),
+          objects: page.map(key => ({ metadata: {}, key, size: 1, uploaded: new Date(0) })),
           truncated,
         }
       }),

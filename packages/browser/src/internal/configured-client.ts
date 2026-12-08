@@ -19,7 +19,7 @@ export async function resolveConfiguredClient(): Promise<BrowserClient<Playwrigh
   const configuredLoader = loadCloudflarePlaywright
     ?? (() => importBrowserOptionalPeer<CloudflarePlaywrightDriver>("@cloudflare/playwright"))
   cloudflareClient ??= createBrowser({
-    driver: createCloudflareBrowser({ binding: runtimeConfig.binding, engine: runtimeConfig.engine }, configuredLoader),
+    driver: createCloudflareBrowser({ binding: runtimeConfig.binding }, configuredLoader),
   })
   return cloudflareClient
 }

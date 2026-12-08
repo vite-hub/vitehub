@@ -2,7 +2,7 @@
 title: Nitro and UnJS
 description: Understand the narrow boundary between ViteHub, Nitro, and UnJS server runtimes.
 navigation.order: 42
-navigation.group: Frameworks
+navigation.group: Choose a target
 icon: i-lucide-server
 ---
 
@@ -67,7 +67,7 @@ shows it.
 
 ## Next steps
 
-- Use [Nuxt](/docs/frameworks-hosts/nuxt) for the Nuxt module.
+- Use [Nuxt](/docs/frameworks/nuxt) for the Nuxt module.
 - Use [Runtime and host support](/docs/frameworks-hosts/support-matrix) for the complete qualified matrix.
 - Use [Provider output](/docs/reference/provider-output) for generated Nitro and host artifacts.
 - Use [Import paths](/docs/reference/import-paths) for public imports.

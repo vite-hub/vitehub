@@ -10,6 +10,7 @@ import { createWorkflowRegistryContents, installedAgentWorkflowModules, withAgen
 
 import { defaultOpenWorkflowSqlitePath } from "./openworkflow-defaults.ts"
 
+import type { CollectedWorkflowContribution } from "../contributions.ts"
 import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions } from "../types.ts"
 import type { AgentWorkflowModules } from "./vite-build.ts"
 import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
@@ -30,10 +31,10 @@ const generatedFilesSeparatePerCommand = {
  * invocation recovery Workflow, as a provider build does. OpenWorkflow needs them: its worker registers the
  * definitions of this registry when it starts, and runs only those. Other providers keep running Agent turns inline.
  */
-export function discoverWorkflowDevDefinitions(rootDir: string, serverDirs?: string[], agents = false): DiscoveredWorkflowDefinition[] {
+export function discoverWorkflowDevDefinitions(rootDir: string, serverDirs?: string[], agents = false, contributions?: readonly CollectedWorkflowContribution[]): DiscoveredWorkflowDefinition[] {
   return agents
-    ? withAgentInvocationRecoveryDefinitions(discoverWorkflowDefinitions({ rootDir, serverDirs }))
-    : discoverWorkflowDefinitions({ mode: "standalone", rootDir, serverDirs })
+    ? withAgentInvocationRecoveryDefinitions(discoverWorkflowDefinitions({ contributions, rootDir, serverDirs }))
+    : discoverWorkflowDefinitions({ contributions, mode: "standalone", rootDir, serverDirs })
 }
 
 /** True when the startup registry must have the Agent Workflows, because an OpenWorkflow worker runs the Agent turns. */
@@ -101,7 +102,7 @@ export function createWorkflowVercelNitroPluginModule(pluginFile: string, vercel
 
 /** The Workflow registry that a Nitro build for Vercel installs instead of the development registry. */
 export interface WorkflowVercelNitroRegistry {
-  /** True when a definition has a `native` entry. The plugin then gives the Workflow DevKit modules to the runtime. */
+  /** True when the build made Workflow DevKit entries. The plugin then gives the Workflow DevKit modules to the runtime. */
   native: boolean
   registryFile: string
 }
@@ -144,8 +145,20 @@ export interface WorkflowDevRegistryFilesOptions {
 export interface WorkflowDevRegistryFiles {
   /** Files whose contents changed. */
   changed: string[]
+  /** Nitro middleware that gives `start()` the request for its wide event. */
+  middleware: string
   /** Nitro plugin that installs the registry and runtime configuration. */
   plugin: string
+}
+
+function createWorkflowRequestMiddlewareModule(): string {
+  return [
+    "import { defineMiddleware } from \"nitro\"",
+    `import { runWithWorkflowRequestEvent } from ${JSON.stringify(workflowRuntimeModule("state"))}`,
+    "",
+    "export default defineMiddleware((event, next) => runWithWorkflowRequestEvent(event, next))",
+    "",
+  ].join("\n")
 }
 
 /**
@@ -159,6 +172,7 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
   const names = generatedFilesSeparatePerCommand[options.dev ? "dev" : "build"]
   const registry = resolve(directory, names.registry)
   const plugin = resolve(directory, names.plugin)
+  const middleware = resolve(directory, "request-middleware.mjs")
   let registryContents = createWorkflowRegistryContents(registry, options.definitions, {
     agent: options.definitions.some(definition => definition.source === "agent-workflow")
       ? options.agentModules ?? await installedAgentWorkflowModules(options.projectRoot)
@@ -171,6 +185,7 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
     [plugin, options.vercel && options.workflow
       ? createWorkflowVercelNitroPluginModule(plugin, options.vercel, options.workflow)
       : createWorkflowDevPluginModule(options.workflow, options.dev, options.databaseImport)],
+    [middleware, createWorkflowRequestMiddlewareModule()],
   ]
   if (process.env.VITEST) {
     files.push([resolve(directory, workflowTestSetupFile), [
@@ -189,5 +204,5 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
   for (const [file, contents] of files) {
     if (await writeIfChanged(file, contents)) changed.push(file)
   }
-  return { changed, plugin: options.pluginPath ?? plugin }
+  return { changed, middleware, plugin: options.pluginPath ?? plugin }
 }

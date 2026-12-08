@@ -13,7 +13,7 @@ import { operationRpcRequest, operationRpcResponse } from "../../internal/test-u
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { runContentCli } from "../src/cli.ts"
 import { documents } from "../src/collections.ts"
-import { contentRefTokenParameter, contentSource, defineContent, defineContentPreset, registerContentKV } from "../src/index.ts"
+import { contentRefTokenParameter, contentSource, defineContent, registerContentKV } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
 import { contentPreviewComment, contentPreviewCommentMarker, postContentPreviewComment } from "../src/preview-comment.ts"
 
@@ -67,8 +67,6 @@ function tokenOf(url: string): string {
 }
 
 describe("CMS publish with publish: 'pr' and previews", { timeout: 30_000 }, () => {
-  const pullRequests = defineContentPreset({ name: "pull-requests", options: { workspace: "content" }, configure: options => ({ workspace: options.workspace, publish: "pr" }) })
-
   function cms(options: { previews?: boolean, url?: string } = {}) {
     useFake("onmax", "repo")
     fake.commit("main", { "content/posts/a.md": page("A") })
@@ -79,7 +77,7 @@ describe("CMS publish with publish: 'pr' and previews", { timeout: 30_000 }, () 
     })
     const content = defineContent({
       access: "public",
-      extends: [pullRequests, { workspace }] as const,
+      store: { repo: "onmax/repo", workspace, publish: "pr" },
       collections: { posts: documents({ path: "content/posts/**/*.md", fields: { title: z.string() }, url: options.url ?? "/posts/:id" }) },
       sources: { site: github({ repo: "onmax/repo", ref: "main", root: "content" }) },
       previews: options.previews ?? true,

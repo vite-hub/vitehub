@@ -1,10 +1,15 @@
 import { existsSync } from "node:fs"
+import { createRequire } from "node:module"
 import process from "node:process"
 import { createInterface } from "node:readline/promises"
+import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
+import { withStdoutOnStderr } from "@vite-hub/internal/cli"
+import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
+import { isRecord } from "@vite-hub/internal/object"
 import { basename, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
@@ -23,7 +28,7 @@ import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, write
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
 import { readSetupProject } from "./project.ts"
-import { setupStatus, shellQuote } from "./status.ts"
+import { readSetupHost, shellQuote } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
@@ -160,18 +165,33 @@ function supportedHost(host: string): DeployHost {
   return found
 }
 
-/**
- * The host that `vitehub deploy` picks without `--host`: the default target, else the only target, else the config host.
- * `vitehub provision` resolves its host the same way.
- */
+async function configuredDeployHost(project: SetupProject, env: NodeJS.ProcessEnv): Promise<string> {
+  const status = readSetupHost(project, env)
+  if (status.name !== "unknown" || !project.viteHubConfigRoot) return status.name
+  const aboveFile = project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : project.config
+  if (aboveFile && (!aboveFile.ok || aboveFile.site.layers.some(layer => layer.keys.host || (layer.spread && !layer.passthrough?.has("host"))))) return status.name
+  const config = project.vitehubConfig?.config
+  if (config?.ok && config.site.layers.some(layer => layer.keys.host?.kind === "literal")) return status.name
+  const root = project.viteHubConfigRoot
+  return withStdoutOnStderr(async () => {
+    const require = createRequire(join(project.root, "package.json"))
+    const framework: unknown = await import(pathToFileURL(require.resolve("vite-hub")).href)
+    if (!isRecord(framework) || typeof framework.loadVitehubConfig !== "function") return status.name
+    const loaded: unknown = await framework.loadVitehubConfig(root)
+    if (!isRecord(loaded) || !isRecord(loaded.options)) return status.name
+    return readSetupHost({ ...project, config: undefined }, env, loaded.options).name
+  })
+}
+
+/** Picks the default target, else the only target, else the configured host, for deploy and provision. */
 export async function resolveDefaultDeployTarget(root: string, env: NodeJS.ProcessEnv, command: string): Promise<{ host: string, link: SetupLink | undefined }> {
   const project = await readSetupProject(root, env)
   const selected = selectSetupLink(await readSetupLinks(project.root))
   if ("ambiguous" in selected) throw hostRequired(selected.ambiguous, command)
-  return { host: selected.link?.host ?? setupStatus(project, env).host.name, link: selected.link }
+  return { host: selected.link?.host ?? await configuredDeployHost(project, env), link: selected.link }
 }
 
-function deployTarget(project: SetupProject, links: SetupLinks, option: string | undefined, env: NodeJS.ProcessEnv): { host: DeployHost, link: SetupLink | undefined } {
+async function deployTarget(project: SetupProject, links: SetupLinks, option: string | undefined, env: NodeJS.ProcessEnv): Promise<{ host: DeployHost, link: SetupLink | undefined }> {
   if (option !== undefined) {
     const named = hostFromNitroPreset(option)
     if (!named) throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] Unknown host ${JSON.stringify(option)}. Use cloudflare, vercel, netlify, or deno. Usage: ${usage}` })
@@ -181,7 +201,7 @@ function deployTarget(project: SetupProject, links: SetupLinks, option: string |
   const selected = selectSetupLink(links)
   if ("ambiguous" in selected) throw hostRequired(selected.ambiguous, "vitehub deploy")
   if (selected.link) return { host: selected.link.host, link: selected.link }
-  return { host: supportedHost(setupStatus(project, env).host.name), link: undefined }
+  return { host: supportedHost(await configuredDeployHost(project, env)), link: undefined }
 }
 
 function temporaryUnsupported(reason: string): SetupFailure {
@@ -271,7 +291,7 @@ async function pushCheckouts(checkouts: DeployCheckouts, deployed: SetupDeployOu
 async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Promise<number> {
   const project = await readSetupProject(context.rootDir, context.env)
   const links = await readSetupLinks(project.root)
-  const { host, link: savedLink } = deployTarget(project, links, args.host, context.env)
+  const { host, link: savedLink } = await deployTarget(project, links, args.host, context.env)
   if (args.preview && host === "deno") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_UNSUPPORTED({ host }), setupExitCodes.conflict)
   const credentials = await resolveHostCredentials(host, { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
   const vercelLogin = host === "vercel" && !credentials.ok && await hasVercelLogin(project.root, context)

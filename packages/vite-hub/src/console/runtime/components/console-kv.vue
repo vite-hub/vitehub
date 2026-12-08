@@ -37,6 +37,7 @@ interface KVListResponse {
 interface KVValueResponse {
   editable?: boolean;
   found: boolean;
+  expiresAt?: string | null;
   expiry?: "unknown";
   format?: "json" | "text";
   key: string;
@@ -138,6 +139,7 @@ function parseValue(value: unknown): KVValueResponse {
   if (source.truncated === true) parsed.truncated = true;
   parsed.editable = source.editable === true;
   if (source.expiry === "unknown") parsed.expiry = source.expiry;
+  if (typeof source.expiresAt === "string" || source.expiresAt === null) parsed.expiresAt = source.expiresAt;
   return parsed;
 }
 
@@ -150,7 +152,9 @@ const editable = computed(() => {
 
 function startEdit(): void {
   editText.value = selectedValue.value?.value ?? "";
-  editTtl.value = "";
+  const expiresAt = selectedValue.value?.expiresAt;
+  const remaining = expiresAt ? Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000) : 0;
+  editTtl.value = remaining > 0 ? String(remaining) : "";
   editError.value = undefined;
   editing.value = true;
 }
@@ -498,6 +502,9 @@ onBeforeUnmount(() => {
                 <ConsoleInput v-model="editTtl" class="w-40" type="number" min="1" placeholder="No expiry" aria-label="Expires in seconds" />
                 <span class="text-xs text-muted">Expires in seconds</span>
               </div>
+              <p v-if="selectedValue.expiresAt" class="text-xs text-warning" role="status">
+                This key expires. The field above keeps the time that is left. Clear it to remove the expiry.
+              </p>
               <p v-if="selectedValue.expiry === 'unknown'" class="text-xs text-warning" role="status">
                 This store cannot report when the key expires. Saving replaces the value and removes any expiry unless you set one here.
               </p>

@@ -73,6 +73,7 @@ import {
 import { readRealtimeRequestState } from "../transport.ts"
 import { workspaceDocument } from "../workspace-document.ts"
 import { realtimeErrorDiagnostics } from "../error-diagnostics.ts"
+import { planRealtimeSyncUpdate, realtimeStateBytes } from "../sync-update.ts"
 import {
   defaultRequestTimeout,
   defaultRequestWait,
@@ -244,19 +245,40 @@ function hasNewPendingRanges(
   return false
 }
 
+function readOnlyRejection(readOnly: true | string) {
+  return realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "read-only", ...(typeof readOnly === "string" ? { readOnly } : {}) })
+}
+
 export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, origin: unknown, options: RealtimeSyncOptions = {}): Uint8Array | undefined {
-  const apply = (target: Y.Doc) => {
-    const decoder = decoding.createDecoder(data)
-    decoding.readVarUint(decoder)
-    const encoder = encoding.createEncoder()
-    encoding.writeVarUint(encoder, messageSync)
-    syncProtocol.readSyncMessage(decoder, encoder, target, origin)
-    return encoding.length(encoder) > 1 ? encoding.toUint8Array(encoder) : undefined
-  }
   const messageDecoder = decoding.createDecoder(data)
   decoding.readVarUint(messageDecoder)
   const syncType = decoding.readVarUint(messageDecoder)
-  if (syncType === 0) return apply(document)
+  if (syncType === syncProtocol.messageYjsSyncStep1) return applySyncMessage(data, document, origin)
+  if (syncType !== syncProtocol.messageYjsSyncStep2 && syncType !== syncProtocol.messageYjsUpdate) return applySyncMessageToCopy(data, document, origin, options)
+  const plan = planRealtimeSyncUpdate(decoding.readVarUint8Array(messageDecoder), document, options.protectStatus === false ? undefined : realtimeDocumentLayout.status)
+  if (!plan) return applySyncMessageToCopy(data, document, origin, options)
+  if (options.readOnly && plan.changes) throw readOnlyRejection(options.readOnly)
+  const ledger = realtimeStateBytes(document)
+  if (ledger.bytes + plan.bound <= (options.maxStateBytes ?? maxRoomStateBytes)) return applySyncMessage(data, document, origin)
+  try {
+    return applySyncMessageToCopy(data, document, origin, options)
+  }
+  finally {
+    ledger.bytes = Y.encodeStateAsUpdate(document).byteLength
+  }
+}
+
+function applySyncMessage(data: Uint8Array, target: Y.Doc, origin: unknown): Uint8Array | undefined {
+  const decoder = decoding.createDecoder(data)
+  decoding.readVarUint(decoder)
+  const encoder = encoding.createEncoder()
+  encoding.writeVarUint(encoder, messageSync)
+  syncProtocol.readSyncMessage(decoder, encoder, target, origin)
+  return encoding.length(encoder) > 1 ? encoding.toUint8Array(encoder) : undefined
+}
+
+function applySyncMessageToCopy(data: Uint8Array, document: Y.Doc, origin: unknown, options: RealtimeSyncOptions): Uint8Array | undefined {
+  const apply = (target: Y.Doc) => applySyncMessage(data, target, origin)
   const candidate = new Y.Doc()
   try {
     Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
@@ -275,7 +297,7 @@ export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, orig
       throw realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "missing-state" })
     }
     if (options.readOnly && !Y.equalSnapshots(before, Y.snapshot(candidate))) {
-      throw realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "read-only", ...(typeof options.readOnly === "string" ? { readOnly: options.readOnly } : {}) })
+      throw readOnlyRejection(options.readOnly)
     }
     if (options.protectStatus !== false && realtimeStatusFingerprint(candidate) !== realtimeStatusFingerprint(document)) {
       throw realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "status" })

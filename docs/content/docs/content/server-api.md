@@ -13,7 +13,6 @@ icon: i-lucide-code-2
 | `defineContent` from `vite-hub/content` | Define the Content runtime that ViteHub serves from `server/content.ts`. |
 | `documents`, `singleton` from `vite-hub/content/collections` | Define an editable collection or a singleton. This entry needs `@vite-hub/workspace`. |
 | `optional` from `vite-hub/content` | Mark a field optional. |
-| `cms` from `vite-hub/cms` | Store collections with `defineContent({ extends: cms })`. See [CMS](/docs/cms). |
 | `seo` from `vite-hub/content` | A per-document [SEO field](/docs/content/seo#seo-fields). |
 | `image`, `file` from `vite-hub/content` | [Blob reference](/docs/blob/server-api#blob-reference-schemas) fields. Blob owns them, and `vite-hub/blob` exports them too. |
 | `contentSessionsSchema` from `vite-hub/content/database` | The table behind [`content.sessions`](/docs/content/editing-together). Add it to the Workspace history Database. |
@@ -38,14 +37,12 @@ Libraries can install `@vite-hub/content` and import from `@vite-hub/content` an
 ```ts [server/content.ts]
 import sqlite from 'comark-content/database/sqlite-node'
 import sqliteFullTextSearch from 'comark-content/plugins/sqlite-full-text-search'
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents, singleton } from 'vite-hub/content/collections'
 import { glob } from 'vite-hub/source'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   plugins: [sqliteFullTextSearch({ database: sqlite() })],
   sources: {
     docs: glob({ cwd: 'docs', include: '**/*.md' }),
@@ -143,7 +140,7 @@ export default defineEventHandler(async (event) => {
 | Method | Behavior |
 | --- | --- |
 | `content.collections()` | Every collection and singleton, in definition order, as `content.collection(name)` returns them, with `name`, `kind`, `format`, `path`, `fields`, and `schema`. Narrow with `kind`. Empty without `collections`. |
-| `posts.list(options?)` | Lists documents without body as `{ items, nextCursor, total, facets? }`. Reads `published` unless `ref: 'draft'` or a preview request. |
+| `posts.list(options?)` | Lists documents without body as `{ items, nextCursor, total, facets?, revision }`. Reads `published` unless `ref: 'draft'`, `revision`, or a preview request. |
 | `posts.get(id, options?)` | One document, or `null`. Reads `published` unless `ref: 'draft'` or a preview request, or one history revision with `revision`. A Markdown document has the parsed `nodes` for `renderContentHtml()`. |
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
@@ -215,7 +212,7 @@ export async function vuePosts() {
     limit: 20,
   })
   const next = page.nextCursor
-    ? await content.collection('posts').list({ filter: { tags: 'vue' }, search: 'hydration', sort: { field: 'date', direction: 'desc' }, limit: 20, cursor: page.nextCursor })
+    ? await content.collection('posts').list({ filter: { tags: 'vue' }, search: 'hydration', sort: { field: 'date', direction: 'desc' }, limit: 20, cursor: page.nextCursor, revision: page.revision ?? undefined })
     : undefined
   return { page, next }
 }
@@ -229,8 +226,9 @@ export async function vuePosts() {
 | `sort` | `{ field, direction? }`. Dates and numbers sort by value, others as strings. Default is id order. |
 | `facets` | Fields to count over every matching document. |
 | `limit`, `cursor` | Page size (default 50, max 1,000) and the previous page's `nextCursor`. |
+| `revision` | List one history revision instead of a ref head, such as `page.revision` of the first page. Not together with `ref`. |
 
-Listing runs in memory over one revision's documents with the [`array()` Collection engine](/docs/source/server-api#collections-over-an-array). It needs no database index and works on every host. A cursor is bound to the revision and query, so it fails as stale after a publish or with another filter.
+Listing runs in memory over one revision's documents with the [`array()` Collection engine](/docs/source/server-api#collections-over-an-array). It needs no database index and works on every host. A cursor is bound to the revision and query, so it fails as stale after a publish or with another filter. Each page returns the `revision` it read, or null before the first save. Pass it with the cursor to finish reading that revision after a publish, and to `get()` to read its documents. In a preview frame, the framed draft document is not on that revision.
 
 A draft with field issues lists and reads with `issues`, and `data` holds its stored values. On `published`, a document whose frontmatter no longer validates, for example after a field changed, is left out of `list()` with a warning. `get()` throws `CONTENT_INVALID` for it, naming each failing field. A file that does not parse is left out on every ref. `raw()` still returns its text, so a tool can show it, diff it with another ref, and save a fix with its `digest` as `ifDigest`.
 

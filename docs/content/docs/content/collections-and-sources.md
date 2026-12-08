@@ -20,7 +20,7 @@ Readers use the same methods for both, such as `content.get()` and `content.list
 | When a change goes live | When you publish | After a commit, a build, and a deploy. A `github()` Source is read at run time but stays read-only |
 | Drafts, history, scheduling | Yes. Each save is a draft revision, and a publish can run later | None |
 | Console editor | Yes. The section shows only when `defineContent()` has `collections` | No |
-| What the app needs | A Workspace with retained history. `extends: cms` sets it up with a Database and a Blob store | The files |
+| What the app needs | A Workspace with retained history. The default store sets it up with a Database and a Blob store, when `@vite-hub/cms` is installed | The files |
 | Best for | Posts, pages, and data that editors change while the app runs | Docs next to the code that they describe |
 
 ## Start with collections
@@ -30,13 +30,11 @@ Use a collection first. A change or a publish goes live with no build and no dep
 `pnpm vitehub add content` writes this file. [Get started](/docs/content/get-started) publishes the first document:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: 'posts/**/*.md',
@@ -118,14 +116,12 @@ await content.get('/intro')
 One `defineContent()` can hold `sources` and `collections`. They share one namespace, so a collection cannot reuse the name of a Source. Keep the repository files in a Source and the editable documents in a collection:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { glob } from 'vite-hub/source'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   sources: {
     docs: glob({ cwd: 'docs', include: '**/*.md' }),
   },

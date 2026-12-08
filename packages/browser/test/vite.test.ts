@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, parse, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
@@ -63,14 +63,37 @@ describe("hubBrowser", () => {
     await expect(readFile(entry!.path, "utf8")).resolves.toContain("BROWSER")
   })
 
+  it.each([
+    ["cloudflare-module", true],
+    ["vercel", true],
+    ["node-server", false],
+  ])("warns on a %s build when a Browser Definition sets extensions it cannot load", async (preset, warns) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-extensions-"))
+    roots.push(root)
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, "server", "browsers"), { recursive: true })
+    await writeFile(
+      join(root, "server", "browsers", "capture.ts"),
+      "const extensions = { paths: ['./extensions/consent'], required: false }; export default defineBrowser({ extensions, handler: async () => undefined })\n",
+    )
+    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ handler: async () => ({ extensions: [] }) })\n")
+    const warn = vi.fn()
+    const plugin = hubBrowser({})
+    const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn }, mode: "production", nitro: { preset }, root }
+    await runHook(plugin.config, config, { command: "build" })
+    await runBrowserProviderOutput(plugin, config)
+
+    expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0)
+    if (warns) expect(warn.mock.calls[0]![0]).toContain('Browser Definition "capture" (server/browsers/capture.ts) sets `extensions`')
+  })
+
   it("serializes shared Provider Output finalization", () => {
     expect(hubBrowser().closeBundle).toMatchObject({ order: "post", sequential: true })
   })
 
-  it("rejects an explicitly empty Browser engine", () => {
-    expect(() => hubBrowser({ engine: "" as "chromium" })).toThrow(
-      'Browser engine must be "chromium" or "kitesurf"',
-    )
+  it("refuses the removed engine option", () => {
+    // @ts-expect-error
+    expect(() => hubBrowser({ engine: "chromium" })).toThrow(expect.objectContaining({ code: "BROWSER_B0002", fix: expect.stringContaining("require") }))
   })
 
   it("composes the Cloudflare binding into Nitro config", async () => {
@@ -100,7 +123,7 @@ describe("hubBrowser", () => {
     await runHook(plugin.config, config)
 
     expect(config).toHaveProperty("nitro.cloudflare.wrangler.browser", { binding: "TOP_LEVEL_BROWSER" })
-    expect(plugin.api.getConfig()).toEqual({ binding: "TOP_LEVEL_BROWSER", engine: "kitesurf", remote: false })
+    expect(plugin.api.getConfig()).toEqual({ binding: "TOP_LEVEL_BROWSER", remote: false })
   })
 
   it("selects Browser Run on Cloudflare, a remote CDP browser on serverless hosts, and local Chromium elsewhere", () => {
@@ -148,6 +171,16 @@ describe("hubBrowser", () => {
     expect(nitroConfig.cloudflare?.wrangler?.browser).toEqual(wrangler ? { binding: "BROWSER" } : undefined)
   })
 
+  it.each([
+    { installed: false, root: parse(import.meta.dirname).root },
+    { installed: true, root: import.meta.dirname },
+  ])("imports @cloudflare/playwright in the Cloudflare runtime only when it is installed: $installed", async ({ installed, root }) => {
+    const plugin = hubBrowser()
+    await runHook(plugin.config, { nitro: { preset: "cloudflare-module" }, root }, { command: "build", mode: "production" })
+    const runtime = String(await runHook(plugin.load, await runHook(plugin.resolveId, "#vitehub/browser/runtime")))
+    expect(runtime.includes(`import("@cloudflare/playwright")`)).toBe(installed)
+  })
+
   it("filters resolveId and load to the Browser virtual modules", () => {
     const plugin = hubBrowser()
     const resolveFilter = (plugin.resolveId as { filter: { id: RegExp } }).filter.id
@@ -188,7 +221,7 @@ describe("hubBrowser", () => {
     expect(registry).toContain('["code-image"]: async () => import(')
     expect(registry).toContain("server/browsers/code-image.ts")
     expect(runtime).toContain('"binding": "CODE_BROWSER"')
-    expect(runtime).toContain('"engine": "kitesurf"')
+    expect(runtime).not.toContain('"engine"')
     expect(runtime).toContain("export const loadCloudflarePlaywright = undefined")
     expect(types).toContain("interface ViteHubBrowserDefinitionModules")
     expect(types).toContain('"code-image": typeof import(')
@@ -238,19 +271,6 @@ describe("hubBrowser", () => {
     expect(worker).toContain('"host": "cloudflare"')
     expect(worker).toContain('import { env } from "cloudflare:workers"')
     expect(await load("cloudflare-module", "serve")).not.toContain("cloudflare:workers")
-  })
-
-  it("generates a bundleable Playwright loader for configured Chromium runtimes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-chromium-runtime-"))
-    roots.push(root)
-    const plugin = hubBrowser({ engine: "chromium" })
-    const config = { nitro: { preset: "cloudflare-module" }, root }
-    await runHook(plugin.config, config, { command: "build", mode: "production" })
-
-    const runtimeId = await runHook(plugin.resolveId, "#vitehub/browser/runtime")
-    const runtime = await runHook(plugin.load, runtimeId)
-
-    expect(runtime).toContain('import("@cloudflare/playwright")')
   })
 
   it("executes a generated registry with an own __proto__ Browser Definition", async () => {
@@ -455,7 +475,6 @@ describe("hubBrowser", () => {
         outDir: "dist",
         rolldownOptions: {
           external: [
-            "@cloudflare/playwright",
             "@vite-hub/runtime",
             "cloudflare:workers",
           ],
@@ -480,7 +499,7 @@ describe("hubBrowser", () => {
     expect(output).toContain("code-image")
     expect(output).toContain("CODE_BROWSER")
     expect(output).toContain("Target.getTargets")
-    expect(output).not.toContain("@vite-hub/browser/providers/cloudflare")
+    expect(output).not.toContain("@vite-hub/browser/drivers/cloudflare")
     expect(output).not.toContain("playwright-core")
   })
 
@@ -509,7 +528,7 @@ describe("hubBrowser", () => {
         ssr: "server.ts",
       },
       logLevel: "silent",
-      plugins: [hubBrowser({ binding: "CODE_BROWSER", engine: "chromium" })],
+      plugins: [hubBrowser({ binding: "CODE_BROWSER" })],
       resolve: {
         alias: [{ find: /^@vite-hub\/browser$/, replacement: join(import.meta.dirname, "../dist/index.js") }],
       },
@@ -646,6 +665,5 @@ describe("hubBrowser", () => {
 
   it("validates Browser options", () => {
     expect(() => hubBrowser({ binding: "bad-binding" })).toThrow("valid Cloudflare binding name")
-    expect(() => hubBrowser({ engine: "webkit" as "kitesurf" })).toThrow("Browser engine")
   })
 })

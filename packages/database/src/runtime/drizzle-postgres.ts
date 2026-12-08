@@ -10,7 +10,7 @@ import type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDriverCon
 
 const connectDrizzlePostgres: PostgresDriverConnect = ({ relations, url }) => {
   const pool = createPool(drizzlePostgresPoolOptions(url, globalThis.process?.env ?? {}))
-  return { db: drizzle({ client: pool, relations }), end: () => pool.end() }
+  return { db: drizzle({ client: pool, relations }), transactionQueryOptions: { mode: "object" }, end: () => pool.end() }
 }
 
 /**

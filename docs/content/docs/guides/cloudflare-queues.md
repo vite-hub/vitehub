@@ -7,7 +7,7 @@ navigation.group: Server work
 icon: i-simple-icons-cloudflare
 ---
 
-Set `host: 'cloudflare'` in `vitehub()`, and add one file per queue in `server/queues/`. The files turn Queue on. A route calls `sendQueue()` to send a job. The build writes each queue's producer binding and consumer into `.output/server/wrangler.json`. `vitehub provision run` creates the queues, and the same Worker runs the handler when Cloudflare delivers a batch.
+Set `host: 'cloudflare'` in `vitehub()`, and add one file per queue in `server/queues/`. The files turn Queue on. A route calls `useQueue(name).send()` to send a job. The build writes each queue's producer binding and consumer into `.output/server/wrangler.json`. `vitehub provision run` creates the queues, and the same Worker runs the handler when Cloudflare delivers a batch.
 
 ## What Cloudflare Queues is
 
@@ -57,7 +57,7 @@ import { defineQueue } from 'vite-hub/queue'
 
 // The file name is the queue name: welcome-email
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, id, attempts }) => {
+  run: async ({ payload, id, attempts }) => {
     console.log(`Welcome job ${id} for ${payload.email}, attempt ${attempts}`)
   },
 })
@@ -71,7 +71,7 @@ Cloudflare can deliver the same message twice. A handler that sends mail or char
 
 ```ts [server/api/signup.post.ts]
 import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
@@ -79,7 +79,7 @@ export default defineEventHandler(async (event) => {
     throw new HTTPError({ status: 400, message: 'Send a non-empty email.' })
   }
 
-  const [error, result] = await sendQueue('welcome-email', { email: body.email.trim() }, {
+  const [error, result] = await useQueue('welcome-email').send({ email: body.email.trim() }, {
     delay: '1m',
   })
   if (error) throw error
@@ -87,7 +87,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`sendQueue()` returns `[error, result]`. When Cloudflare accepts the job, `result` is `{ status: 'queued', messageId }`, not the handler's result. `messageId` is ViteHub's id; Cloudflare never sees it and gives the handler its own id.
+`useQueue(name).send()` returns `[error, result]`. When Cloudflare accepts the job, `result` is `{ status: 'queued', messageId }`, not the handler's result. `messageId` is ViteHub's id; Cloudflare never sees it and gives the handler its own id.
 
 Cloudflare accepts `delay`, such as `'1m'`, and `contentType` (`'bytes'`, `'json'`, `'text'`, or `'v8'`). To send many jobs at once, call `sendBatch()` on `useQueue('welcome-email')`. See [Queue server API](/docs/queue/server-api#queue-enqueue-options).
 
@@ -101,7 +101,7 @@ ViteHub builds the Cloudflare names from the queue name and the app name. The ap
 | Queue name | `my-app-queue--77656c636f6d652d656d61696c` |
 | Consumer | One `queues.consumers` entry for that queue |
 
-The binding and Cloudflare queue name hold the queue name in hexadecimal. A Cloudflare queue name over 63 characters becomes a readable prefix plus a digest. Do not use these names in your code; pass the queue name to `sendQueue()`. See [Cloudflare names](/docs/queue/configure#cloudflare-names).
+The binding and Cloudflare queue name hold the queue name in hexadecimal. A Cloudflare queue name over 63 characters becomes a readable prefix plus a digest. Do not use these names in your code; pass the queue name to `useQueue(name).send()`. See [Cloudflare names](/docs/queue/configure#cloudflare-names).
 
 Nitro's `cloudflare:queue` hook runs the consumer in the same Worker as your routes.
 
@@ -119,7 +119,7 @@ import { defineQueue } from 'vite-hub/queue'
 import { getViteHubErrorShape, ViteHubError } from 'vite-hub/runtime'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     if (!payload.email.includes('@')) {
       throw new ViteHubError('WELCOME_INVALID_EMAIL', 'The welcome job has no valid email.')
     }
@@ -219,7 +219,7 @@ The queue file and route stay the same. To move to Vercel Queues:
 
 1. Change `host: 'cloudflare'` to `host: 'vercel'`.
 2. Install `@vercel/queue`.
-3. Remove `contentType` from `sendQueue()` calls. Vercel returns `QUEUE_UNSUPPORTED_OPTION` for it.
+3. Remove `contentType` from `useQueue(name).send()` calls. Vercel returns `QUEUE_OPERATION_UNSUPPORTED` for it.
 4. Replace `onError` with `callbackOptions.retry`, which returns `{ acknowledge: true }`, `{ afterSeconds }`, or `undefined`. `concurrency` stays the same: on Vercel it sets `maxConcurrency` on the trigger.
 
 See [Vercel Queues](/docs/guides/vercel-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. See [Queue hosts](/docs/queue/hosts) and the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix).

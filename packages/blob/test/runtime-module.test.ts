@@ -14,6 +14,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 import { normalizeBlobOptions } from "../src/config.ts"
 import { createBundledVercelBlobDriver, createDriver as createInternalVercelBlobDriver } from "../src/drivers/vercel-bundled.ts"
 import { renderBlobRuntimeModule } from "../src/internal/nitro-runtime.ts"
+import { createBlobStorage } from "../src/storage.ts"
 
 import type { BlobOptions, BlobStorage, ResolvedBlobModuleOptions } from "../src/types.ts"
 
@@ -45,9 +46,8 @@ const vercelBlobMock = vi.hoisted(() => ({
     url: `https://blob.example/${pathname}`,
   })),
   list: vi.fn(async () => ({
-    blobs: [],
-    hasMore: false,
-  })),
+    items: [],
+    })),
   put: vi.fn(async (pathname: string) => ({
     contentType: "text/plain",
     key: pathname,
@@ -194,14 +194,16 @@ describe("Blob Nitro runtime module", () => {
       const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
       const storage = kind === "lazy" ? runtime.blob : runtime.createGeneratedBlobStorage()
 
-      expect(await storage.list()).toMatchObject([undefined, { blobs: [], hasMore: false }])
+      expect(storage.capabilities.signPut).toBe(false)
+      expect(await storage.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
+      expect(storage.capabilities.signPut).toBe(false)
       expect(await storage.put("local.txt", "hello")).toMatchObject([undefined, { pathname: "local.txt", size: 5 }])
       expect(localList).toHaveBeenCalledOnce()
       expect(localPut).toHaveBeenCalledWith("local.txt", "hello", expect.any(Object))
       expect(send).not.toHaveBeenCalled()
 
       const remote = storage.store("remote")
-      expect(await remote.list()).toMatchObject([undefined, { blobs: [], hasMore: false }])
+      expect(await remote.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
       expect((await remote.put("remote.txt", "hello"))[0]).toBeUndefined()
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ Bucket: "assets", Key: "remote.txt" }) }), undefined)
       expect(list).not.toHaveBeenCalled()
@@ -226,7 +228,7 @@ describe("Blob Nitro runtime module", () => {
     expect(await readFile(file, "utf8")).not.toMatch(/test-key|test-secret/)
     const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage }
 
-    expect(await runtime.blob.list()).toMatchObject([undefined, { blobs: [], hasMore: false }])
+    expect(await runtime.blob.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
     expect(list).toHaveBeenCalledOnce()
   })
 
@@ -283,9 +285,10 @@ describe("Blob Nitro runtime module", () => {
       token: "vercel_blob_rw_test",
     })
 
-    await expect(driver.put("metadata.txt", "value", {
-      customMetadata: { owner: "vitehub" },
-    })).rejects.toThrow("does not support custom metadata")
+    const [error] = await createBlobStorage(driver).put("metadata.txt", "value", {
+      metadata: { owner: "vitehub" },
+    })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "vercel", operation: "metadata" } })
     expect(vercelBlobMock.put).not.toHaveBeenCalled()
   })
 
@@ -420,14 +423,14 @@ describe("Blob Nitro runtime module", () => {
     )
 
     await expect(runtimeModule.blob.store("missing").put("notes/missing.txt", "hello")).rejects.toMatchObject({
-      code: "BLOB_R0028",
-      message: "Unknown Blob store \"missing\". Configured stores: \"default\", \"assets\".",
+      code: "BLOB_STORE_NOT_FOUND",
+      message: "Blob store \"missing\" was not found. Stores: \"default\", \"assets\".",
     })
 
     fetchMock.mockClear()
     await expect(runtimeModule.blob.store("constructor").put("notes/constructor.txt", "hello")).rejects.toMatchObject({
-      code: "BLOB_R0028",
-      message: "Unknown Blob store \"constructor\". Configured stores: \"default\", \"assets\".",
+      code: "BLOB_STORE_NOT_FOUND",
+      message: "Blob store \"constructor\" was not found. Stores: \"default\", \"assets\".",
     })
     expect(fetchMock).not.toHaveBeenCalled()
 
@@ -467,13 +470,21 @@ describe("Blob Nitro runtime module", () => {
     expect(copied).toMatchObject({ pathname: "archive/q1.txt", size: 7, url: "/reports/archive/q1.txt" })
     expect((await storage.store("reports").copy("q1.txt", "archive/q1.txt"))[0]?.code).toBe("BLOB_CONFLICT")
     const reader = storage.store("reports", { mode: "read" })
-    expect(Object.keys(reader).sort()).toEqual(["get", "head", "list", "media", "serve", "sign"])
+    expect(storage.capabilities.multipart).toBe(true)
+    expect(storage.store("reports").capabilities.multipart).toBe(true)
+    expect(reader.capabilities.multipart).toBe(true)
+    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "head", "list", "media", "serve", "sign", "stream", "url"])
     expect(Object.keys(reader.media).sort()).toEqual(["get", "list", "variants"])
     const [getError, object] = await reader.get("q1.txt")
     expect(getError).toBeUndefined()
     expect(await object?.text()).toBe("revenue")
+    const [streamError, stream] = await reader.stream("q1.txt", { range: { offset: 1, length: 3 } })
+    expect(streamError).toBeUndefined()
+    expect(await new Response(stream?.body).text()).toBe("eve")
+    expect(await reader.url("q1.txt")).toEqual([undefined, null])
+    expect(await storage.url("q1.txt")).toEqual([undefined, null])
     expect((await reader.head("q1.txt"))[1]).toMatchObject({ pathname: "q1.txt", size: 7, url: "/reports/q1.txt" })
-    expect((await reader.list())[1]?.blobs.map(item => item.pathname)).toEqual(["archive/q1.txt", "q1.txt"])
+    expect((await reader.list())[1]?.items.map(item => item.pathname)).toEqual(["archive/q1.txt", "q1.txt"])
     expect((await reader.media.get("q1.txt"))[1]).toMatchObject({ pathname: "q1.txt" })
     const [, defaultObject] = await storage.store("default", { mode: "read" }).get("q1.txt")
     expect(await defaultObject?.text()).toBe("default")
@@ -482,8 +493,8 @@ describe("Blob Nitro runtime module", () => {
     const [signError, signed] = await signedReader.sign("q1.txt", { expiresIn: 60, method: "GET" })
     expect(signError).toBeUndefined()
     expect(signed).toMatchObject({ method: "GET", url: expect.stringContaining("X-Amz-Signature=") })
-    await expect(Reflect.apply(signedReader.sign, signedReader, ["q1.txt", { expiresIn: 60, method: "PUT" }])).rejects.toMatchObject({ code: "BLOB_R0037" })
-    expect(() => Reflect.apply(storage.store, storage, ["reports", { mode: "readonly" }])).toThrow(expect.objectContaining({ code: "BLOB_R0038" }))
+    expect((await Reflect.apply(signedReader.sign, signedReader, ["q1.txt", { expiresIn: 60, method: "PUT" }]))[0]).toMatchObject({ code: "BLOB_STORE_READ_ONLY" })
+    expect(() => Reflect.apply(storage.store, storage, ["reports", { mode: "readonly" }])).toThrow(expect.objectContaining({ code: "BLOB_STORE_MODE_INVALID" }))
     expect(typeof storage.store("reports").put).toBe("function")
   })
 

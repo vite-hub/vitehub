@@ -5,7 +5,7 @@ import { docsPanelPages, docsSectionPanels } from "@vite-hub/docs/navigation";
 import { createDocsManifest } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
 import config from "../nuxt.config";
-import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, docsPageRedirects } from "../modules/vitehub-docs/redirects";
+import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, docsPageRedirects, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const docsManifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
@@ -59,14 +59,14 @@ describe("docs product navigation", () => {
     const rail = docsRailGroups(docsManifest, categories, railExclude);
     expect(railExclude).toEqual(["Develop and deploy", "Reference"]);
     expect(catalog.find(group => group.category === "Develop and deploy")?.sections.map(candidate => candidate.id))
-      .toEqual(expect.arrayContaining(["console", "development", "frameworks-hosts", "guides"]));
+      .toEqual(expect.arrayContaining(["console", "development", "frameworks", "frameworks-hosts", "guides"]));
     expect(catalog.find(group => group.category === "Reference")?.sections.map(candidate => candidate.id))
       .toEqual(expect.arrayContaining(["reference", "compare"]));
     const railSectionIds = rail.flat().map(candidate => candidate.id);
     const excludedSectionIds = catalog
       .filter(group => railExclude.includes(group.category))
       .flatMap(group => group.sections.map(candidate => candidate.id));
-    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks-hosts", "guides", "reference", "compare"]));
+    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks", "frameworks-hosts", "guides", "reference", "compare"]));
     for (const sectionId of excludedSectionIds) {
       expect(railSectionIds).not.toContain(sectionId);
     }
@@ -92,7 +92,7 @@ describe("docs product navigation", () => {
   });
 
   it("orders every Server Primitive section by the product page template", () => {
-    const template = ["Overview", "Get started", "Configure", "Server API", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
+    const template = ["Overview", "Get started", "Commands", "Files", "Ports", "Configure", "Server API", "Tasks", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
 
     for (const sectionId of serverPrimitiveSections) {
       const product = section(sectionId);
@@ -103,7 +103,7 @@ describe("docs product navigation", () => {
       expect(pages[0]?.path, sectionId).toBe(`/docs/${sectionId}`);
       expect(titles[0], sectionId).toBe("Overview");
       expect(templateTitles, sectionId).toContain("Get started");
-      expect(templateTitles.filter(title => title === "Server API" || title === "Browser API"), sectionId).toHaveLength(1);
+      expect(templateTitles.filter(title => title === "Server API" || title === "Tasks" || title === "Browser API"), sectionId).toHaveLength(1);
       expect(templateTitles, sectionId).toEqual(template.filter(title => templateTitles.includes(title)));
       expect(titles.slice(templateTitles.length).some(title => template.includes(title)), sectionId).toBe(false);
 
@@ -157,7 +157,7 @@ describe("docs product navigation", () => {
   });
 
   it("groups every navigable page of a large section", () => {
-    for (const sectionId of ["agents", "cli", "console", "development", "frameworks-hosts", "reference", "runtime", "ui"]) {
+    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "frameworks-hosts", "reference", "runtime", "ui"]) {
       const groups = docsSidebarGroups(section(sectionId));
 
       expect(groups.length, sectionId).toBeGreaterThan(0);
@@ -221,10 +221,16 @@ describe("docs product navigation", () => {
       .toBe("/docs/console/site-access#how-the-app-checks-a-visit");
   });
 
+  it("redirects the old framework bookmark without redirecting the Hosts page", () => {
+    expect(docsLegacyFragmentRedirects["/docs/frameworks-hosts"]["choose-a-framework"])
+      .toBe("/docs/frameworks#pick-your-framework");
+    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]).toBeUndefined();
+  });
+
   it("preserves old Choices diagnostic and CLI bookmarks", () => {
     const routeRules = createDocsRedirectRouteRules();
     expect(routeRules["/docs/decisions/diagnostics"]?.redirect.to).toBe("/docs/choices/diagnostics");
-    expect(routeRules["/raw/docs/decisions/diagnostics.md"]?.redirect.to).toBe("/raw/docs/choices/diagnostics.md");
+    expect(workerRawMarkdownRedirects.get("/raw/docs/decisions/diagnostics.md")).toBe("/raw/docs/choices/diagnostics.md");
     for (const path of ["/docs/cli", "/docs/cli/primitives"] as const) {
       expect(docsLegacyFragmentRedirects[path]["run-a-decision"]).toBe("/docs/cli/primitives#run-choices");
     }
@@ -234,6 +240,7 @@ describe("docs product navigation", () => {
     const routeRules = createDocsRedirectRouteRules();
 
     expect(docsPageRedirects["/docs/server-primitives/kv"]).toBe("/docs/kv");
+    expect(docsPageRedirects["/docs/ui/built-for-vue"]).toBe("/docs/getting-started/built-for-vue");
     expect(docsPageRedirects["/docs/capabilities/db"]).toBe("/docs/database/agent-capability");
     expect(docsPageRedirects["/docs/capabilities/mcp"]).toBe("/docs/agents/capabilities/mcp");
 
@@ -242,7 +249,8 @@ describe("docs product navigation", () => {
       expect(findDocsPage(docsManifest, to), to).not.toBeNull();
       expect(routeRules[from]).toEqual({ redirect: { status: 301, to } });
       expect(routeRules[`${from}/`]).toBeUndefined();
-      expect(routeRules[`/raw${from}.md`]).toEqual({ redirect: { status: 301, to: `/raw${to}.md` } });
+      expect(routeRules[`/raw${from}.md`]).toBeUndefined();
+      expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(`/raw${to}.md`);
     }
   });
 

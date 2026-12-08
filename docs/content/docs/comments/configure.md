@@ -469,7 +469,7 @@ Comments opens the file with Node's built-in `node:sqlite`, so you need no drive
 
 ### A ViteHub Database
 
-In a [ViteHub app](/docs/comments/with-vite-hub), Comments adds four tables to a Database at build time: `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge`. By default, it uses the Database named `default`, else the only one. `vitehub({ database: true })` or the [CMS](/docs/cms) gives an app without a Database Definition a `default` Database.
+In a [ViteHub app](/docs/comments/with-vite-hub), Comments adds four tables to a Database at build time: `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge`. By default, it uses the Database named `default`, else the only one. `vitehub({ database: true })` or Content [collections](/docs/cms) give an app without a Database Definition a `default` Database.
 
 To use another Database, give its name:
 
@@ -681,14 +681,16 @@ The Comments toolbar is one segment of the ViteHub tools pill at the bottom of t
 
 **Comments** shows the number of open threads. For people who may comment, it turns comment mode on, and the button stays pressed while the mode is on. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
 
-The segment shows **Comments** and **Copy prompt**. **Copy prompt** shows only when the page has open threads. The other tools are in the menu of the pill, the **More** button with three dots at the end of the bar:
+By default the bar shows **Comments** and **Copy prompt**. **Copy prompt** shows only when the page has open threads. The other actions are in the menu of the pill, the **More** button with three dots at the end of the bar:
 
 - **Highlight** draws on the page.
-- **Edit text** changes text when the app has Content. While it is on, the bar shows **Editing text**, and a click on that turns it off.
-- **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does. While they are hidden, the bar shows an eye with a line through it, and a click on the eye shows them again.
+- **Edit text** changes text when the app has Content.
+- **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does.
 - **All comments** opens the list of the page's threads.
 
-**Hide comments** and **All comments** show only when the page has a comment. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
+**Hide comments** and **All comments** show only when the page has a comment. An action that is on, such as **Edit text** or **Hide comments**, shows pressed in the bar until you turn it off. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
+
+**Customize pill…** at the end of the menu lists every action of the pill in one list. A checked action shows in the bar, and an action that is not checked goes in the menu. Drag a row, or press <kbd>↑</kbd> or <kbd>↓</kbd> on its handle, to change the order. **Aa** shows the name of the action next to its icon. **Comments** and **Copy prompt** are one group: they move together, and each has its own checkbox. **Reset** goes back to the defaults. The browser keeps your choices in `localStorage`, under `vitehub-pill-layout`.
 
 Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. **Hide comments** hides the island with the pins.
 
