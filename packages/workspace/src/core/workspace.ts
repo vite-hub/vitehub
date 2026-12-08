@@ -28,10 +28,6 @@ function getStore(definition: WorkspaceDefinition) {
   return getCachedWorkspaceStore(definition, () => trackStagedWrites(createWorkspaceStoreFromProvider(definition)))
 }
 
-export function workspaceDefinitionCapabilities(definition: WorkspaceDefinition) {
-  return workspaceStoreCapabilities(getStore(definition))
-}
-
 export function createWorkspace(definition: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean } = {}): Workspace {
   const store = getStore(definition)
   const files = createWorkspaceSourceView(definition, store, options)

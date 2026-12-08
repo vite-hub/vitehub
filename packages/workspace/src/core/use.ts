@@ -14,8 +14,10 @@ import { workspaceError } from "./errors.ts"
 import { deleteWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead, requireWorkspaceHistory, validateHistoryMessage } from "./history.ts"
 import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
 import { normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, sha256 } from "./path.ts"
-import { peekRegisteredWorkspaceDefinition, useRegisteredWorkspace } from "./registry.ts"
-import { createWorkspace, workspaceDefinitionCapabilities } from "./workspace.ts"
+import { peekWorkspaceStoreDefinition, useRegisteredWorkspace } from "./registry.ts"
+import { createWorkspace } from "./workspace.ts"
+import { pendingStoreCapabilities } from "./capabilities.ts"
+import { workspaceDefinitionStoreCapabilities } from "../storage/provider.ts"
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { attachWorkspaceReplacement, requireWorkspaceReplacement } from "../storage/replacement.ts"
@@ -287,9 +289,9 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
   }
 
   function peekStoreCapabilities() {
-    if (resolved) return resolved.storeCapabilities
-    const known = definition ?? peekRegisteredWorkspaceDefinition(name)
-    return known ? workspaceDefinitionCapabilities(known) : undefined
+    if (resolved?.storeCapabilities) return resolved.storeCapabilities
+    const known = definition ?? peekWorkspaceStoreDefinition(name)
+    return known ? workspaceDefinitionStoreCapabilities(known) : pendingStoreCapabilities
   }
 
   async function resolveSyncedWorkspace(abortSignal?: AbortSignal) {

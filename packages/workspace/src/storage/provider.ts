@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
 import { readEnv, trimmed } from "@vite-hub/internal/env"
 
+import { cloudflareStoreCapabilities, githubStoreCapabilities, localStoreCapabilities, memoryStoreCapabilities, pendingStoreCapabilities, vercelStoreCapabilities, workspaceStoreCapabilities } from "../core/capabilities.ts"
 import { workspaceError } from "../core/errors.ts"
 import { assertNoGitHubRepositoryKey } from "../providers/github/shared.ts"
 import { createGitHubWorkspaceStore } from "../providers/github/store.ts"
@@ -19,6 +20,7 @@ import type {
   GitHubWorkspaceStoreOptions,
   VercelBlobWorkspaceStoreOptions,
   ResolvedWorkspaceModuleOptions,
+  WorkspaceCapabilities,
   WorkspaceDefinition,
   WorkspaceStore,
   WorkspaceStoreOptions,
@@ -184,6 +186,27 @@ export function resolveWorkspaceDefinitionStore(
     runtime: true,
     ...input,
   })
+}
+
+const workspaceDriverCapabilities: Record<string, WorkspaceCapabilities> = {
+  cloudflare: cloudflareStoreCapabilities,
+  github: githubStoreCapabilities,
+  local: localStoreCapabilities,
+  memory: memoryStoreCapabilities,
+  vercel: vercelStoreCapabilities,
+}
+
+/** The capabilities of the Store that a Definition configures, read without creating the Store. */
+export function workspaceDefinitionStoreCapabilities(definition: WorkspaceDefinition): WorkspaceCapabilities {
+  let store: WorkspaceStoreOptions | undefined
+  try {
+    store = resolveWorkspaceDefinitionStore(definition)
+  }
+  catch {
+    return pendingStoreCapabilities
+  }
+  if (isWorkspaceStore(store)) return workspaceStoreCapabilities(store)
+  return workspaceDriverCapabilities[store?.driver ?? "local"] ?? pendingStoreCapabilities
 }
 
 export function createWorkspaceStoreFromProvider(definition: WorkspaceDefinition): WorkspaceStore {

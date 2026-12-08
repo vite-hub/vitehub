@@ -147,7 +147,8 @@ function invalidateWorkspaceLoads(state: WorkspaceRegistryState): void {
   state.loadingDefinitions.clear()
 }
 
-export function peekRegisteredWorkspaceDefinition(name: string): WorkspaceDefinition | undefined {
+/** The Definition that is known without a load. For a lazy registry entry, only the Store that the build read. */
+export function peekWorkspaceStoreDefinition(name: string): WorkspaceDefinition | undefined {
   const state = workspaceRegistryState()
   const registered = state.registeredDefinitions.get(name)
   if (registered) return registered
@@ -155,7 +156,11 @@ export function peekRegisteredWorkspaceDefinition(name: string): WorkspaceDefini
     const definition = definitions.get(name)
     if (definition) return definition
   }
-  return state.loadedDefinitions.get(name)
+  const loaded = state.loadedDefinitions.get(name)
+  if (loaded) return loaded
+  const store = workspaceRuntimeRegistryState().loaders[name]?.store
+  if (store === undefined) return
+  return store ? { name, store } : { name }
 }
 
 async function resolveWorkspaceDefinition(name: string, abortSignal?: AbortSignal): Promise<WorkspaceDefinition> {

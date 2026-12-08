@@ -30,7 +30,7 @@ import type { AliasOptions, HmrContext, Plugin, ResolvedConfig, UserConfig, Vite
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { CloudflareProviderDeploymentOutputStateReader, ProviderDeploymentOutputWriter } from "@vite-hub/internal/build/deployment-output"
 import type { CollectedWorkspaceContribution } from "../../build/contributions.ts"
-import type { DiscoveredWorkspaceDefinition } from "../../build/discovery.ts"
+import type { DiscoveredWorkspaceDefinition, StaticWorkspaceStores } from "../../build/discovery.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { WorkspaceBuildState } from "../../build/integration.ts"
 import type { ResolvedWorkspaceModuleOptions, WorkspaceDefinitionInput, WorkspaceOptions } from "../../core/types.ts"
@@ -170,15 +170,21 @@ function babelStaticObjectProperties(node: BabelNode | undefined): BabelNode[] |
   return node.properties
 }
 
+type StaticWorkspaceStoreSource = { driver?: string, usage?: "default" | "implicit" }
+
+const staticWorkspaceStoreCache = new Map<string, { source: string, store: StaticWorkspaceStoreSource | undefined }>()
+
 async function readStaticWorkspaceStore(
   file: string,
   loader: ReturnType<typeof createWorkspaceDefinitionLoader>,
   exportedName = "default",
-): Promise<{ driver?: string, usage?: "default" | "implicit" } | undefined> {
+): Promise<StaticWorkspaceStoreSource | undefined> {
   if (exportedName !== "default") return
   const loaded = await readSourceModule(file)
   if (!loaded) return
-  let staticStore: Awaited<ReturnType<typeof readStaticWorkspaceStore>>
+  const cached = staticWorkspaceStoreCache.get(loaded.file)
+  if (cached?.source === loaded.source) return cached.store
+  let staticStore: StaticWorkspaceStoreSource | undefined
   loader.transform({
     filename: loaded.file,
     jsx: extname(loaded.file).endsWith("x"),
@@ -226,7 +232,29 @@ async function readStaticWorkspaceStore(
       })],
     },
   })
+  staticWorkspaceStoreCache.set(loaded.file, { source: loaded.source, store: staticStore })
   return staticStore
+}
+
+async function readStaticWorkspaceStores(
+  definitions: DiscoveredWorkspaceDefinition[],
+  rootDir: string,
+  overrides?: Map<string, ResolvedWorkspaceModuleOptions>,
+): Promise<StaticWorkspaceStores> {
+  const loader = createWorkspaceDefinitionLoader(rootDir)
+  const stores = new Map<string, { driver?: string } | null>()
+  for (const definition of definitions) {
+    const override = overrides?.get(definition.name)
+    if (override) {
+      stores.set(definition.name, { driver: override.store.driver })
+      continue
+    }
+    const store = await readStaticWorkspaceStore(resolveWorkspaceDefinitionModule(loader, definition, rootDir), loader, definition.export)
+    if (store?.usage === "default") stores.set(definition.name, null)
+    else if (store?.usage === "implicit") stores.set(definition.name, {})
+    else if (store?.driver) stores.set(definition.name, { driver: store.driver })
+  }
+  return stores
 }
 
 async function resolveDefinitionCloudflareArtifactsConfigs(
@@ -802,7 +830,8 @@ async function writeNitroWorkspacePlugin(
   const pluginFile = resolve(root, generatedNitroWorkspacePlugin)
   const registryFile = resolve(root, generatedNitroWorkspaceRegistry)
   const runtimeConfig = runtimeWorkspaceConfig(config, options, cloudflareRuntime)
-  await writeFileIfChanged(registryFile, createWorkspaceRegistryContents(registryFile, definitions, definitionOverrides))
+  const stores = await readStaticWorkspaceStores(definitions, root, definitionOverrides)
+  await writeFileIfChanged(registryFile, createWorkspaceRegistryContents(registryFile, definitions, definitionOverrides, false, stores))
   const durabilityRegistryFile = resolve(root, generatedNitroWorkspaceDurabilityRegistry)
   await writeFileIfChanged(durabilityRegistryFile, createWorkspaceRegistryContents(durabilityRegistryFile, definitions, definitionOverrides, true))
   const fallbackFile = resolve(root, generatedNitroWorkspaceDurabilityFallback)
@@ -925,7 +954,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
 
   async function refreshManifest(roots: WorkspacePluginRoots) {
     const definitions = discoverDefinitions(roots, serverDirs, contributions)
-    const state = await refreshWorkspaceBuildState(roots.projectRoot, definitions)
+    const state = await refreshWorkspaceBuildState(roots.projectRoot, definitions, await readStaticWorkspaceStores(definitions, roots.projectRoot))
     manifest = state.manifest
     registryContents = state.registryContents
   }

@@ -11,7 +11,7 @@ import {
   createWorkspaceVirtualRegistryContents,
 } from "./discovery.ts"
 
-import type { DiscoveredWorkspaceDefinition } from "./discovery.ts"
+import type { DiscoveredWorkspaceDefinition, StaticWorkspaceStores } from "./discovery.ts"
 import type { ResolvedWorkspaceModuleOptions } from "../core/types.ts"
 
 export interface WorkspaceBuildState {
@@ -19,10 +19,10 @@ export interface WorkspaceBuildState {
   registryContents: string
 }
 
-export async function refreshWorkspaceBuildState(root: string, definitions: DiscoveredWorkspaceDefinition[]): Promise<WorkspaceBuildState> {
+export async function refreshWorkspaceBuildState(root: string, definitions: DiscoveredWorkspaceDefinition[], stores?: StaticWorkspaceStores): Promise<WorkspaceBuildState> {
   const state: WorkspaceBuildState = {
     manifest: await createWorkspaceManifest(definitions),
-    registryContents: createWorkspaceVirtualRegistryContents(definitions),
+    registryContents: createWorkspaceVirtualRegistryContents(definitions, stores),
   }
   await writeFileIfChanged(resolve(root, ".vitehub", "types", "workspace.d.ts"), createWorkspaceTypeAugmentation(definitions))
   return state

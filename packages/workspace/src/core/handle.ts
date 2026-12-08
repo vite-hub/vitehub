@@ -6,7 +6,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { forwardWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { forwardWorkspaceStoreTarget } from "../storage/target.ts"
-import { workspaceError } from "./errors.ts"
+import { pendingStoreCapabilities } from "./capabilities.ts"
 import { runWorkspaceResultOperation } from "./request-scope.ts"
 
 import type { ReadFileOptions, ReadFileResult, WorkspaceAssetPath, WorkspaceCapabilities, WorkspaceLookupName, WorkspaceName, WorkspaceRevisionView } from "./types.ts"
@@ -158,9 +158,7 @@ export function createWorkspaceHandle(facade: ReadonlyWorkspaceFacade | Writable
     Object.defineProperty(handle, "capabilities", {
       enumerable: true,
       get() {
-        const capabilities = "storeCapabilities" in facade ? facade.storeCapabilities : undefined
-        if (!capabilities) throw workspaceError("[vitehub] The Workspace Store is not known yet. Read `capabilities` after the first Workspace call, or pass `definition`.")
-        return capabilities
+        return ("storeCapabilities" in facade ? facade.storeCapabilities : undefined) ?? pendingStoreCapabilities
       },
     })
   }
