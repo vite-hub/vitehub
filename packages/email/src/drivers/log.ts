@@ -1,6 +1,9 @@
+import { logCapabilities } from "../capabilities.ts"
 import { addresses, formatAddress } from "./shared.ts"
 
 import type { EmailDriver } from "../types.ts"
+
+export { logCapabilities as capabilities } from "../capabilities.ts"
 
 /**
  * Prints each message to the server log with `console.info` and sends nothing. Use it for a build without an Email
@@ -9,6 +12,7 @@ import type { EmailDriver } from "../types.ts"
  */
 export default function logEmailDriver(): EmailDriver {
   return {
+    capabilities: logCapabilities,
     name: "log",
     send(message) {
       const to = addresses(message.to).map(formatAddress).join(", ")

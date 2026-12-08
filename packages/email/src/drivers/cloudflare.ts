@@ -1,3 +1,4 @@
+import { cloudflareCapabilities } from "../capabilities.ts";
 import { emailProviderError, isEmailProviderError } from "../provider.ts";
 import { encodeCloudflareMimeMessage } from "./cloudflare-mime.ts";
 import {
@@ -82,6 +83,8 @@ function rejectTransportOwnedHeaders(headers: Record<string, string> | undefined
     );
 }
 
+export { cloudflareCapabilities as capabilities } from "../capabilities.ts"
+
 export default function cloudflareEmailDriver(options: CloudflareEmailDriverOptions): EmailDriver {
   requiredOption("cloudflare", options?.binding, "binding");
   if (typeof options.binding.send !== "function")
@@ -97,6 +100,7 @@ export default function cloudflareEmailDriver(options: CloudflareEmailDriverOpti
       "EmailMessage constructor is unavailable.",
     );
   return {
+    capabilities: cloudflareCapabilities,
     name: "cloudflare",
     async send(message, context) {
       try {

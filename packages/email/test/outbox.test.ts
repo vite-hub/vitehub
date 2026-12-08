@@ -68,6 +68,17 @@ describe("Email development outbox", () => {
     expect(getEmailOutbox()?.list().map(entry => entry.delivery.status)).toEqual(["sent", "sent", "sent"])
   })
 
+  it("does not deliver after a send is cancelled during provider initialization", async () => {
+    const controller = new AbortController()
+    const driver = { ...providerDriver(), initialize: () => controller.abort() }
+    const wrapped = await createEmailDevOutboxDriver({ deliver: true, driver, provider: "resend" })
+
+    await expect(createEmail({ driver: wrapped }).send(message, { signal: controller.signal })).resolves.toMatchObject([
+      { code: "EMAIL_PROVIDER_FAILED", retryable: false }, undefined,
+    ])
+    expect(driver.send).not.toHaveBeenCalled()
+  })
+
   it.each(["synchronous", "asynchronous"])("retries %s provider initialization failures and records each delivery", async (failure) => {
     const cause = new Error("temporarily unavailable")
     const initialize = vi.fn().mockImplementationOnce(() => {
@@ -285,5 +296,14 @@ describe("Email development outbox", () => {
 
     await createEmailDevOutboxDriver({ deliver: false, driver: providerDriver(), limit: 1, provider: "resend" })
     expect(getEmailOutbox()?.list().map(entry => entry.id)).toEqual(["outbox-2"])
+  })
+})
+
+describe("outbox capabilities", () => {
+  it("keeps the capabilities of the wrapped driver", async () => {
+    const capabilities = { idempotencyKey: false, metadata: false, multipleRecipients: false, scheduledAt: false, tags: false }
+    const driver = await createEmailDevOutboxDriver({ deliver: true, driver: () => ({ capabilities, name: "custom", send: () => [undefined, { at: new Date(), driver: "custom", id: "1" }] }), provider: "custom" })
+
+    expect(driver.capabilities).toBe(capabilities)
   })
 })
