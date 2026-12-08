@@ -177,13 +177,13 @@ export default defineDatabase({ schema: {} })
 
 With the Blob + Database store, the Workspace keeps the only copy of each document. Markdown files left in the repository after import are a second copy. Editors change the Workspace, so the files go stale, and a second import can bring back old text. Import the files once, then delete them:
 
-1. Save each file as a draft. Add `--url` to run against the deployed app, or leave it out for the dev server.
+1. Save every file of a folder as a draft. The id of a draft is the file path below the folder, without the extension. A file with field issues is still saved, and its line lists the issues. A file that the draft already holds is skipped, so you can run the command again. Add `--dry-run` to list what it would save. Add `--url` to run against the deployed app, or leave it out for the dev server.
 
    ```bash [commands/import]
-   pnpm vitehub content edit posts hello --file ./posts/hello.md --url https://example.com
+   pnpm vitehub content import posts ./posts --url https://example.com
    ```
 
-2. Publish the drafts. The command lists the changes and pins their digests.
+2. Publish the drafts. The command lists the changes and pins their digests. `import --publish` does this step for the files that it saved, when none fails.
 
    ```bash [commands/publish]
    pnpm vitehub content publish --url https://example.com
@@ -191,7 +191,7 @@ With the Blob + Database store, the Workspace keeps the only copy of each docume
 
 3. Delete the files from the repository, and any code that reads them.
 
-A new environment then starts with an empty Workspace. To copy documents into it, read each one from the deployed app with `vitehub content get`, then save it with `vitehub content edit --file`. If the repository must stay the source of the documents, use the [GitHub store](#github-store).
+A new environment then starts with an empty Workspace. To copy documents into it, read each one from the deployed app with `vitehub content get`, then save it with `vitehub content edit --file`, or export the files and run `vitehub content import` on the folder. If the repository must stay the source of the documents, use the [GitHub store](#github-store).
 
 ## Migrate from manual wiring
 

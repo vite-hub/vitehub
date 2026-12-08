@@ -55,13 +55,13 @@ export interface ContentCliOptions {
 
 type ContentCliOption =
   | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age"
-  | "message" | "override-lease" | "page-url" | "post" | "pr" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
+  | "message" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
   | "status" | "title-template" | "xml" | "yes"
 
 type ContentCliCommandName =
   | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
   | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
-  | "check" | "infer"
+  | "check" | "infer" | "import"
 
 interface ContentCliCommand {
   description: string
@@ -92,6 +92,7 @@ interface ParsedContentArgs {
   pattern?: string
   post: boolean
   pr?: number
+  publish: boolean
   ref?: ContentRef
   revision?: string
   schedule?: string
@@ -149,6 +150,7 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Remove the pin of a github() Source and move its head to the latest valid commit of its branch.", name: "unpin", options: [], positionals: ["source?"] },
   { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
   { description: "Read the frontmatter of existing files and print the documents() call that describes them, with each field's type and whether it is optional. --json also lists the files that disagree on a type. It writes no file and needs no running app.", name: "infer", options: [], positionals: ["pattern"] },
+  { description: "Save each Markdown, JSON, or YAML file of a folder as a draft of a collection. The id is the file path below the folder, without the extension. A file with field issues is still saved. A file that the draft already holds is skipped. Exits 1 when a write fails.", name: "import", options: ["dry-run", "publish", "message", "override-lease"], positionals: ["collection", "dir"] },
 ]
 
 const optionUsage: Record<ContentCliOption, string> = {
@@ -168,6 +170,7 @@ const optionUsage: Record<ContentCliOption, string> = {
   "page-url": "[--page-url <pattern>]",
   "post": "[--post]",
   "pr": "--pr <number>",
+  "publish": "[--publish]",
   "ref": "[--ref draft|published]",
   "revision": "--revision <id>",
   "schema": "[--schema <file>]",
@@ -197,6 +200,7 @@ const optionHelp: Record<ContentCliOption, string> = {
   "page-url": "  --page-url <pattern> With --dir: the page URL of each document, such as /blog/:id. Defaults to the document path.",
   "post": "  --post               Create or update the comment on GitHub with VITEHUB_GITHUB_TOKEN instead of printing it.",
   "pr": "  --pr <number>        The pull request of the github() Source that previews read.",
+  "publish": "  --publish            Publish the imported drafts in one revision after the import.",
   "ref": "  --ref <ref>          `draft` (default) or `published`. For revisions, `draft` lists saves and `published` publishes.",
   "revision": "  --revision <id>      The revision to restore from, as `vitehub content revisions` lists it.",
   "schema": "  --schema <file>      With --dir: a JSON Schema file that the frontmatter must match.",
@@ -209,7 +213,7 @@ const optionHelp: Record<ContentCliOption, string> = {
   "yes": "  --yes, -y            Do it without asking for confirmation.",
 }
 
-const booleanOptions = { "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "xml": "xml", "yes": "yes" } as const
+const booleanOptions = { "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const
 const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
 
 function commandUsage(command: ContentCliCommand): string {
@@ -296,7 +300,7 @@ function setValueOption(parsed: ParsedContentArgs, option: typeof valueOptions[n
 }
 
 function parseArgs(command: ContentCliCommand, args: readonly string[], env: NodeJS.ProcessEnv): ParsedContentArgs {
-  const parsed: ParsedContentArgs = { dryRun: false, help: false, json: false, overrideLease: false, post: false, url: "", xml: false, yes: false }
+  const parsed: ParsedContentArgs = { dryRun: false, help: false, json: false, overrideLease: false, post: false, publish: false, url: "", xml: false, yes: false }
   const positionals: string[] = []
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
@@ -355,6 +359,7 @@ function parseArgs(command: ContentCliCommand, args: readonly string[], env: Nod
     else if (name === "action") parsed.action = value
     else if (name === "to") parsed.to = value
     else if (name === "pattern") parsed.pattern = value
+    else if (name === "dir") parsed.dir = value
     else parsed.id = value
   })
   if (parsed.ids && parsed.collection === undefined) throw usageError("--id requires --collection.")
@@ -815,7 +820,7 @@ interface ContentDevResults {
   unschedule: ContentDevUnscheduleResult
 }
 
-type ContentDevCall = <TOperation extends ContentDevOperation>(
+export type ContentDevCall = <TOperation extends ContentDevOperation>(
   operation: TOperation,
   options: ContentDevRequestOptions,
 ) => Promise<{ failure: ContentCliFailure, result?: undefined } | { failure?: undefined, result: ContentDevResults[TOperation] }>
@@ -1131,6 +1136,10 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
   }
   const print = (result: unknown) => context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   switch (command.name) {
+    case "import": {
+      const { runImport } = await import("./import.ts")
+      return await runImport({ collection: parsed.collection!, dir: parsed.dir!, dryRun: parsed.dryRun, json: parsed.json, overrideLease: parsed.overrideLease, publish: parsed.publish, ...parsed.message === undefined ? {} : { message: parsed.message } }, context, call)
+    }
     case "publish":
     case "schedule":
       return await runPublish(command, parsed, context, call, options)

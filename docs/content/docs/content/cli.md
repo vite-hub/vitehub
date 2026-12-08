@@ -1,6 +1,6 @@
 ---
 title: Content CLI
-description: List, read, infer fields, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues, edit leases, and pinned digests.
+description: List, read, infer fields, import, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues, edit leases, and pinned digests.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square
@@ -49,6 +49,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content unpin [source]` | Remove the pin and move to the latest valid commit. |
 | `vitehub content check [source]` | Check frontmatter, links, titles, and descriptions. With `--dir`, check a folder without an app. |
 | `vitehub content infer <pattern>` | Read existing files and print the `documents()` call that describes their fields. It needs no app and writes no file. |
+| `vitehub content import <collection> <dir>` | Save every file of a folder as a draft. It skips files that the draft already holds. |
 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
@@ -357,6 +358,26 @@ documents({
 `infer` reads the frontmatter of Markdown files, or the fields of JSON and YAML files, that match a glob relative to the working folder. It needs no running app and no collection, so use it first on a folder that you already have. It writes no file. Paste the block into `defineContent({ collections })`.
 
 A field type is the most common type among the files that have the key: `string`, `number`, `boolean`, `date`, a list of strings, or an object. A key that some files do not have is `.optional()`. `titleField` is set when a string `title`, `name`, `label`, or `heading` key exists. On stderr, the command names each field whose files disagree on a type, and each file that does not parse. `--json` prints the fields, the `block`, the files for each conflicting type, and the skipped files.
+
+## Import a folder
+
+```bash [Terminal]
+pnpm vitehub content import posts ./posts --dry-run
+pnpm vitehub content import posts ./posts
+```
+
+```txt [Output]
+  new       guide/setup
+  new       hello
+  new       draft  1 field issue
+      title: Too small: expected string to have >=1 characters
+
+Saved 3 drafts of posts, 0 unchanged, 0 failed.
+```
+
+`import` saves each Markdown, JSON, or YAML file of the folder, below sub folders too, as a draft of the collection, through the same operation as `edit --file`. The id is the path of the file below the folder, without the extension, so `./posts/guide/setup.md` becomes `guide/setup`. A file with field issues is still saved as a draft, and its line lists the issues, because publishing refuses it until you fix them. A file whose content equals the stored draft is skipped, so a second run changes nothing.
+
+`--dry-run` lists what would be saved and writes nothing. `--publish` publishes the saved drafts in one revision when no write failed. The command exits 1 only when a write fails, for example while someone else holds the edit lease. `--json` prints each file with its outcome and issues. To import files from a repository for good, follow [Import existing Markdown](/docs/cms/configure#import-existing-markdown).
 
 ## Check
 
