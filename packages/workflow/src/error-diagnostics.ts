@@ -143,6 +143,14 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`. Vercel Workflow has no store that counts the runs of a Workflow on all instances, so ViteHub cannot keep the limit on Vercel.`,
       fix: "Run the Workflow on Cloudflare or OpenWorkflow to keep the limit. On Vercel, remove `concurrency` and limit the work inside the steps, for example with a Queue consumer that starts fewer runs.",
     },
+    WORKFLOW_CONTRIBUTION_INVALID: {
+      why: ({ message }: { message: string }) => message,
+      fix: "Correct the `vitehub.workflows` entry of the plugin that the message names. Give it a `name` and `definition: { module }`, where `module` is the absolute path or `file:` URL of a file with `export default defineWorkflow(...)`.",
+    },
+    WORKFLOW_DEFINITION_DUPLICATE: {
+      why: ({ message }: { message: string }) => message,
+      fix: "Rename or remove one of the two Workflow Definitions that the message lists. Each Workflow name must have one file or one plugin contribution.",
+    },
     WORKFLOW_EVENT_INVALID: {
       why: ({ type }: { type: string }) => `[vitehub] \`sendEvent()\` needs an event with a \`type\` that is a non-empty string, but it got ${type}.`,
       fix: "Pass `{ type, payload }` with the `type` that `step.waitForEvent()` waits for. Without a `type` option, a wait uses its step name as the type.",
