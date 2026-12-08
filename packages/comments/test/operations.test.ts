@@ -460,7 +460,7 @@ describe("guest rate limit", () => {
       store,
       rateLimit: async (_request, name, options) => {
         calls.push([name, options])
-        return [undefined, calls.length <= options.limit ? { allowed: true } : { allowed: false, reason: "limited", retryAfter: 30 }]
+        return calls.length <= options.limit ? [undefined, { limit: options.limit }] : [{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined]
       },
     })
     expect(await asGuest("comments.create", input)).toMatchObject({ ok: true })
