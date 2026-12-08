@@ -155,6 +155,32 @@ function workspaceOptionCall(path: NodePath, callee: Node): string | undefined {
   if (isWorkspaceHandle(binding.path, call.callee.object)) return `session.${callee.property.name}`
 }
 
+type HandleFieldRow = Extract<RenameRow, { kind: "renamed-handle-field" }>
+
+function handleReceiver(path: NodePath, node: Node, row: HandleFieldRow, seen = new Set<Node>()): string | undefined {
+  if (seen.has(node)) return
+  seen.add(node)
+  if (node.type === "CallExpression") {
+    if (importedFunction(path, node.callee, row.module, row.use)) return ""
+    if (node.callee.type !== "MemberExpression" || node.callee.computed || node.callee.property.type !== "Identifier") return
+    const owner = handleReceiver(path, node.callee.object, row, seen)
+    return owner === undefined ? undefined : [owner, `${node.callee.property.name}()`].filter(Boolean).join(".")
+  }
+  if (node.type !== "Identifier") return
+  const binding = path.scope.getBinding(node.name)
+  if (!binding?.constant || !binding.path.isVariableDeclarator()) return
+  const { id, init } = binding.path.node
+  if (!init) return
+  if (id.type === "Identifier") return handleReceiver(binding.path, init, row, seen)
+  if (id.type !== "ArrayPattern" || id.elements[1] !== binding.identifier || init.type !== "AwaitExpression") return
+  return handleReceiver(binding.path, init.argument, row, seen)
+}
+
+function handleFieldRow(path: NodePath, owner: Node | null | undefined, field: string | undefined, present: readonly RenameRow[]): HandleFieldRow | undefined {
+  if (!owner || !field) return
+  return present.find((row): row is HandleFieldRow => row.kind === "renamed-handle-field" && row.from === field && handleReceiver(path, owner, row) === row.receiver)
+}
+
 export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
   const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
   if (!/vite-hub\//.test(code) && !errorCodes.size) return undefined
@@ -179,6 +205,12 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       return
     }
     if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
+      const handleField = !node.computed && node.property.type === "Identifier" ? handleFieldRow(path, node.object, node.property.name, present) : undefined
+      if (handleField) {
+        output.overwrite(start(node.property), end(node.property), handleField.to)
+        changed = true
+        return
+      }
       if (node.computed || node.object.type !== "Identifier" || node.property.type !== "Identifier") return
       const property = node.property
       const field = contextParameterRows(path, node.object.name, present).find(entry => entry.from === property.name)
@@ -195,6 +227,13 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       const pattern = path.parentPath
       const handler = pattern.parentPath
       const key = propertyKey(node)
+      const declarator = handler?.isVariableDeclarator() && handler.node.id === pattern.node ? handler.node : undefined
+      const handleField = handleFieldRow(path, declarator?.init, key, present)
+      if (handleField && node.key.type === "Identifier" && !node.computed) {
+        output.overwrite(start(node.key), end(node.key), node.shorthand ? `${handleField.to}: ${handleField.from}` : handleField.to)
+        changed = true
+        return
+      }
       const field = handler?.isFunction() && handler.node.params[0] === pattern.node ? contextRows(handler, present).find(entry => entry.from === key) : undefined
       if (field?.to && node.key.type === "Identifier" && !node.computed) {
         output.overwrite(start(node.key), end(node.key), node.shorthand ? `${field.to}: ${field.from}` : field.to)
@@ -209,6 +248,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       const row = present.find(entry => entry.kind === "renamed-method" && entry.receiver === receiver && entry.from === propertyKey(node))
       if (row?.kind === "renamed-method" && node.key.type === "Identifier" && !node.computed) {
         output.overwrite(start(node.key), end(node.key), node.type === "ObjectProperty" && node.shorthand ? `${row.to}: ${row.from}` : row.to)
+        if (row.receiverTo && owner?.type === "ObjectProperty" && owner.key.type === "Identifier" && !owner.computed) output.overwrite(start(owner.key), end(owner.key), row.receiverTo)
         changed = true
       }
       return
@@ -236,6 +276,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       const row = present.find(entry => entry.kind === "renamed-method" && entry.receiver === receiver && entry.from === method.name)
       if (row?.kind === "renamed-method") {
         output.overwrite(start(method), end(method), row.to)
+        if (row.receiverTo && !handleFieldRow(path, callee.object.object, receiver, present)) output.overwrite(start(callee.object.property), end(callee.object.property), row.receiverTo)
         changed = true
       }
     }
@@ -262,7 +303,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         }
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "renamed-handle-field" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result") continue
       if (!importedFunction(path, node.callee, row.module, row.call)
         && (row.kind !== "renamed-option" || row.module !== "workspace" || workspaceOptionCall(path, callee) !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]

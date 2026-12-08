@@ -58,6 +58,16 @@ export interface RenamedMethod {
   receiver: string
   from: string
   to: string
+  receiverTo?: string
+}
+
+export interface RenamedHandleField {
+  kind: "renamed-handle-field"
+  module: string
+  use: string
+  receiver: string
+  from: string
+  to: string
 }
 
 /** A method of a context object that no longer exists, such as `browser.run()` in a Browser Definition. `receiver` is a field of the second parameter of the `handler` that `definition` takes. */
@@ -88,4 +98,4 @@ export interface TupleResult {
   methods?: readonly string[]
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | ContextField | RemovedMethod | TupleResult
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | RenamedHandleField | ContextField | RemovedMethod | TupleResult

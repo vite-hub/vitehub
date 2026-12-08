@@ -35,9 +35,37 @@ describe("primitives: sandbox", () => {
     ].join("\n")
     expect(planRenames("a.ts", code, renames)?.after).toBe([
       "import type { SandboxRuntime } from \"vite-hub/sandbox\"",
-      "const session = { files: { async readFile(path) { return null }, writeFile: async () => {}, rm: remove, exists: async () => true } }",
-      "await open.files.rename(\"a\", \"b\")",
+      "const session = { fs: { async readFile(path) { return null }, writeFile: async () => {}, rm: remove, exists: async () => true } }",
+      "await open.fs.rename(\"a\", \"b\")",
       "await open.other.read(\"a\")",
+      "",
+    ].join("\n"))
+  })
+  it("renames the files namespace of a Sandbox handle and its session to fs", () => {
+    const code = [
+      "import { useSandbox } from \"vite-hub/sandbox\"",
+      "const sandbox = useSandbox()",
+      "await sandbox.files.readFile(\"a\")",
+      "await sandbox.files.read(\"a\")",
+      "await useSandbox(\"b\").files.writeFile(\"a\", \"b\")",
+      "const { files } = sandbox",
+      "const [error, session] = await sandbox.open()",
+      "await session.files.list(\".\")",
+      "const other = { files: [] }",
+      "other.files.push(1)",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useSandbox } from \"vite-hub/sandbox\"",
+      "const sandbox = useSandbox()",
+      "await sandbox.fs.readFile(\"a\")",
+      "await sandbox.fs.readFile(\"a\")",
+      "await useSandbox(\"b\").fs.writeFile(\"a\", \"b\")",
+      "const { fs: files } = sandbox",
+      "const [error, session] = await sandbox.open()",
+      "await session.fs.list(\".\")",
+      "const other = { files: [] }",
+      "other.files.push(1)",
       "",
     ].join("\n"))
   })

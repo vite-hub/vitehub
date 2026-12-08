@@ -164,7 +164,7 @@ export function createSandboxSession(
     cwd,
     ...(runtime.workspaceTarget === undefined ? {} : { workspaceTarget: runtime.workspaceTarget }),
     executionAuthority: openOptions.executionAuthority,
-    files: {
+    fs: {
       async exists(path, options) {
         return await runtime.existsFile({
           abortSignal: operationSignal(options?.signal),

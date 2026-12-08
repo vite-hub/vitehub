@@ -23,6 +23,7 @@ export type {
   RemovedMethod,
   RemovedOption,
   RenamedErrorCode,
+  RenamedHandleField,
   RenamedMethod,
   RenamedOption,
   RenamedResultField,

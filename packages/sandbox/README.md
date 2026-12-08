@@ -85,7 +85,7 @@ const sandbox = useSandbox("build", {
 console.log(sandbox.driver, sandbox.capabilities);
 
 try {
-  await sandbox.files.writeFile("workspace/input.bin", new Uint8Array([0, 1, 255]));
+  await sandbox.fs.writeFile("workspace/input.bin", new Uint8Array([0, 1, 255]));
   const [error, result] = await sandbox.exec("node", ["workspace/run.mjs"], { timeout: "30s" });
   if (error) throw error;
   if (result.exitCode !== 0) throw new Error(result.stderr);
@@ -94,15 +94,15 @@ try {
 }
 ```
 
-`sandbox.files` has the file methods of `@vite-hub/runtime/execution`: `readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, and `copyFile`. `readFile` returns text, bytes with `{ encoding: "binary" }`, or a `ReadableStream` with `{ encoding: "stream" }`. `writeFile` takes text, bytes, or a `ReadableStream`. Neither side holds the whole file in memory. The stream form of `readFile` reads the file in chunks of 384 KiB, one command for each chunk, only when you read the stream, so a slow reader never fills a process output buffer. The stream form of `writeFile` sends the file to the stdin of a process in the Sandbox, so it needs `capabilities.spawn`:
+`sandbox.fs` has the file methods of `@vite-hub/runtime/execution`: `readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, and `copyFile`. `readFile` returns text, bytes with `{ encoding: "binary" }`, or a `ReadableStream` with `{ encoding: "stream" }`. `writeFile` takes text, bytes, or a `ReadableStream`. Neither side holds the whole file in memory. The stream form of `readFile` reads the file in chunks of 384 KiB, one command for each chunk, only when you read the stream, so a slow reader never fills a process output buffer. The stream form of `writeFile` sends the file to the stdin of a process in the Sandbox, so it needs `capabilities.spawn`:
 
 ```ts fragment
-const [error, stream] = await sandbox.files.readFile("dist/app.tar", { encoding: "stream" });
+const [error, stream] = await sandbox.fs.readFile("dist/app.tar", { encoding: "stream" });
 if (error) throw error;
-await sandbox.files.writeFile("backup/app.tar", stream, { recursive: true });
+await sandbox.fs.writeFile("backup/app.tar", stream, { recursive: true });
 ```
 
-A custom runtime implements the same names on its session: `files.readFile`, `files.writeFile`, `files.rm`, and the optional `files.rename`.
+A custom runtime implements the same names on its session: `fs.readFile`, `fs.writeFile`, `fs.rm`, and the optional `fs.rename`.
 
 An operation that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`. Read `sandbox.capabilities`, or `vitehub inspect capabilities --json`, before you call it.
 
@@ -199,11 +199,11 @@ The project may commit declarations, non-secret files, and ciphertext. Resolve p
 import { useSandbox } from "@vite-hub/sandbox";
 
 const first = useSandbox("review-985", { driver: "vercel" });
-await first.files.writeFile("notes.txt", "step 1 done");
+await first.fs.writeFile("notes.txt", "step 1 done");
 await first.close();
 
 const again = useSandbox("review-985", { driver: "vercel" });
-const [error, notes] = await again.files.readFile("notes.txt");
+const [error, notes] = await again.fs.readFile("notes.txt");
 await again.destroy();
 ```
 
@@ -350,7 +350,7 @@ A Sandbox isolates Home, configuration, and declared process environment from am
 
 Resolved environment values, file contents, state keys, and physical Home paths are excluded from `sandbox.plan`; `sandbox.plan.home.state` lists declared target paths with opaque stable identities. Requirement failures discard command output, while every process inside the Sandbox remains trusted and can still read or log its credentials. Stable preparation identity uses declaration targets and state keys, never secret values or temporary paths.
 
-Sandbox does not own Workspace snapshots, diffs, or commits. Workspace materializes those files through `SandboxSession.files`, while Sandbox remains responsible for execution and lifecycle.
+Sandbox does not own Workspace snapshots, diffs, or commits. Workspace materializes those files through `SandboxSession.fs`, while Sandbox remains responsible for execution and lifecycle.
 
 
 ## Trusted SSH command transport

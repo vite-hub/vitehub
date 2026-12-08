@@ -64,7 +64,7 @@ function createSession() {
     id: "sandbox-session",
     cwd: "/workspace",
     executionAuthority: unknownExecutionAuthority,
-    files: {
+    fs: {
       exists: vi.fn(),
       list: vi.fn(),
       mkdir: vi.fn(),

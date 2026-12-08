@@ -214,13 +214,13 @@ function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExe
         if (result) return result
       }
       if (cmd === "rm") {
-        await sandbox.files.rm(args.at(-1) || "", { recursive: true })
+        await sandbox.fs.rm(args.at(-1) || "", { recursive: true })
         return { ok: true, stdout: "", stderr: "", code: 0 }
       }
       files.set(normalize(outputPath), new TextEncoder().encode(JSON.stringify({ ok: true, result: { ok: true } })))
       return { ok: true, stdout: "", stderr: "", code: 0 }
     },
-    files: {
+    fs: {
       async exists(path: string) {
         const target = normalize(path)
         return files.has(target) || directories.has(target)
@@ -459,7 +459,7 @@ describe("executeSandboxTaskDefinition", () => {
   it("does not cross the handler boundary when Definition staging fails", async () => {
     const { sandbox } = createFakeSandbox({ provider: "cloudflare" })
     const onCommandStart = vi.fn()
-    sandbox.files.writeFile = vi.fn(async () => {
+    sandbox.fs.writeFile = vi.fn(async () => {
       throw new Error("container is starting")
     })
 
@@ -736,7 +736,7 @@ describe("executeSandboxTaskDefinition", () => {
     } satisfies Partial<ViteHubError>)
 
     expect(execCalls.some(call => call.cmd === "node" && call.args[1] === "import(process.argv[1])")).toBe(false)
-    const written = await sandbox.files.list("/tmp", { recursive: true })
+    const written = await sandbox.fs.list("/tmp", { recursive: true })
     expect(written.filter(entry => entry.path.includes(".files"))).toEqual([])
   })
 
@@ -1374,7 +1374,7 @@ describe("executeSandboxTaskDefinition", () => {
     shared.releaseInstall()
 
     await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }])
-    const entries = await shared.sandbox.files.list("/tmp/vitehub-sandbox-task/projects", { recursive: true })
+    const entries = await shared.sandbox.fs.list("/tmp/vitehub-sandbox-task/projects", { recursive: true })
     expect(entries.some(entry => entry.path.includes(".staging-"))).toBe(false)
     expect(entries.some(entry => entry.path === `/tmp/vitehub-sandbox-task/projects/${digest}/.vitehub/prepared`)).toBe(true)
   })
@@ -1443,8 +1443,8 @@ describe("executeSandboxTaskDefinition", () => {
     onTestFinished(() => { vi.useRealTimers() })
     const { sandbox, execCalls } = createFakeSandbox()
     let uploadStarted = false
-    const writeFile = sandbox.files.writeFile.bind(sandbox.files)
-    vi.spyOn(sandbox.files, "writeFile").mockImplementation(async (path, content, options) => {
+    const writeFile = sandbox.fs.writeFile.bind(sandbox.fs)
+    vi.spyOn(sandbox.fs, "writeFile").mockImplementation(async (path, content, options) => {
       if (path.endsWith("/package.json")) {
         uploadStarted = true
         await new Promise(resolve => setTimeout(resolve, 2_000))

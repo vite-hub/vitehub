@@ -15,7 +15,7 @@ function createSandbox() {
     mkdir: async () => {},
     readFile: async () => '',
     writeFile: async () => {},
-    files: {
+    fs: {
       exists: async () => false,
       list: async () => [],
       mkdir: async () => {},
