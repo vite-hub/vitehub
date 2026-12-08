@@ -79,12 +79,14 @@ type CmsPluginConfig = UserConfig & {
   [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean
 }
 
-const defaultImports: CmsWorkspaceImports = {
+const defaultImports = {
   blobDatabase: "@vite-hub/workspace/blob-database",
+  blobDatabasePostgres: "@vite-hub/workspace/blob-database/postgres",
   contentDatabase: "@vite-hub/content/database",
+  contentDatabasePostgres: "@vite-hub/content/database/postgres",
   database: "@vite-hub/database",
   workspace: "@vite-hub/workspace",
-}
+} satisfies CmsWorkspaceImports
 
 const workspacePluginName = "@vite-hub/workspace/vite"
 const databasePluginName = "@vite-hub/database/vite"
@@ -211,16 +213,26 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       },
       async databases(context: DatabaseContributionContext) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
+        const dirs = context.serverDirs ?? serverDirs
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
         const contributed = await collectDatabaseContributions(context.plugins ?? resolvedPlugins, { ...context, rootDir: context.rootDir ?? root, projectRoot: context.projectRoot ?? root }, { skipTableFactories: true })
-        const plan = await resolvePlan({ databaseRoot: context.rootDir ?? root, projectRoot: root, serverDirs: serverDirs ?? context.serverDirs?.slice(), contributedDefinitions: contributed.definitions })
+        const plan = await resolvePlan({ databaseRoot: context.rootDir ?? root, projectRoot: root, serverDirs: dirs, contributedDefinitions: contributed.definitions })
         if (!plan) return []
+        const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = await import("@vite-hub/database/config")
+        const target = discoverDatabaseDefinitions(context.rootDir ?? root, {
+          contributions: contributed,
+          options: context.database,
+          serverDirs: absoluteDirs(root, dirs),
+        }).find(definition => definition.name === plan.database)
+        const postgres = target && readDatabaseDefinitionDialect(target.handler) === "postgresql"
+        const historyModule = postgres ? imports.blobDatabasePostgres ?? defaultImports.blobDatabasePostgres : imports.blobDatabase
+        const sessionsModule = imports.contentDatabase && (postgres ? imports.contentDatabasePostgres : imports.contentDatabase)
         return [
           ...(plan.store === "github"
             ? []
-            : [{ database: plan.database, definition: { export: "workspaceHistorySchema", module: imports.blobDatabase }, name: "content-history", reason: "Stores the history of Content documents." }]),
-          ...(imports.contentDatabase
-            ? [{ database: plan.database, definition: { export: "contentSessionsSchema", module: imports.contentDatabase }, name: "content-sessions", reason: "Stores presence and edit leases of Content documents." }]
+            : [{ database: plan.database, definition: { export: "workspaceHistorySchema", module: historyModule }, name: "content-history", reason: "Stores the history of Content documents." }]),
+          ...(sessionsModule
+            ? [{ database: plan.database, definition: { export: "contentSessionsSchema", module: sessionsModule }, name: "content-sessions", reason: "Stores presence and edit leases of Content documents." }]
             : []),
         ]
       },
