@@ -353,19 +353,19 @@ async function settle<T>(signal: AbortSignal | undefined, run: () => Promise<T>)
   }
 }
 
-const driverCapabilities: Record<SandboxTaskExecutionProvider, SandboxTaskCapabilities> = {
-  cloudflare: cloudflareTaskCapabilities,
-  container: containerTaskCapabilities,
-  local: localTaskCapabilities,
-  vercel: vercelTaskCapabilities,
-}
+const driverCapabilities = new Map<SandboxTaskExecutionProvider, SandboxTaskCapabilities>([
+  ['cloudflare', cloudflareTaskCapabilities],
+  ['container', containerTaskCapabilities],
+  ['local', localTaskCapabilities],
+  ['vercel', vercelTaskCapabilities],
+])
 
 function resolveSandboxTaskCapabilities(): SandboxTaskCapabilities {
   const config = getSandboxTaskRuntimeConfig()
   if (getSandboxTaskRuntimeLocalProvider() && !(config && config.remote))
     return config && config.unsafeHostProcess ? localTaskCapabilities : containerTaskCapabilities
   try {
-    return driverCapabilities[resolveRuntimeProvider(getSandboxTaskFeatureDriver(config))]
+    return driverCapabilities.get(resolveRuntimeProvider(getSandboxTaskFeatureDriver(config))) ?? unresolvedSandboxTaskCapabilities
   }
   catch {
     return unresolvedSandboxTaskCapabilities
