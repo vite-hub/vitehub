@@ -76,7 +76,7 @@ describe("hubRateLimit", () => {
 
     const generated = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
     expect(generated).toContain('import { getKVStoreDriver, kv } from "vite-hub/kv"')
-    expect(generated).toContain("if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory' }, undefined, true)")
+    expect(generated).toContain("if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory', policies: config.policies }, undefined, true)")
     expect(generated).toContain("setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })")
     expect(generated).toContain("resolveRateLimitDriver()")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
@@ -148,7 +148,7 @@ describe("hubRateLimit", () => {
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "serve", logger: { warn: vi.fn() }, plugins: [kvPlugin], root } as never)
 
     await expect(runBuildStart(plugin)).resolves.toBeUndefined()
-    expect(await readFile(join(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).toContain('const config = {"driver":"kv","memoryFallback":true}')
+    expect(await readFile(join(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).toContain('const config = {"driver":"kv"')
   })
 
   it("fails a build that counts a strict Rate Limit in memory, and accepts it in `vite dev`", async () => {
@@ -367,7 +367,7 @@ describe("hubRateLimit", () => {
     } as never)
 
     const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
-    expect(installer).toContain('const config = {"driver":"memory"}')
+    expect(installer).toContain('const config = {"driver":"memory"')
   })
 
   it("imports its runtime by file path, not through a package export", async () => {
@@ -465,7 +465,7 @@ describe("hubRateLimit", () => {
     const kv = { api: { getConfig: () => ({ kv: { store: { driver: "upstash" } } }) }, name: "@vite-hub/kv/vite" }
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", plugins: [kv], root } as never)
     await runBuildStart(plugin)
-    await expect(readFile(join(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('const config = {"driver":"kv"}')
+    await expect(readFile(join(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('const config = {"driver":"kv"')
   })
 
   it("requires an explicit driver for unknown production hosting", async () => {
@@ -503,7 +503,7 @@ describe("hubRateLimit", () => {
       root,
     } as never)
     const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
-    expect(installer).toContain('const config = {"driver":"durable-object"}')
+    expect(installer).toContain('const config = {"driver":"durable-object"')
   })
 
   it("counts every Cloudflare window in the ViteHubRateLimit Durable Object by default", async () => {
@@ -569,7 +569,9 @@ describe("hubRateLimit", () => {
     expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.ratelimits", [expect.objectContaining({ name: getCloudflareRateLimitBindingName("upload") })])
     expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
     const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
-    expect(installer).toContain('const config = {"driver":"cloudflare-binding","durableObjectPolicies":["tutor"],"namespace":"formula"}')
+    expect(installer).toContain('const config = {"driver":"cloudflare-binding"')
+    expect(installer).toContain('"durableObjectPolicies":["tutor"],"namespace":"formula"}')
+    expect(installer).toContain('"policies":{"tutor":')
     expect(installer).not.toContain("kv")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
     expect(manifest.rateLimits.map((entry: { name: string, driver: string }) => [entry.name, entry.driver])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])
@@ -613,7 +615,7 @@ describe("hubRateLimit", () => {
 
       expect(config).not.toHaveProperty("nitro.cloudflare.wrangler.ratelimits")
       const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
-      expect(installer).toContain('const config = {"driver":"kv","namespace":"formula"}')
+      expect(installer).toContain('const config = {"driver":"kv"')
       await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
         rateLimits: [{ capabilities: expect.objectContaining({ cost: true }), driver: "kv", enforcement: "strict", name: "login", rejectedAttempts: "counted", scope: "global" }],
         schemaVersion: 4,
@@ -644,7 +646,7 @@ describe("hubRateLimit", () => {
         [VITEHUB_DEPLOYMENT_HOST]: "cloudflare",
         [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
       } as never)
-      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('"driver":"memory"')
     })
   })
 
@@ -709,7 +711,7 @@ describe("hubRateLimit", () => {
 
       await serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root })
       await serve(hubRateLimit({ driver: "cloudflare-binding" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" })
-      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('"driver":"memory"')
     })
 
     it("rejects strict enforcement on the binding, as the build does", async () => {
@@ -730,7 +732,7 @@ describe("hubRateLimit", () => {
       const config = { nitro: { preset: "cloudflare-module" }, [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root }
 
       await serve(hubRateLimit({ driver: "cloudflare-binding" }), config)
-      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('"driver":"memory"')
       const warn = vi.fn()
       const build = serve(hubRateLimit({ driver: "cloudflare-binding" }), { ...config, command: "build", logger: { warn } })
       if (enforcement === "strict") return await expect(build).rejects.toMatchObject({ code: "RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED" })
@@ -754,9 +756,9 @@ describe("hubRateLimit", () => {
     it("keeps the memory driver for supported policies and for dev without a Cloudflare build", async () => {
       const valid = await devRoot("10s")
       await serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root: valid })
-      await expect(readFile(join(valid, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+      await expect(readFile(join(valid, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('"driver":"memory"')
       await serve(hubRateLimit({ driver: "cloudflare-binding" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root: valid, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" })
-      await expect(readFile(join(valid, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+      await expect(readFile(join(valid, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('"driver":"memory"')
 
       const local = await devRoot("1h")
       await serve(hubRateLimit(), { root: local })

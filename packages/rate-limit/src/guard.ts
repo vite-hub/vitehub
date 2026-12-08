@@ -4,7 +4,7 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { createError } from "nitro/h3"
 
-import { ambientRateLimitScope, createRateLimitHandle, resolveRateLimitCounter, setupError } from "./handle.ts"
+import { ambientRateLimitScope, createRateLimitHandle, declaredRateLimitPolicyOf, resolveRateLimitCounter, setupError } from "./handle.ts"
 import { normalizeRateLimitPolicy, rateLimitPolicyKeys } from "./policy.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRateLimitPrerender } from "./runtime/state.ts"
@@ -59,15 +59,20 @@ function getRequestKey(scope: RateLimitRequestScope): string | undefined {
     : scope.clientAddress
 }
 
+function validateRateLimitId(name: string, guard: keyof typeof guardOptionKeys): string {
+  const id = typeof name === "string" ? name.trim() : ""
+  if (!id) {
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0010({ message: `\`${guard}()\` requires a non-empty stable ID.` })
+  }
+  return id
+}
+
 function validateRateLimitCall(
   name: string,
   options: CheckRateLimitOptions | RateLimitPolicy,
   guard: keyof typeof guardOptionKeys,
 ) {
-  const id = typeof name === "string" ? name.trim() : ""
-  if (!id) {
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0010({ message: `\`${guard}()\` requires a non-empty stable ID.` })
-  }
+  const id = validateRateLimitId(name, guard)
   const unknownKey = options && typeof options === "object" && !Array.isArray(options)
     ? Object.keys(options).find(key => !guardOptionKeys[guard].has(key))
     : undefined
@@ -89,7 +94,7 @@ async function consumeRateLimit(
 ): Promise<RateLimitResult> {
   const { id, policy } = validateRateLimitCall(name, options, guard)
   const scope = getRequestScope(event)
-  const handle = createRateLimitHandle(id, policy, () => scope)
+  const handle = createRateLimitHandle(id, () => policy, () => scope)
   if (isRateLimitPrerender()) return await handle.check("prerender", { cost: options.cost })
   const key = options.key ?? getRequestKey(scope) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
@@ -125,12 +130,14 @@ export async function checkRateLimit(event: RateLimitRequestEvent, name: string,
 
 /**
  * Returns the handle of a Rate Limit, to check, peek, and reset the counter of a key outside an HTTP request, such as in
- * a job or a socket message. `options` is a static policy, like the one that `checkRateLimit()` takes, so the build can
- * discover it. `handle.capabilities` tells what the driver supports and never throws.
+ * a job or a socket message. The build reads the policy of the ID from the `checkRateLimit()` or `requireRateLimit()`
+ * call that declares it, so `useRateLimit(name)` needs no options. Pass `options`, a static policy like the one that
+ * `checkRateLimit()` takes, to declare a Rate Limit that no guard declares. `handle.capabilities` tells what the driver
+ * supports and never throws.
  */
-export function useRateLimit(name: string, options: RateLimitPolicy): RateLimitHandle {
-  const { id, policy } = validateRateLimitCall(name, options, "useRateLimit")
-  return createRateLimitHandle(id, policy, ambientRateLimitScope)
+export function useRateLimit(name: string, options?: RateLimitPolicy): RateLimitHandle {
+  const { id, policy } = options === undefined ? { id: validateRateLimitId(name, "useRateLimit"), policy: undefined } : validateRateLimitCall(name, options, "useRateLimit")
+  return createRateLimitHandle(id, () => policy ?? declaredRateLimitPolicyOf(id), ambientRateLimitScope)
 }
 
 function refusalText(options: RequireRateLimitOptions, option: "code" | "message"): string | undefined {

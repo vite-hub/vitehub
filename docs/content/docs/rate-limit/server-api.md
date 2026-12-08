@@ -115,12 +115,21 @@ const [error] = await checkRateLimit(event, 'search', { algorithm: 'sliding-wind
 
 ## Use a handle
 
-`useRateLimit(id, options)` returns the handle of a Rate Limit. Use it outside an HTTP request, such as in a job, a queue consumer, or a socket message, or when you read the counter of a key in code. The options are the static policy of `checkRateLimit()`, without `key` and `cost`. `checkRateLimit()` and `requireRateLimit()` are the HTTP guards of the same handle: they find the key from the request, and one ID with one policy shares one counter.
+`useRateLimit(name)` returns the handle of a Rate Limit. Use it outside an HTTP request, such as in a job, a queue consumer, or a socket message, or when you read the counter of a key in code. The build reads the policy of the name from the `checkRateLimit()` or `requireRateLimit()` call that declares it, so the handle needs no options. If no guard declares the name, the build fails with `RATE_LIMIT_POLICY_MISSING`. Pass the static policy of `checkRateLimit()`, without `key` and `cost`, as a second argument to declare a Rate Limit that no guard declares, such as one for a job. `checkRateLimit()` and `requireRateLimit()` are the HTTP guards of the same handle: they find the key from the request, and one name with one policy shares one counter.
+
+```ts [server/api/sync.post.ts]
+import { defineHandler } from 'vite-hub/server'
+import { requireRateLimit } from 'vite-hub/rate-limit'
+
+export default defineHandler(async (event) => {
+  await requireRateLimit(event, 'sync', { limit: 10, window: '1m' })
+})
+```
 
 ```ts [server/jobs/sync.ts]
 import { useRateLimit } from 'vite-hub/rate-limit'
 
-const sync = useRateLimit('sync', { limit: 10, window: '1m' })
+const sync = useRateLimit('sync')
 
 export async function runSync(accountId: string) {
   const [error, decision] = await sync.check(accountId, { cost: 2 })

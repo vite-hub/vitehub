@@ -47,7 +47,7 @@ export function isRateLimitPrerender(): boolean {
 
 /** In app tests, Rate Limit counts in memory for the current test, whatever the host. */
 export function getRateLimitRuntimeConfig(): RateLimitRuntimeConfig {
-  return getViteHubTestMode() ? { driver: "memory" } : runtimeConfig
+  return getViteHubTestMode() ? { driver: "memory", policies: runtimeConfig.policies } : runtimeConfig
 }
 
 function requireKVRuntime(): RateLimitKVRuntime {

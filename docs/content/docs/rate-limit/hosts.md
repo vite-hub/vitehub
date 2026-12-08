@@ -8,7 +8,7 @@ icon: i-lucide-cloud-cog
 
 ## Compare the drivers
 
-This table lists what each driver supports. `useRateLimit(id, options).capabilities` reports the same flags in code, and a custom driver for `createRateLimiter()` lists its `algorithms`. A policy with an `algorithm` that the driver cannot count fails when the Rate Limit starts with `RATE_LIMIT_ALGORITHM_UNSUPPORTED` and the reason. A build with a static policy fails the same way. An operation that the driver cannot run returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. A test checks the table against the drivers.
+This table lists what each driver supports. `useRateLimit(name).capabilities` reports the same flags in code, and a custom driver for `createRateLimiter()` lists its `algorithms`. A policy with an `algorithm` that the driver cannot count fails when the Rate Limit starts with `RATE_LIMIT_ALGORITHM_UNSUPPORTED` and the reason. A build with a static policy fails the same way. An operation that the driver cannot run returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. A test checks the table against the drivers.
 
 | Capability | Memory | KV | Durable Object | Cloudflare binding |
 | --- | --- | --- | --- | --- |

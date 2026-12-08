@@ -3,7 +3,7 @@ import { mockEvent } from "h3"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { cloudflareRateLimitCapabilities, durableObjectRateLimitCapabilities, kvRateLimitCapabilities, memoryRateLimitCapabilities } from "../src/capabilities.ts"
-import { checkRateLimit, useRateLimit } from "../src/index.ts"
+import { checkRateLimit, requireRateLimit, useRateLimit } from "../src/index.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 
 afterEach(() => {
@@ -46,6 +46,31 @@ describe("useRateLimit()", () => {
 
     await checkRateLimit(event, "handle-twin", { ...policy, key: "user-1" })
     expect((await upload.peek("user-1"))[1]).toMatchObject({ used: 1 })
+  })
+
+  it("reads the policy of the build for useRateLimit(name) and shares the counter with requireRateLimit()", async () => {
+    setRateLimitRuntimeConfig({ driver: "memory", policies: { "handle-one-arg": policy } })
+    const event = mockEvent("https://example.com/upload")
+    const upload = useRateLimit("handle-one-arg")
+
+    await requireRateLimit(event, "handle-one-arg", { ...policy, key: "user-1" })
+    expect((await upload.peek("user-1"))[1]).toMatchObject({ limit: 3, used: 1 })
+    expect(upload.capabilities).toBe(memoryRateLimitCapabilities)
+  })
+
+  it("waits for the runtime config when the handle is created at module scope", async () => {
+    const early = useRateLimit("handle-early")
+    expect(early.capabilities).toMatchObject({ peek: false })
+    setRateLimitRuntimeConfig({ driver: "memory", policies: { "handle-early": policy } })
+
+    expect(early.capabilities).toBe(memoryRateLimitCapabilities)
+    expect((await early.check("user-1"))[1]).toMatchObject({ limit: 3, remaining: 2 })
+  })
+
+  it("throws a clear error when the build wrote no policy", async () => {
+    const orphan = useRateLimit("handle-orphan")
+
+    await expect(orphan.check("user-1")).rejects.toThrow("has no policy at run time")
   })
 
   it("validates the name and the options like the guards", () => {

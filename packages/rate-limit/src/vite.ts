@@ -156,7 +156,7 @@ function renderRuntimeInstaller(runtimeConfig: RateLimitRuntimeConfig, kvImport:
     "",
     `const config = ${JSON.stringify(runtimeConfig)}`,
     "export default definePlugin(() => {",
-    "  if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory' }, undefined, true)",
+    "  if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory', policies: config.policies }, undefined, true)",
     "  setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })",
     "  void resolveRateLimitDriver().catch(error => console.error('[vitehub] Rate Limit could not read the KV store. Each request tries again.', error))",
     "})",
@@ -258,6 +258,9 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
 
   async function writeRuntimeOutput(config: ResolvedConfig, root: string): Promise<void> {
     const runtimeConfig: RateLimitRuntimeConfig = { driver }
+    if (declarations.length > 0) {
+      runtimeConfig.policies = Object.fromEntries(declarations.map(declaration => [declaration.name, declaration.policy]))
+    }
     if (driver === "cloudflare-binding") {
       runtimeConfig.durableObjectPolicies = declarations.filter(declaration => !usesCloudflareBinding(declaration)).map(declaration => declaration.name).sort()
     }

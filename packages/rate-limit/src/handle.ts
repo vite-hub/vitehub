@@ -3,10 +3,11 @@ import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-en
 import { cloudflareRateLimitDriver } from "./drivers/cloudflare.ts"
 import { durableObjectRateLimitDriver, isRateLimitDurableObjectNamespace, rateLimitDurableObjectBinding } from "./drivers/durable-object.ts"
 import { operationCapabilities, rateLimitUnavailable, rateLimitUnsupported } from "./errors.ts"
-import { rateLimitHandleCapabilities } from "./internal/handle-capabilities.ts"
+import { rateLimitHandleCapabilities, unresolvedRateLimitCapabilities } from "./internal/handle-capabilities.ts"
 import { getCloudflareRateLimitBindingName, isCloudflareRateLimitWindow } from "./integrations/cloudflare.ts"
 import { createRateLimiter } from "./limiter.ts"
-import { declaredRateLimitPolicy } from "./policy.ts"
+import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { declaredRateLimitPolicy, normalizeRateLimitPolicy } from "./policy.ts"
 import { getRateLimitRuntimeConfig, getRuntimeRateLimiter, isRateLimitPrerender, resolveRateLimitDriver } from "./runtime/state.ts"
 
 import type { CloudflareRateLimitBinding } from "./drivers/cloudflare.ts"
@@ -76,25 +77,39 @@ function prerenderResult(policy: ResolvedRateLimitPolicy): RateLimitResult {
   return [undefined, { limit, refund, remaining: limit, windowMs }]
 }
 
-export function createRateLimitHandle(name: string, policy: ResolvedRateLimitPolicy, scope: () => RateLimitRequestScope): RateLimitHandle {
+export function declaredRateLimitPolicyOf(name: string): ResolvedRateLimitPolicy | undefined {
+  const declared = getRateLimitRuntimeConfig().policies?.[name]
+  return declared && normalizeRateLimitPolicy(declared)
+}
+
+export function createRateLimitHandle(name: string, policyOf: () => ResolvedRateLimitPolicy | undefined, scope: () => RateLimitRequestScope): RateLimitHandle {
+  const policyOrThrow = (): ResolvedRateLimitPolicy => {
+    const policy = policyOf()
+    if (policy) return policy
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_POLICY_MISSING({ message: `[vitehub] \`useRateLimit("${name}")\` has no policy at run time. The build writes the policy of each Rate Limit ID that it finds. Run the app from a ViteHub build, or pass \`{ limit, window }\` as the second argument.` })
+  }
   return {
     get capabilities() {
-      return rateLimitHandleCapabilities(policy)
+      const policy = policyOf()
+      return policy ? rateLimitHandleCapabilities(policy) : unresolvedRateLimitCapabilities
     },
     name,
     async check(key, options) {
+      const policy = policyOrThrow()
       if (isRateLimitPrerender()) return prerenderResult(policy)
       const [error, limiter] = await resolveLimiter(scope(), name, policy)
       if (error) return [error, undefined]
       return await limiter.consume({ cost: options?.cost, key })
     },
     async peek(key) {
+      const policy = policyOrThrow()
       if (isRateLimitPrerender()) return [rateLimitUnsupported(prerenderOperations, "peek", prerenderReason), undefined]
       const [error, limiter] = await resolveLimiter(scope(), name, policy)
       if (error) return [error, undefined]
       return await limiter.peek({ key })
     },
     async reset(key) {
+      const policy = policyOrThrow()
       if (isRateLimitPrerender()) return [rateLimitUnsupported(prerenderOperations, "reset", prerenderReason), undefined]
       const [error, limiter] = await resolveLimiter(scope(), name, policy)
       if (error) return [error, undefined]

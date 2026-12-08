@@ -21,6 +21,16 @@ function guardShape(guard: RateLimitGuard): { id: number, ordinal: string, polic
     : { id: 1, ordinal: "third", policy: 2, total: 3 }
 }
 
+interface RateLimitReference {
+  name: string
+  source: RateLimitDeclaration["source"]
+}
+
+interface RateLimitSourceDeclarations {
+  declarations: RateLimitDeclaration[]
+  references: RateLimitReference[]
+}
+
 function isRateLimitGuard(name: unknown): name is RateLimitGuard {
   return rateLimitGuards.some(guard => guard === name)
 }
@@ -371,7 +381,11 @@ function staticPolicy(call: ESTree.CallExpression, guard: RateLimitGuard, scopes
 }
 
 export function extractRateLimitDeclarations(file: string, source: string): RateLimitDeclaration[] {
-  if (!rateLimitGuards.some(guard => source.includes(guard))) return []
+  return extractRateLimitSource(file, source).declarations
+}
+
+function extractRateLimitSource(file: string, source: string): RateLimitSourceDeclarations {
+  if (!rateLimitGuards.some(guard => source.includes(guard))) return { declarations: [], references: [] }
   const parsed = parseSync(file, source)
   if (parsed.errors.length > 0) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0002({ message: `[vitehub] Could not parse ${file} while collecting Rate Limits: ${parsed.errors[0]?.message}` })
@@ -383,6 +397,7 @@ export function extractRateLimitDeclarations(file: string, source: string): Rate
     if (!rootShadows.has(guard) && !bindings.direct.has(guard)) bindings.direct.set(guard, guard)
   }
   const declarations: RateLimitDeclaration[] = []
+  const references: RateLimitReference[] = []
   const scopes: RateLimitScope[] = [{ ...bindings, constants: literalConstants(parsed.program.body), shadows: rootShadows }]
   const functionBodies = new WeakSet<ESTree.BlockStatement>()
   addDynamicRateLimitBindingsFromStatements(parsed.program.body, scopes[0]!)
@@ -418,8 +433,9 @@ export function extractRateLimitDeclarations(file: string, source: string): Rate
       const guard = rateLimitGuardOf(call.callee, scopes)
       if (!guard) return
       const shape = guardShape(guard)
-      if (call.arguments.length !== shape.total) {
-        throw declarationError(file, source, call, guard === "useRateLimit" ? "`useRateLimit()` requires a stable ID and a static options object." : `\`${guard}()\` requires an event, a stable ID, and a static options object.`)
+      const handleReference = guard === "useRateLimit" && call.arguments.length === 1
+      if (call.arguments.length !== shape.total && !handleReference) {
+        throw declarationError(file, source, call, guard === "useRateLimit" ? "`useRateLimit()` requires a stable ID and an optional static options object." : `\`${guard}()\` requires an event, a stable ID, and a static options object.`)
       }
       const idNode = call.arguments[shape.id]
       const staticId = idNode?.type === "SpreadElement" || !idNode ? undefined : staticScalar(idNode, scopes)
@@ -428,6 +444,10 @@ export function extractRateLimitDeclarations(file: string, source: string): Rate
       }
       const id = staticId.trim()
       const sourceLocation = location(source, call.start)
+      if (handleReference) {
+        references.push({ name: id, source: { file, ...sourceLocation } })
+        return
+      }
       declarations.push({
         guard,
         name: id,
@@ -468,7 +488,7 @@ export function extractRateLimitDeclarations(file: string, source: string): Rate
     "TSModuleBlock:exit": exitScope,
   })
   visitor.visit(parsed.program)
-  return declarations
+  return { declarations, references }
 }
 
 interface RateLimitDiscoveryOptions {
@@ -476,9 +496,8 @@ interface RateLimitDiscoveryOptions {
   scanDirs?: string[]
 }
 
-interface RateLimitSourceSnapshot {
+interface RateLimitSourceSnapshot extends RateLimitSourceDeclarations {
   source: string
-  declarations: RateLimitDeclaration[]
 }
 
 export function createRateLimitCatalogDiscovery(): (options: RateLimitDiscoveryOptions) => ReturnType<typeof discoverRateLimitCatalog> {
@@ -497,18 +516,20 @@ function discoverRateLimitCatalog(
     if (!sourceFiles.has(file)) snapshots.delete(file)
   }
   const declarationFiles = new Set<string>()
+  const references: RateLimitReference[] = []
   for (const file of sourceFiles) {
     const source = readSourceText(file)
     const snapshot = snapshots.get(file)
-    const extracted = snapshot?.source === source ? snapshot.declarations : deriveFromSource("rate-limit-declarations", file, source, () => extractRateLimitDeclarations(file, source))
-    if (extracted.length > 0) {
+    const extracted = snapshot?.source === source ? snapshot : deriveFromSource("rate-limit-declarations", file, source, () => extractRateLimitSource(file, source))
+    if (extracted.declarations.length > 0 || extracted.references.length > 0) {
       declarationFiles.add(file)
-      snapshots.set(file, { source, declarations: extracted })
+      snapshots.set(file, { source, ...extracted })
     }
     else {
       snapshots.delete(file)
     }
-    for (const declaration of extracted) {
+    references.push(...extracted.references)
+    for (const declaration of extracted.declarations) {
       const existing = declarations.get(declaration.name)
       if (existing && rateLimitPolicyKey(existing.policy) !== rateLimitPolicyKey(declaration.policy)) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0003({ message: [
@@ -519,6 +540,11 @@ function discoverRateLimitCatalog(
       }
       if (!existing) declarations.set(declaration.name, declaration)
     }
+  }
+  for (const reference of references) {
+    if (declarations.has(reference.name)) continue
+    const { column, file, line } = reference.source
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_POLICY_MISSING({ message: `[vitehub] \`useRateLimit("${reference.name}")\` has no policy, because no other call declares the Rate Limit "${reference.name}".\n  at ${file}:${line}:${column}` })
   }
   return {
     declarationFiles,

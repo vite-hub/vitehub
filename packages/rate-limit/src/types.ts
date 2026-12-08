@@ -284,6 +284,8 @@ export interface RateLimitRuntimeConfig {
   driver: Exclude<RateLimitDriverName, "auto">
   /** Rate Limit IDs that use the Durable Object with the `cloudflare-binding` driver. */
   durableObjectPolicies?: readonly string[]
+  /** The policy of each Rate Limit ID that the build found. `useRateLimit(name)` reads its policy here. */
+  policies?: Readonly<Record<string, RateLimitPolicy>>
   /** The prefix of KV counter keys and Durable Object names. The build sets it from `rateLimit.namespace` on the Cloudflare host only. */
   namespace?: string
   /**

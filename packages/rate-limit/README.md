@@ -64,7 +64,7 @@ Direct Rate Limiters return `[error, decision]`. Your code must stop the operati
 | Need                                                                                   | Use                                        |
 | -------------------------------------------------------------------------------------- | ------------------------------------------ |
 | Enforce a discovered Rate Limit in an H3 handler and let Nitro generate host bindings  | `requireRateLimit()` with `vitehub({ rateLimit })` |
-| The same managed limit outside an HTTP request, with `check()`, `peek()`, `reset()`, and `capabilities` | `useRateLimit(id, options)` with `vitehub({ rateLimit })` |
+| The same managed limit outside an HTTP request, with `check()`, `peek()`, `reset()`, and `capabilities` | `useRateLimit(name)` with `vitehub({ rateLimit })` |
 | The same managed limit, but answer a limited request yourself, such as with a fallback | `checkRateLimit()` with `vitehub({ rateLimit })` |
 | Return a custom response, use another transport, or supply storage yourself            | `createRateLimiter()` with a direct driver |
 

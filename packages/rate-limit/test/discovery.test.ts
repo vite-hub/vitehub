@@ -44,8 +44,38 @@ describe("Rate Limit declarations", () => {
     }])
     expect(() => extractRateLimitDeclarations("server/jobs/sync.ts", [
       'import { useRateLimit } from "vite-hub/rate-limit"',
-      'export const sync = useRateLimit("sync")',
-    ].join("\n"))).toThrow("requires a stable ID and a static options object")
+      'export const sync = useRateLimit("sync", { limit: 1, window: "1m" }, "extra")',
+    ].join("\n"))).toThrow("requires a stable ID and an optional static options object")
+  })
+
+  it("accepts useRateLimit(name) when another call declares the policy", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-reference-"))
+    roots.push(root)
+    await writeFile(join(root, "route.ts"), [
+      'import { requireRateLimit } from "vite-hub/rate-limit"',
+      'export async function route(event) { await requireRateLimit(event, "upload", { limit: 5, window: "1m" }) }',
+      "",
+    ].join("\n"))
+    await writeFile(join(root, "job.ts"), [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'export const upload = useRateLimit("upload")',
+      "",
+    ].join("\n"))
+
+    expect(extractRateLimitDeclarations("job.ts", 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload")')).toEqual([])
+    expect(discoverRateLimitDeclarations({ rootDir: root })).toMatchObject([{ guard: "requireRateLimit", name: "upload", policy: { limit: 5, window: "1m" } }])
+  })
+
+  it("fails the build when useRateLimit(name) has no policy anywhere", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-orphan-"))
+    roots.push(root)
+    await writeFile(join(root, "job.ts"), [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'export const upload = useRateLimit("upload")',
+      "",
+    ].join("\n"))
+
+    expect(() => discoverRateLimitDeclarations({ rootDir: root })).toThrow(/useRateLimit\("upload"\)` has no policy[\s\S]*job\.ts:2:/)
   })
 
   it("collects the algorithm and ignores the cost", () => {

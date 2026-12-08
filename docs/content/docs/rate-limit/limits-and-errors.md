@@ -37,6 +37,7 @@ The build reads the policy of each `checkRateLimit()` and `requireRateLimit()` c
 
 | Code | Cause |
 | --- | --- |
+| `RATE_LIMIT_POLICY_MISSING` | `useRateLimit(name)` has no options, and no other call declares the policy of that name. At run time, the build wrote no policy for the name. |
 | `RATE_LIMIT_R0001` | A policy is not a static object literal, or one of its values is wrong. The message names the file, line, and column. |
 | `RATE_LIMIT_R0002` | A source file does not parse while ViteHub collects policies. |
 | `RATE_LIMIT_R0003` | Two calls use the same ID with different policies. The message lists both locations. |
