@@ -1,6 +1,6 @@
 import { apiKey } from "@better-auth/api-key"
 import { defineAuth } from "@vite-hub/auth"
-import { requireAuth, requireAuthorization, requireCaller, withAnonymousAuthorization, withAuth, withAuthorization } from "@vite-hub/auth/server"
+import { requireAuth, requireAuthorization, checkCaller, withAnonymousAuthorization, withAuth, withAuthorization } from "@vite-hub/auth/server"
 import { expectTypeOf } from "vitest"
 
 const registeredDefinition = defineAuth({
@@ -39,7 +39,7 @@ withAnonymousAuthorization(() => true, (_input, { user }) => {
 }, explicit)
 withAuth((_input, { user }) => expectTypeOf(user.team).toEqualTypeOf<string>())
 
-const [, caller] = await requireCaller(request, explicit)
+const [, caller] = await checkCaller(request, explicit)
 if (caller?.kind === "browser") expectTypeOf(caller.session).not.toHaveProperty("region")
-const [, defaultCaller] = await requireCaller(request)
+const [, defaultCaller] = await checkCaller(request)
 if (defaultCaller?.kind === "browser") expectTypeOf(defaultCaller.session.region).toEqualTypeOf<string | undefined>()

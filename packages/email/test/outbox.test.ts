@@ -136,7 +136,7 @@ describe("Email development outbox", () => {
       cc: ["team@example.com"],
       metadata: { apiKey: "re_live_secret", campaign: "spring" },
       replyTo: "support@example.com",
-      scheduledAt: new Date("2026-10-01T09:00:00.000Z"),
+      delay: "2d",
       tags: [{ name: "category", value: "welcome" }],
     })).resolves.toEqual([undefined, { driver: "outbox", id: "outbox-1" }])
 
@@ -159,7 +159,7 @@ describe("Email development outbox", () => {
       metadata: { apiKey: "[redacted]", campaign: "spring" },
       provider: "resend",
       replyTo: ["support@example.com"],
-      scheduledAt: "2026-10-01T09:00:00.000Z",
+      delay: "2d",
       subject: "Welcome",
       tags: [{ name: "category", value: "welcome" }],
       text: "Hello",
@@ -301,7 +301,7 @@ describe("Email development outbox", () => {
 
 describe("outbox capabilities", () => {
   it("keeps the capabilities of the wrapped driver", async () => {
-    const capabilities = { idempotencyKey: false, metadata: false, multipleRecipients: false, scheduledAt: false, tags: false }
+    const capabilities = { idempotencyKey: false, metadata: false, multipleRecipients: false, delay: false, tags: false }
     const driver = await createEmailDevOutboxDriver({ deliver: true, driver: () => ({ capabilities, name: "custom", send: () => [undefined, { at: new Date(), driver: "custom", id: "1" }] }), provider: "custom" })
 
     expect(driver.capabilities).toBe(capabilities)

@@ -5,10 +5,17 @@ import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { connectRealtimeRoom } from "../src/client.ts"
-import { createRealtimeHandler, refreshRealtimeDocument } from "../src/server.ts"
+import { createRealtimeHandler } from "../src/internal/server.ts"
+import { useRealtime } from "../src/server.ts"
 import { createMemoryAdapter, createStubEditor, registryOf } from "./harness.ts"
 
 import type { RealtimeDefinition } from "../src/types.ts"
+
+async function reseeded(definition: string, id: string): Promise<boolean | string> {
+  const [error, data] = await useRealtime(definition).room(id).refresh()
+  return error ? error.code : data.reseeded
+}
+
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -110,7 +117,7 @@ describe("connectRealtimeRoom() save status", () => {
     expect(packages.filter(name => name.startsWith("@tiptap/") || name === "vue")).toEqual([])
   })
 
-  it("reads the digest of the room document, and the new one after refreshRealtimeDocument()", async () => {
+  it("reads the digest of the room document, and the new one after room.refresh()", async () => {
     const memory = createMemoryAdapter({ "drops/abc": { body: "Version 1" } })
     vi.stubGlobal("window", { location: { protocol: "http:", host: "example.com" } })
     vi.stubGlobal("WebSocket", socketsTo({ access: "public", document: memory.adapter, editor: createStubEditor().editor }))
@@ -124,7 +131,7 @@ describe("connectRealtimeRoom() save status", () => {
 
       memory.write("drops/abc", "Version 2")
       update.mockClear()
-      await expect(refreshRealtimeDocument("docs", "drops/abc")).resolves.toBe(true)
+      await expect(reseeded("docs", "drops/abc")).resolves.toBe(true)
       await vi.waitFor(() => expect(room.saveStatus()?.digest).toBe(memory.store.get("drops/abc")!.digest))
       expect(update).toHaveBeenCalled()
     }

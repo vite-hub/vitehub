@@ -1,5 +1,5 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { SerializedResponse } from "@vite-hub/runtime"
+import type { Duration, SerializedResponse } from "@vite-hub/runtime"
 
 export interface DeliverChannelOptions {
   /** The Agent name in the webhook URL and in each run. Defaults to `agent`. */
@@ -32,7 +32,7 @@ export type TestEmailMessage = EmailBody & {
   }[]
   tags?: readonly { name: string, value: string }[]
   idempotencyKey?: string
-  scheduledAt?: string | Date
+  delay?: Duration
   unsubscribe?: { url?: string, mailto?: string, oneClick?: boolean }
   metadata?: Record<string, string>
 }
