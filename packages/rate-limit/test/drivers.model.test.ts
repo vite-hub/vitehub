@@ -105,7 +105,7 @@ async function play(setup: Setup, clock: Clock, limit: number, windows: [number,
   const held: Held[] = []
   const lastRemaining = new Map<string, number>()
   const windowOf = (index: number) => windows[Math.floor(index / keys.length)]!
-  const input = (index: number): RateLimitDriverInput => ({ key: keys[index % keys.length]!, limit, name: "model", windowMs: windowOf(index) })
+  const input = (index: number): RateLimitDriverInput => ({ algorithm: "fixed-window", cost: 1, key: keys[index % keys.length]!, limit, name: "model", windowMs: windowOf(index) })
   const liveEntry = (name: string) => {
     const entry = entries.get(name)
     return entry && entry.resetAt > clock.now ? entry : undefined
@@ -257,7 +257,7 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
           const log: Event[] = []
           const storage = scheduledKV(scheduler, log)
           const allowed = new Map<number, number>()
-          const input: RateLimitDriverInput = { key: "user", limit, name: "model", windowMs: 60_000 }
+          const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit, name: "model", windowMs: 60_000 }
           const callers = refunds.map(async (refund, caller) => {
             const driver = wrap(kvRateLimitDriver({ now: () => 1_000, storage: storage(caller) }))
             const result = await driver.consume(input)
@@ -290,7 +290,7 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
         return await storage.increment(name, options)
       },
     }
-    const input: RateLimitDriverInput = { key: "user", limit: 1, windowMs: 60_000 }
+    const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit: 1, windowMs: 60_000 }
     const first = wrap(kvRateLimitDriver({ now: () => clock.now, storage }))
     const allowed = await first.consume(input)
     expect(allowed).toMatchObject({ allowed: true })
@@ -306,7 +306,7 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
     it(`${name} driver ignores a refund from before a reset or a window end`, async () => {
       const clock = { now: 1_000 }
       const { driver } = name === "memory" ? setups.memory(clock, 10) : setups[name](clock)
-      const input: RateLimitDriverInput = { key: "user", limit: 1, windowMs: 60_000 }
+      const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit: 1, windowMs: 60_000 }
       const beforeReset = await driver.consume(input)
       await driver.reset(input)
       await expect(driver.consume(input)).resolves.toMatchObject({ allowed: true })

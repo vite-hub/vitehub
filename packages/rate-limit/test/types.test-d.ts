@@ -61,7 +61,7 @@ it("types custom and provider drivers", async () => {
     name: "custom",
   }
   createRateLimiter({ driver: custom, limit: 2, window: "10s" })
-  const [error, value] = await custom.consume({ key: "user", limit: 2, windowMs: 10_000 })
+  const [error, value] = await custom.consume({ algorithm: "fixed-window", cost: 1, key: "user", limit: 2, windowMs: 10_000 })
   if (error) throw error
   expectTypeOf(value).toEqualTypeOf<RateLimitDriverResult>()
   void unavailable

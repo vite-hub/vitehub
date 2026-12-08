@@ -35,6 +35,16 @@ function cloudflareEvent(name: string, binding: unknown, headers?: Headers | Rec
 }
 
 describe("managed Rate Limit guard", () => {
+  it("spends the cost and counts with the algorithm of the options", async () => {
+    const event = requestEvent("192.0.2.5")
+    const options = { algorithm: "sliding-window", limit: 5, window: "1m" } as const
+
+    await expect(checkRateLimit(event, "weighted", { ...options, cost: 4 })).resolves.toMatchObject([undefined, { remaining: 1 }])
+    await expect(checkRateLimit(event, "weighted", { ...options, cost: 2 })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
+    await expect(checkRateLimit(event, "weighted", { ...options, cost: 0 })).rejects.toMatchObject({ code: "RATE_LIMIT_COST_INVALID" })
+    await expect(checkRateLimit(event, "weighted", { ...options, algorithm: "leaky" as never })).rejects.toMatchObject({ code: "RATE_LIMIT_ALGORITHM_INVALID" })
+  })
+
   it("allows prerender requests without a key or a shared counter", async () => {
     const event = requestEvent()
     const options = { enforcement: "strict", limit: 1, window: "1m" } as const
@@ -226,7 +236,7 @@ describe("managed Rate Limit guard", () => {
 
     await requireRateLimit(event, "cloudflare-uploads", { limit: 1, window: "1m" })
 
-    expect(limit).toHaveBeenCalledWith({ key: "198.51.100.9" })
+    expect(limit).toHaveBeenCalledWith({ delta: 1, key: "198.51.100.9" })
   })
 
   it("reads only the Standard Context that the host set", async () => {
@@ -245,7 +255,7 @@ describe("managed Rate Limit guard", () => {
 
     await requireRateLimit(event, "standard-uploads", { limit: 1, window: "1m" })
 
-    expect(limit).toHaveBeenCalledWith({ key: "203.0.113.7" })
+    expect(limit).toHaveBeenCalledWith({ delta: 1, key: "203.0.113.7" })
   })
 
   it("limits a Web Request by its key", async () => {
@@ -281,7 +291,7 @@ describe("managed Rate Limit guard", () => {
     await runWithActiveCloudflareEnv({ [getCloudflareRateLimitBindingName("request-cloudflare")]: { limit } }, () =>
       requireRateLimit(request, "request-cloudflare", { limit: 1, window: "1m" }))
 
-    expect(limit).toHaveBeenCalledWith({ key: "203.0.113.9" })
+    expect(limit).toHaveBeenCalledWith({ delta: 1, key: "203.0.113.9" })
   })
 
   it.each(["req", "node", "~standard"])("limits request-shaped inputs with unrelated %s metadata", async (property) => {
@@ -314,7 +324,7 @@ describe("managed Rate Limit guard", () => {
     await runWithActiveCloudflareEnv({ [getCloudflareRateLimitBindingName("request-metadata-cloudflare")]: { limit } }, () =>
       requireRateLimit(request, "request-metadata-cloudflare", { limit: 1, window: "1m" }))
 
-    expect(limit).toHaveBeenCalledWith({ key: "203.0.113.10" })
+    expect(limit).toHaveBeenCalledWith({ delta: 1, key: "203.0.113.10" })
   })
 
   it("counts by the Standard Context client address", async () => {
@@ -441,7 +451,7 @@ describe("Rate Limit refund", () => {
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
     await expect(production!.refund()).resolves.toEqual([undefined, undefined])
     const counter = durableObjectRateLimitDriver({ binding: env[rateLimitDurableObjectBinding], namespace: "production" })
-    await expect(counter.peek({ key: "198.51.100.7", limit: 1, name: "tutor", windowMs: 86_400_000 })).resolves.toEqual([undefined, expect.objectContaining({ remaining: 1, used: 1 })])
+    await expect(counter.peek({ algorithm: "fixed-window", cost: 1, key: "198.51.100.7", limit: 1, name: "tutor", windowMs: 86_400_000 })).resolves.toEqual([undefined, expect.objectContaining({ remaining: 1, used: 1 })])
     expect(limit).not.toHaveBeenCalled()
     deploy("staging")
     const [, staging] = await checkRateLimit(event, "tutor", policy)

@@ -31,6 +31,16 @@ describe("Rate Limit declarations", () => {
     }])
   })
 
+  it("collects the algorithm and ignores the cost", () => {
+    const [declaration] = extractRateLimitDeclarations("server/api/scrape.ts", [
+      'import { checkRateLimit } from "vite-hub/rate-limit"',
+      "export default async (event) => {",
+      '  await checkRateLimit(event, "scrape", { algorithm: "sliding-window", cost: event.context.pages, limit: 20, window: "1m" })',
+      "}",
+    ].join("\n"))
+    expect(declaration?.policy).toEqual({ algorithm: "sliding-window", enforcement: "best-effort", failure: "deny", limit: 20, window: "1m" })
+  })
+
   it("collects checkRateLimit() calls like requireRateLimit() calls", () => {
     expect(extractRateLimitDeclarations("server/api/og.ts", [
       'import { checkRateLimit as check } from "vite-hub/rate-limit"',

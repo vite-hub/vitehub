@@ -5,13 +5,13 @@ import { cloudflareRateLimitDriver } from "../src/drivers/cloudflare.ts"
 import { kvRateLimitDriver } from "../src/drivers/kv.ts"
 import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
 
-import type { RateLimitDriver } from "../src/index.ts"
+import type { RateLimitDriver, RateLimitDriverInput } from "../src/index.ts"
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
-const input = { key: "user", limit: 2, name: "uploads", windowMs: 60_000 }
+const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit: 2, name: "uploads", windowMs: 60_000 }
 
 function kvDriver() {
   const values = new Map<string, number>()
