@@ -19,14 +19,25 @@ const operationKey = Symbol.for("vitehub.workspace.operation")
 const writersKey = Symbol.for("vitehub.workspace.writers")
 const outsideRequest: WorkspaceRequest = { staged: new Set() }
 
-function scopeStorage<T>(key: symbol): AsyncLocalStorage<T> | undefined {
-  const existing: unknown = runtimeGlobal[key]
-  // SAFETY: Each key is shared only by callers with the same scope value type.
-  if (existing) return existing as AsyncLocalStorage<T>
+function requestStorage(): AsyncLocalStorage<WorkspaceRequest> | undefined {
+  const existing: unknown = runtimeGlobal[storageKey]
+  // SAFETY: Only this module sets the key, to an AsyncLocalStorage of Workspace requests.
+  if (existing) return existing as AsyncLocalStorage<WorkspaceRequest>
   const Storage = globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage
   if (!Storage) return
-  const storage = new Storage<T>()
-  runtimeGlobal[key] = storage
+  const storage = new Storage<WorkspaceRequest>()
+  runtimeGlobal[storageKey] = storage
+  return storage
+}
+
+function operationStorage(): AsyncLocalStorage<Set<WorkspaceStore>> | undefined {
+  const existing: unknown = runtimeGlobal[operationKey]
+  // SAFETY: Only this module sets the key, to an AsyncLocalStorage of the Stores that one operation staged.
+  if (existing) return existing as AsyncLocalStorage<Set<WorkspaceStore>>
+  const Storage = globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage
+  if (!Storage) return
+  const storage = new Storage<Set<WorkspaceStore>>()
+  runtimeGlobal[operationKey] = storage
   return storage
 }
 
@@ -51,8 +62,8 @@ export function trackStagedWrites(store: WorkspaceStore): WorkspaceStore {
     const method: unknown = store[name]
     if (typeof method !== "function") continue
     Reflect.set(store, name, (...args: unknown[]) => {
-      const request = scopeStorage<WorkspaceRequest>(storageKey)?.getStore() ?? outsideRequest
-      scopeStorage<Set<WorkspaceStore>>(operationKey)?.getStore()?.add(store)
+      const request = requestStorage()?.getStore() ?? outsideRequest
+      operationStorage()?.getStore()?.add(store)
       if (request !== outsideRequest) request.staged.add(store)
       const staged = writers().get(store)
       if (staged) staged.add(request)
@@ -79,9 +90,9 @@ async function discardRequestWrites(request: WorkspaceRequest, stores: Set<Works
 }
 
 export async function runWorkspaceResultOperation<T>(run: () => Promise<T>): Promise<T> {
-  const request = scopeStorage<WorkspaceRequest>(storageKey)?.getStore()
+  const request = requestStorage()?.getStore()
   if (!request) return await run()
-  const storage = scopeStorage<Set<WorkspaceStore>>(operationKey)
+  const storage = operationStorage()
   if (!storage) return await run()
   const operation = new Set<WorkspaceStore>()
   try {
@@ -103,7 +114,7 @@ export async function runWorkspaceResultOperation<T>(run: () => Promise<T>): Pro
  * them, so a later snapshot cannot commit them. Facades that hold the Store see the same branch as a new request.
  */
 export async function runWorkspaceRequest<T>(next: () => T): Promise<Awaited<T>> {
-  const storage = scopeStorage<WorkspaceRequest>(storageKey)
+  const storage = requestStorage()
   if (!storage) return await next()
   const request: WorkspaceRequest = { staged: new Set() }
   try {
