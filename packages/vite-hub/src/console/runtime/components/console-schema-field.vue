@@ -3,11 +3,12 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncre
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
-import { consoleEnumControl, consoleFieldValueIssue, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
+import { consoleEnumControl, consoleEnumListValue, consoleFieldValueIssue, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
 import Icon from "./console-icon.vue";
+import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleRadioGroup from "./console-radio-group.vue";
 import ConsoleSelect from "./console-select.vue";
@@ -57,6 +58,7 @@ const icons: Record<ConsoleSchemaFieldKind, string> = {
   date: "i-lucide-calendar",
   "date-time": "i-lucide-calendar-clock",
   enum: "i-lucide-circle-chevron-down",
+  "enum-list": "i-lucide-list-checks",
   integer: "i-lucide-hash",
   json: "i-lucide-braces",
   list: "i-lucide-list",
@@ -139,6 +141,11 @@ const enumSegment = computed({
     model.value = props.field.enum?.find(option => String(option) === value);
   },
 });
+
+const enumList = computed(() => consoleEnumListValue(props.field, model.value));
+function toggleEnum(option: string | number, checked: boolean): void {
+  model.value = consoleEnumListValue(props.field, checked ? [...enumList.value, option] : enumList.value.filter(entry => entry !== option));
+}
 
 const jsonText = ref("");
 const jsonError = ref<string>();
@@ -411,6 +418,39 @@ function updateChild(name: string, value: unknown): void {
       :disabled="disabled"
       :placeholder="field.required ? 'Choose…' : 'None'"
       :aria-invalid="error ? 'true' : undefined"
+    />
+    <div
+      v-else-if="field.kind === 'enum-list' && consoleEnumControl(field) === 'checkboxes'"
+      :id="inputId"
+      role="group"
+      class="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 px-2.5 py-1.5"
+      :aria-label="field.label"
+      :aria-describedby="error ? `${inputId}-error` : undefined"
+    >
+      <ConsoleCheckbox
+        v-for="option in field.enum"
+        :key="String(option)"
+        :label="String(option)"
+        :model-value="enumList.includes(option)"
+        :disabled="disabled"
+        @update:model-value="toggleEnum(option, $event)"
+      />
+    </div>
+    <ConsoleSelect
+      v-else-if="field.kind === 'enum-list'"
+      :id="inputId"
+      :model-value="enumList"
+      class="w-full"
+      variant="ghost"
+      multiple
+      chips
+      search
+      :items="enumItems"
+      :invalid="Boolean(error)"
+      :disabled="disabled"
+      placeholder="Empty"
+      :aria-invalid="error ? 'true' : undefined"
+      @update:model-value="model = consoleEnumListValue(field, $event)"
     />
     <ConsoleSchemaDateInput
       v-else-if="field.kind === 'date' || field.kind === 'date-time'"

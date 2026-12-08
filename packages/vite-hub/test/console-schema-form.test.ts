@@ -17,6 +17,7 @@ import {
 import {
   compactConsoleFieldValues,
   consoleEnumControl,
+  consoleEnumListValue,
   consoleFieldIssueMessage,
   consoleItemTitle,
   consoleFieldLabel,
@@ -120,14 +121,15 @@ describe("Console schema form model", () => {
     ])
     expect(fields.productMenu?.fields?.[0]).toMatchObject({ kind: "list", item: { kind: "object" } })
     expect(fields.rows).toMatchObject({ kind: "list", item: { kind: "string-list" } })
-    expect(fields.menus).toMatchObject({ kind: "list", item: { kind: "enum", enum: ["product", "company"] } })
+    expect(fields.menus).toMatchObject({ kind: "enum-list", enum: ["product", "company"] })
+    expect(fields.menus?.item).toBeUndefined()
   })
 
   it("starts new list items from their schema", () => {
     const fields = Object.fromEntries(describeConsoleSchemaFields(site).map(field => [field.name, field]))
     expect(consoleSchemaItemValue(fields.navigation!.item!)).toEqual({})
     expect(consoleSchemaItemValue(fields.rows!.item!)).toEqual([])
-    expect(consoleSchemaItemValue(fields.menus!.item!)).toBe("product")
+    expect(consoleSchemaItemValue(fields.menus!)).toEqual([])
   })
 
   it("titles list items by their label, name, or title field", () => {
@@ -137,7 +139,7 @@ describe("Console schema form model", () => {
     expect(consoleItemTitle(item, {})).toEqual({ title: "" })
     const group = describeConsoleSchemaFields({ type: "object", properties: { footer: { type: "array", items: { type: "object", properties: { title: { type: "string" }, links: site.properties.navigation } } } } })[0]!.item!
     expect(consoleItemTitle(group, { title: "Company", links: [{ label: "About", to: "/about" }] })).toEqual({ detail: "Links 1", title: "Company" })
-    const enumItem = describeConsoleSchemaFields(site).find(field => field.name === "menus")!.item!
+    const enumItem = describeConsoleSchemaFields(site).find(field => field.name === "navigation")!.item!.fields!.find(field => field.name === "menu")!
     expect(consoleItemTitle(enumItem, "company")).toEqual({ title: "company" })
   })
 
@@ -216,6 +218,30 @@ describe("Console schema form model", () => {
       size: "select",
       region: "select",
     })
+  })
+
+  it("chooses many enum values as checkboxes or one menu, in schema order", () => {
+    const many = Array.from({ length: 20 }, (_, index) => `topic-${index + 1}`)
+    const fields = Object.fromEntries(describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        channels: { type: "array", items: { type: "string", enum: ["email", "sms", "push"] } },
+        topics: { type: "array", items: { type: "string", enum: many }, uniqueItems: true },
+        sizes: { type: "array", items: { type: "integer", enum: [1, 2, 3, 4, 5] } },
+      },
+      required: ["channels"],
+    }).map(field => [field.name, field]))
+    expect(Object.values(fields).map(field => [field.kind, field.enum?.length, consoleEnumControl(field)])).toEqual([
+      ["enum-list", 3, "checkboxes"],
+      ["enum-list", 20, "select"],
+      ["enum-list", 5, "checkboxes"],
+    ])
+    expect(consoleEnumListValue(fields.channels!, ["push", "email"])).toEqual(["email", "push"])
+    expect(consoleEnumListValue(fields.topics!, ["topic-20", "old", "topic-2", "topic-11"])).toEqual(["topic-2", "topic-11", "topic-20", "old"])
+    expect(consoleEnumListValue(fields.sizes!, [5, 1])).toEqual([1, 5])
+    expect(consoleEnumListValue(fields.channels!, undefined)).toEqual([])
+    expect(consoleFieldValueIssue(fields.channels!, [])).toBe("Channels is required.")
+    expect(consoleValueSummary(fields.channels, ["email", "push"])).toBe("email, push")
   })
 
   it("keeps acronyms in field labels", () => {

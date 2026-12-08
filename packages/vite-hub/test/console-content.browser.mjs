@@ -643,3 +643,37 @@ test("A small enum is a segmented control with no silent default", { timeout: 12
     await browser.close();
   }
 });
+
+test("Many enum values are chosen as checkboxes or one menu in schema order", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const topics = Array.from({ length: 20 }, (_, index) => `topic-${index + 1}`);
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: {
+        channels: { type: "array", items: { type: "string", enum: ["email", "sms", "push"] } },
+        topics: { type: "array", items: { type: "string", enum: topics } },
+      },
+      required: ["channels"],
+      data: { topics: ["topic-3"] },
+    });
+    const channels = page.getByRole("group", { name: "Channels" });
+    assert.equal(await channels.getByRole("checkbox").count(), 3);
+    await channels.getByRole("checkbox", { name: "push" }).click();
+    await channels.getByRole("checkbox", { name: "email" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.channels?.length === 2)).channels, ["email", "push"]);
+
+    const trigger = page.locator("#field-topics");
+    assert.deepEqual(await trigger.locator("[data-console='select-chip']").allInnerTexts(), ["topic-3"]);
+    await trigger.click();
+    const list = page.locator("[data-console='select-content']");
+    await list.waitFor();
+    assert.equal(await list.getByRole("option").count(), 20);
+    await list.getByRole("option", { name: "topic-12" }).click();
+    await list.getByRole("option", { name: "topic-1", exact: true }).click();
+    await page.keyboard.press("Escape");
+    assert.deepEqual((await savedData(controls, (data) => data.topics?.length === 3)).topics, ["topic-1", "topic-3", "topic-12"]);
+    assert.deepEqual(await trigger.locator("[data-console='select-chip']").allInnerTexts(), ["topic-1", "topic-3", "topic-12"]);
+  } finally {
+    await browser.close();
+  }
+});
