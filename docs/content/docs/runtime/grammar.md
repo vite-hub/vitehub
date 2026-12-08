@@ -58,6 +58,13 @@ const workflow = useWorkflow('reminder')
 if (workflow.capabilities.pause) await workflow.pause(id)
 ```
 
+`capabilities` is a property. It never throws. It is right on the first read when the build knows the driver or adapter. When a primitive is off, or the build cannot read the driver, every flag is `false` and each has the same reason, so `if (handle.capabilities.pause)` is safe on every handle. A handle that must load its driver first, such as a Channel with a custom adapter or a Workspace with a custom Store, also has `loadCapabilities()`. It returns `[error, capabilities]`.
+
+```ts [server/api/send.post.ts] fragment
+const [error, capabilities] = await useChannel('support').loadCapabilities()
+if (error) throw error
+```
+
 Every `false` has a reason. Read them from the terminal:
 
 ```bash

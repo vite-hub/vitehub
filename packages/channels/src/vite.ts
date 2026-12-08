@@ -4,7 +4,7 @@ import { createNoExternalAddition, hasNitroConfigContext, hasViteConfigPlugin, i
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 
-import { discoverChannelDefinitions, receivesChannelWebhooks } from "./discovery.ts"
+import { discoverChannelDefinitions, readKnownChannelAdapter, receivesChannelWebhooks } from "./discovery.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 export { discoverChannelDefinitions, isOutboundChannelSource } from "./discovery.ts"
 
@@ -92,6 +92,10 @@ function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannel
     agentChannels
       ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
       : "export const loadAgentChannel = undefined",
+    `export const adapters = ${JSON.stringify(Object.fromEntries(definitions.flatMap((definition) => {
+      const adapter = readKnownChannelAdapter(definition.handler)
+      return adapter ? [[definition.name, adapter]] : []
+    })))}`,
     databaseImport ? "export const store = { useLeases, withIdempotency }" : "export const store = undefined",
     receiveQueue ? `export const enqueue = job => useQueue(${JSON.stringify(CHANNELS_QUEUE_NAME)}).send(job)` : "export const enqueue = undefined",
     "export default registry",

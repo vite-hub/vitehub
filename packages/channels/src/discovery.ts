@@ -12,7 +12,7 @@ import {
 import { resolve } from "pathe"
 
 import type { Node } from "@vite-hub/internal/build/scan-module"
-import type { DiscoveredChannelDefinition } from "./types.ts"
+import type { DiscoveredChannelDefinition, KnownChannelAdapter } from "./types.ts"
 
 const channelSuffixPattern = /\.channel\.(?:c|m)?[jt]s$/i
 
@@ -139,6 +139,42 @@ export function receivesChannelWebhooks(file: string): boolean {
     if (name && webhookAdapterNames.has(name)) receivesWebhooks = true
   })
   return receivesWebhooks
+}
+
+const knownAdapterNames: ReadonlySet<string> = new Set<KnownChannelAdapter>(["bluesky", "stripe", "webhook"])
+
+/**
+ * The built-in adapter that a Channel module calls, such as `webhook()` imported from `vite-hub/channels/adapters`, or
+ * `undefined` when the module calls none or more than one. Their flags do not depend on the options, so the build can
+ * give them before the Channel loads.
+ */
+export function readKnownChannelAdapter(file: string): KnownChannelAdapter | undefined {
+  const module = scanSourceFile(file)
+  if (module.errors.length) return undefined
+  const names = new Map<string, string>()
+  const namespaces = new Set<string>()
+  for (const statement of module.program.body) {
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !channelModules.has(statement.source.value)) continue
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name)
+      if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type") names.set(specifier.local.name, exportName(specifier.imported))
+    }
+  }
+  const found = new Set<string>()
+  walk(module.program, (node) => {
+    if (node.type !== "CallExpression") return
+    const callee = unwrapExpression(node.callee)
+    if (callee.type === "Identifier") {
+      const name = names.get(callee.name)
+      if (name && knownAdapterNames.has(name)) found.add(name)
+    }
+    if (callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)) {
+      const name = callee.computed ? staticString(callee.property) : callee.property.type === "Identifier" ? callee.property.name : undefined
+      if (name && knownAdapterNames.has(name)) found.add(name)
+    }
+  })
+  const [only] = found
+  return found.size === 1 ? only as KnownChannelAdapter : undefined
 }
 
 function discoverServerChannels(scanDirs: string[]): DiscoveredChannelDefinition[] {

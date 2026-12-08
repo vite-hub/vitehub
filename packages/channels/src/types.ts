@@ -421,14 +421,18 @@ export interface ChannelMessageHandle<TMessage = string> {
   react: (emoji: string) => Promise<ChannelMessageOutcome>
 }
 
+/** The built-in adapters whose flags the build knows before the Channel loads. */
+export type KnownChannelAdapter = "bluesky" | "stripe" | "webhook"
+
 export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent = ChannelEvent, TMessageOptions = never, TUpdateMessage = TMessage, TReceipt extends ChannelSendReceipt = ChannelSendReceipt> {
   readonly name: string
   /**
    * What the Channel's adapter can do. An operation whose flag is `false` returns `CHANNEL_OPERATION_UNSUPPORTED` with
-   * the reason. `useChannel(name)` loads the Channel on its first call, so before that each flag is `false`.
+   * the reason. It is right on the first read for a Channel that calls `webhook()`, `stripe()` or `bluesky()`. For
+   * another adapter, each flag is `false` until the Channel loads: `await loadCapabilities()` reads the real flags.
    */
   readonly capabilities: ChannelCapabilities
-  /** Whether `capabilities` reflects a loaded adapter. */
+  /** `false` while `capabilities` is the placeholder, `true` when it reports the adapter. */
   readonly capabilitiesLoaded: boolean
   /** Loads the adapter's capabilities without calling an operation. */
   loadCapabilities: () => Promise<Result<ChannelCapabilities, "CHANNEL_DEFINITION_FAILED">>

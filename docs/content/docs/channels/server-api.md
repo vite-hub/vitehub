@@ -583,7 +583,7 @@ if (flags.send) {
 }
 ```
 
-Read `channel.capabilities` synchronously once `channel.capabilitiesLoaded` is `true`. Before that, the flags are placeholders, not a report of what the configured adapter supports.
+`channel.capabilities` is right on the first read for a Channel that calls `webhook()`, `stripe()` or `bluesky()`. For another adapter, each flag is `false` with a reason until the Channel loads. `channel.capabilitiesLoaded` is `false` while the flags are that placeholder. `loadCapabilities()` loads the Channel and returns the real flags.
 
 ### CHANNEL_PULL_FAILED
 
