@@ -28,7 +28,7 @@ const collections = ["en", "es", "th"].map((name, index) => ({
 }));
 
 async function fixture(page) {
-  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [] };
+  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [] };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
     collection: "en",
@@ -146,6 +146,20 @@ async function fixture(page) {
             change: "update",
           })),
         };
+      } else if (action === "rename") {
+        assert.ok(document);
+        if (documents.some((doc) => doc.id === query.to))
+          return route.fulfill({
+            status: 409,
+            json: {
+              t: "s",
+              i,
+              e: { status: 409, code: "CONTENT_RENAME_TARGET_EXISTS", message: "This id is already taken." },
+            },
+          });
+        controls.renames.push(query);
+        Object.assign(document, { id: query.to, path: `content/en/${query.to}.md`, state: "draft" });
+        value = document;
       } else if (action === "revisions") value = { revisions: [] };
       else value = null;
     } else return route.continue();
@@ -565,6 +579,50 @@ test("A new document shows its file path while the title is typed", { timeout: 1
     await capture(page, "new-file-path-title", ["#field-id-hint"]);
     await page.locator("#field-id").fill("custom");
     assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The File row renames a document with Enter, cancels with Esc, and names a taken id", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    const file = page.getByRole("button", { name: "content/en/weather.md" });
+    const input = page.getByRole("textbox", { name: "File", exact: true });
+    await file.click();
+    assert.equal(await input.inputValue(), "weather");
+    assert.equal(await input.evaluate((element) => element === document.activeElement), true, "the input takes the focus");
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. Links to the old name will stop working.",
+    );
+    await input.fill("changed-my-mind");
+    await page.keyboard.press("Escape");
+    await file.waitFor();
+    assert.equal(controls.renames.length, 0, "Esc renames nothing");
+
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("July rain in Thailand");
+    await file.click();
+    await input.fill("document-1");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#field-file-error").innerText(), "Already taken");
+    assert.equal(controls.renames.length, 0);
+
+    await input.fill("rainy-season");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`${origin}/_vitehub/content/en/rainy-season`);
+    await page.getByRole("button", { name: "content/en/rainy-season.md" }).waitFor();
+    assert.equal(controls.renames.length, 1);
+    const saved = controls.saves.at(-1);
+    assert.equal(saved?.data.title, "July rain in Thailand", "the pending edit saves first");
+    assert.deepEqual(
+      { id: controls.renames[0].id, to: controls.renames[0].to, ifDigest: controls.renames[0].ifDigest },
+      { id: "weather", to: "rainy-season", ifDigest: `saved-${controls.saves.length}` },
+    );
   } finally {
     await browser.close();
   }
