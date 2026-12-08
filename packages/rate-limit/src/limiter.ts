@@ -99,21 +99,20 @@ function normalizeDriverResult(
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0026({ message: "[vitehub] Rate Limit driver result resetAt must be a positive timestamp at most 8640000000000000 milliseconds." })
   }
 
+  const remaining = normalizeOptionalInteger(result.remaining, "remaining")
+  const retryAfter = normalizeOptionalInteger(result.retryAfter, "retryAfter")
+  const used = normalizeOptionalInteger(result.used, "used")
   const counts = {
     limit,
-    ...definedCount("remaining", normalizeOptionalInteger(result.remaining, "remaining")),
-    ...definedCount("resetAt", resetAt),
-    ...definedCount("retryAfter", normalizeOptionalInteger(result.retryAfter, "retryAfter")),
-    ...definedCount("used", normalizeOptionalInteger(result.used, "used")),
+    ...(remaining === undefined ? {} : { remaining }),
+    ...(resetAt === undefined ? {} : { resetAt }),
+    ...(retryAfter === undefined ? {} : { retryAfter }),
+    ...(used === undefined ? {} : { used }),
     windowMs,
   }
   return result.allowed
     ? [undefined, { ...counts, refund }]
     : [rateLimitLimited(counts), undefined]
-}
-
-function definedCount<TKey extends string>(key: TKey, value: number | undefined): Partial<Record<TKey, number>> {
-  return value === undefined ? {} : { [key]: value } as Record<TKey, number>
 }
 
 function assertDriverSupportsPolicy(options: CreateRateLimiterOptions, capabilities: RateLimitDriverCapabilities, windowMs: number, driverName = options.driver.name): void {
