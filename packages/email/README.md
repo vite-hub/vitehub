@@ -63,9 +63,9 @@ const [error, sent] = await email.send({
 if (error) throw error
 ```
 
-A message needs `text`, `html`, or both, or a template of `server/emails` (see [Send a template](#send-a-template)). ViteHub does not render provider templates or React, MJML, Handlebars, or Liquid bodies. Render the body yourself and pass the result as `html` or `text`, for example `email.send({ from, to, subject, html: renderWelcome(user) })`. `tags`, `metadata`, `scheduledAt`, and `idempotencyKey` work only with the Resend driver.
+A message needs `text`, `html`, or both, or a template of `server/emails` (see [Send a template](#send-a-template)). ViteHub does not render provider templates or React, MJML, Handlebars, or Liquid bodies. Render the body yourself and pass the result as `html` or `text`, for example `email.send({ from, to, subject, html: renderWelcome(user) })`. `tags`, `metadata`, `scheduledAt`, and `idempotencyKey` work only with the Resend driver. Read `email.capabilities` before you send them: a send with an option whose flag is `false` returns `EMAIL_OPERATION_UNSUPPORTED` with the reason, and sends nothing.
 
-`send()` returns `[error, sent]`. On success, `sent` is `{ id, driver }`, and the provider supplies `id`. On failure, `error.code` is one of the `EmailErrorCode` values, `error.why` and `error.fix` explain it, and `error.cause` keeps the provider error. A missing provider or invalid driver options throw `EMAIL_NOT_CONFIGURED`. See [Email limits and errors](https://vitehub.dev/docs/email/limits-and-errors).
+`send()` returns `[error, sent]`. On success, `sent` is `{ id, driver }`, and the provider supplies `id`. On failure, `error.code` is one of the `EmailErrorCode` values, `error.why` and `error.fix` explain it, and `error.cause` keeps the provider error. `error.retryable` is `true` when the same send can work later without a duplicate, such as after a rate limit. `send(message, { signal, timeout })` stops the wait when the signal aborts, or returns `EMAIL_TIMEOUT` when `timeout`, such as `"10s"`, passes. The provider can have accepted the message in both cases. A missing provider or invalid driver options throw `EMAIL_NOT_CONFIGURED`. See [Email limits and errors](https://vitehub.dev/docs/email/limits-and-errors).
 
 ## Grant an Agent permission to send
 
@@ -222,11 +222,10 @@ pnpm vitehub email preview welcome --data '{"user":{"name":"Ada"}}'
 
 `email outbox clear` asks for confirmation on a terminal and refuses elsewhere; scripts pass `--yes` (or `-y`).
 
-Application code can select its generated outbox identity through the public server export:
+Application code can select its generated outbox identity through `@vite-hub/email/runtime/console`:
 
 ```ts
-import { emailOutboxRuntimeId } from "@vite-hub/email"
-import { listEmailOutbox, getEmailOutboxMessage, clearEmailOutbox } from "@vite-hub/email/runtime/console"
+import { clearEmailOutbox, emailOutboxRuntimeId, getEmailOutboxMessage, listEmailOutbox } from "@vite-hub/email/runtime/console"
 
 const captured = listEmailOutbox(emailOutboxRuntimeId)
 const message = getEmailOutboxMessage("outbox-1", emailOutboxRuntimeId)

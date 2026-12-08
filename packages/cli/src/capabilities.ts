@@ -51,6 +51,7 @@ export const capabilityReaders: readonly CapabilityReader[] = [
   packageReader("blob"),
   packageReader("browser"),
   packageReader("database"),
+  packageReader("email"),
   packageReader("kv"),
   packageReader("queue"),
   packageReader("rate-limit"),
