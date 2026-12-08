@@ -2,6 +2,7 @@ import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { sourceError, sourceResultError, sourceUnsupported } from "./errors.ts"
 import { decodeSourceContent, normalizeSafeSourcePath, normalizeSourcePath } from "./path.ts"
+import { sourceReaderBrand } from "./reader-brand.ts"
 
 import type { SourceCapabilities } from "../capabilities.ts"
 import type {
@@ -183,6 +184,7 @@ export function openSource(load: () => Source | Promise<Source>, name: string, c
   }
 
   const reader = {
+    [sourceReaderBrand]: true,
     get capabilities() {
       const source = known()
       return source ? capabilitiesOf(source) : unloadedCapabilities
