@@ -912,6 +912,7 @@ describe("vitehub", () => {
     })
     expect(integrationMocks.hubDatabase).toHaveBeenLastCalledWith(undefined)
     expect(integrationMocks.hubEmail).toHaveBeenLastCalledWith({
+      databaseImport: "vite-hub/database",
       driver: "resend",
       hosting: "cloudflare-module",
       importBase: "vite-hub/email",
