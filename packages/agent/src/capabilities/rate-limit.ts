@@ -1,10 +1,14 @@
-import * as v from "valibot"
 import { defineCapability } from "../capability-runtime.ts"
 import { ViteHubError } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type {
+  RateLimitCounts,
   RateLimitDecision as CoreRateLimitDecision,
+  RateLimitDriverCapabilities,
   RateLimiter,
+  RateLimiterCapabilities,
+  RateLimitResult,
 } from "@vite-hub/rate-limit"
 import type {
   AgentCapabilityDefinition,
@@ -27,7 +31,7 @@ export type RateLimitIdentityResolver = (
 ) => MaybePromise<string | null | undefined>
 
 /** Required Capability operations, with optional inspection methods. `createRateLimiter()` supplies all methods. */
-export type RateLimitCapabilityLimiter = Pick<RateLimiter, "capabilities" | "consume" | "policy"> & Partial<Pick<RateLimiter, "peek" | "reset">>
+export type RateLimitCapabilityLimiter = Pick<RateLimiter, "consume" | "policy"> & Partial<Pick<RateLimiter, "peek" | "reset">> & { capabilities: RateLimitDriverCapabilities & Partial<Pick<RateLimiterCapabilities, "peek" | "refund" | "reset">> }
 
 export type RateLimitLimiter =
   | RateLimitCapabilityLimiter
@@ -45,11 +49,13 @@ interface RateLimitDecisionContext {
   scope: string
 }
 
-type WithRateLimitDecisionContext<TDecision> = TDecision extends CoreRateLimitDecision
-  ? TDecision & RateLimitDecisionContext
-  : never
-
-export type RateLimitDecision = WithRateLimitDecisionContext<CoreRateLimitDecision>
+/** The outcome of one Capability check: `allowed` is false when the limit is used or when the limiter is unavailable and fails closed. */
+export interface RateLimitDecision extends RateLimitCounts, RateLimitDecisionContext {
+  allowed: boolean
+  cause?: unknown
+  reason?: "limited" | "unavailable"
+  refund?: CoreRateLimitDecision["refund"]
+}
 
 export interface RateLimitEvent {
   context: AgentCapabilityRuntimeContext
@@ -185,8 +191,10 @@ async function resolveScope(
   return stableKeyPart(id)
 }
 
-function hasInspectionMethods(limiter: RateLimitCapabilityLimiter): limiter is RateLimiter {
-  return v.is(v.object({ peek: v.function(), reset: v.function() }), limiter)
+function isCompleteLimiter(limiter: RateLimitCapabilityLimiter): limiter is RateLimiter {
+  return typeof limiter.peek === "function" && typeof limiter.reset === "function"
+    && typeof limiter.capabilities.peek === "boolean" && typeof limiter.capabilities.refund === "boolean"
+    && typeof limiter.capabilities.reset === "boolean"
 }
 
 async function resolveLimiter(
@@ -197,14 +205,24 @@ async function resolveLimiter(
   if (!resolved || typeof resolved.consume !== "function") {
     throw agentDiagnostics.AGENT_R0162({ message: "[vitehub] rateLimit({ limiter }) must be a RateLimiter." })
   }
-  if (hasInspectionMethods(resolved)) return resolved
+  if (isCompleteLimiter(resolved)) return resolved
   return {
-    capabilities: resolved.capabilities,
+    capabilities: {
+      ...resolved.capabilities,
+      peek: resolved.capabilities.peek ?? Boolean(resolved.peek),
+      refund: resolved.capabilities.refund ?? false,
+      reset: resolved.capabilities.reset ?? Boolean(resolved.reset),
+    },
     consume: resolved.consume.bind(resolved),
     policy: resolved.policy,
-    peek: resolved.peek?.bind(resolved) ?? (async () => ({ limit: resolved.policy.limit, reason: "This Capability limiter does not support peek().", status: "unsupported", windowMs: resolved.policy.windowMs })),
-    reset: resolved.reset?.bind(resolved) ?? (async () => ({ reason: "This Capability limiter does not support reset().", status: "unsupported" })),
+    peek: resolved.peek?.bind(resolved) ?? (async () => [unsupportedOperation("RATE_LIMIT", { peek: false }, "peek", "This Capability limiter does not support peek()."), undefined]),
+    reset: resolved.reset?.bind(resolved) ?? (async () => [unsupportedOperation("RATE_LIMIT", { reset: false }, "reset", "This Capability limiter does not support reset()."), undefined]),
   }
+}
+
+function decisionOf([error, decision]: RateLimitResult): Omit<RateLimitDecision, keyof RateLimitDecisionContext> {
+  if (decision) return decision.cause === undefined ? { ...decision, allowed: true } : { ...decision, allowed: true, reason: "unavailable" }
+  return { ...error.data, allowed: false, cause: error.cause, reason: error.code === "RATE_LIMIT_LIMITED" ? "limited" : "unavailable" }
 }
 
 function resolveRejectedMessage(
@@ -256,9 +274,8 @@ export function rateLimit(
       const scope = await resolveScope(options.scope, context, id)
       const key = `vitehub:rate-limit:${stableKeyPart(id)}:${scope}:${await hashKeyPart(`${resolvedIdentity.source}:${resolvedIdentity.value}`)}`
       const limiter = await resolveLimiter(options.limiter, context)
-      const consumed = await limiter.consume({ key })
       const decision: RateLimitDecision = {
-        ...consumed,
+        ...decisionOf(await limiter.consume({ key })),
         capabilityId: id,
         identity: resolvedIdentity.value,
         identitySource: resolvedIdentity.source,

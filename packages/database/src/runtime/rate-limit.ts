@@ -4,16 +4,40 @@
  * SQLite only shares completed table initialization: a D1 request can be canceled while its I/O is still pending.
  * Postgres shares in-flight initialization to avoid racing concurrent table creation on the same connection pool.
  */
-import { parseDuration } from "@vite-hub/runtime"
+import { parseDuration, toResultError } from "@vite-hub/runtime"
 import { sql } from "drizzle-orm"
+import { Diagnostic } from "nostics"
 
 import { queryRows } from "./idempotency.ts"
 
-import type { Duration } from "@vite-hub/runtime"
+import type { Duration, ResultError } from "@vite-hub/runtime"
 import type { IdempotencyDatabase } from "./idempotency.ts"
 
-/** The counter that `useDatabaseRateLimit()` returns. It has the shape of `checkRateLimit()` from Rate Limit. */
-export type DatabaseRateLimit = (request: Request, name: string, options: { key: string, limit: number, window: Duration }) => Promise<[unknown, { allowed: boolean, retryAfter?: number } | undefined]>
+/** The counts of a request. `retryAfter` is in seconds. */
+export interface DatabaseRateLimitCounts {
+  limit: number
+  retryAfter?: number
+  windowMs: number
+}
+
+/**
+ * The counter that `useDatabaseRateLimit()` returns. It has the shape of `checkRateLimit()` from Rate Limit:
+ * `[undefined, counts]` when the request is allowed, `[error, undefined]` with the code `RATE_LIMIT_LIMITED` when it is
+ * not, and `[error, undefined]` with the driver error when counting fails.
+ */
+export type DatabaseRateLimit = (request: Request, name: string, options: { key: string, limit: number, window: Duration }) => Promise<[unknown, DatabaseRateLimitCounts | undefined]>
+
+function limited(data: Required<DatabaseRateLimitCounts>): ResultError<"RATE_LIMIT_LIMITED", Required<DatabaseRateLimitCounts>> {
+  const error = toResultError(new Diagnostic<Required<DatabaseRateLimitCounts>, "RATE_LIMIT_LIMITED">({
+    code: "RATE_LIMIT_LIMITED",
+    data,
+    docs: "https://vitehub.dev/docs/rate-limit/limits-and-errors",
+    fix: `Refuse the request, or answer with a cheaper fallback. The next request can pass in ${data.retryAfter} seconds.`,
+    why: `The request used all ${data.limit} requests of the window.`,
+  }))
+  Object.defineProperty(error, "status", { configurable: true, enumerable: false, value: 429 })
+  return error
+}
 
 const table = sql.raw("vitehub_rate_limit")
 const sweepInterval = 60_000
@@ -52,8 +76,8 @@ export function createDatabaseRateLimit(db: IdempotencyDatabase): DatabaseRateLi
         RETURNING count, expires_at`)
       await sweep(db, now).catch(() => {})
       const count = Number(row?.count)
-      if (count <= limit) return [undefined, { allowed: true }]
-      return [undefined, { allowed: false, retryAfter: Math.max(1, Math.ceil((Number(row?.expires_at) - now) / 1000)) }]
+      if (count <= limit) return [undefined, { limit, windowMs }]
+      return [limited({ limit, retryAfter: Math.max(1, Math.ceil((Number(row?.expires_at) - now) / 1000)), windowMs }), undefined]
     }
     catch (error) {
       ready.delete(db)

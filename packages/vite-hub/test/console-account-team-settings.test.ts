@@ -23,12 +23,12 @@ function answer(body: unknown, wait: boolean) {
   return wait ? new Promise<Response>((resolve) => { release = () => resolve(reply()) }) : Promise.resolve(reply())
 }
 
-function mount(wait = false) {
+function mount(wait = false, hasLogo = true) {
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => answer(JSON.parse(String(init.body)), wait))
   account.value = {
     user: { id: "user", name: "Ada", email: "ada@example.com" },
     hasEmail: true,
-    teams: [{ id: "t1", name: "Acme  Platform", slug: "acme", logo: "https://logos.example.com/acme.svg" }],
+    teams: [{ id: "t1", name: "Acme  Platform", slug: "acme", ...(hasLogo ? { logo: "https://logos.example.com/acme.svg" } : {}) }],
     teamId: "t1",
     roles: ["owner"],
     projects: [],
@@ -79,6 +79,20 @@ describe("Team settings", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]).toEqual({ team: "t1", name: "Acme Cloud", logoUrl: null })
     await vi.waitFor(() => expect(account.value?.teams[0]).toEqual({ id: "t1", name: "Acme Cloud", slug: "acme" }))
+  })
+
+  it("takes a logo from the refreshed account without adding it to a name save", async () => {
+    const root = mount(false, false)
+    const [name, logo] = [...root.querySelectorAll("input")]
+    expect(logo?.value).toBe("")
+    await type(name!, "Acme Cloud")
+    account.value = { ...account.value!, teams: [{ ...account.value!.teams[0]!, logo: "https://logos.example.com/new.svg" }] }
+    await nextTick()
+    expect(logo?.value).toBe("https://logos.example.com/new.svg")
+    expect(name?.value).toBe("Acme Cloud")
+    expect(sent).toHaveLength(0)
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }))
+    await vi.waitFor(() => expect(sent).toEqual([{ team: "t1", name: "Acme Cloud" }]))
   })
 
   it("keeps a field dirty that changed while the request ran", async () => {

@@ -7,7 +7,7 @@ import { generateMessageId } from "@lingui/message-utils/generateMessageId"
 import { i18nErrorDiagnostics } from "./errors.ts"
 import { findPreviousTranslations } from "./lineage.ts"
 import { translationProblem } from "./placeholders.ts"
-import { createLiveTranslations, draftRef, publishedRef, readRevisionRecord, readRevisionRecords, recordChanges } from "./live.ts"
+import { createLiveTranslations, draftRef, publishedRef, readRevisionRecord, readRevisionRecords, recordChanges, workspaceData } from "./live.ts"
 import { diglotSegment, isVisible, messageSegment, recordPath } from "./record-format.ts"
 import { localeHeader } from "./locales.ts"
 import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
@@ -41,7 +41,7 @@ interface NitroAppLike {
 export interface I18nServerWorkspaceOptions {
   /** Name of the Workspace, for errors. */
   name: string
-  /** Opens the Workspace. `useWorkspaceFiles(name, { mode })` from `vite-hub/workspace/files`. */
+  /** Opens the Workspace. `useWorkspace(name, { mode })` from `vite-hub/workspace`. */
   open: (mode: "read" | "write") => TranslationsWorkspace | WritableTranslationsWorkspace
   /** IDs of the messages in browser code, or `null` when the build did not collect them, as in development. */
   clientIds: readonly string[] | null
@@ -271,13 +271,13 @@ export interface Translations {
 function writable(state: ServerState): WritableTranslationsWorkspace {
   const workspace = state.options.workspace
   if (!workspace) throw i18nErrorDiagnostics.I18N_NO_WORKSPACE()
-  // SAFETY: `open("write")` returns the writable facade of `useWorkspaceFiles()`, which has `history.commit()`.
+  // SAFETY: `open("write")` returns the writable handle of `useWorkspace()`, which has `history.commit()`.
   return workspace.open("write") as WritableTranslationsWorkspace
 }
 
 async function recordsAt(workspace: TranslationsWorkspace, ref: string, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  const head = await workspace.history.head({ ref })
-  return head ? await readRevisionRecords(await workspace.history.open(head.id), locales) : {}
+  const head = workspaceData(await workspace.history.head({ ref }))
+  return head ? await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), locales) : {}
 }
 
 function applyReview(current: TranslationRecord | undefined, transition: ReviewTransition): TranslationRecord | ResultError<"I18N_INVALID_TRANSLATION"> {
@@ -385,27 +385,24 @@ export function useTranslations(): Translations {
       const workspace = writable(state)
       const id = generateMessageId(input.source, input.context)
       const segment = diglotSegment(messageSegment(input.source, input.context))
-      const head = await workspace.history.head({ ref: draftRef })
+      const head = workspaceData(await workspace.history.head({ ref: draftRef }))
       const draft = await readRevisionRecord(workspace, head, entry, segment)
-      const current = draft ?? await readRevisionRecord(workspace, await workspace.history.head({ ref: publishedRef }), entry, segment)
+      const current = draft ?? await readRevisionRecord(workspace, workspaceData(await workspace.history.head({ ref: publishedRef })), entry, segment)
       const at = new Date().toISOString()
       const by = input.by ?? current?.by ?? ""
       const record = nextRecord(current, input, { segment, by, at })
       if (record instanceof Error) return [record, undefined]
-      let revision: { id: string }
       let headConflict: unknown
-      try {
-        revision = await workspace.history.commit({
-          ref: draftRef,
-          ifHead: head?.id ?? null,
-          onHeadConflict: error => { headConflict = error },
-          changes: { put: { [recordPath(entry, record.hash)]: serialiseRecord(record) } },
-          message: `Translate ${id} to ${entry}`,
-        })
-      }
-      catch (error) {
-        if (headConflict === undefined || error !== headConflict) throw error
-        return [i18nErrorDiagnostics.I18N_SAVE_CONFLICT({ cause: error, id, locale: entry }), undefined]
+      const [commitError, revision] = await workspace.history.commit({
+        ref: draftRef,
+        ifHead: head?.id ?? null,
+        onHeadConflict: error => { headConflict = error },
+        changes: { put: { [recordPath(entry, record.hash)]: serialiseRecord(record) } },
+        message: `Translate ${id} to ${entry}`,
+      })
+      if (commitError) {
+        if (headConflict === undefined || (commitError !== headConflict && commitError.cause !== headConflict)) throw commitError
+        return [i18nErrorDiagnostics.I18N_SAVE_CONFLICT({ cause: commitError, id, locale: entry }), undefined]
       }
       return [undefined, { id, revision: revision.id }]
     },
@@ -413,18 +410,18 @@ export function useTranslations(): Translations {
       const workspace = writable(state)
       const [draft, publishedHead] = await Promise.all([
         recordsAt(workspace, draftRef, translated),
-        workspace.history.head({ ref: publishedRef }),
+        workspace.history.head({ ref: publishedRef }).then(workspaceData),
       ])
-      const published = publishedHead ? await readRevisionRecords(await workspace.history.open(publishedHead.id), translated) : {}
+      const published = publishedHead ? await readRevisionRecords(workspaceData(await workspace.history.open(publishedHead.id)), translated) : {}
       const put = recordChanges(draft, published)
       const count = Object.keys(put).length
       if (!count) return { revision: publishedHead?.id ?? null, published: 0 }
-      const revision = await workspace.history.commit({
+      const revision = workspaceData(await workspace.history.commit({
         ref: publishedRef,
         ifHead: publishedHead?.id ?? null,
         changes: { put },
         message: options?.message ?? `Publish ${count} translations`,
-      })
+      }))
       await state.live?.refresh({ force: true })
       return { revision: revision.id, published: count }
     },

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 
 afterEach(() => resetWorkspaceRegistry())
@@ -10,7 +10,7 @@ afterEach(() => resetWorkspaceRegistry())
 describe("memory Workspace directory writes", () => {
   it.each([false, true])("preserves a directory through the public API (populated: %s)", async (populated) => {
     registerWorkspace("directory-write", defineWorkspace({ store: { driver: "memory" } }))
-    const fs = useWorkspace("directory-write", { mode: "write" }).fs
+    const fs = useWorkspaceFacade("directory-write", { mode: "write" }).fs
     await fs.mkdir("notes")
     if (populated) await fs.writeFile("notes/keep.md", "keep")
 

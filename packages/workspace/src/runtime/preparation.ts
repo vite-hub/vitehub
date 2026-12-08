@@ -1,5 +1,5 @@
 import { resolveRegisteredWorkspaceDefinition } from "../core/registry.ts"
-import { useWorkspaceFiles } from "../core/use.ts"
+import { openWorkspaceFiles } from "../core/use.ts"
 import { normalizeWorkspaceSources } from "../sources/config.ts"
 
 import type {
@@ -88,7 +88,7 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
   const sources = options.sources === undefined
     ? undefined
     : [...new Set(options.sources.map(source => source.trim()))]
-  let workspace = useWorkspaceFiles(workspaceName, { mode: "write" })
+  let workspace = openWorkspaceFiles(workspaceName, { mode: "write" })
   let state: WorkspacePreparationState = Object.freeze({
     stoppedAt: new Date().toISOString(),
     status: "stopped",
@@ -135,7 +135,7 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
           .map(source => source.key)
 
         const result = await workspace.materializeSources({
-          abortSignal: controller.signal,
+          signal: controller.signal,
           sources: selectedSources,
         })
         if (!selectedSources.length) {
@@ -164,7 +164,7 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
       }
       catch (error) {
         if (controller.signal.aborted) {
-          workspace = useWorkspaceFiles(workspaceName, { mode: "write" })
+          workspace = openWorkspaceFiles(workspaceName, { mode: "write" })
         }
         if (stopped || attemptLifecycle !== lifecycle) return state
         const finishedAtMs = Date.now()

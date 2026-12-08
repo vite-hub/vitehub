@@ -452,7 +452,7 @@ describe("guest rate limit", () => {
     expect(await asGuest("comments.create", input)).toMatchObject({ ok: false, status: 403 })
   })
 
-  it("counts guest writes in the shared Rate Limit under the name comments", async () => {
+  it.each(["result", "legacy"])("honors shared %s refusals for guest writes", async (shape) => {
     const calls: unknown[] = []
     const store = createCommentsStore(drizzle({ client }))
     installCommentsRuntime({
@@ -460,7 +460,9 @@ describe("guest rate limit", () => {
       store,
       rateLimit: async (_request, name, options) => {
         calls.push([name, options])
-        return [undefined, calls.length <= options.limit ? { allowed: true } : { allowed: false, reason: "limited", retryAfter: 30 }]
+        if (calls.length <= options.limit) return [undefined, { limit: options.limit }]
+        if (shape === "legacy") return [undefined, { allowed: false, retryAfter: 30 }]
+        return [{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined]
       },
     })
     expect(await asGuest("comments.create", input)).toMatchObject({ ok: true })

@@ -1,4 +1,9 @@
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
+import { pathToFileURL } from "node:url"
+
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { toResponse } from "@vite-hub/runtime"
 import { createRequestLogger, initLogger } from "evlog"
 import { H3, HTTPError, mockEvent } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -9,7 +14,7 @@ import { durableObjectRateLimitDriver, rateLimitDurableObjectBinding } from "../
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
-import type { H3Event } from "h3"
+import type { H3Config, H3Event } from "h3"
 
 afterEach(() => {
   setRateLimitRuntimeConfig({ driver: "memory" })
@@ -35,13 +40,13 @@ describe("managed Rate Limit guard", () => {
     const options = { enforcement: "strict", limit: 1, window: "1m" } as const
     setRateLimitRuntimeConfig({ driver: "memory" }, undefined, true)
 
-    await expect(requireRateLimit(event, "pages", options)).resolves.toMatchObject({ allowed: true })
+    await expect(requireRateLimit(event, "pages", options)).resolves.toMatchObject({ limit: 1 })
     const [, decision] = await checkRateLimit(event, "pages", options)
-    expect(decision).toEqual({ allowed: true, limit: 1, refund: expect.any(Function), remaining: 1, windowMs: 60_000 })
-    await expect(decision!.refund()).resolves.toEqual({ reason: "Prerendering does not consume Rate Limit quota.", status: "unsupported" })
+    expect(decision).toEqual({ limit: 1, refund: expect.any(Function), remaining: 1, windowMs: 60_000 })
+    await expect(decision!.refund()).resolves.toMatchObject([{ code: "RATE_LIMIT_OPERATION_UNSUPPORTED", data: { reason: "Prerendering does not consume Rate Limit quota." } }, undefined])
 
     setRateLimitRuntimeConfig({ driver: "memory" })
-    await expect(requireRateLimit(event, "pages", { ...options, key: "reader" })).resolves.toMatchObject({ allowed: true })
+    await expect(requireRateLimit(event, "pages", { ...options, key: "reader" })).resolves.toMatchObject({ limit: expect.any(Number) })
     await expect(requireRateLimit(event, "pages", { ...options, key: "reader" })).rejects.toMatchObject({ status: 429 })
   })
 
@@ -59,8 +64,8 @@ describe("managed Rate Limit guard", () => {
     vi.spyOn(Date, "now").mockReturnValue(30_000)
     const event = requestEvent("192.0.2.1")
 
-    await expect(requireRateLimit(event, "uploads", { limit: 2, window: "1m" })).resolves.toMatchObject({ allowed: true })
-    await expect(requireRateLimit(event, "uploads", { limit: 2, window: "1m" })).resolves.toMatchObject({ allowed: true })
+    await expect(requireRateLimit(event, "uploads", { limit: 2, window: "1m" })).resolves.toMatchObject({ limit: expect.any(Number) })
+    await expect(requireRateLimit(event, "uploads", { limit: 2, window: "1m" })).resolves.toMatchObject({ limit: expect.any(Number) })
     try {
       await requireRateLimit(event, "uploads", { limit: 2, window: "1m" })
       expect.unreachable("Expected the request to be limited")
@@ -122,7 +127,7 @@ describe("managed Rate Limit guard", () => {
     const event = requestEvent("192.0.2.2")
 
     await requireRateLimit(event, "identity-uploads", { key: "user", limit: 1, window: "1m" })
-    await expect(requireRateLimit(event, "identity-uploads", { limit: 1, window: "1m" })).resolves.toMatchObject({ allowed: true })
+    await expect(requireRateLimit(event, "identity-uploads", { limit: 1, window: "1m" })).resolves.toMatchObject({ limit: expect.any(Number) })
     await expect(requireRateLimit(event, "identity-uploads", { key: "user", limit: 1, window: "1m" })).rejects.toMatchObject({ status: 429 })
   })
 
@@ -131,7 +136,26 @@ describe("managed Rate Limit guard", () => {
       .rejects.toThrow("`requireRateLimit()` could not determine a request key")
     const [error, decision] = await checkRateLimit(requestEvent(), "background-checks", { limit: 1, window: "1m" })
     expect(decision).toBeUndefined()
-    expect(error).toMatchObject({ code: "RATE_LIMIT_R0013", message: expect.stringContaining("`checkRateLimit()` could not determine a request key") })
+    expect(error).toMatchObject({ code: "RATE_LIMIT_UNAVAILABLE", message: expect.stringContaining("`checkRateLimit()` could not determine a request key") })
+  })
+
+  it.each(["application/json", "text/html"])("preserves HTTP statuses through production Nitro for %s", async (accept) => {
+    const nitroRoot = dirname(createRequire(import.meta.url).resolve("nitro/package.json"))
+    const { default: onError }: { default: NonNullable<H3Config["onError"]> } = await import(pathToFileURL(join(nitroRoot, "dist/runtime/internal/error/prod.mjs")).href)
+    const app = new H3({ onError })
+      .get("/guard", async (event) => {
+        await requireRateLimit(event, "production-guard", { limit: 1, window: "1m" })
+        return "ok"
+      })
+      .get("/check", async (event) => {
+        const [error] = await checkRateLimit(event, "production-check", { key: accept, limit: 1, window: "1m" })
+        return error ? toResponse(error) : "ok"
+      })
+    const get = (path: string) => app.fetch(new Request(`https://example.com${path}`, { headers: { accept } }))
+
+    expect(await get("/guard")).toMatchObject({ status: 503 })
+    expect(await get("/check")).toMatchObject({ status: 200 })
+    expect(await get("/check")).toMatchObject({ status: 429 })
   })
 
   it("isolates budgets by stable ID", async () => {
@@ -139,7 +163,7 @@ describe("managed Rate Limit guard", () => {
 
     await requireRateLimit(event, "uploads", { limit: 1, window: "1m" })
     await expect(requireRateLimit(event, "uploads", { limit: 1, window: "1m" })).rejects.toMatchObject({ status: 429 })
-    await expect(requireRateLimit(event, "searches", { limit: 1, window: "1m" })).resolves.toMatchObject({ allowed: true })
+    await expect(requireRateLimit(event, "searches", { limit: 1, window: "1m" })).resolves.toMatchObject({ limit: expect.any(Number) })
   })
 
   it("shares counters for equivalent normalized windows", async () => {
@@ -159,7 +183,7 @@ describe("managed Rate Limit guard", () => {
 
     await requireRateLimit(event, "uploads", { limit: 1, window: "1m" })
     await expect(requireRateLimit(event, "uploads", { limit: 1, window: "1m" })).rejects.toMatchObject({ status: 429 })
-    await expect(requireRateLimit(event, "uploads", { limit: 2, window: "1m" })).resolves.toMatchObject({ allowed: true })
+    await expect(requireRateLimit(event, "uploads", { limit: 2, window: "1m" })).resolves.toMatchObject({ limit: expect.any(Number) })
   })
 
   it("shares named policy counters between guard, inspection, and reset", async () => {
@@ -191,7 +215,7 @@ describe("managed Rate Limit guard", () => {
     await requireRateLimit(event, "uploads", { key: "user", limit: 1, window: "1m" })
     setRateLimitRuntimeConfig({ driver: "memory" })
     await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ status: "unused" })
-    await expect(requireRateLimit(event, "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject({ allowed: true })
+    await expect(requireRateLimit(event, "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject({ limit: expect.any(Number) })
     await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ counters: [{ used: 1 }] })
   })
 
@@ -235,7 +259,7 @@ describe("managed Rate Limit guard", () => {
     expect(limited).toMatchObject({ status: 429 })
     expect(limited.headers?.get("Retry-After")).toBe("30")
     await expect(checkRateLimit(request, "request-checks", { limit: 1, window: "1m" }))
-      .resolves.toMatchObject([{ code: "RATE_LIMIT_R0013" }, undefined])
+      .resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE" }, undefined])
   })
 
   it("shares a budget across equivalent decimal windows", async () => {
@@ -243,9 +267,9 @@ describe("managed Rate Limit guard", () => {
     vi.spyOn(Date, "now").mockReturnValue(30_000)
 
     await expect(checkRateLimit(request, "decimal-window", { key: "user", limit: 1, window: "2.007 seconds" }))
-      .resolves.toMatchObject([undefined, { allowed: true }])
+      .resolves.toMatchObject([undefined, {}])
     await expect(checkRateLimit(request, "decimal-window", { key: "user", limit: 1, window: "2007ms" }))
-      .resolves.toMatchObject([undefined, { allowed: false }])
+      .resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
   })
 
   it("reads the Cloudflare address header and the active bindings for a Web Request", async () => {
@@ -269,10 +293,10 @@ describe("managed Rate Limit guard", () => {
       const name = `request-metadata-${property}-${inherited}`
       const options = { key: "user", limit: 1, window: "1m" } as const
 
-      await expect(checkRateLimit(request, name, options)).resolves.toMatchObject([undefined, { allowed: true }])
+      await expect(checkRateLimit(request, name, options)).resolves.toMatchObject([undefined, {}])
       await expect(requireRateLimit(request, name, options)).rejects.toMatchObject({ status: 429 })
       await expect(checkRateLimit(request, name, { limit: 1, window: "1m" }))
-        .resolves.toMatchObject([{ code: "RATE_LIMIT_R0013" }, undefined])
+        .resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE" }, undefined])
     }
   })
 
@@ -366,17 +390,21 @@ describe("managed Rate Limit guard", () => {
       key: "user",
       limit: 1,
       window: "1m",
-    })).resolves.toMatchObject({ allowed: true, reason: "unavailable" })
+    })).resolves.toMatchObject({ cause: expect.any(Error) })
   })
 
-  it("does not translate a missing binding into an H3 response", async () => {
+  it("throws an H3 503 with the missing binding diagnostic", async () => {
     setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
 
     await expect(requireRateLimit(Object.assign(requestEvent("192.0.2.5"), { env: {} }), "missing-binding", {
       key: "user",
       limit: 1,
       window: "1m",
-    })).rejects.toThrow("was not found on the request event")
+    })).rejects.toMatchObject({
+      data: { code: "RATE_LIMIT_UNAVAILABLE" },
+      message: expect.stringContaining("is not on the request"),
+      status: 503,
+    })
   })
 })
 
@@ -387,8 +415,8 @@ describe("Rate Limit refund", () => {
 
     const decision = await requireRateLimit(event, "tutor", policy)
     await expect(requireRateLimit(event, "tutor", policy)).rejects.toMatchObject({ status: 429 })
-    await expect(decision.refund()).resolves.toEqual({ status: "refunded" })
-    await expect(requireRateLimit(event, "tutor", policy)).resolves.toMatchObject({ allowed: true })
+    await expect(decision.refund()).resolves.toEqual([undefined, undefined])
+    await expect(requireRateLimit(event, "tutor", policy)).resolves.toMatchObject({ limit: expect.any(Number) })
   })
 
   it("reports the Cloudflare binding as unsupported and calls it only to consume", async () => {
@@ -396,7 +424,7 @@ describe("Rate Limit refund", () => {
     const limit = vi.fn(async () => ({ success: true }))
     const [, decision] = await checkRateLimit(cloudflareEvent("uploads", { limit }), "uploads", { key: "user", limit: 1, window: "1m" })
 
-    await expect(decision!.refund()).resolves.toMatchObject({ status: "unsupported" })
+    await expect(decision!.refund()).resolves.toMatchObject([{ code: "RATE_LIMIT_OPERATION_UNSUPPORTED" }, undefined])
     expect(limit).toHaveBeenCalledTimes(1)
   })
 
@@ -409,23 +437,23 @@ describe("Rate Limit refund", () => {
     const policy = { limit: 1, window: "1d" } as const
 
     const [, production] = await checkRateLimit(event, "tutor", policy)
-    expect(production).toMatchObject({ allowed: true, remaining: 0 })
-    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
-    await expect(production!.refund()).resolves.toEqual({ status: "refunded" })
+    expect(production).toMatchObject({ remaining: 0 })
+    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
+    await expect(production!.refund()).resolves.toEqual([undefined, undefined])
     const counter = durableObjectRateLimitDriver({ binding: env[rateLimitDurableObjectBinding], namespace: "production" })
     await expect(counter.peek({ key: "198.51.100.7", limit: 1, name: "tutor", windowMs: 86_400_000 })).resolves.toEqual([undefined, expect.objectContaining({ remaining: 1, used: 1 })])
     expect(limit).not.toHaveBeenCalled()
     deploy("staging")
     const [, staging] = await checkRateLimit(event, "tutor", policy)
-    expect(staging).toMatchObject({ allowed: true, remaining: 0 })
-    await expect(staging!.refund()).resolves.toEqual({ status: "refunded" })
+    expect(staging).toMatchObject({ remaining: 0 })
+    await expect(staging!.refund()).resolves.toEqual([undefined, undefined])
     deploy("production")
     await runWithActiveCloudflareEnv(env, async () => {
       await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ remaining: 1, used: 1 }], provider: "durable-object", status: "known" })
       await expect(peekRateLimit("uploads", "198.51.100.7")).resolves.toMatchObject({ provider: "cloudflare-binding", status: "unsupported" })
       await expect(resetRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ provider: "durable-object", status: "reset" })
     })
-    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0, used: 1 }])
+    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { remaining: 0, used: 1 }])
   })
 })
 
@@ -435,20 +463,16 @@ describe("non-throwing Rate Limit check", () => {
     const event = requestEvent("192.0.2.30")
     const policy = { limit: 2, window: "1m" } as const
 
-    await expect(checkRateLimit(event, "previews", policy)).resolves.toMatchObject([undefined, { allowed: true, limit: 2, remaining: 1 }])
-    await expect(checkRateLimit(event, "previews", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0 }])
-    await expect(checkRateLimit(event, "previews", policy)).resolves.toMatchObject([undefined, {
-      allowed: false,
-      reason: "limited",
-      retryAfter: 30,
-    }])
+    await expect(checkRateLimit(event, "previews", policy)).resolves.toMatchObject([undefined, { limit: 2, remaining: 1 }])
+    await expect(checkRateLimit(event, "previews", policy)).resolves.toMatchObject([undefined, { remaining: 0 }])
+    await expect(checkRateLimit(event, "previews", policy)).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined])
   })
 
   it("returns a missing Cloudflare binding as an error", async () => {
     setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const [error, decision] = await checkRateLimit(cloudflareEvent("other-binding", { limit: async () => ({ success: true }) }), "missing-binding", { key: "user", limit: 1, window: "1m" })
     expect(decision).toBeUndefined()
-    expect(error).toMatchObject({ code: "RATE_LIMIT_R0009", name: "RATE_LIMIT_R0009" })
+    expect(error).toMatchObject({ code: "RATE_LIMIT_UNAVAILABLE", status: 503 })
   })
 
   it("shares counters with requireRateLimit() and peekRateLimit()", async () => {
@@ -459,20 +483,19 @@ describe("non-throwing Rate Limit check", () => {
     await requireRateLimit(event, "shared", policy)
     await expect(peekRateLimit("shared", "user")).resolves.toMatchObject({ counters: [{ used: 2 }] })
     await expect(requireRateLimit(event, "shared", policy)).rejects.toMatchObject({ status: 429 })
-    await expect(checkRateLimit(event, "shared", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
+    await expect(checkRateLimit(event, "shared", policy)).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
   })
 
-  it("reports provider unavailability as a decision", async () => {
+  it("reports provider unavailability as an error", async () => {
     setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const cause = new Error("provider unavailable")
     const event = cloudflareEvent("unavailable-previews", { limit: async () => { throw cause } })
 
     const [error, closed] = await checkRateLimit(event, "unavailable-previews", { failure: "deny", key: "user", limit: 1, window: "1m" })
-    expect(error).toBeUndefined()
-    expect(closed).toMatchObject({ allowed: false, reason: "unavailable" })
-    expect(closed?.cause).toBeDefined()
+    expect(closed).toBeUndefined()
+    expect(error).toMatchObject({ cause, code: "RATE_LIMIT_UNAVAILABLE" })
     await expect(checkRateLimit(event, "unavailable-previews", { failure: "allow", key: "user", limit: 1, window: "1m" }))
-      .resolves.toMatchObject([undefined, { allowed: true, reason: "unavailable" }])
+      .resolves.toMatchObject([undefined, { cause: expect.anything() }])
   })
 
   it("still throws for invalid options", async () => {
@@ -554,10 +577,10 @@ describe("Rate Limit refusals on the request's wide event", () => {
     const log = createRequestLogger()
     Object.assign(event.req, { context: { log } })
     const policy = { key: "private-key", limit: 1, window: "2m" } as const
-    await expect(checkRateLimit(event, "uploads", policy)).resolves.toMatchObject([undefined, { allowed: true }])
-    await expect(checkRateLimit(event, "uploads", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
+    await expect(checkRateLimit(event, "uploads", policy)).resolves.toMatchObject([undefined, {}])
+    await expect(checkRateLimit(event, "uploads", policy)).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
     await expect(checkRateLimit(event, "previews", { failure: "allow", key: "private-key", limit: 1, window: "1m" }))
-      .resolves.toMatchObject([undefined, { allowed: true, reason: "unavailable" }])
+      .resolves.toMatchObject([undefined, { cause: expect.anything() }])
 
     expect(log.emit()?.rateLimit).toEqual([
       { name: "uploads", limit: 1, window: "2m", driver: "durable-object", keySource: "option", allowed: false, reason: "limited", retryAfter: 90 },
