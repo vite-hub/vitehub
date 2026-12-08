@@ -159,7 +159,7 @@ The status describes this handle only. It cannot tell whether a Sandbox that ano
 To run the same routes on another host, change the `driver` line. Each remote driver needs more than the line:
 
 - Vercel: install `@vercel/sandbox` and set the Vercel credentials. On Vercel, `useSandbox()` then needs no `driver`.
-- Cloudflare: the `SANDBOX` Durable Object binding must exist. Set `sandboxTask: { driver: 'cloudflare' }` on the `cloudflare` host, so that ViteHub generates the Container and the binding. [Hosts](/docs/sandbox/hosts) lists the setup and what each driver can do.
+- Cloudflare: the `SANDBOX` Durable Object binding must exist. Set `sandbox: { tasks: { driver: 'cloudflare' } }` on the `cloudflare` host, so that ViteHub generates the Container and the binding. [Hosts](/docs/sandbox/hosts) lists the setup and what each driver can do.
 
 ::
 

@@ -55,7 +55,7 @@ describe("@vite-hub/source local file sources", () => {
     const bytes = Uint8Array.from({ length: size }, (_, index) => index % 256)
     await writeFile(join(root, "bytes.bin"), bytes)
     const reader = useSource(file("bytes.bin"), { rootDir: root })
-    const content = await reader.read("bytes.bin", { encoding: "binary" })
+    const [, content = new Uint8Array()] = await reader.read("bytes.bin", { encoding: "binary" })
 
     expect(content).toEqual(bytes)
     expect(content.buffer.byteLength).toBe(size)
@@ -124,17 +124,17 @@ describe("@vite-hub/source local file sources", () => {
       readme: markdown({ path: "docs/README.md", workspacePath: "README.md" }),
     })
 
-    await expect(useSource("docs", { rootDir: root }).keys()).resolves.toEqual([
+    await expect(useSource("docs", { rootDir: root }).keys()).resolves.toEqual([undefined, [
       "docs/guide.md",
       "docs/README.md",
-    ])
-    await expect(useSource("readme", { rootDir: root }).get("README.md")).resolves.toMatchObject({
+    ]])
+    await expect(useSource("readme", { rootDir: root }).get("README.md")).resolves.toMatchObject([undefined, {
       mediaType: "text/markdown",
-    })
+    }])
     await expect(useSource("readme", { rootDir: root }).read("missing.md" as any))
-      .rejects.toThrow("file could not find")
+      .resolves.toMatchObject([{ why: expect.stringContaining("file could not find") }, undefined])
     await expect(useSource("docs", { rootDir: root }).read("../package.json" as any))
-      .rejects.toThrow("glob could not find")
+      .resolves.toMatchObject([{ why: expect.stringContaining("glob could not find") }, undefined])
   })
 
   it("keeps a prepared glob listing local to each reader", async () => {
@@ -142,17 +142,17 @@ describe("@vite-hub/source local file sources", () => {
     await writeFile(join(root, "first.md"), "# First\n")
     const docs = glob({ include: "**/*.md" })
     const first = useSource(docs, { rootDir: root })
-    await expect(first.keys()).resolves.toEqual(["first.md"])
+    await expect(first.keys()).resolves.toEqual([undefined, ["first.md"]])
 
     await writeFile(join(root, "second.md"), "# Second\n")
     const second = useSource(docs, { rootDir: root })
-    await expect(second.keys()).resolves.toEqual(["first.md", "second.md"])
+    await expect(second.keys()).resolves.toEqual([undefined, ["first.md", "second.md"]])
 
-    await expect(first.keys()).resolves.toEqual(["first.md"])
-    await expect(first.items()).resolves.toMatchObject([{ key: "first.md" }])
-    await expect(first.get("second.md")).rejects.toThrow("glob could not find")
-    await expect(first.meta("second.md")).rejects.toThrow("glob could not find")
-    await expect(second.read("second.md")).resolves.toBe("# Second\n")
+    await expect(first.keys()).resolves.toEqual([undefined, ["first.md"]])
+    await expect(first.items()).resolves.toMatchObject([undefined, [{ key: "first.md" }]])
+    await expect(first.get("second.md")).resolves.toMatchObject([{ why: expect.stringContaining("glob could not find") }, undefined])
+    await expect(first.meta("second.md")).resolves.toMatchObject([{ why: expect.stringContaining("glob could not find") }, undefined])
+    await expect(second.read("second.md")).resolves.toEqual([undefined, "# Second\n"])
   })
 
   it("resolves relative glob cwd from the source root", async () => {
@@ -183,9 +183,9 @@ describe("@vite-hub/source local file sources", () => {
       docs: glob({ cwd: ".", include: "**/*.md" }),
     })
 
-    await expect(useSource("docs", { rootDir: root, sourceRootDir: sourceRoot }).keys()).resolves.toEqual([
+    await expect(useSource("docs", { rootDir: root, sourceRootDir: sourceRoot }).keys()).resolves.toEqual([undefined, [
       "docs/workspace.md",
-    ])
+    ]])
   })
 
   it("uses ignore, dot, prefix, and cwd boundary options for glob providers", async () => {

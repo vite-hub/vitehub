@@ -99,7 +99,7 @@ async function build(modules: unknown[]): Promise<string> {
   await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * 1-5', run() {} })\n")
   const options = {
     agent: false, auth: false, blob: false, database: false, env: false, host: "cloudflare", kv: false, queue: false,
-    rateLimit: false, realtime: false, sandboxTask: false, schedule: true, workflow: false, workspace: false,
+    rateLimit: false, realtime: false, sandbox: { tasks: false }, schedule: true, workflow: false, workspace: false,
   } as const
   const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
   const builder = await createBuilder({ cacheDir: `${root}.vite-cache`, logLevel: "silent", nitro: { modules }, plugins: [vitehub(options), nitro()], root } as never)
