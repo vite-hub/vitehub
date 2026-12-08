@@ -1,22 +1,37 @@
 import discoveredRegistry, { enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
 import { isPlainObject } from "@vite-hub/internal/object"
+import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { createChannel, runChannelHandler } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"
 
+import type { ChannelCapabilities } from "../capabilities.ts"
 import type { CreateChannelOptions } from "../client.ts"
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelPullOptions } from "../types.ts"
-import type {
-  ChannelDefinitionInboundEvent,
-  ChannelDefinitionMessage,
-  ChannelDefinitionName,
-  ChannelDefinitionSendOptions,
-  ChannelRegistryDefinition,
-} from "../registry-types.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions } from "../types.ts"
+import type { ChannelDefinitionClient, ChannelDefinitionName, ChannelRegistryDefinition } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
 let registryOverride: { agentChannel?: AgentChannelLoader, options: CreateChannelOptions, registry: ChannelDefinitionRegistry } | undefined
-let channels = new Map<string, Promise<ChannelClient<unknown, unknown, unknown>>>()
+let channels = new Map<string, Promise<ChannelClient<unknown, unknown, unknown, unknown>>>()
+const loaded = new Map<string, ChannelClient<unknown, unknown, unknown, unknown>>()
+
+const notLoaded = "The Channel has not loaded yet. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
+
+const unloadedCapabilities: ChannelCapabilities = defineDriverCapabilities("unknown", {
+  send: false,
+  pull: false,
+  thread: false,
+  update: false,
+  delete: false,
+  react: false,
+}, {
+  send: notLoaded,
+  pull: notLoaded,
+  thread: notLoaded,
+  update: notLoaded,
+  delete: notLoaded,
+  react: notLoaded,
+})
 
 /**
  * Replaces the discovered Channels, and the Channels that Agents define inline, for tests and custom hosts. `options`
@@ -25,6 +40,7 @@ let channels = new Map<string, Promise<ChannelClient<unknown, unknown, unknown>>
 export function setChannelRuntimeRegistry(registry: ChannelDefinitionRegistry | undefined, loadAgentChannel?: AgentChannelLoader, options: CreateChannelOptions = {}): void {
   registryOverride = registry ? { registry, options, ...(loadAgentChannel ? { agentChannel: loadAgentChannel } : {}) } : undefined
   channels = new Map()
+  loaded.clear()
 }
 
 function getChannelOptions(): CreateChannelOptions {
@@ -74,9 +90,9 @@ async function resolveDefinition(name: string): Promise<ChannelDefinition> {
   return definition
 }
 
-async function resolveChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown>> {
+async function resolveChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown, unknown>> {
   // SAFETY: A discovered Channel has one adapter; useChannel() types its message and send options from the registry.
-  return createChannel(name, await resolveDefinition(name), getChannelOptions()) as ChannelClient<unknown, unknown, unknown>
+  return createChannel(name, await resolveDefinition(name), getChannelOptions()) as ChannelClient<unknown, unknown, unknown, unknown>
 }
 
 /**
@@ -87,11 +103,14 @@ export async function runChannelEvent(job: ChannelEventJob): Promise<void> {
   await runChannelHandler(job.channel, (await resolveDefinition(job.channel)).on, job.event)
 }
 
-function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown>> {
+function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown, unknown>> {
   const cache = channels
   const existing = cache.get(name)
   if (existing) return existing
-  const pending = resolveChannel(name).catch((cause: unknown) => {
+  const pending = resolveChannel(name).then((channel) => {
+    if (cache === channels) loaded.set(name, channel)
+    return channel
+  }, (cause: unknown) => {
     if (cache.get(name) === pending) cache.delete(name)
     throw cause
   })
@@ -104,19 +123,52 @@ function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unkn
  * such as `defineAgent({ channels: { slack: slack() } })`. `send()` and `receive()` work from any server code, such as a
  * Schedule or a Daemon.
  */
-export function useChannel<const TName extends ChannelDefinitionName>(name: TName): ChannelClient<ChannelDefinitionSendOptions<ChannelRegistryDefinition<TName>>, ChannelDefinitionMessage<ChannelRegistryDefinition<TName>>, ChannelDefinitionInboundEvent<ChannelRegistryDefinition<TName>>>
+export function useChannel<const TName extends ChannelDefinitionName>(name: TName): ChannelDefinitionClient<ChannelRegistryDefinition<TName>>
 export function useChannel<
   TName extends string,
->(name: string extends TName ? TName : never): ChannelClient<Record<string, unknown> | undefined, string | object, unknown>
-export function useChannel(name: string): ChannelClient<unknown, unknown, unknown> {
+>(name: string extends TName ? TName : never): ChannelClient<Record<string, unknown> | undefined, string | object, unknown, Record<string, unknown> | undefined>
+export function useChannel(name: string): ChannelClient<unknown, unknown, unknown, unknown> {
   if (typeof name !== "string" || name.trim().length === 0) {
     throw channelsErrorDiagnostics.CHANNELS_R0003({ message: "`useChannel()` requires a non-empty channel name." })
   }
 
+  const onMessage = async (id: string, options: unknown, run: (message: ChannelMessageHandle<unknown>) => Promise<ChannelMessageOutcome>): Promise<ChannelMessageOutcome> => {
+    let channel: ChannelClient<unknown, unknown, unknown, unknown>
+    try {
+      channel = await resolveCachedChannel(name)
+    }
+    catch (cause) {
+      return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
+    }
+    return await run(channel.message(id, options))
+  }
+
   return {
     name,
+    get capabilities() {
+      return loaded.get(name)?.capabilities ?? unloadedCapabilities
+    },
+    get capabilitiesLoaded() {
+      return loaded.has(name)
+    },
+    async loadCapabilities() {
+      try {
+        return [undefined, (await resolveCachedChannel(name)).capabilities]
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
+      }
+    },
+    message(id: string, options?: unknown) {
+      return {
+        id,
+        update: async (message: unknown) => await onMessage(id, options, handle => handle.update(message)),
+        delete: async () => await onMessage(id, options, handle => handle.delete()),
+        react: async (emoji: string) => await onMessage(id, options, handle => handle.react(emoji)),
+      }
+    },
     async send(message: unknown, options?: ChannelDeliveryOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown>
+      let channel: ChannelClient<unknown, unknown, unknown, unknown>
       try {
         channel = await resolveCachedChannel(name)
       }
@@ -126,7 +178,7 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
       return await channel.send(message, options)
     },
     async receive(event: unknown) {
-      let channel: ChannelClient<unknown, unknown, unknown>
+      let channel: ChannelClient<unknown, unknown, unknown, unknown>
       try {
         channel = await resolveCachedChannel(name)
       }
@@ -136,7 +188,7 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
       return await channel.receive(event)
     },
     async pull(options?: ChannelPullOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown>
+      let channel: ChannelClient<unknown, unknown, unknown, unknown>
       try {
         channel = await resolveCachedChannel(name)
       }

@@ -8,7 +8,9 @@
  */
 import type { TelegramAdapterConfig } from "@chat-adapter/telegram"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
+import { defineDriverCapabilities, inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import type { ChannelEvent } from "@vite-hub/channels"
+import { discordCapabilities, slackCapabilities, teamsCapabilities, telegramCapabilities, type ChannelCapabilities } from "@vite-hub/channels/capabilities"
 import type { Adapter, AdapterPostableMessage, FileUpload } from "chat"
 import { createHash } from "node:crypto"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -125,19 +127,12 @@ export interface ChatSendOptions {
   thread?: { key: string, root?: ChatMessage }
   /** A send with an `idempotencyKey` that ViteHub already sent to the recipient returns the stored receipt and posts nothing. */
   idempotencyKey?: string
-  /**
-   * With `idempotencyKey`, edits the message stored for the key to this message and returns its receipt.
-   * Without a stored receipt, ViteHub posts as usual. Use it to keep one message current.
-   */
-  update?: boolean
-  /**
-   * The `idempotencyKey` of an earlier send to the same `recipient` and `thread`. Requires `idempotencyKey`. After this
-   * send posts or edits its message, ViteHub deletes the message stored for `replace` and removes its receipt. Without a
-   * stored receipt, ViteHub deletes nothing, so a repeated send is safe. Use it to remove a temporary message, such as
-   * "Drafting…", when the final message is posted as a new message. A channel thread root cannot be replaced: this
-   * throws a TypeError before posting or editing. Set `thread.root` on the first send so the temporary message is a reply.
-   */
-  replace?: string
+}
+
+/** The options of `useChannel(name).message(id, options)` for every chat Channel. */
+export interface ChatMessageOptions {
+  /** The `recipient` of the send receipt: the Chat SDK thread ID that holds the message. */
+  recipient: string | { user: string }
 }
 
 /**
@@ -163,7 +158,16 @@ export type TeamsChatMessage = ChatMessage | TeamsAdaptiveCardMessage
 /** An outbound connector that sends through a Chat SDK adapter. */
 export interface ChatConnector<TMessage = ChatMessage> {
   /** Resolves without `id` when the platform posted the message but returned no ID. Such a message cannot be edited or deleted. */
-  send: (message: TMessage, options: ChatSendOptions, beforePost?: () => Promise<void>) => Promise<{ id?: string }>
+  send: (message: TMessage, options: ChatSendOptions, beforePost?: () => Promise<void>) => Promise<ChatSendReceipt>
+  update: (id: string, message: TMessage, options: ChatMessageOptions) => Promise<{ id: string }>
+  delete: (id: string, options: ChatMessageOptions) => Promise<void>
+  react: (id: string, emoji: string, options: ChatMessageOptions) => Promise<void>
+}
+
+/** What a chat send returns: the message ID, and the `recipient` to pass to `message(id, { recipient })`. */
+export interface ChatSendReceipt {
+  id?: string
+  recipient: string
 }
 
 type TelegramChannelValue<T, TRuntimeConfig extends AgentRuntimeConfig> =
@@ -368,13 +372,8 @@ function postReceipt(sent: { id?: string }): ConnectorReceipt {
   return sent.id ? { id: sent.id } : { posted: true }
 }
 
-function sendResult(receipt: ConnectorReceipt): { id?: string } {
-  return "id" in receipt ? { id: receipt.id } : {}
-}
-
-function requireReceiptId(receipt: ConnectorReceipt, label: string): string {
-  if ("id" in receipt) return receipt.id
-  throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_ID_MISSING({ label, root: false })
+function sendResult(receipt: ConnectorReceipt, recipient: string): ChatSendReceipt {
+  return "id" in receipt ? { id: receipt.id, recipient } : { recipient }
 }
 
 interface ChatConnectorPlatform {
@@ -383,28 +382,26 @@ interface ChatConnectorPlatform {
   thread?: {
     isChannel: (adapter: Adapter, recipient: string) => boolean
     rootThreadId: (adapter: Adapter, recipient: string, root: { id: string, threadId: string }) => string
-    rootMessageId: (adapter: Adapter, threadId: string) => string | undefined
   }
   isNotFound: (error: unknown) => boolean
 }
 
-async function deleteConnectorReceipt(platform: ChatConnectorPlatform, adapter: Adapter, kv: ConnectorKV, receiptKey: string, threadId: string): Promise<void> {
-  const stored = storedReceipt(await connectorKVGet(kv, receiptKey))
-  if (!stored) return
-  const id = requireReceiptId(stored, platform.label)
-  try {
-    await adapter.deleteMessage(threadId, id)
-  }
-  catch (error) {
-    if (!(isRuntimeRecord(error) && error.code === "NOT_FOUND") && !platform.isNotFound(error)) throw error
-  }
-  const [error] = await kv.delete(receiptKey)
-  if (error) throw error
-}
 
 function chatPostable(message: TeamsChatMessage): AdapterPostableMessage {
   // SAFETY: Only `teams()` sends `TeamsAdaptiveCardMessage`, and the Teams adapter takes it in place of a Chat SDK message.
   return typeof message === "string" ? { markdown: message } : message as AdapterPostableMessage
+}
+
+function connectorRecipient(to: unknown, label: string): string {
+  const recipient = isRuntimeRecord(to) && typeof to.user === "string" && to.user ? `user:${to.user}` : to
+  if (typeof recipient !== "string" || !recipient) throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_MISSING({ label })
+  return recipient
+}
+
+async function target(chat: Adapter, recipient: string, label: string): Promise<string> {
+  if (!recipient.startsWith("user:")) return recipient
+  if (!chat.openDM) throw agentDiagnostics.AGENT_CONNECTOR_ADAPTER_UNSUPPORTED({ label, action: "open direct messages" })
+  return await chat.openDM(recipient.slice(5))
 }
 
 function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => MaybePromise<Adapter>): ChatConnector<TeamsChatMessage> {
@@ -420,44 +417,26 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
     return adapter
   }
   return {
-    async send(message, { recipient: to, thread, idempotencyKey, update, replace }, beforePost) {
-      const recipient = isRuntimeRecord(to) && typeof to.user === "string" && to.user ? `user:${to.user}` : to
-      if (typeof recipient !== "string" || !recipient) throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_MISSING({ label })
+    async send(message, { recipient: to, thread, idempotencyKey }, beforePost) {
+      const recipient = connectorRecipient(to, label)
       if (thread !== undefined && (!isRuntimeRecord(thread) || typeof thread.key !== "string" || !thread.key)) throw agentDiagnostics.AGENT_CONNECTOR_THREAD_KEY_MISSING({ label })
-      if (replace !== undefined && (typeof replace !== "string" || !replace || !idempotencyKey || replace === idempotencyKey)) {
-        throw agentDiagnostics.AGENT_CONNECTOR_REPLACE_INVALID({ label })
-      }
       const chat = await useAdapter()
-      if (replace && !chat.deleteMessage) throw agentDiagnostics.AGENT_CONNECTOR_ADAPTER_UNSUPPORTED({ label, action: "delete messages" })
       if (!thread) {
-        const target = async () => {
-          if (!recipient.startsWith("user:")) return recipient
-          if (!chat.openDM) throw agentDiagnostics.AGENT_CONNECTOR_ADAPTER_UNSUPPORTED({ label, action: "open direct messages" })
-          return await chat.openDM(recipient.slice(5))
-        }
         const post = async () => {
           await beforePost?.()
-          return postReceipt(await chat.postMessage(await target(), chatPostable(message)))
+          return postReceipt(await chat.postMessage(await target(chat, recipient, label), chatPostable(message)))
         }
-        if (!idempotencyKey) return sendResult(await post())
+        if (!idempotencyKey) return sendResult(await post(), recipient)
         const kv = await connectorKV(name)
-        const receiptKeyFor = (key: string) => `${name}:messages:${connectorHash(`${recipient}\0${key}`)}`
-        const receiptKey = receiptKeyFor(idempotencyKey)
+        const receiptKey = `${name}:messages:${connectorHash(`${recipient}\0${idempotencyKey}`)}`
         const receipt = await withConnectorLock(receiptKey, async () => {
           const stored = storedReceipt(await connectorKVGet(kv, receiptKey))
-          if (stored) {
-            if (update) await chat.editMessage(await target(), requireReceiptId(stored, label), chatPostable(message))
-            return stored
-          }
+          if (stored) return stored
           const receipt = await post()
           await connectorKVSet(kv, receiptKey, receipt)
           return receipt
         })
-        if (replace) {
-          const replacedKey = receiptKeyFor(replace)
-          await withConnectorLock(replacedKey, async () => await deleteConnectorReceipt(platform, chat, kv, replacedKey, await target()))
-        }
-        return sendResult(receipt)
+        return sendResult(receipt, recipient)
       }
       const threads = platform.thread
       if (!threads) throw agentDiagnostics.AGENT_CONNECTOR_THREAD_UNSUPPORTED({ name })
@@ -469,52 +448,57 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
       const kv = await connectorKV(name)
       const key = `${name}:threads:${connectorHash(`${recipient}\0${thread.key}`)}`
       const receiptKey = idempotencyKey ? `${key}:messages:${connectorHash(idempotencyKey)}` : undefined
-      const replacedKey = replace ? `${key}:messages:${connectorHash(replace)}` : undefined
-      const receipt = await withConnectorLock(key, async () => {
+      return await withConnectorLock(key, async () => {
         const stored = receiptKey ? storedReceipt(await connectorKVGet(kv, receiptKey)) : undefined
         const savedRoot = await connectorKVGet(kv, `${key}:root`)
         let threadId = typeof savedRoot?.threadId === "string" ? savedRoot.threadId : undefined
-        if (replacedKey && threadId) {
-          const replaced = await connectorKVGet(kv, replacedKey)
-          if (typeof replaced?.id === "string" && threads.rootMessageId(chat, threadId) === replaced.id) {
-            throw agentDiagnostics.AGENT_CONNECTOR_REPLACE_THREAD_ROOT({ label })
-          }
-        }
-        if (stored) {
-          if (update && threadId) await chat.editMessage(threadId, requireReceiptId(stored, label), chatPostable(message))
-          return stored
-        }
+        if (stored) return sendResult(stored, threadId ?? recipient)
         await beforePost?.()
         if (!threadId) {
           const root = await postChannelMessage(recipient, chatPostable(thread.root ?? message))
-          if (!root.id) throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_ID_MISSING({ label, root: true })
+          if (!root.id) throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_ID_MISSING({ label })
           threadId = threads.rootThreadId(chat, recipient, root)
           await connectorKVSet(kv, `${key}:root`, { threadId })
           if (thread.root === undefined) {
             if (receiptKey) await connectorKVSet(kv, receiptKey, { id: root.id })
-            return { id: root.id }
+            return { id: root.id, recipient: threadId }
           }
         }
         const sent = postReceipt(await chat.postMessage(threadId, chatPostable(message)))
         if (receiptKey) await connectorKVSet(kv, receiptKey, sent)
-        return sent
+        return sendResult(sent, threadId)
       })
-      if (replacedKey) {
-        await withConnectorLock(key, async () => {
-          const savedRoot = await connectorKVGet(kv, `${key}:root`)
-          if (typeof savedRoot?.threadId === "string") await deleteConnectorReceipt(platform, chat, kv, replacedKey, savedRoot.threadId)
-        })
+    },
+    async update(id, message, { recipient }) {
+      const chat = await useAdapter()
+      const edited = await chat.editMessage(await target(chat, connectorRecipient(recipient, label), label), id, chatPostable(message))
+      return { id: edited.id || id }
+    },
+    async delete(id, { recipient }) {
+      const chat = await useAdapter()
+      try {
+        await chat.deleteMessage(await target(chat, connectorRecipient(recipient, label), label), id)
       }
-      return sendResult(receipt)
+      catch (error) {
+        if (!(isRuntimeRecord(error) && error.code === "NOT_FOUND") && !platform.isNotFound(error)) throw error
+      }
+    },
+    async react(id, emoji, { recipient }) {
+      const chat = await useAdapter()
+      await chat.addReaction(await target(chat, connectorRecipient(recipient, label), label), id, emoji)
     },
   }
 }
 
 /** A chat adapter that also sends: `useChannel(name).send(message, options)` posts through it. */
 export type ChatChannelAdapter<TChannel, TMessage = ChatMessage> = TChannel & {
-  send: (message: TMessage, options: ChatSendOptions) => Promise<{ id?: string }>
-  sendPaced: (message: TMessage, options: ChatSendOptions, beforePost: () => Promise<void>) => Promise<{ id?: string }>
-  /** The connector keeps `idempotencyKey` per recipient for `update` and `replace`, so Channels passes it through. */
+  readonly channelCapabilities: ChannelCapabilities
+  send: (message: TMessage, options: ChatSendOptions) => Promise<ChatSendReceipt>
+  sendPaced: (message: TMessage, options: ChatSendOptions, beforePost: () => Promise<void>) => Promise<ChatSendReceipt>
+  update: (id: string, message: TMessage, options: ChatMessageOptions) => Promise<{ id: string }>
+  delete: (id: string, options: ChatMessageOptions) => Promise<void>
+  react: (id: string, emoji: string, options: ChatMessageOptions) => Promise<void>
+  /** The connector keeps `idempotencyKey` per recipient, so Channels passes it through. */
   readonly handlesIdempotencyKey: true
   /**
    * Only a type: it gives `on: { mention }` its `event.data`. The chat adapters do not read raw events, so
@@ -523,11 +507,16 @@ export type ChatChannelAdapter<TChannel, TMessage = ChatMessage> = TChannel & {
   receive?: (event: ChannelEvent<ChatMention>) => ChannelEvent<ChatMention>
 }
 
-function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: TChannel, createConnector: () => ChatConnector<TMessage>): ChatChannelAdapter<TChannel, TMessage> {
+function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: TChannel, channelCapabilities: ChannelCapabilities, createConnector: () => ChatConnector<TMessage>): ChatChannelAdapter<TChannel, TMessage> {
   let connector: ChatConnector<TMessage> | undefined
+  const use = () => connector ??= createConnector()
   return Object.assign(channel, {
-    send: async (message: TMessage, options: ChatSendOptions) => await (connector ??= createConnector()).send(message, options),
-    sendPaced: async (message: TMessage, options: ChatSendOptions, beforePost: () => Promise<void>) => await (connector ??= createConnector()).send(message, options, beforePost),
+    channelCapabilities,
+    send: async (message: TMessage, options: ChatSendOptions) => await use().send(message, options),
+    sendPaced: async (message: TMessage, options: ChatSendOptions, beforePost: () => Promise<void>) => await use().send(message, options, beforePost),
+    update: async (id: string, message: TMessage, options: ChatMessageOptions) => await use().update(id, message, options),
+    delete: async (id: string, options: ChatMessageOptions) => await use().delete(id, options),
+    react: async (id: string, emoji: string, options: ChatMessageOptions) => await use().react(id, emoji, options),
     handlesIdempotencyKey: true as const,
   })
 }
@@ -572,7 +561,6 @@ const teamsConnectorPlatform: ChatConnectorPlatform = {
   thread: {
     isChannel: (adapter, recipient) => !/;messageid=/.test(decodeTeamsThread(adapter, recipient).conversationId),
     rootThreadId: teamsRootThreadId,
-    rootMessageId: (adapter, threadId) => /;messageid=([^;]+)$/.exec(decodeTeamsThread(adapter, threadId).conversationId)?.[1],
   },
   isNotFound: isTeamsNotFound,
 }
@@ -593,7 +581,6 @@ const slackConnectorPlatform: ChatConnectorPlatform = {
   thread: {
     isChannel: (adapter, recipient) => !decodeSlackThread(adapter, recipient).threadTs,
     rootThreadId: (adapter, recipient, root) => adapter.encodeThreadId({ channel: decodeSlackThread(adapter, recipient).channel, threadTs: root.id }),
-    rootMessageId: (adapter, threadId) => decodeSlackThread(adapter, threadId).threadTs || undefined,
   },
   isNotFound: error => isRuntimeRecord(error) && isRuntimeRecord(error.data) && error.data.error === "message_not_found",
 }
@@ -674,16 +661,35 @@ function discordChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntime
   return withChatSend(channelAdapter("discord", {
     ...options,
     adapter: discordAdapterResolver(options.adapter),
-  }), () => discordConnector({ adapter: chatSendAdapterInput<DiscordConnectorOptions["adapter"]>(options.adapter) }))
+  }), discordCapabilities, () => discordConnector({ adapter: chatSendAdapterInput<DiscordConnectorOptions["adapter"]>(options.adapter) }))
 }
 
 /** The Discord adapter. An Agent that lists the Channel answers its messages, and `useChannel(name).send()` posts to Discord. */
 export const discord: typeof discordChannel = discordChannel
 
+const slackWithoutOutbound = "Pass a Chat SDK adapter to `slack({ adapter })` to send or change messages."
+const receiveOnlySlackCapabilities = defineDriverCapabilities("slack", {
+  send: false,
+  pull: false,
+  thread: false,
+  update: false,
+  delete: false,
+  react: false,
+}, {
+  send: slackWithoutOutbound,
+  pull: inspectCapabilities(slackCapabilities)?.reasons.pull ?? "Slack pushes events to a webhook.",
+  thread: slackWithoutOutbound,
+  update: slackWithoutOutbound,
+  delete: slackWithoutOutbound,
+  react: slackWithoutOutbound,
+})
+
 function slackChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "slack", TData, TMethods>>
 function slackChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options?: AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem>): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "slack", TData, TMethods>>
 function slackChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options: AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem> = {}): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "slack", TData, TMethods>> {
-  return withChatSend(channelAdapter("slack", options), () => slackConnector({ adapter: chatSendAdapterInput<SlackConnectorOptions["adapter"]>(options.adapter)! }))
+  const adapter = chatSendAdapterInput<SlackConnectorOptions["adapter"]>(options.adapter)
+  const canSend = typeof adapter === "function" || isAdapter(adapter)
+  return withChatSend(channelAdapter("slack", options), canSend ? slackCapabilities : receiveOnlySlackCapabilities, () => slackConnector({ adapter: adapter! }))
 }
 
 /**
@@ -695,7 +701,7 @@ export const slack: typeof slackChannel = slackChannel
 function teamsChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: TeamsChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "teams", TData, TMethods>, TeamsChatMessage>
 function teamsChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options?: TeamsChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem>): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "teams", TData, TMethods>, TeamsChatMessage>
 function teamsChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options: TeamsChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> = {}): ChatChannelAdapter<AgentChannelDefinitionOf<TRuntimeConfig, "teams", TData, TMethods>, TeamsChatMessage> {
-  return withChatSend(defineMessageChannelInstructions(channelAdapter("teams", { ...options, adapter: teamsAdapterResolver(options.adapter) }), "Write formulas for Microsoft Teams as readable plain text, using words, Unicode symbols, or inline code. Teams does not render LaTeX math delimiters or Mermaid diagrams. Explain variables in short bullets; use a numbered flow instead of diagram syntax. Cite sources with descriptive Markdown links to verified URLs. Never emit native citation markers or internal source IDs. If a source URL is unavailable, name the source without inventing a link."), () => teamsConnector({ adapter: chatSendAdapterInput<TeamsConnectorOptions["adapter"]>(options.adapter) }))
+  return withChatSend(defineMessageChannelInstructions(channelAdapter("teams", { ...options, adapter: teamsAdapterResolver(options.adapter) }), "Write formulas for Microsoft Teams as readable plain text, using words, Unicode symbols, or inline code. Teams does not render LaTeX math delimiters or Mermaid diagrams. Explain variables in short bullets; use a numbered flow instead of diagram syntax. Cite sources with descriptive Markdown links to verified URLs. Never emit native citation markers or internal source IDs. If a source URL is unavailable, name the source without inventing a link."), teamsCapabilities, () => teamsConnector({ adapter: chatSendAdapterInput<TeamsConnectorOptions["adapter"]>(options.adapter) }))
 }
 
 /** The Microsoft Teams adapter. An Agent that lists the Channel answers its messages, and `useChannel(name).send()` posts to Teams. */
@@ -730,7 +736,7 @@ function telegramChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntim
     webhooks: mode === "polling"
       ? false
       : telegramWebhookDefaults(webhookOptions),
-  }), "Write the final response for Telegram. Match the language of the user's latest message. Prefer short paragraphs or bullets and keep the answer concise. Do not use Markdown tables; express rows as bullets because Telegram fallback delivery exposes table syntax. Avoid decorative emoji, redundant restatement, and generic follow-up questions. Follow the Agent's own instructions when they require a different format."), () => telegramConnector({
+  }), "Write the final response for Telegram. Match the language of the user's latest message. Prefer short paragraphs or bullets and keep the answer concise. Do not use Markdown tables; express rows as bullets because Telegram fallback delivery exposes table syntax. Avoid decorative emoji, redundant restatement, and generic follow-up questions. Follow the Agent's own instructions when they require a different format."), telegramCapabilities, () => telegramConnector({
     adapter: options.adapter
       ? chatSendAdapterInput<TelegramConnectorOptions["adapter"]>(options.adapter)
       : async () => {

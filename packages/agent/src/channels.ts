@@ -25,6 +25,7 @@ import type { AgentChannelChatRouteBody } from "./server.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import type { ChannelAdapter, ChannelDefinition, ChannelEvent, ChannelHandler, WebhookChannelAdapter } from "@vite-hub/channels"
 import { ignored } from "@vite-hub/channels"
+import { parseDuration } from "@vite-hub/runtime"
 
 import { assertWebhookRegistrationNames, channelAdapter, type AgentChannelOptions } from "./channels/channel-adapter.ts"
 import { customTitleEffectChannels } from "./channels/message-delivery.ts"
@@ -85,7 +86,9 @@ export type {
   ChatConnector,
   ChatConnectorAdapter,
   ChatMessage,
+  ChatMessageOptions,
   ChatSendOptions,
+  ChatSendReceipt,
   DiscordAdapterOptions,
   DiscordChannelOptions,
   DiscordConnectorOptions,
@@ -236,7 +239,7 @@ function webhookAdapterRegistration<TRuntimeConfig extends AgentRuntimeConfig>(w
     ...(header === undefined ? {} : { secretHeader: header }),
     ...(webhook.stateScope === undefined ? {} : { stateScope: webhook.stateScope }),
     ...(webhook.durableState === undefined ? {} : { durableState: webhook.durableState }),
-    ...(webhook.ackTimeoutMs === undefined ? {} : { ackTimeoutMs: webhook.ackTimeoutMs }),
+    ...(webhook.ackTimeout === undefined ? {} : { ackTimeoutMs: webhook.ackTimeout === false ? false : parseDuration(webhook.ackTimeout, "ackTimeout") }),
   }
 }
 

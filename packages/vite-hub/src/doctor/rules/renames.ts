@@ -315,7 +315,7 @@ function tupleOwner(r: Resolver, node: unknown, seen: Set<unknown>): TupleOwner 
   seen.add(target)
   if (isNodeType(target, "CallExpression")) {
     const entry = r.callee(target)
-    if (entry && entry.path.length === 0) return { module: entry.module, use: entry.name, path: [] }
+    if (entry) return entry.path.length === 0 ? { module: entry.module, use: entry.name, path: [] } : undefined
     const callee = unwrap(target.callee)
     const method = memberName(callee)
     return isNodeType(callee, "MemberExpression") && method ? extend(tupleOwner(r, callee.object, seen), `${method}()`) : undefined

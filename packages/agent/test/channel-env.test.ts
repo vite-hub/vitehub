@@ -1432,7 +1432,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const { discord } = await import("../src/channels.ts")
     const adapter = { applicationId: "app-id", botToken: "bot-token", publicKey: "public-key" }
     if (mode === "send") {
-      await expect(discord({ adapter }).send("Hello", { recipient: "discord:channel" })).resolves.toEqual({ id: "sent" })
+      await expect(discord({ adapter }).send("Hello", { recipient: "discord:channel" })).resolves.toMatchObject({ id: "sent" })
     } else {
       const channel = discord({ adapter })
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
@@ -1454,7 +1454,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     const { discord } = await import("../src/channels.ts")
     const adapter = { applicationId: "app-id", publicKey: "public-key" }
     if (mode === "send") {
-      await expect(discord({ adapter }).send("Hello", { recipient: "discord:channel" })).resolves.toEqual({ id: "sent" })
+      await expect(discord({ adapter }).send("Hello", { recipient: "discord:channel" })).resolves.toMatchObject({ id: "sent" })
     } else {
       const channel = discord({ adapter })
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
@@ -1470,7 +1470,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
     const { telegram } = await import("../src/channels.ts")
     const adapter = { apiBaseUrl: "https://api.telegram.org", botToken: "bot-token" }
-    await expect(telegram(adapter).send("Hello", { recipient: "telegram:chat" })).resolves.toEqual({ id: "sent" })
+    await expect(telegram(adapter).send("Hello", { recipient: "telegram:chat" })).resolves.toMatchObject({ id: "sent" })
     expect(createTelegramAdapter).toHaveBeenCalledWith(adapter)
   })
 

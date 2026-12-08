@@ -206,7 +206,7 @@ describe("defineChannel() on the Agent webhook route", () => {
   it("sends through a chat adapter", async () => {
     const postMessage = vi.fn(async () => ({ id: "ts-1", threadId: "slack:C1:" }))
     const channel = slack({ adapter: { postMessage } as never })
-    await expect(channel.send("Deploy finished.", { recipient: "slack:C1:" })).resolves.toEqual({ id: "ts-1" })
+    await expect(channel.send("Deploy finished.", { recipient: "slack:C1:" })).resolves.toMatchObject({ id: "ts-1", recipient: "slack:C1:" })
     expect(postMessage).toHaveBeenCalledWith("slack:C1:", { markdown: "Deploy finished." })
   })
 
