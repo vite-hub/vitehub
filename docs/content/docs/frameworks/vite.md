@@ -92,7 +92,7 @@ export default defineConfig({
 })
 ```
 
-When you enable a feature without its package, the build stops and prints the install command. [Add feature packages](/docs/getting-started/installation#add-feature-packages) lists the package of each feature.
+When you enable a feature without its package, the build stops and prints the install command. [Feature packages](/docs/reference/packages#packages-of-each-feature) lists the package of each feature.
 
 You can also put the options in an optional `vitehub.config.ts` in the project root. You still add `vitehub()` to `vite.config.ts`. Options in `vitehub()` win over the file. See [Config file](/docs/reference/config-file) for the merge order and `vitehub inspect config`.
 

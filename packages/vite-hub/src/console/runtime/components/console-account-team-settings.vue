@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
-import { leaveConsoleTeam, renameConsoleTeam } from "../client/account";
+import { deleteConsoleTeam, leaveConsoleTeam, listConsoleTeams, renameConsoleTeam, setConsoleTeamLogo } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
+import { ConsoleRequestError } from "../client/request";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -17,11 +18,12 @@ const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
-const canLeave = computed(() => Boolean(team.value) && !account.value?.roles.includes("owner"));
+const isOwner = computed(() => account.value?.roles.includes("owner") ?? false);
+const canLeave = computed(() => Boolean(team.value) && !isOwner.value);
 
 const sections = computed(() => [
   { id: "general", label: "General" },
-  ...(canLeave.value ? [{ id: "danger", label: "Danger zone" }] : []),
+  ...(canLeave.value || isOwner.value ? [{ id: "danger", label: "Danger zone" }] : []),
 ].map(item => ({ ...item, href: `${window.location.pathname}${item.id === "general" ? "" : `#${item.id}`}` })));
 const requested = ref(window.location.hash.slice(1));
 const section = computed(() => sections.value.some(item => item.id === requested.value) ? requested.value : "general");
@@ -45,6 +47,63 @@ async function rename(): Promise<void> {
     toast.show({ title: error instanceof Error ? error.message : "Try again." });
     renaming.value = false;
   }
+}
+
+const logo = ref("");
+const savedLogo = ref<string>();
+const logoLoadProblem = ref<string>();
+const savingLogo = ref(false);
+
+onMounted(() => {
+  void listConsoleTeams().then((teams) => {
+    const current = teams.find(item => item.id === team.value?.id);
+    if (!current) {
+      logoLoadProblem.value = "The team logo did not load. Reload the page to try again.";
+      return;
+    }
+    logo.value = savedLogo.value = current.logo ?? "";
+  }).catch((error: unknown) => {
+    logoLoadProblem.value = error instanceof ConsoleRequestError ? error.message : "The team logo did not load.";
+  });
+});
+
+async function saveLogo(): Promise<void> {
+  const submitted = logo.value.trim();
+  if (savingLogo.value || savedLogo.value === undefined || submitted === savedLogo.value) return;
+  savingLogo.value = true;
+  try {
+    await setConsoleTeamLogo(submitted);
+    savedLogo.value = submitted;
+    toast.show({ title: savedLogo.value ? "Team logo saved" : "Team logo removed" });
+  }
+  catch (error) {
+    toast.show({ title: error instanceof Error ? error.message : "Try again." });
+  }
+  savingLogo.value = false;
+}
+
+const deleting = ref(false);
+const deleteBusy = ref(false);
+const deleteProblem = ref<string>();
+
+async function deleteTeam(): Promise<void> {
+  const current = team.value;
+  if (!current || deleteBusy.value) return;
+  deleteBusy.value = true;
+  deleteProblem.value = undefined;
+  try {
+    await deleteConsoleTeam(current.id, account.value?.teams.find(item => item.id !== current.id)?.id);
+    reloadConsoleAccount();
+  }
+  catch (error) {
+    deleteProblem.value = error instanceof Error ? error.message : `${current.name} was not deleted. Try again.`;
+    deleteBusy.value = false;
+  }
+}
+
+function closeDelete(): void {
+  deleting.value = false;
+  deleteProblem.value = undefined;
 }
 
 const leaving = ref(false);
@@ -88,22 +147,64 @@ function closeLeave(): void {
         <template #footer>Only owners and admins can change it.</template>
       </ConsoleSettingsCard>
 
+      <ConsoleSettingsCard v-if="manage" title="Team logo" description="The https:// address of an image. The Console stores the address and uploads no file. Leave it empty to remove the logo.">
+        <form id="vitehub-team-settings-logo" @submit.prevent="saveLogo">
+          <ConsoleInput v-model="logo" type="url" pattern="https://.*" aria-label="Team logo address" placeholder="https://example.com/logo.png" size="md" class="w-full max-w-105" :disabled="savedLogo === undefined || savingLogo" />
+          <p v-if="logoLoadProblem" role="alert" class="mt-2 text-sm text-error">{{ logoLoadProblem }}</p>
+        </form>
+        <template #action>
+          <Button form="vitehub-team-settings-logo" data-variant="solid" data-size="sm" type="submit" :disabled="savedLogo === undefined || logo.trim() === savedLogo || savingLogo" :aria-busy="savingLogo || undefined"><Icon v-if="savingLogo" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+        </template>
+      </ConsoleSettingsCard>
+
       <ConsoleSettingsCard title="Team ID">
         <ConsoleSettingsValue label="Team ID" :value="team?.id" mono copy wrap />
       </ConsoleSettingsCard>
     </template>
 
-    <ConsoleSettingsCard
-      v-else-if="section === 'danger'"
-      title="Leave team"
-      :description="`You can no longer open the apps of ${team?.name ?? 'this team'}. An owner or admin can invite you again.`"
-      danger
+    <template v-else-if="section === 'danger'">
+      <ConsoleSettingsCard
+        v-if="isOwner"
+        title="Delete team"
+        :description="`Delete ${team?.name ?? 'this team'} for good. Its members, invitations and API keys go with it. A team with linked apps or a personal team cannot be deleted.`"
+        danger
+      >
+        <template #footer>Only owners can delete a team. This cannot be undone.</template>
+        <template #action>
+          <Button data-variant="outline" data-size="sm" @click="deleting = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">Delete team</span></Button>
+        </template>
+      </ConsoleSettingsCard>
+      <ConsoleSettingsCard
+        v-else
+        title="Leave team"
+        :description="`You can no longer open the apps of ${team?.name ?? 'this team'}. An owner or admin can invite you again.`"
+        danger
+      >
+        <template #footer>The apps of the team keep running.</template>
+        <template #action>
+          <Button data-variant="outline" data-size="sm" @click="leaving = true"><Icon name="i-lucide-log-out" data-slot="leadingIcon" /><span data-slot="label">Leave team</span></Button>
+        </template>
+      </ConsoleSettingsCard>
+    </template>
+
+    <ConsoleDialog
+      :open="deleting"
+      :title="`Delete ${team?.name ?? 'the team'}?`"
+      description="Its members, invitations and API keys are removed. This cannot be undone."
+      :dismissible="!deleteBusy"
+      :close="{ disabled: deleteBusy }"
+      @update:open="(value: boolean) => { if (!value) closeDelete(); }"
     >
-      <template #footer>The apps of the team keep running.</template>
-      <template #action>
-        <Button data-variant="outline" data-size="sm" @click="leaving = true"><Icon name="i-lucide-log-out" data-slot="leadingIcon" /><span data-slot="label">Leave team</span></Button>
+      <template v-if="deleteProblem" #body>
+        <p role="alert" class="text-sm text-error">{{ deleteProblem }}</p>
       </template>
-    </ConsoleSettingsCard>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <Button data-variant="outline" data-size="sm" :disabled="deleteBusy" @click="closeDelete"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="deleteBusy" :aria-busy="deleteBusy || undefined" @click="deleteTeam"><Icon v-if="deleteBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Delete team</span></Button>
+        </div>
+      </template>
+    </ConsoleDialog>
 
     <ConsoleDialog
       :open="leaving"

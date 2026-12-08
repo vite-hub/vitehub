@@ -484,6 +484,13 @@ describe("simulated chat Channels", () => {
     expect(hasDiscordGatewayChannel(defineAgent({ channels: { discord: discord({ adapter: true, messages: false }) }, driver: { run: () => "ok" } }))).toBe(false)
   })
 
+  it("keeps no Discord Gateway listener open for a Discord Channel that a Daemon owns", () => {
+    delete process.env[channelSimulationEnv]
+    const agent = defineAgent({ channels: { support: discord({ adapter: true }) }, driver: { run: () => "ok" } })
+    expect(hasDiscordGatewayChannel(agent, ["support"])).toBe(false)
+    expect(hasDiscordGatewayChannel(agent, ["other"])).toBe(true)
+  })
+
   it("leaves Channels alone when simulation is off", () => {
     delete process.env[channelSimulationEnv]
     expect(telegram({ mode: "polling" }).listener).toEqual({ kind: "telegram-polling" })
