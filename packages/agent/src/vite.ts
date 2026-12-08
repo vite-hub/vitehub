@@ -212,6 +212,7 @@ const netlifyAgentFunctionName = "vitehub-agent"
 const optionalAskDriverPeer = "advocaat"
 const agentPackageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\\/g, "/")
 const gatewaysPackageRoot = fileURLToPath(new URL("../../gateways/", import.meta.url)).replace(/\\/g, "/")
+const channelsPackageRoot = fileURLToPath(new URL("../../channels/", import.meta.url)).replace(/\\/g, "/")
 const optionalAgentRuntimeExternals = [
   "@anthropic-ai/claude-agent-sdk",
   "bufferutil",
@@ -249,6 +250,8 @@ function isAgentPackageImporter(importer: string | undefined): boolean {
   return isAgentModule(importer)
     || normalized.includes("/node_modules/@vite-hub/gateways/")
     || normalized.startsWith(gatewaysPackageRoot)
+    || normalized.includes("/node_modules/@vite-hub/channels/")
+    || normalized.startsWith(channelsPackageRoot)
 }
 
 function resolveNetlifyAgentBundleExternals(options: AgentGeneratedImportOptions): string[] {
@@ -3063,14 +3066,14 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         },
         {
           from: registryEntry,
-          install: "installAgentKV",
+          install: "installChannelKV",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/kv/vite")
             ? getInternalAgentOptions(agent)?.kvImport ?? frameworkOptions?.kvImport ?? "@vite-hub/kv"
             : undefined,
         },
         {
           from: registryEntry,
-          install: "installAgentServerEnv",
+          install: "installChannelServerEnv",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/env/vite") ? "#vitehub/env/server" : undefined,
         },
       ]))

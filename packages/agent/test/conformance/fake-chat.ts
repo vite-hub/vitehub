@@ -1,13 +1,13 @@
 import { vi } from "vitest"
 
-import { installAgentKV } from "../../src/internal/optional-kv.ts"
+import { installChannelKV } from "@vite-hub/channels/server/internal"
 import { trackedHandler } from "../../../channels/test/conformance/spec.ts"
 
 import type { ChannelConformanceHost } from "../../../channels/test/conformance/spec.ts"
 
 export function installFakeKV(): void {
   const store = new Map<string, unknown>()
-  installAgentKV({
+  installChannelKV({
     kv: {
       delete: async (key: string) => {
         store.delete(key)

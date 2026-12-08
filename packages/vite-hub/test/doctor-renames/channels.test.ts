@@ -81,4 +81,18 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("CHANNEL_WEBHOOK_QUEUE_STOPPED")
     expect(text).toContain("CHANNEL_WEBHOOK_QUEUE_DELIVERY_INVALID")
   })
+
+  it("reports the Channel Env readers and Telegram sync codes that moved from Agent to Channels", async () => {
+    const files = {
+      "server/utils/telegram.ts": lines(
+        "import { channelEnv, channelEnvValue } from \"vite-hub/agent/channels\"",
+        "export const env = [channelEnv, channelEnvValue]",
+        "export const port = (error: { code: string }) => error.code === \"AGENT_R0590\"",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Import `channelEnv` from `vite-hub/channels/server`.")
+    expect(text).toContain("Import `channelEnvValue` from `vite-hub/channels/server`.")
+    expect(text).toContain("CHANNEL_TELEGRAM_WEBHOOK_URL_INVALID")
+  })
 })

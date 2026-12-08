@@ -18,7 +18,7 @@ import { agentChannelOptions } from "../internal/agent-definition-options.ts"
 import { untrackedChannelWebhook } from "../internal/channel-delivery.ts"
 import { channelMessageRunId } from "../internal/channel-run-id.ts"
 import { withAgentChannelStatusDefinition, type AgentChannelStatus } from "../internal/channel-status.ts"
-import { getAgentChannelSyncDefinition, withAgentChannelSyncDefinition } from "../internal/channel-sync.ts"
+import { getChannelSyncDefinition, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { defineMessageChannelInstructions } from "../internal/channels.ts"
 import { agentEnvIdentity } from "../internal/env-identity.ts"
 import {
@@ -382,7 +382,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     clear: clearGmailSkippedMessages,
     read: readGmailChannelStatus,
   })
-  return withAgentChannelSyncDefinition<TRuntimeConfig, typeof channel>(described, {
+  return withChannelSyncDefinition<typeof channel, AgentCallbackContext<TRuntimeConfig>>(described, {
     provider: "gmail",
     async resolve(context) {
       const settings = await gmailChannelSettings(context)
@@ -436,7 +436,7 @@ export interface SyncGmailChannelResult {
  * Call it from a Schedule at least once a day: Gmail stops push notifications seven days after the last watch renewal.
  */
 export async function syncGmailChannel(channel: AgentChannelDefinition, options: SyncGmailChannelOptions = {}): Promise<SyncGmailChannelResult> {
-  const definition = getAgentChannelSyncDefinition(channel)
+  const definition = getChannelSyncDefinition(channel)
   if (channel.kind !== "gmail" || definition?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "syncGmailChannel" })
   }
@@ -464,7 +464,7 @@ export interface PollGmailChannelOptions {
  * cursor. It also renews the watch when the Pub/Sub topic is set.
  */
 export async function pollGmailChannel(channel: AgentChannelDefinition, options: PollGmailChannelOptions = {}): Promise<void> {
-  if (channel.kind !== "gmail" || getAgentChannelSyncDefinition(channel)?.provider !== "gmail") {
+  if (channel.kind !== "gmail" || getChannelSyncDefinition(channel)?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "pollGmailChannel" })
   }
   if (!channelsConsoleHost()) await (await import("#vitehub/agent/registry")).loadAgentHost()
@@ -502,7 +502,7 @@ export interface GmailChannelStatusOptions {
  * `undefined` when no Agent of the app uses the Channel.
  */
 export async function gmailChannelStatus(channel: AgentChannelDefinition, options: GmailChannelStatusOptions = {}): Promise<AgentChannelStatus | undefined> {
-  if (channel.kind !== "gmail" || getAgentChannelSyncDefinition(channel)?.provider !== "gmail") {
+  if (channel.kind !== "gmail" || getChannelSyncDefinition(channel)?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "gmailChannelStatus" })
   }
   if (!channelsConsoleHost()) await (await import("#vitehub/agent/registry")).loadAgentHost()

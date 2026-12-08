@@ -58,6 +58,26 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
     },
+    CHANNEL_TELEGRAM_REQUEST_FAILED: {
+      why: ({ method }: { method: string }) => `The Telegram ${method} request failed.`,
+      fix: "Check that the host can reach api.telegram.org, then run the sync again. Read `error.cause` for the network error.",
+    },
+    CHANNEL_TELEGRAM_REQUEST_REJECTED: {
+      why: ({ description, method, status }: { description?: string, method: string, status: number }) => `Telegram ${method} failed with HTTP ${status}${description ? `: ${description}` : ""}.`,
+      fix: "Check the Telegram bot token and the webhook URL. The message shows the Telegram status and description. A retry helps only for 429 or 5xx.",
+    },
+    CHANNEL_TELEGRAM_WEBHOOK_SECRET_INVALID: {
+      why: "The Telegram `webhookSecret` is not 1 to 256 letters, numbers, underscores, or hyphens.",
+      fix: "Set `telegram({ webhookSecret })` to 1 to 256 letters, numbers, underscores, or hyphens.",
+    },
+    CHANNEL_TELEGRAM_WEBHOOK_URL_INVALID: {
+      why: "The Telegram webhook URL does not use HTTPS on port 443, 80, 88, or 8443.",
+      fix: "Use an HTTPS origin on port 443, 80, 88, or 8443 for the Telegram webhook, such as `--url https://app.example.com`.",
+    },
+    CHANNEL_TELEGRAM_WEBHOOK_URL_MISSING: {
+      why: "Telegram webhook sync has no URL for the webhook.",
+      fix: "Pass `vitehub channels sync --url <https-origin>`, or set `vitehub({ publicUrl })`, so that the Telegram webhook gets a URL.",
+    },
     CHANNEL_TRIGGER_FAILED: {
       why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
       fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",

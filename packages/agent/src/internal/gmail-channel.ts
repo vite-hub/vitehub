@@ -14,7 +14,7 @@ import type { AgentConnectionClient } from "../capabilities/connection.ts"
 import type { ReplayChannelResult } from "../channel-replay.ts"
 import type { AgentCallbackContext, AgentChannelHistoryCollection, AgentChannelHistoryQuery, AgentChannelStateBinding, AgentHostIdentity } from "../types.ts"
 import type { AgentChannelSkippedMessage, AgentChannelStatus } from "./channel-status.ts"
-import type { AgentChannelSyncPlan, AgentChannelSyncProvider } from "./channel-sync.ts"
+import type { ChannelSyncPlan, ChannelSyncProvider } from "@vite-hub/channels/server/internal"
 
 const gmailApiBaseUrl = "https://gmail.googleapis.com/gmail/v1/users/me/"
 type GmailConnectionHistoryFactory = (context: AgentCallbackContext & { [agentEnvIdentity]: AgentHostIdentity }) => AgentChannelHistoryCollection<GmailMessage>
@@ -1525,7 +1525,7 @@ export interface GmailSyncProviderOptions {
  * Plans and applies Gmail account resources: managed labels and the push watch.
  * Gmail cannot report the current watch, so every plan with a topic renews it.
  */
-export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions): AgentChannelSyncProvider {
+export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions): ChannelSyncProvider {
   const hideUnmanaged = options.hideUnmanagedLabels === true
   return {
     resourceKey: options.resourceKey,
@@ -1547,7 +1547,7 @@ export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions
       }
     },
     mode: "account",
-    async plan({ fetch: fetchImpl }): Promise<AgentChannelSyncPlan> {
+    async plan({ fetch: fetchImpl }): Promise<ChannelSyncPlan> {
       const { create, current, hide, update } = await planLabels(options.client(fetchImpl), options.labels, hideUnmanaged)
       const changes = [
         ...create.map(name => `Create label "${name}"`),

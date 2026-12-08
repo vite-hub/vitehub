@@ -270,11 +270,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0570",
   "AGENT_R0571",
   "AGENT_R0582",
-  "AGENT_R0586",
-  "AGENT_R0587",
-  "AGENT_R0588",
-  "AGENT_R0589",
-  "AGENT_R0590",
   "AGENT_R0591",
   "AGENT_R0595",
   "AGENT_R0596",
@@ -2558,34 +2553,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0583: {
       ...dynamicError,
       fix: "Use an Agent State adapter with queuePeek() and queueReplaceHead(), or remove messages.durable or concurrency: \"steer\" from the Channel.",
-    },
-    AGENT_R0584: {
-      ...dynamicError,
-      fix: "Check that the host can reach api.telegram.org, then run the sync again. Read error.cause for the network error.",
-    },
-    AGENT_R0585: {
-      ...dynamicError,
-      fix: "Check the Telegram bot token and the webhook URL. The message shows the Telegram status and description. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0586: {
-      ...dynamicError,
-      fix: "Set telegram({ webhookSecret }) to 1 to 256 letters, numbers, underscores, or hyphens.",
-    },
-    AGENT_R0587: {
-      ...dynamicError,
-      fix: "Pass vitehub channels sync --url <https-origin>, or set vitehub({ publicUrl }), so that the Telegram webhook gets a URL.",
-    },
-    AGENT_R0588: {
-      ...dynamicError,
-      fix: "Pass vitehub channels sync --url <https-origin>, or set vitehub({ publicUrl }), so that the Telegram webhook gets a URL.",
-    },
-    AGENT_R0589: {
-      ...dynamicError,
-      fix: "Use an HTTPS origin for the Telegram webhook, such as --url https://app.example.com.",
-    },
-    AGENT_R0590: {
-      ...dynamicError,
-      fix: "Serve the Telegram webhook on port 443, 80, 88, or 8443.",
     },
     AGENT_R0591: {
       ...dynamicError,

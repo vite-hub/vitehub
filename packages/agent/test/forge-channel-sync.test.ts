@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { forgejo, gitlab } from "../src/channels.ts"
 import type { ForgejoChannelOptions } from "../src/channels.ts"
 import type { AgentCallbackContext } from "../src/types.ts"
-import { getAgentChannelSyncDefinition } from "../src/internal/channel-sync.ts"
+import { getChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { runAgentChannelSyncCli } from "../src/internal/channel-sync-cli.ts"
 
 const hosts = ["gitlab", "forgejo"] as const
@@ -90,7 +90,7 @@ const options: ForgejoChannelOptions = {
 
 async function sync(host: typeof hosts[number], input: ForgejoChannelOptions = options) {
   const channel = host === "gitlab" ? gitlab(input) : forgejo(input)
-  const definition = getAgentChannelSyncDefinition(channel)!
+  const definition = getChannelSyncDefinition(channel)!
   expect(definition.provider).toBe(host)
   return (await definition.resolve(context, channel))!
 }
@@ -374,7 +374,7 @@ it("repairs Forgejo form hooks and verifies the content type after applying", as
 
 it.each(hosts)("does not register sync for disabled %s webhooks", async host => {
   const channel = host === "gitlab" ? gitlab({ ...options, webhooks: false }) : forgejo({ ...options, webhooks: false })
-  expect(getAgentChannelSyncDefinition(channel)).toBeUndefined()
+  expect(getChannelSyncDefinition(channel)).toBeUndefined()
 })
 
 it.each(hosts)("updates %s through the CLI when a credential occurs in the hostname", async host => {

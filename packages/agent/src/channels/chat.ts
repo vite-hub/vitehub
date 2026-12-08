@@ -14,15 +14,13 @@ import { discordCapabilities, slackCapabilities, teamsCapabilities, telegramCapa
 import type { Adapter, AdapterPostableMessage, FileUpload } from "chat"
 import { createHash } from "node:crypto"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { channelEnv, channelEnvValue } from "../channel-env.ts"
-import type { BuiltInEnvContext } from "../internal/builtin-env.ts"
+import { channelEnv, channelEnvValue } from "@vite-hub/channels/server"
+import { createTelegramChannelSyncProvider, importOptionalKV, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
+import type { BuiltInEnvContext } from "@vite-hub/channels/server/internal"
 import { withAgentChannelHistoryDefinition } from "../internal/channel-history.ts"
-import { withAgentChannelSyncDefinition } from "../internal/channel-sync.ts"
 import { defineMessageChannelInstructions } from "../internal/channels.ts"
-import { importOptionalKV } from "../internal/optional-kv.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { serverVariable } from "@vite-hub/webhooks/verify"
-import { createTelegramChannelSyncProvider } from "../internal/telegram-channel-sync.ts"
 import type { AgentChannelChatRouteBody } from "../server.ts"
 import type {
   AgentCallbackContext,
@@ -762,7 +760,7 @@ function telegramChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntim
     },
   })
   if (options.adapter) return historyChannel
-  return withAgentChannelSyncDefinition<TRuntimeConfig, typeof historyChannel>(historyChannel, {
+  return withChannelSyncDefinition<typeof historyChannel, AgentCallbackContext<TRuntimeConfig>>(historyChannel, {
     provider: "telegram",
     async resolve(context, resolvedChannel) {
       if (resolvedChannel.adapter !== channel.adapter) return

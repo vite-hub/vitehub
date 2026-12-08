@@ -9,9 +9,9 @@ import { invariant } from "@vite-hub/internal/invariant"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { randomUUID } from "node:crypto"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { channelEnvValue } from "../channel-env.ts"
+import { channelEnvValue } from "@vite-hub/channels/server"
 import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
-import { withAgentChannelSyncDefinition } from "../internal/channel-sync.ts"
+import { withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { forgeAccessKey, sameGitHubHost, type ForgeAccess } from "../internal/forge-access.ts"
 import { createForgeChannelSyncProvider } from "../internal/forge-channel-sync.ts"
 import { forgeChannelFetch, forgeDeliveryEffects, type ForgeTarget } from "../internal/forge-channel.ts"
@@ -254,7 +254,7 @@ function forgeChannel<TRuntimeConfig extends AgentRuntimeConfig, TData, TMethods
     }),
   })
   if (channelOptions.webhooks === false) return channel
-  return withAgentChannelSyncDefinition<TRuntimeConfig, typeof channel>(channel, {
+  return withChannelSyncDefinition<typeof channel, AgentCallbackContext<TRuntimeConfig>>(channel, {
     provider: kind,
     async resolve(context) {
       const [baseUrl, token, webhookSecret] = sync ? await Promise.all([

@@ -3,13 +3,13 @@ import { resolve, sep } from "node:path"
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { discoverServerChannelModules, listMatchingFiles, listSourceFiles } from "@vite-hub/internal/definition-catalog"
 import { readSourceText } from "@vite-hub/internal/source-files"
-import { builtInChannelEnv } from "./channel-env.ts"
+import { builtInChannelEnv } from "@vite-hub/channels/server/internal"
 import { discoverAgentDefinitions, tokenizeAgentSource, valueModuleSpecifiers } from "./discovery.ts"
 import { simulatedChannelKinds } from "./internal/channel-simulation.ts"
 import { agentForges } from "./internal/forge-kind.ts"
 import { builtInGatewayEnv } from "./internal/gateway-env.ts"
 
-import type { ChannelEnvField } from "./channel-env.ts"
+import type { ChannelEnvField } from "@vite-hub/channels/server/internal"
 
 const channelFactoryModules = new Set(["@vite-hub/agent/channels", "vite-hub/channels/adapters", "vite-hub/agent/channels"])
 const capabilityFactoryModules = new Set(["@vite-hub/agent/capabilities", "vite-hub/agent/capabilities"])

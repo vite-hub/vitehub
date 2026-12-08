@@ -1,7 +1,6 @@
 import "./channel-extensions.ts"
 export { messageChannelReplyBody, messageChannelDeliveredReplyBody } from "./internal/message-channel-delivery-body.ts"
 export { matchesGitHubPullRequestFilter } from './internal/github-pull-request-filter.ts'
-export { channelEnv, channelEnvValue } from "./channel-env.ts"
 export { channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import { createHash } from "node:crypto"
 import type { ForgeKind } from "./internal/forge-kind.ts"
