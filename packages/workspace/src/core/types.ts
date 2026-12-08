@@ -975,6 +975,20 @@ export interface VercelBlobWorkspaceStoreOptions {
   access?: "private" | "public"
 }
 
+/**
+ * Keeps files in a Blob store and history in a Database, with retained history on every host. Add
+ * `workspaceHistorySchema` from `@vite-hub/workspace/blob-database` to the Database.
+ */
+export interface DatabaseWorkspaceStoreOptions {
+  driver: "database"
+  /** The Blob store name. Defaults to `"default"`. */
+  blob?: string
+  /** The Database name. Defaults to `"default"`. */
+  database?: string
+  /** A namespace under `_vitehub/workspace-history/`. */
+  prefix?: string
+}
+
 export type GitHubWorkspaceOption = string | (() => string | undefined)
 
 /**
@@ -1008,6 +1022,7 @@ export type WorkspaceStoreOptions =
   | CloudflareArtifactsWorkspaceStoreOptions
   | VercelBlobWorkspaceStoreOptions
   | GitHubWorkspaceStoreOptions
+  | DatabaseWorkspaceStoreOptions
   | WorkspaceStore
 
 export interface WorkspaceDefinition {

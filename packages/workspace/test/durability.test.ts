@@ -58,6 +58,10 @@ it("reports a Blob + Database Store as shared only when its Blob store and its D
   expect(workspaceDefinitionsDurability({ docs: store("default", "history") }, false, shared)).toMatchObject([
     { name: "docs", store: "blob-database (s3, postgresql)", scope: "shared" },
   ])
+  expect(workspaceDefinitionsDurability({ docs: {} }, {
+    root: ".vitehub/workspaces",
+    store: { driver: "database", database: "history" },
+  }, shared)).toMatchObject([{ name: "docs", store: "blob-database (s3, postgresql)", scope: "shared" }])
   expect(workspaceDefinitionsDurability({ docs: store("disk", "history") }, false, shared)).toMatchObject([
     { name: "docs", scope: "host", fix: "Use a shared Blob store." },
   ])

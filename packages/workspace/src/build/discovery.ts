@@ -225,8 +225,8 @@ function workspaceDefinitionExpression(definition: DiscoveredWorkspaceDefinition
   return definition.export ? `mod[${JSON.stringify(definition.export)}]` : "mod.default"
 }
 
-function createWorkspaceRegistryEntry(definition: DiscoveredWorkspaceDefinition, importExpression: string, override?: { store: unknown }, eager = false): string {
-  if (definition.source === contributedWorkspaceSource) return createContributedWorkspaceRegistryEntry(definition, importExpression, override, eager)
+function createWorkspaceRegistryEntry(definition: DiscoveredWorkspaceDefinition, importExpression: string, override?: { store: unknown }, eager = false, store?: StaticWorkspaceStore): string {
+  if (definition.source === contributedWorkspaceSource) return createContributedWorkspaceRegistryEntry(definition, importExpression, override, eager, store)
   const renderedStore = override ? JSON.stringify(override.store) : undefined
   const defaultValue = [
     "...mod.default",
@@ -238,28 +238,24 @@ function createWorkspaceRegistryEntry(definition: DiscoveredWorkspaceDefinition,
         ]
       : []),
   ].join(", ")
-  return [
-    `  [${JSON.stringify(definition.name)}]: ${eager ? "" : "async "}() => {`,
+  return registryEntry(definition, eager, store, [
     `    const mod = ${eager ? "" : "await "}${importExpression}`,
     definition.sourceRootDir || override ? `    return { ...mod, default: { ${defaultValue} } }` : "    return mod",
-    "  },",
-  ].join("\n")
+  ])
 }
 
-function createContributedWorkspaceRegistryEntry(definition: DiscoveredWorkspaceDefinition, importExpression: string, override?: { store: unknown }, eager = false): string {
+function createContributedWorkspaceRegistryEntry(definition: DiscoveredWorkspaceDefinition, importExpression: string, override?: { store: unknown }, eager = false, store?: StaticWorkspaceStore): string {
   const exportName = definition.export ?? "default"
   const missingExport = `[vitehub] Workspace "${definition.name}" module ${JSON.stringify(definition.path)} has no export ${JSON.stringify(exportName)}. Check the Workspace contribution of ${JSON.stringify(definition.contributor ?? "its plugin")}.`
-  return [
-    `  [${JSON.stringify(definition.name)}]: ${eager ? "" : "async "}() => {`,
+  return registryEntry(definition, eager, store, [
     `    const mod = ${eager ? "" : "await "}${importExpression}`,
     `    const definition = ${workspaceDefinitionExpression(definition)}`,
     missingDefinitionExportCheck(missingExport),
     override ? `    return { default: { ...definition, store: ${JSON.stringify(override.store)} } }` : "    return { default: definition }",
-    "  },",
-  ].join("\n")
+  ])
 }
 
-export function createWorkspaceRegistryContents(registryFile: string, definitions: DiscoveredWorkspaceDefinition[], overrides?: Map<string, { store: unknown }>, eager = false): string {
+export function createWorkspaceRegistryContents(registryFile: string, definitions: DiscoveredWorkspaceDefinition[], overrides?: Map<string, { store: unknown }>, eager = false, stores?: StaticWorkspaceStores): string {
   const importSpecifier = (definition: DiscoveredWorkspaceDefinition) => {
     if (isWorkspaceDefinitionPackageSpecifier(definition)) return JSON.stringify(definition.path)
     const importPath = relative(resolve(registryFile, ".."), definition.handler)
@@ -268,19 +264,36 @@ export function createWorkspaceRegistryContents(registryFile: string, definition
   return [
     ...(eager ? definitions.map((definition, index) => `import * as definition${index} from ${importSpecifier(definition)}`) : []),
     "const registry = {",
-    ...definitions.map((definition, index) => createWorkspaceRegistryEntry(definition, eager ? `definition${index}` : `import(${importSpecifier(definition)})`, overrides?.get(definition.name), eager)),
+    ...definitions.map((definition, index) => createWorkspaceRegistryEntry(definition, eager ? `definition${index}` : `import(${importSpecifier(definition)})`, overrides?.get(definition.name), eager, stores?.get(definition.name))),
     "}",
     "export default registry",
     "",
   ].join("\n")
 }
 
-export function createWorkspaceVirtualRegistryContents(definitions: DiscoveredWorkspaceDefinition[]): string {
+/** The Store that the build read from each Definition source. `null` means the Definition sets no Store. */
+export type StaticWorkspaceStores = ReadonlyMap<string, { driver?: string } | null>
+
+type StaticWorkspaceStore = { driver?: string } | null | undefined
+
+function registryEntry(definition: DiscoveredWorkspaceDefinition, eager: boolean, store: StaticWorkspaceStore, body: string[]): string {
+  const loader = `${eager ? "" : "async "}() => {`
+  return [
+    `  [${JSON.stringify(definition.name)}]: ${store === undefined ? loader : `Object.assign(${loader}`}`,
+    ...body,
+    store === undefined ? "  }," : `  }, { store: ${JSON.stringify(store)} }),`,
+  ].join("\n")
+}
+
+export function createWorkspaceVirtualRegistryContents(definitions: DiscoveredWorkspaceDefinition[], stores?: StaticWorkspaceStores): string {
   return [
     "const registry = {",
     ...definitions.map(definition => createWorkspaceRegistryEntry(
       definition,
       `import(${JSON.stringify(isWorkspaceDefinitionPackageSpecifier(definition) ? definition.path : pathToFileURL(definition.path).href)})`,
+      undefined,
+      false,
+      stores?.get(definition.name),
     )),
     "}",
     "export default registry",
