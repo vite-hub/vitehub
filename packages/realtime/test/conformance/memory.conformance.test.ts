@@ -1,10 +1,8 @@
-import { vi } from "vitest"
-
 import { memoryCapabilities } from "../../src/capabilities.ts"
 import { createTestServer } from "../harness.ts"
-import { conformanceDefinition, defineRealtimeConformance } from "./spec.ts"
+import { conformanceDefinition, defineRealtimeConformance, enableDriver } from "./spec.ts"
 
-vi.mock("#vitehub/realtime/availability", () => ({ default: { available: true, driver: "memory" } }))
+enableDriver("memory")
 
 defineRealtimeConformance({
   name: "memory",

@@ -2,7 +2,7 @@
 title: Presence, requests, and notices
 description: Share presence without an editor, ask the browser in a room, and send a notice to every browser.
 navigation.title: Presence and requests
-navigation.order: 5
+navigation.order: 8
 icon: i-lucide-users
 ---
 

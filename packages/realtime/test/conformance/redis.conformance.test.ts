@@ -2,9 +2,9 @@ import { vi } from "vitest"
 
 import { redisCapabilities } from "../../src/capabilities.ts"
 import { openBusSession } from "./bus.ts"
-import { defineRealtimeConformance } from "./spec.ts"
+import { defineRealtimeConformance, enableDriver } from "./spec.ts"
 
-vi.mock("#vitehub/realtime/availability", () => ({ default: { available: true, driver: "redis" } }))
+enableDriver("redis")
 
 vi.setConfig({ testTimeout: 20_000 })
 

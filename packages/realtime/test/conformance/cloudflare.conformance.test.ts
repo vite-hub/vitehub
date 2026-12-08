@@ -1,11 +1,9 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { vi } from "vitest"
-
 import { cloudflareCapabilities } from "../../src/capabilities.ts"
 import { FakeSql, createTestServer } from "../harness.ts"
-import { conformanceDefinition, defineRealtimeConformance } from "./spec.ts"
+import { conformanceDefinition, defineRealtimeConformance, enableDriver } from "./spec.ts"
 
-vi.mock("#vitehub/realtime/availability", () => ({ default: { available: true, driver: "cloudflare" } }))
+enableDriver("cloudflare")
 
 defineRealtimeConformance({
   name: "cloudflare",

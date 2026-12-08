@@ -1,3 +1,4 @@
+import availability from "#vitehub/realtime/availability"
 import { describe, expect, it } from "vitest"
 
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
@@ -8,6 +9,10 @@ import { sendAwareness, settle } from "../harness.ts"
 import type { RealtimePresenceDefinition } from "../../src/types.ts"
 import type { TestClient } from "../harness.ts"
 import type { RealtimeConformanceHost } from "./host.ts"
+
+export function enableDriver(driver: "cloudflare" | "memory" | "postgres" | "redis"): void {
+  Object.assign(availability, { available: true, driver })
+}
 
 export const conformanceDefinition: RealtimePresenceDefinition = { access: "public", document: false, requests: true }
 

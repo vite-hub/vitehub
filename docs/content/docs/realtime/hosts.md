@@ -2,7 +2,7 @@
 title: Realtime hosts
 description: What each Realtime room driver supports, and what happens to notices, requests, and people on Cloudflare, memory, Redis, and Postgres.
 navigation.title: Hosts
-navigation.order: 6
+navigation.order: 5
 icon: i-lucide-cloud-cog
 ---
 
