@@ -1,11 +1,9 @@
 import { spawn } from "node:child_process"
 import { existsSync, readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 
-import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime"
 import { localBrowserCapabilities } from "../internal/capabilities.ts"
@@ -173,47 +171,8 @@ function isString(value: unknown): value is string {
   }
 }
 
-function isNumber(value: unknown): value is number {
-  try {
-    return Number(value) === value
-  }
-  catch {
-    return false
-  }
-}
-
-async function openPort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = createServer()
-    server.unref()
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address()
-      const port = isPlainObject(address) && isNumber(address.port) ? address.port : undefined
-      server.close((error) => {
-        if (error) reject(error)
-        else if (port === undefined) reject(browserErrorDiagnostics.BROWSER_R0005({ message: "Failed to reserve a local browser port." }))
-        else resolve(port)
-      })
-    })
-  })
-}
-
 function chromiumRefusesSandboxAsRoot(): boolean {
   return process.getuid?.() === 0
-}
-
-function readStartupStderr(child: ChildProcess): { stop: () => void, text: () => string } {
-  let output = ""
-  const onData = (chunk: Buffer) => { output = `${output}${chunk.toString("utf8")}`.slice(-8_192) }
-  child.stderr?.on("data", onData)
-  return {
-    stop() {
-      child.stderr?.off("data", onData)
-      child.stderr?.resume()
-    },
-    text: () => output,
-  }
 }
 
 function exitError(child: ChildProcess, output: string) {
@@ -223,51 +182,35 @@ function exitError(child: ChildProcess, output: string) {
   return browserErrorDiagnostics.BROWSER_R0006({ message: `Chromium exited before its CDP endpoint was ready (${child.exitCode ?? child.signalCode}).` })
 }
 
-async function waitForEndpoint(port: number, child: ChildProcess, timeout: number): Promise<string> {
-  const startupOutput = readStartupStderr(child)
-  let rejectSpawn!: (error: unknown) => void
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const spawnError = new Promise<never>((_resolve, reject) => { rejectSpawn = reject })
-  const onError = (error: Error) => rejectSpawn(error)
-  const controller = new AbortController()
-  child.once("error", onError)
-  try {
-    const timedOut = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        controller.abort()
-        reject(browserProviderError("local", "start Chromium"))
-      }, timeout)
-    })
-    return await Promise.race([spawnError, timedOut, (async () => {
-      const startedAt = Date.now()
-      let lastError: unknown
-      while (Date.now() - startedAt < timeout) {
-        if (child.exitCode !== null || child.signalCode !== null) {
-          throw browserProviderError("local", "start Chromium", { cause: exitError(child, startupOutput.text()) })
-        }
-        try {
-          const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-            signal: controller.signal,
-          })
-          if (response.ok) {
-            const value: unknown = await response.json()
-            if (isPlainObject(value) && isString(value.webSocketDebuggerUrl)) return value.webSocketDebuggerUrl
-          }
-        }
-        catch (error) {
-          lastError = error
-        }
-        await new Promise(resolve => setTimeout(resolve, 50))
+function waitForEndpoint(child: ChildProcess, timeout: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let output = ""
+    const cleanup = () => {
+      clearTimeout(timer)
+      child.off("error", onError)
+      child.off("close", onClose)
+      child.stderr?.off("data", onData)
+      child.stderr?.resume()
+    }
+    const onError = (cause: unknown) => {
+      cleanup()
+      reject(browserProviderError("local", "start Chromium", { cause }))
+    }
+    const onClose = () => onError(exitError(child, output))
+    const onData = (chunk: Buffer) => {
+      output += chunk.toString("utf8")
+      const endpoint = /^DevTools listening on (ws:\/\/(?:127\.0\.0\.1|\[::1\]):\d+\/devtools\/browser\/[^\s]+)\r?\n/m.exec(output)?.[1]
+      if (endpoint) {
+        cleanup()
+        resolve(endpoint)
       }
-      throw browserProviderError("local", "start Chromium", { cause: lastError })
-    })()])
-  }
-  finally {
-    controller.abort()
-    if (timer) clearTimeout(timer)
-    child.off("error", onError)
-    startupOutput.stop()
-  }
+      else output = output.slice(-8_192)
+    }
+    const timer = setTimeout(() => onError(undefined), timeout)
+    child.once("error", onError)
+    child.once("close", onClose)
+    child.stderr?.on("data", onData)
+  })
 }
 
 async function stopProcess(child: ChildProcess): Promise<void> {
@@ -321,7 +264,6 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
       let profile: string | undefined
       let child: ChildProcess | undefined
       try {
-        const port = await openPort()
         profile = await mkdtemp(join(tmpdir(), "vitehub-browser-"))
         child = spawn(executablePath, [
           "--headless=new",
@@ -332,7 +274,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
           "--no-first-run",
           "--password-store=basic",
           "--use-mock-keychain",
-          `--remote-debugging-port=${port}`,
+          "--remote-debugging-port=0",
           `--user-data-dir=${profile}`,
           ...(options.sandbox === false || chromiumRefusesSandboxAsRoot() ? ["--no-sandbox"] : []),
           "about:blank",
@@ -341,7 +283,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
           env: { ...process.env, ...options.env },
           stdio: ["ignore", "ignore", "pipe"],
         })
-        const endpoint = await waitForEndpoint(port, child, startupTimeout)
+        const endpoint = await waitForEndpoint(child, startupTimeout)
         const connection: CDPBrowserConnection = { endpoint, kind: "cdp" }
         const id = `local:${child.pid ?? "unknown"}`
         if (paths.length) await confirmLocalExtensions(connection, { driver, sessionId: id }, paths, startupTimeout)
