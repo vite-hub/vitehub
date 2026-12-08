@@ -92,7 +92,10 @@ export interface QueueDatabaseIntegration {
   import?: string
   /** The Default Database is on Postgres, as the Database integration resolved it. */
   postgres?: boolean
-  /** The app has a Default Database, on any dialect. Cloudflare stores `idempotencyKey` values in it. */
+  /**
+   * The app has a Default Database, on any dialect. Cloudflare stores `idempotencyKey` values in it, and
+   * `send({ transaction })` keeps jobs in its outbox until the commit.
+   */
   default?: boolean
 }
 
@@ -284,7 +287,7 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   }
 }
 
-function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: false | QueueRuntimeOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string, idempotencyImport: string) {
+function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: false | QueueRuntimeOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string, idempotencyImport: string, outbox: boolean) {
   const cloudflareRuntime = queueConfig !== false && queueConfig.driver === "cloudflare"
   const vercelRuntime = queueConfig !== false && queueConfig.driver === "vercel"
   const netlifyRuntime = queueConfig !== false && queueConfig.driver === "netlify"
@@ -294,6 +297,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
   const cloudflare = cloudflareQueues && cloudflareRuntime
   const cloudflareGlobals = cloudflareRuntime && !development
   const cloudflareIdempotency = cloudflareRuntime && queueConfig.defaultDatabase
+  const databaseImports = [...(outbox ? ["useOutbox"] : []), ...(cloudflareIdempotency ? ["withIdempotency"] : [])]
   const runtimeClientFactory = cloudflareRuntime
     ? "createCloudflareQueueRuntimeClient"
     : vercelRuntime
@@ -316,8 +320,8 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(netlifyRuntime ? [`import { createNetlifyQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/netlify-client")))}`] : []),
     ...(postgresRuntime ? [`import { closePostgresQueues, createPostgresQueueRuntimeClient, readQueueWorkers, startPostgresQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/postgres-client")))}`] : []),
     ...(vercelRuntime ? [`import { createVercelQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/vercel-client")))}`] : []),
-    ...(cloudflareIdempotency ? [`import { withIdempotency } from ${JSON.stringify(idempotencyImport)}`] : []),
-    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, ${cloudflareIdempotency ? "setQueueRuntimeIdempotency, " : ""}setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
+    ...(databaseImports.length > 0 ? [`import { ${databaseImports.join(", ")} } from ${JSON.stringify(idempotencyImport)}`] : []),
+    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, ${cloudflareIdempotency ? "setQueueRuntimeIdempotency, " : ""}${outbox ? "setQueueRuntimeOutbox, " : ""}setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
     `import queueRegistry from ${JSON.stringify(createImportPath(pluginFile, registryFile))}`,
     "",
     ...(cloudflareGlobals ? ["const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }", ""] : []),
@@ -331,6 +335,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     `  setQueueRuntimeConfig(queueConfig${runtimeClientFactory ? `, ${runtimeClientFactory}` : ""})`,
     "  setQueueRuntimeRegistry(queueRegistry)",
     ...(cloudflareIdempotency ? ['  setQueueRuntimeIdempotency((key, send) => withIdempotency(key, send, { ttl: "1d" }))'] : []),
+    ...(outbox ? ["  setQueueRuntimeOutbox(() => useOutbox())"] : []),
     ...(cloudflareGlobals ? ["  setQueueRuntimeEventDefaults({ env: vitehubEnv, waitUntil: vitehubWaitUntil })"] : []),
     ...(cloudflare ? ["  nitro.hooks.hook('cloudflare:queue', ({ batch, context, env }) => queueWorker.queue(batch, env, context))"] : []),
     ...(localRuntime ? ["  startLocalQueue(queueConfig)", "  nitro.hooks.hook('close', closeLocalQueues)"] : []),
@@ -398,7 +403,7 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
   await Promise.all(staleVercelConsumerFiles.map((file) => rm(file, { force: true, recursive: true })))
   await Promise.all([
     writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
-    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport, idempotencyImport)),
+    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport, idempotencyImport, runtimeConfig !== false && database.default === true)),
     writeFileIfChanged(middlewareFile, renderNitroMiddleware(middlewareFile, runtimeConfig, definitions.length > 0, development)),
     ...(netlifyConsumer ? [writeFileIfChanged(netlifyConsumerFile, renderNetlifyQueueConsumerHandler(netlifyConsumerFile))] : []),
     ...vercelConsumers.map(async (consumer) => {

@@ -1,6 +1,7 @@
 import { isRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { runTransactionWithCommitHooks } from "./after-commit.ts"
 
 function readRows(value: unknown): Record<string, unknown>[] {
   const rows: unknown = Array.isArray(value) ? value : isRecord(value) ? value.rows : undefined
@@ -38,10 +39,11 @@ export function trackPostgresTransactionScopes(database: object, queryOptions?: 
   const transaction: unknown = Reflect.get(database, "transaction")
   if (typeof transaction !== "function") return
   const run = function (this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, options: unknown[]) {
-    return Reflect.apply(transaction, this, [async (tx: TransactionHandle) => {
+    return runTransactionWithCommitHooks(this, mark => Reflect.apply(transaction, this, [async (tx: TransactionHandle) => {
       let open = true
       const active = () => open && (parentActive?.() ?? true)
       Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active, queryOptions) })
+      mark(tx)
       trackPostgresTransactionScopes(tx, queryOptions, active)
       try {
         return await callback(tx)
@@ -49,7 +51,7 @@ export function trackPostgresTransactionScopes(database: object, queryOptions?: 
       finally {
         open = false
       }
-    }, ...options])
+    }, ...options]))
   }
 
   Object.defineProperty(database, "transaction", {

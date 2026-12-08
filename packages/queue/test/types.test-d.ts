@@ -5,7 +5,8 @@ import type { Plugin } from "vite"
 import { useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult } from "../src/index.ts"
+import type { BatchItem } from "drizzle-orm/batch"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob } from "../src/index.ts"
 import type { CloudflareQueueClient, CloudflareQueueErrorCode } from "../src/cloudflare.ts"
 import type { VercelQueueClient, VercelQueueErrorCode } from "../src/vercel.ts"
 import type { LocalQueueDriverOptions, ResolvedLocalQueueOptions } from "../src/types.ts"
@@ -162,4 +163,9 @@ it("checks dispatch against the selected Queue Definition", async () => {
   const name: string = "external-name"
   // @ts-expect-error A name from outside input must be checked against the registry first.
   useQueue(name)
+})
+
+it("types a staged job as a Drizzle batch item", () => {
+  expectTypeOf<QueueStagedJob["statement"]>().toExtend<BatchItem<"sqlite">>()
+  expectTypeOf<QueueStagedJob["statement"]>().toExtend<BatchItem<"pg">>()
 })

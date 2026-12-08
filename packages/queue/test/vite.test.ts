@@ -762,6 +762,7 @@ describe("hubQueue", () => {
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
     const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
     expect(nitroPlugin.includes("setQueueRuntimeIdempotency(")).toBe(wired)
+    expect(nitroPlugin.includes("setQueueRuntimeOutbox(() => useOutbox())")).toBe(wired)
     expect(nitroPlugin.includes('from "@vite-hub/database"')).toBe(wired)
   })
 

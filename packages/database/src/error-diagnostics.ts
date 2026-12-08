@@ -124,6 +124,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/database/diagnostics",
   codes: {
     // Runtime errors. A Drizzle query rejects with them, because Drizzle owns the query API.
+    DATABASE_AFTER_COMMIT_NO_TRANSACTION: {
+      why: "`afterCommit()` got a value that is not the `tx` of a ViteHub `db.transaction()` callback, so it cannot know when the data commits.",
+      fix: "Call `afterCommit(tx, hook)` inside `db.transaction(async (tx) => ...)` of a ViteHub Database, with that `tx`. On Cloudflare D1, which has no interactive transaction, put the work in one `db.batch([...])`.",
+    },
     DATABASE_CHUNK_INVALID_COUNT: {
       why: ({ min, name, value }: { min: number, name: string, value: number }) => `chunkParameters() needs \`${name}\` to be an integer of ${min} or more, not ${value}.`,
       fix: "Pass whole numbers to `chunkParameters(values, { per, reserved, limit })`: `per` and `limit` of 1 or more, and `reserved` of 0 or more.",
@@ -153,8 +157,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
     DATABASE_TRANSACTION_ENDED: {
-      why: "The `db.transaction()` callback has already ended, so `tx.$query()` cannot run on its transaction.",
-      fix: "Await every `tx.$query()` inside the `db.transaction()` callback, and do not keep `tx` after it.",
+      why: "The `db.transaction()` callback has already ended, so `tx` cannot add work to its transaction.",
+      fix: "Await every `tx.$query()`, `afterCommit(tx, ...)`, and transactional send inside the `db.transaction()` callback, and do not keep `tx` after it.",
     },
     DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
       why: "The driver client of this transaction has no `query` or `unsafe` function, so `tx.$query()` cannot run on it.",

@@ -150,10 +150,30 @@ export default defineConfig({
 - A claim holds a job for 30 seconds, and a running handler renews it. When a process stops during a handler, another instance runs the job again with the next attempt number after the claim ends.
 - Set `QUEUE_WORKERS=false` on a server process that must send jobs but not run them, such as a web server. The same build then runs as a web server or as a worker. Workers run by default. The startup log and `vitehub queue list` show `workers: false`. Another value than `true` or `false` stops the server with `QUEUE_WORKERS_INVALID`.
 - Retries, dead jobs, `delay`, `idempotencyKey`, `sendBatch()`, and `concurrency` follow the local rules above, but dead jobs have no limit: they stay in the table until you retry or clear them. `concurrency` applies per process.
-- Await `useQueue(name).send(payload, { transaction: tx })` inside a ViteHub Postgres Database transaction on postgres.js or node-postgres. The job rolls back with your changes and runs only after a commit. An ended transaction or one that reaches a different jobs table returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Other providers, `vite dev`, the Queue test client, `sendBatch()`, and `useQueue(name).defer()` reject `transaction` with `QUEUE_OPERATION_UNSUPPORTED`.
+- Await `useQueue(name).send(payload, { transaction: tx })` inside a ViteHub Postgres Database transaction on postgres.js or node-postgres. The job goes into the jobs table in the transaction, so it rolls back with your changes and runs only after a commit. An ended transaction or one that reaches a different jobs table returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Other drivers send through the outbox: see [Send after a Database commit](#send-after-a-database-commit).
 - When Nitro closes, the workers stop taking jobs and wait up to 10 seconds for the running jobs.
 - `vitehub queue list` shows the table and its database without the password, and `durability: "shared"`. `vitehub queue jobs` and the Console read the table, so any instance shows the jobs of all instances.
 - `vite dev` runs the jobs of a postgres app with the local provider and the same rules, so development needs no Postgres.
+
+## Send after a Database commit
+
+`useQueue(name).send(payload, { transaction: tx })` sends the job only when the transaction of `tx` commits, on every driver. `tx` is the callback argument of `db.transaction()` on the Default Database: Postgres, PGlite, libSQL, or SQLite.
+
+```ts
+await db.transaction(async (tx) => {
+  await tx.insert(orders).values(order)
+  const [error] = await useQueue("send-receipt").send({ orderId: order.id }, { transaction: tx })
+  if (error) throw error
+})
+```
+
+- The postgres driver saves the job in its jobs table in the transaction.
+- The other drivers, and `vite dev`, save the job in the outbox, the table `vitehub_outbox` of the Default Database, in the transaction. After the commit, `await db.transaction()` sends it to the driver, then resolves. The result has `outboxId`. A rollback saves and sends nothing.
+- A job is sent at least once. A failed send, or a process that stops after the commit, leaves the job `pending`, and the sweep sends it later: 30 seconds after the failure, then twice as long each time, at most one hour. After 10 failed sends the job is `failed` until `useQueueOutbox().retry(id)`.
+- The outbox passes the `idempotencyKey` of the send, or the outbox ID, to the driver, so Cloudflare, Vercel, Postgres, and local drop a second copy. Netlify has no idempotency key and can run a job sent again twice. A second send with the same key and queue returns the first `outboxId`.
+- The sweep runs after an outbox send, at most once a minute in each process. Call `useQueueOutbox().sweep()` from a Schedule when the app sends few jobs. `useQueueOutbox().list()` shows `pending`, `failed`, and `sent` jobs. `vitehub queue outbox list|sweep|retry` runs the same calls. Sent jobs are deleted after 7 days.
+- Cloudflare D1 has no `db.transaction()`. Put the statement of `useQueue(name).stage(payload)` in `db.batch([...])`: the job is sent after the batch commits.
+- The transaction must run on the Default Database. Without a Default Database, `capabilities.transaction` is `false` on every driver except postgres, and the outbox calls return `QUEUE_OUTBOX_UNAVAILABLE`.
 
 ## Run jobs in vite dev
 
@@ -167,7 +187,7 @@ The dev server follows the limits of the provider of the build and the `retries`
 | Retention | None | `retention` from `"1m"` to `"7d"`, default `"1d"` | None |
 | Largest payload | 128 KB of JSON | 100 MB of JSON | No limit |
 | Largest `sendBatch()` | 100 jobs, 256 KB | 100 jobs | No limit |
-| Rejected options | `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
+| Rejected options | `region`, `retention` | `contentType` | `contentType`, `region`, and `retention` on local |
 
 The sources are the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails `useQueue(name).send()` with `QUEUE_PROVIDER_FAILED`, and `error.cause` names the limit. A rejected option fails with `QUEUE_OPERATION_UNSUPPORTED` and names the provider of the build.
 

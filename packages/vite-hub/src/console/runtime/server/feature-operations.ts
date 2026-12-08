@@ -82,7 +82,7 @@ export const consoleFeatureOperations = {
   },
   queueOperations: {
     fix: setFeature("queue"),
-    operations: { queue: ["jobs-clear", "jobs-list", "jobs-retry", "jobs-show", "list", "send"] },
+    operations: { queue: ["jobs-clear", "jobs-list", "jobs-retry", "jobs-show", "list", "outbox-list", "outbox-retry", "outbox-sweep", "send"] },
   },
   rateLimitOperations: {
     fix: setFeature("rateLimit"),

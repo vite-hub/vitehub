@@ -88,6 +88,10 @@ if (lease) {
 
 `useDatabaseRateLimit()` from `@vite-hub/database` counts fixed-window request budgets in the table `vitehub_rate_limit` of the default or only Database, which the first call creates. Every instance shares the counts, including each Cloudflare Worker isolate. It has the shape of `checkRateLimit()`: `const [error] = await useDatabaseRateLimit()(request, "signup", { key: address, limit: 5, window: "1m" })`, and a refused request has `error.code` `RATE_LIMIT_LIMITED` with `retryAfter` in `error.data`. Forms uses it when the app has a Database.
 
+`afterCommit(tx, hook)` from `@vite-hub/database` runs `hook` after the outermost transaction of `tx` commits, and `await db.transaction()` resolves after the hooks. A rollback drops the hooks. A hook of a nested transaction runs when the outermost one commits. Outside an open ViteHub transaction it throws `DATABASE_AFTER_COMMIT_NO_TRANSACTION` or `DATABASE_TRANSACTION_ENDED`. A failed hook does not undo the commit: the call logs the error and does not reject.
+
+`useOutbox()` from `@vite-hub/database` is the transactional outbox of the Default Database, in the table `vitehub_outbox`, which the first call creates. Queue uses it for `send(payload, { transaction: tx })` on drivers that keep jobs outside the Database. See the Queue README. You do not need to call it.
+
 ## Vite Integration
 
 `db.batch()` works on every driver: local SQLite, libSQL, D1, D1 HTTP, PGlite, and Postgres.
