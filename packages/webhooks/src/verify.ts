@@ -88,7 +88,7 @@ export interface InboundWebhookSource<TContext = undefined> {
 export type InboundWebhookRejection = "header-missing" | "header-unset" | "secret-invalid" | "secret-unset" | "unconfigured" | "unverified"
 
 export type InboundWebhookCheck<TSource> =
-  | { verified: true, source?: TSource }
+  | { verified: true, source?: TSource, unsigned?: true }
   | { verified: false, reason: InboundWebhookRejection, source?: TSource, header?: string }
 
 export interface CheckInboundWebhookOptions<TContext> {
@@ -149,7 +149,7 @@ async function checkWithoutHeaders<TContext, TSource extends InboundWebhookSourc
     const secrets = await resolveInboundWebhookSecrets(source.secret, context)
     const header = inboundWebhookHeader(source)
     if (secrets === null) return rejected("secret-invalid", source, header)
-    if (secrets === false) return { verified: true, source }
+    if (secrets === false) return { verified: true, source, unsigned: true }
     if (secrets === undefined && source.signature === "bearer") return rejected("secret-unset", source, header)
     if (header === undefined) {
       if (secrets) return rejected("header-unset", source)
@@ -164,8 +164,8 @@ async function checkWithoutHeaders<TContext, TSource extends InboundWebhookSourc
 
 /**
  * Checks an inbound webhook request against each source in turn and returns the first one that passes. A source
- * passes when its secret is `false` or its signature matches one of its secrets. Signatures are compared in constant
- * time, and the body is read at most once.
+ * passes when its secret is `false` or its signature matches one of its secrets. An unchecked acceptance sets
+ * `unsigned: true`. Signatures are compared in constant time, and the body is read at most once.
  */
 export async function checkInboundWebhook<TContext, TSource extends InboundWebhookSource<TContext>>(
   sources: readonly TSource[],
@@ -178,7 +178,7 @@ export async function checkInboundWebhook<TContext, TSource extends InboundWebho
     const value = header === undefined ? null : request.headers.get(header)
     return value !== null || isVerifier(source.signature) ? [{ header, source, value }] : []
   })
-  if (!targeted.length) return options.allowUnsigned ? { verified: true } : await checkWithoutHeaders(sources, context)
+  if (!targeted.length) return options.allowUnsigned ? { verified: true, unsigned: true } : await checkWithoutHeaders(sources, context)
 
   let body: Promise<Uint8Array> | undefined
   const readRawBody = async (): Promise<Uint8Array<ArrayBuffer>> => {
@@ -190,7 +190,7 @@ export async function checkInboundWebhook<TContext, TSource extends InboundWebho
   for (const { header, source, value } of targeted) {
     const secrets = await resolveInboundWebhookSecrets(source.secret, context)
     if (secrets === null) return rejected("secret-invalid", source, header)
-    if (secrets === false) return { verified: true, source }
+    if (secrets === false) return { verified: true, source, unsigned: true }
     const { signature } = source
     if (isVerifier(signature)) {
       if (secrets === undefined && source.secret !== undefined) return rejected("secret-unset", source, header)
