@@ -54,14 +54,14 @@ beforeEach(() => {
 
 async function setup() {
   const adapter = createAdapter()
-  const { slack } = await import("../src/channels.ts")
+  const { slack } = await import("@vite-hub/channels/adapters")
   return { adapter, connector: slack({ adapter: adapter as never }) }
 }
 
 describe("slack() send", () => {
   it.each([undefined, { key: "paced", root: "Topic" }])("spaces new posts but not receipt replays or message edits (thread: %j)", async (thread) => {
     const adapter = createAdapter()
-    const { slack } = await import("../src/channels.ts")
+    const { slack } = await import("@vite-hub/channels/adapters")
     const { createChannel } = await import("@vite-hub/channels")
     const client = createChannel(thread ? "paced-thread" : "paced-recipient", { adapter: slack({ adapter: adapter as never }) })
     const options = { recipient: channel, thread, idempotencyKey: "one", interval: "1s" } as const
@@ -142,12 +142,12 @@ describe("slack() send", () => {
   it("rejects a thread recipient and a send without an adapter", async () => {
     const { connector } = await setup()
     await expect(connector.send("x", { recipient: "slack:C123:1700000000.1", thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
-    const { slack } = await import("../src/channels.ts")
+    const { slack } = await import("@vite-hub/channels/adapters")
     await expect(slack().send("x", { recipient: "slack:C123:" })).rejects.toThrow("requires an adapter")
   })
 
   it("reports unsupported outbound operations on a receive-only Channel", async () => {
-    const { slack } = await import("../src/channels.ts")
+    const { slack } = await import("@vite-hub/channels/adapters")
     const { createChannel } = await import("@vite-hub/channels")
     const channel = createChannel("receive-only", { adapter: slack() })
     expect(channel.capabilities).toEqual({ send: false, thread: false, pull: false, update: false, delete: false, react: false })
@@ -190,7 +190,7 @@ describe("useChannel() with a Channel that an Agent defines inline", () => {
   it("sends from server code, such as a Schedule, through the Agent's slack() Channel", async () => {
     const adapter = createAdapter()
     const { defineAgent } = await import("../src/index.ts")
-    const { slack } = await import("../src/channels.ts")
+    const { slack } = await import("@vite-hub/channels/adapters")
     const { loadInlineAgentChannel } = await import("../src/internal/named-channels.ts")
     const { setChannelRuntimeRegistry, useChannel } = await import("@vite-hub/channels/server")
     const support = defineAgent({ name: "support", channels: { slack: slack({ adapter: adapter as never }) }, driver: { run: () => "unused" }, runtime: false })

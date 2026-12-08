@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { channelSimulationEnv } from "../src/internal/channel-simulation.ts"
 import { hubAgent } from "../src/vite.ts"
 

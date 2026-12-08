@@ -1404,7 +1404,7 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "nuxt.ts"), "export default {}", "utf8")
 
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { defineAgent } = await import("../src/index.ts")
     const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({

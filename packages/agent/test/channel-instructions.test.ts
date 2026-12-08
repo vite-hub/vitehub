@@ -2,7 +2,8 @@ import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handle
 import { describe, expect, it } from "vitest"
 
 import { createAiSdkAdapter } from "../src/ai-sdk.ts"
-import { channelAdapter, discord, teams, telegram } from "../src/channels.ts"
+import { channelAdapter } from "../src/channels.ts"
+import { discord, teams, telegram } from "@vite-hub/channels/adapters"
 import { defineAgent, runAgentTrigger } from "../src/index.ts"
 import { createAgentInspectionMetadata, resolveAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"

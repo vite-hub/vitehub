@@ -1,8 +1,14 @@
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { WorkspaceName } from "@vite-hub/workspace"
 
+import type { AgentChannelOptions } from "./channels/channel-adapter.ts"
+
 import type {
+  AgentCallbackContext,
   AgentCapabilityDefinition,
+  AgentChannelDefinitionOf,
   AgentChannelHistory,
+  AgentChannelMessageMethods,
   AgentChannelTriggerContext,
   AgentDriver,
   AgentDurableChannelTriggerContext,
@@ -25,5 +31,21 @@ declare module "@vite-hub/channels" {
     <TInput, TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, CALL_OPTIONS = unknown>(
       definition: AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, TInput, CALL_OPTIONS, AgentChannelTriggerContext<TRuntimeConfig>> & { durableState?: false },
     ): typeof definition
+  }
+}
+
+declare module "@vite-hub/channels/adapters" {
+  interface ChatAdapterContext extends AgentCallbackContext {}
+
+  interface ChatAdapterExtensionOptions<TKind extends string, TData, TMethods, THistoryItem> extends Omit<AgentChannelOptions, "adapter" | "history" | "message"> {
+    history?: AgentChannelHistory<THistoryItem>
+    message?: {
+      data?: StandardSchemaV1<unknown, TData>
+      methods?: TMethods & AgentChannelMessageMethods<AgentRuntimeConfig, TData>
+    }
+  }
+
+  interface ChatAdapterDefinitions<TKind extends string, TData, TMethods> {
+    definition: AgentChannelDefinitionOf<AgentRuntimeConfig, TKind, TData, TMethods extends AgentChannelMessageMethods<AgentRuntimeConfig, TData> ? TMethods : Record<never, never>>
   }
 }

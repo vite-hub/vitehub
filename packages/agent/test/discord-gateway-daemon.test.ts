@@ -4,7 +4,7 @@ import { defineChannel } from "@vite-hub/channels"
 import { setChannelRuntimeRegistry } from "@vite-hub/channels/server"
 import type { ChannelHandler } from "@vite-hub/channels"
 
-import { discord } from "../src/channels.ts"
+import { discord } from "@vite-hub/channels/adapters"
 import { discordGatewayDaemon, discordGatewayIntents, runDiscordGateway } from "../src/server/discord-gateway-daemon.ts"
 import { messageCreate, startFakeGateway } from "./fixtures/fake-discord-gateway.ts"
 

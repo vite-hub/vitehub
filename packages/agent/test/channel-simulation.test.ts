@@ -10,7 +10,8 @@ import { resetWorkflowRuntime, setWorkflowRuntimeConfig } from "@vite-hub/workfl
 
 import { access } from "../src/capabilities/access.ts"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
-import { channelAdapter, discord, slack, teams, telegram } from "../src/channels.ts"
+import { channelAdapter } from "../src/channels.ts"
+import { discord, slack, teams, telegram } from "@vite-hub/channels/adapters"
 import { defineAgent } from "../src/index.ts"
 import { channelSimulationEnv, createSimulatedChatAdapter, isChannelSimulated } from "../src/internal/channel-simulation.ts"
 import { inspectMessageChannelInstructions } from "../src/internal/channels.ts"

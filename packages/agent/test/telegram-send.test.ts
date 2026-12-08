@@ -7,7 +7,7 @@ const { createTelegramAdapterFromEnv, postMessage } = vi.hoisted(() => {
 vi.mock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), createTelegramAdapterFromEnv }))
 
 import { cleanSecret } from "@vite-hub/channels/server/internal"
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 
 beforeEach(() => { vi.clearAllMocks() })
 

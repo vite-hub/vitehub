@@ -53,7 +53,7 @@ beforeEach(() => {
 
 async function setup() {
   const adapter = createAdapter()
-  const { teams } = await import("../src/channels.ts")
+  const { teams } = await import("@vite-hub/channels/adapters")
   return { adapter, connector: teams({ adapter: adapter as never }) }
 }
 

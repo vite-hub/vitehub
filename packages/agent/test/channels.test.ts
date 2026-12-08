@@ -1139,7 +1139,7 @@ describe("agent channels", () => {
     const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
     vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
     try {
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const channel = telegram({
         allowedUserIds: async () => ["123"],
         botToken: () => ({ unseal: () => "bot-token" }),
@@ -1177,7 +1177,7 @@ describe("agent channels", () => {
     const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
     vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
     try {
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const channel = telegram()
       const context = {
         cloudflare: {
@@ -1212,18 +1212,18 @@ describe("agent channels", () => {
   })
 
   it("keeps a Teams adapter factory as given", async () => {
-    const { teams } = await import("../src/channels.ts")
+    const { teams } = await import("@vite-hub/channels/adapters")
     const factory = () => ({ name: "teams" }) as never
     expect(teams({ adapter: factory }).adapter).toBe(factory)
   })
 
   it("uses polling Telegram channels without a webhook route", async () => {
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     expect(telegram({ mode: "polling" }).webhooks).toBe(false)
   })
 
   it("rejects ambiguous Telegram webhook configuration", async () => {
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     expect(() => telegram({
       webhookSecret: "provider-secret",
       webhooks: { secret: () => "route-secret" },

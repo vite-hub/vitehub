@@ -20,7 +20,23 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("`stripe()` no longer exists in `vite-hub/agent/channels`")
     expect(text).toContain("`StripeEvent` no longer exists in `vite-hub/agent/channels`")
     expect(text).toContain("vite-hub/channels/adapters")
-    expect(text).not.toContain("slack()")
+    expect(text).toContain("`slack()` no longer exists in `vite-hub/agent/channels`")
+  })
+
+  it("reports the chat adapters and their option types that left the Agent channels entry", async () => {
+    const files = {
+      "server/channels/chat.ts": lines(
+        "import { discord, teams, telegram, type TeamsAdapterOptions, type TelegramChannelOptions } from \"vite-hub/agent/channels\"",
+        "export const options: [TeamsAdapterOptions?, TelegramChannelOptions?] = []",
+        "export default [discord(), teams(), telegram()]",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    for (const name of ["`discord()`", "`teams()`", "`telegram()`", "`TeamsAdapterOptions`", "`TelegramChannelOptions`"]) {
+      expect(text).toContain(`${name} no longer exists in \`vite-hub/agent/channels\``)
+    }
+    expect(text).toContain("vite-hub/channels/adapters")
   })
 
   it("ignores an app function that shares a name with a removed adapter export", async () => {

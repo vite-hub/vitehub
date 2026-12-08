@@ -4643,7 +4643,7 @@ describe("agent message protocol", () => {
 
   it("creates chat triggers from message-shaped channels", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { teams } = await import("../src/channels.ts")
+    const { teams } = await import("@vite-hub/channels/adapters")
     const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const adapter = () => ({}) as never
     const agent = defineAgent({
@@ -4691,7 +4691,7 @@ describe("agent message protocol", () => {
 
   it("creates Telegram message channels with Telegram webhook defaults", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const adapter = () => ({}) as never
     const agent = defineAgent({
@@ -5506,7 +5506,7 @@ describe("agent message protocol", () => {
 
   it("does not infer webhooks for channels with webhooks disabled", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { teams } = await import("../src/channels.ts")
+    const { teams } = await import("@vite-hub/channels/adapters")
     const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
@@ -5541,7 +5541,7 @@ describe("agent message protocol", () => {
 
   it("rejects streaming and commentary with manual message delivery", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const error = "messages.delivery \"manual\" and messages.loading cannot be combined with messages.stream or messages.commentary"
 
     expect(() => defineAgent({
@@ -5571,7 +5571,7 @@ describe("agent message protocol", () => {
 
   it("rejects overlap-policy concurrency with durable message delivery", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     for (const concurrency of ["drop", "queue", "reject", "serial", "tenant-policy"] as const) {
       expect(() => defineAgent({
         channels: { telegram: telegram({ adapter: () => ({}) as never }) },
@@ -5597,7 +5597,7 @@ describe("agent message protocol", () => {
 
   it("rejects invalid message timeouts", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const error = "messages.timeout must be a positive finite number"
 
     for (const timeout of [0, -1, Number.POSITIVE_INFINITY, Number.NaN]) {
@@ -5613,7 +5613,7 @@ describe("agent message protocol", () => {
 
   it("preserves channel ids for same-kind webhook registrations", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { teams } = await import("../src/channels.ts")
+    const { teams } = await import("@vite-hub/channels/adapters")
     const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
@@ -5913,7 +5913,7 @@ describe("agent message protocol", () => {
 
   it("accepts channel-local stream delivery across multiple message-shaped channels", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { teams, telegram } = await import("../src/channels.ts")
+    const { teams, telegram } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5926,7 +5926,7 @@ describe("agent message protocol", () => {
 
   it("accepts channel-local commentary delivery across multiple message-shaped channels", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { teams, telegram } = await import("../src/channels.ts")
+    const { teams, telegram } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5939,7 +5939,8 @@ describe("agent message protocol", () => {
 
   it("accepts channel-local message filters across multiple message-shaped channels", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { telegram, webChat } = await import("../src/channels.ts")
+    const { webChat } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5977,7 +5978,8 @@ describe("agent message protocol", () => {
 
   it("rejects channel-local message settings across multiple message-shaped channels", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { teams, webChat } = await import("../src/channels.ts")
+    const { webChat } = await import("../src/channels.ts")
+    const { teams } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5990,7 +5992,8 @@ describe("agent message protocol", () => {
 
   it("rejects channel-local identity across multiple message-shaped channels", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { teams, webChat } = await import("../src/channels.ts")
+    const { webChat } = await import("../src/channels.ts")
+    const { teams } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -6309,7 +6312,7 @@ describe("agent message protocol", () => {
     try {
       const { defineAgent, defineCapability } = await import("../src/index.ts")
       const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
       const executionFailure = new Error("provider failed")
       const postMessage = vi.fn(async () => undefined)
@@ -13223,7 +13226,7 @@ describe("agent message protocol", () => {
     it("delivers durable failure fallbacks with completed write tool results", async () => {
       const { defineAgent, defineCapability } = await import("../src/index.ts")
       const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const failure = Object.assign(new Error("provider unavailable"), {
@@ -13290,7 +13293,7 @@ describe("agent message protocol", () => {
     it("delivers streamed tool results to durable failure fallbacks without duplicates", async () => {
       const { defineAgent } = await import("../src/index.ts")
       const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
       const postMessage = vi.fn(async () => undefined)
       const fallback = vi.fn(({ toolResults }) => {
@@ -13339,7 +13342,7 @@ describe("agent message protocol", () => {
     it("delivers UI-message stream tool results to durable failure fallbacks without duplicates", async () => {
       const { defineAgent, defineCapability } = await import("../src/index.ts")
       const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
       const postMessage = vi.fn(async () => undefined)
       let fallbackToolResults: unknown
@@ -13405,7 +13408,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent } = await import("../src/index.ts")
         const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const postMessage = vi.fn(() => new Promise(() => undefined))
@@ -13454,7 +13457,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent } = await import("../src/index.ts")
         const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const postMessage = vi.fn(async () => undefined)
@@ -13516,7 +13519,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent, defineCapability } = await import("../src/index.ts")
         const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { defineFinishEffect } = await import("../src/delivery-effects.ts")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
@@ -13578,7 +13581,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent, defineCapability } = await import("../src/index.ts")
         const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { defineFinishEffect } = await import("../src/delivery-effects.ts")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
@@ -13632,7 +13635,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent, defineCapability } = await import("../src/index.ts")
         const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const postMessage = vi.fn(async () => undefined)
@@ -13684,7 +13687,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent, defineCapability } = await import("../src/index.ts")
         const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const settled = vi.fn()
@@ -13730,7 +13733,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent, defineCapability } = await import("../src/index.ts")
         const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         let releaseExtension!: () => void
@@ -13777,7 +13780,7 @@ describe("agent message protocol", () => {
     it("delivers durable failure fallbacks when Capability setup fails", async () => {
       const { defineAgent } = await import("../src/index.ts")
       const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const failure = new Error("Capability setup failed")
@@ -13845,7 +13848,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent } = await import("../src/index.ts")
         const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
         const failure = new Error("Capability setup failed")
         const agent = defineAgent({
@@ -13890,7 +13893,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent } = await import("../src/index.ts")
         const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
         const failure = new Error("Capability setup failed")
         const postMessage = vi.fn(() => new Promise(() => undefined))
@@ -13944,7 +13947,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent } = await import("../src/index.ts")
         const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
         const failure = new Error("Capability setup failed")
         const postMessage = vi.fn(async () => undefined)
@@ -13993,7 +13996,7 @@ describe("agent message protocol", () => {
     it("delivers durable setup fallbacks for capacity-limited Agents", async () => {
       const { defineAgent } = await import("../src/index.ts")
       const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const failure = new Error("Capacity-limited Capability setup failed")
@@ -14036,7 +14039,7 @@ describe("agent message protocol", () => {
       try {
         const { defineAgent } = await import("../src/index.ts")
         const { runAgentInline, runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("../src/channels.ts")
+        const { telegram } = await import("@vite-hub/channels/adapters")
         const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         let releaseDriver!: () => void
         const driverGate = new Promise<void>((resolve) => { releaseDriver = resolve })
@@ -14101,7 +14104,7 @@ describe("agent message protocol", () => {
     it("delivers durable failure fallbacks when Capability cleanup also fails", async () => {
       const { defineAgent, defineCapability } = await import("../src/index.ts")
       const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const providerFailure = new Error("provider failed")
@@ -14143,7 +14146,7 @@ describe("agent message protocol", () => {
     it("delivers durable failure fallbacks when Capability cleanup is the only failure", async () => {
       const { defineAgent, defineCapability } = await import("../src/index.ts")
       const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const errorHook = vi.fn(async () => undefined)
@@ -14187,7 +14190,7 @@ describe("agent message protocol", () => {
     it("preserves cleanup failures when later Agent error handling also fails", async () => {
       const { defineAgent, defineCapability } = await import("../src/index.ts")
       const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("../src/channels.ts")
+      const { telegram } = await import("@vite-hub/channels/adapters")
       const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const providerFailure = new Error("provider failed")
       const cleanupFailure = new Error("Capability cleanup failed")

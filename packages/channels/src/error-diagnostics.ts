@@ -114,6 +114,14 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: "The Telegram webhook URL does not use HTTPS on port 443, 80, 88, or 8443.",
       fix: "Use an HTTPS origin on port 443, 80, 88, or 8443 for the Telegram webhook, such as `--url https://app.example.com`.",
     },
+    CHANNEL_TELEGRAM_BOT_TOKEN_MISSING: {
+      why: "Telegram Channel synchronization has no bot token.",
+      fix: "Pass `telegram({ botToken })`, or set VITEHUB_TELEGRAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN.",
+    },
+    CHANNEL_TELEGRAM_WEBHOOK_OPTIONS_CONFLICT: {
+      why: "`telegram()` takes `webhookSecret` or `webhooks`, not both.",
+      fix: "Pass `telegram()` either `webhookSecret` or `webhooks`. Put the secret in `webhooks: { secret }` when you need more webhook options.",
+    },
     CHANNEL_TELEGRAM_WEBHOOK_URL_MISSING: {
       why: "Telegram webhook sync has no URL for the webhook.",
       fix: "Pass `vitehub channels sync --url <https-origin>`, or set `vitehub({ publicUrl })`, so that the Telegram webhook gets a URL.",

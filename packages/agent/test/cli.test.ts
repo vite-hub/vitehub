@@ -15,7 +15,7 @@ import { agentInvocationStreamHeader, agentInvocationStreamHeaderValue } from ".
 import { agentInvocationsDevTokenServerHeader } from "../src/invocations-dev.ts"
 import { verifyAgentWebhookRequest } from "../src/trigger-runtime.ts"
 import { operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 
 const devServerEnv: NodeJS.ProcessEnv = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
 
@@ -1228,7 +1228,7 @@ describe("agent CLI", () => {
       ].join("\n"), "utf8")
       await writeFile(join(rootDir, "server", "agents", "support.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         "export default defineAgent({",
         "  channels: {",
         "    telegram: telegram({",
@@ -1277,7 +1277,7 @@ describe("agent CLI", () => {
 
       await writeFile(join(rootDir, "server", "agents", "webhook-free.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         "export default defineAgent({",
         "  channels: {",
         "    telegram: telegram({ botToken: process.env.TELEGRAM_BOT_TOKEN, webhooks: [] }),",
@@ -1288,7 +1288,7 @@ describe("agent CLI", () => {
       ].join("\n"), "utf8")
       await writeFile(join(rootDir, "server", "agents", "undeployed.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { discord } from "@vite-hub/agent/channels"',
+        'import { discord } from "@vite-hub/channels/adapters"',
         "export default defineAgent({",
         "  channels: { discord: discord() },",
         "  driver: { run: () => 'ok' },",
@@ -1347,7 +1347,7 @@ describe("agent CLI", () => {
       ].join("\n"), "utf8")
       await writeFile(join(productionServerDir, "agents", "support.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         'export default defineAgent({ channels: { telegram: telegram({ botToken: "bot-token" }) }, driver: { run: () => "ok" } })',
         "",
       ].join("\n"), "utf8")
@@ -1469,7 +1469,7 @@ describe("agent CLI", () => {
       await writeFile(join(rootDir, "selected-env", ".env.production"), "TELEGRAM_BOT_TOKEN=selected-bot-token\n", "utf8")
       await writeFile(join(rootDir, "server", "agents", "support.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         "export default defineAgent({ channels: { telegram: telegram() }, driver: { run: () => 'ok' } })",
         "",
       ].join("\n"), "utf8")

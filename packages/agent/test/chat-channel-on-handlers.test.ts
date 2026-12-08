@@ -10,7 +10,7 @@ import { defineChannel } from "@vite-hub/channels"
 import { runChannelEvent, setChannelRuntimeRegistry } from "@vite-hub/channels/server"
 
 import type { ChatMention } from "@vite-hub/channels/adapters"
-import { discord, slack } from "../src/channels.ts"
+import { discord, slack } from "@vite-hub/channels/adapters"
 import { defineAgent } from "../src/index.ts"
 import { readAgentChannelDeliveries } from "../src/internal/channel-delivery.ts"
 import { channelSimulationEnv } from "../src/internal/channel-simulation.ts"

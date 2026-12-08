@@ -20,10 +20,13 @@ import type {
 import { withChannelWebhookEvent } from "./internal/channel-webhook-events.ts"
 import { agentChannelDeliveryMode, channelHandlerTriggerName } from "./internal/channel-delivery-handlers.ts"
 import { runChannelHandler, withChatChannelHandlers } from "./internal/chat-channel-handlers.ts"
+import { withAgentChannelHistoryDefinition } from "./internal/channel-history.ts"
+import { defineMessageChannelInstructions } from "./internal/channels.ts"
 import type { AgentChannelChatRouteBody } from "./server.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import type { ChannelAdapter, ChannelDefinition, ChannelEvent, ChannelHandler, WebhookChannelAdapter } from "@vite-hub/channels"
 import { ignored } from "@vite-hub/channels"
+import { getChatChannelDefaults } from "@vite-hub/channels/server/internal"
 import { parseDuration } from "@vite-hub/runtime"
 
 import { assertWebhookRegistrationNames, channelAdapter, type AgentChannelOptions } from "./channels/channel-adapter.ts"
@@ -78,13 +81,6 @@ export type {
   SyncGmailChannelOptions,
   SyncGmailChannelResult,
 } from "./channels/gmail.ts"
-export { discord, slack, teams, telegram } from "./channels/chat.ts"
-export type {
-  DiscordChannelOptions,
-  TeamsAdapterOptions,
-  TeamsChannelOptions,
-  TelegramChannelOptions,
-} from "./channels/chat.ts"
 
 export const messageChannelTitleSupportContextKey = "channel.delivery.supportsTitle"
 
@@ -204,6 +200,30 @@ function isAgentChannelAdapter(adapter: ChannelAdapter<never, never>): adapter i
   return "messages" in adapter
 }
 
+const agentChatChannels = new WeakMap<object, AgentChannelDefinition>()
+
+/**
+ * Turns a Channel from `slack()`, `discord()`, `teams()` or `telegram()` in `vite-hub/channels/adapters` into an Agent
+ * Channel, once per value. Other values return `undefined`.
+ */
+function isChatChannelValue(value: unknown): value is AgentChannelDefinition {
+  return isRuntimeRecord(value) && typeof value.kind === "string" && !("messages" in value) && getChatChannelDefaults(value) !== undefined
+}
+
+export function agentChatChannel(value: unknown): AgentChannelDefinition | undefined {
+  if (!isChatChannelValue(value)) return undefined
+  const known = agentChatChannels.get(value)
+  if (known) return known
+  const defaults = getChatChannelDefaults(value)
+  const { kind, ...options } = value
+  const channel: AgentChannelDefinition = channelAdapter(kind, options)
+  if (defaults?.instructions) defineMessageChannelInstructions(channel, defaults.instructions)
+  const defaultThreadId = defaults?.defaultThreadId
+  if (defaultThreadId) withAgentChannelHistoryDefinition(channel, { resolveDefaultThreadId: (context, resolved) => defaultThreadId(context, resolved) })
+  agentChatChannels.set(value, channel)
+  return channel
+}
+
 function defaultSignatureHeader(signature: WebhookChannelAdapter["webhook"]["signature"]): string | undefined {
   if (signature === "github") return "x-hub-signature-256"
   if (signature === "stripe" || (isRuntimeRecord(signature) && "type" in signature && signature.type === "stripe")) return "stripe-signature"
@@ -274,6 +294,7 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
  */
 export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeConfig>(definition: ChannelDefinition): AgentChannelDefinition<TRuntimeConfig> {
   const { adapter, on = {}, ...extensions } = definition
+  const chatChannel = agentChatChannel(adapter) as AgentChannelDefinition<TRuntimeConfig> | undefined
   const handlers: Record<string, ChannelHandler> = {}
   const triggers: Record<string, AgentChannelTriggerDefinition<TRuntimeConfig, any, any>> = {}
   for (const [name, target] of Object.entries(on)) {
@@ -287,13 +308,13 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
     }
     else triggers[name] = target as AgentChannelTriggerDefinition<TRuntimeConfig, any, any>
   }
-  const base: AgentChannelDefinition<TRuntimeConfig> = isWebhookAdapter(adapter)
+  const base: AgentChannelDefinition<TRuntimeConfig> = chatChannel ?? (isWebhookAdapter(adapter)
     ? channelAdapter(adapter.kind, { messages: false, webhooks: webhookAdapterRegistration<TRuntimeConfig>(adapter.webhook) })
     : isAgentChannelAdapter(adapter)
       ? adapter as AgentChannelDefinition<TRuntimeConfig>
-      : channelAdapter(adapter.kind, { messages: false, webhooks: false })
-  if (base !== adapter && adapter.send) Object.assign(base, { send: adapter.send.bind(adapter) })
-  const chatHandlers = !isWebhookAdapter(adapter) && isAgentChannelAdapter(adapter) && Object.keys(handlers).length > 0
+      : channelAdapter(adapter.kind, { messages: false, webhooks: false }))
+  if (base !== adapter && !chatChannel && adapter.send) Object.assign(base, { send: adapter.send.bind(adapter) })
+  const chatHandlers = !isWebhookAdapter(adapter) && (chatChannel !== undefined || isAgentChannelAdapter(adapter)) && Object.keys(handlers).length > 0
   if (Object.keys(handlers).length && isWebhookAdapter(adapter)) {
     if (Object.hasOwn(triggers, handlerTriggerName)) {
       throw agentDiagnostics.AGENT_CHANNEL_ON_TRIGGER_NAME_TAKEN({ name: handlerTriggerName })
@@ -318,7 +339,7 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
 
 /** Turns `defineAgent({ channels })` values into Agent Channels. A value that is already one stays. */
 export function normalizeAgentChannelInput<TRuntimeConfig extends AgentRuntimeConfig>(value: unknown): unknown {
-  return isChannelDefinitionValue(value) ? agentChannelFromDefinition<TRuntimeConfig>(value) : value
+  return isChannelDefinitionValue(value) ? agentChannelFromDefinition<TRuntimeConfig>(value) : agentChatChannel(value) ?? value
 }
 
 export function webChat<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TBody extends AgentChannelChatRouteBody = AgentChannelChatRouteBody, TAuth = unknown, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: AgentWebChatChannelOptions<TRuntimeConfig, TBody, TAuth, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): AgentChannelDefinitionOf<TRuntimeConfig, "web-chat", TData, TMethods>

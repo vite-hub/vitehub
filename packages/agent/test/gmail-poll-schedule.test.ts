@@ -137,7 +137,7 @@ it("registers a named Channel from retained Netlify Agent sources", async () => 
     await writeFile(join(root, "server/channel-options.ts"), "export const adapter = { userName: 'Bot' }\n")
     await writeFile(join(root, "server/channels/teams.ts"), [
       "import { defineChannel } from '@vite-hub/channels'",
-      "import { teams } from '@vite-hub/agent/channels'",
+      "import { teams } from '@vite-hub/channels/adapters'",
       "import { adapter } from '../channel-options'",
       "export default defineChannel({ adapter: teams({ adapter }) })",
     ].join("\n"))
