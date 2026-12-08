@@ -258,12 +258,12 @@ describe("Console schema form model", () => {
     expect(consoleHexColor("#1E90FF")).toBe("#1e90ff")
     expect(["1e90ff", "#fff", "blue", undefined].map(consoleHexColor)).toEqual([undefined, undefined, undefined, undefined])
     expect(consoleFieldValueIssue(accent!, "#1e90ff")).toBeUndefined()
-    expect(consoleFieldValueIssue(accent!, "blue")).toBe("Accent must be a hex color, such as #1e90ff.")
+    expect(consoleFieldValueIssue(accent!, "blue")).toBe("Accent must be a hex color with six digits after the #.")
     expect(consoleFieldValueIssue(accent!, "")).toBe("Accent is required.")
     expect(consoleFieldValueIssue(background!, "")).toBeUndefined()
     expect(consoleSchemaItemValue(accent!)).toBe("")
     expect(humanizeConsoleFieldIssues([accent!], [{ field: "accent", message: "Expected a hex color, such as #1e90ff.", path: [] }])[0]?.message)
-      .toBe("Accent must be a hex color, such as #1e90ff.")
+      .toBe("Accent must be a hex color with six digits after the #.")
   })
 
   it("keeps acronyms in field labels", () => {
