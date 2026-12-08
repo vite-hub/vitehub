@@ -40,4 +40,4 @@ Run the build again. It does not report `VITE_HUB_PACKAGE_VERSION_UNSUPPORTED`.
 
 ## Related
 
-- [Add feature packages](/docs/getting-started/installation#add-feature-packages)
+- [Add feature packages](/docs/reference/packages#add-feature-packages)

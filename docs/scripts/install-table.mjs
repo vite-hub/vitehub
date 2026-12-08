@@ -6,7 +6,7 @@ import { optionalFeaturePackages } from "../../packages/vite-hub/src/internal/op
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
-export const installTablePaths = ["packages/vite-hub/README.md", "docs/content/docs/getting-started/installation.md"];
+export const installTablePaths = ["packages/vite-hub/README.md", "docs/content/docs/reference/packages.md"];
 
 const tableStart = "<!-- install-table:start -->";
 const tableEnd = "<!-- install-table:end -->";
