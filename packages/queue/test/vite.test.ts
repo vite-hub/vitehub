@@ -605,6 +605,10 @@ describe("hubQueue", () => {
 
   it.each([
     ["a constant object with a property assigned later", "const retries = { limit: 1 }\nretries.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a constant object changed through an alias", "const retries = { limit: 1 }\nconst alias = retries\nalias.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["an imported constant object with a property assigned later", "import { shared as retries } from '../retries.ts'\nretries.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a circular re-export", "import { cycle } from '../retries.ts'\nexport default defineQueue({ run: async () => undefined, retries: cycle })"],
+    ["a circular spread", "const retries = { ...retries }\nexport default defineQueue({ run: async () => undefined, retries })"],
     ["a constant object changed by Object.assign", "const retries = { limit: 1 }\nObject.assign(retries, { limit: 9 })\nexport default defineQueue({ run: async () => undefined, retries })"],
     ["a spread of a constant object with a property assigned later", "const shared = { limit: 1 }\nshared.limit = 9\nexport default defineQueue({ run: async () => undefined, retries: { ...shared } })"],
     ["a call result", "const retries = Object.freeze({ limit: 5 })\nexport default defineQueue({ run: async () => undefined, retries })"],
@@ -618,6 +622,7 @@ describe("hubQueue", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "retries.ts"), "export const shared = { limit: 1 }\nexport { cycle } from './retries.ts'\n")
     await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
 
     const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
