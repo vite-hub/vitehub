@@ -1,6 +1,4 @@
 import { execFile } from "node:child_process"
-import { once } from "node:events"
-import { createServer as createPortServer, type AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
@@ -24,19 +22,6 @@ function outputStream() {
   }
 }
 
-async function availablePort() {
-  const server = createPortServer()
-  server.listen(0, "127.0.0.1")
-  await once(server, "listening")
-
-  const address = server.address()
-  const portAddress = address as AddressInfo | null
-  if (!portAddress || !Number.isInteger(portAddress.port)) throw new Error("Could not allocate an Agent example test port")
-
-  await new Promise<void>((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose()))
-  return portAddress.port
-}
-
 describe("offline Agent Vite example", () => {
   let server: ViteDevServer | undefined
   let url = ""
@@ -44,15 +29,16 @@ describe("offline Agent Vite example", () => {
   beforeAll(async () => {
     await execFileAsync(resolve(repoRoot, "node_modules/.bin/vp"), ["build"], { cwd: exampleRoot })
 
-    const port = await availablePort()
     server = await createServer({
       configFile: join(exampleRoot, "vite.config.ts"),
       logLevel: "silent",
       root: exampleRoot,
-      server: { host: "127.0.0.1", port, strictPort: true },
+      server: { host: "127.0.0.1", strictPort: false },
     })
     await server.listen()
-    url = `http://127.0.0.1:${port}`
+    const localUrl = server.resolvedUrls?.local[0]
+    if (!localUrl) throw new Error("Could not resolve the Agent example test URL")
+    url = new URL(localUrl).origin
   }, 30_000)
 
   afterAll(async () => {
