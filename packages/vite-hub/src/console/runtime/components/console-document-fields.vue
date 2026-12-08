@@ -65,7 +65,7 @@ const rows = computed(() => describeConsoleSchemaFields(props.collection.schema)
     <template #content>
       <div class="grid w-80 max-w-full gap-3 p-3">
         <ul v-if="rows.length" class="grid gap-1" :aria-label="`Fields of ${collection.label}`">
-          <li v-for="row in rows" :key="row.name" class="flex min-w-0 items-center gap-2 text-[13px]">
+          <li v-for="row in rows" :key="row.name" class="flex min-w-0 items-center gap-2 text-sm">
             <Icon :name="row.icon" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
             <span class="grid min-w-0 flex-1">
               <span class="truncate text-highlighted">{{ row.label }}</span>
@@ -74,7 +74,7 @@ const rows = computed(() => describeConsoleSchemaFields(props.collection.schema)
             <span class="shrink-0 text-xs text-muted">{{ row.type }}<template v-if="row.optional">, optional</template></span>
           </li>
         </ul>
-        <p v-else class="text-[13px] text-muted">This collection has no fields.</p>
+        <p v-else class="text-sm text-muted">This collection has no fields.</p>
         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-default pt-3 text-xs">
           <dt class="text-dimmed">Title field</dt>
           <dd class="truncate font-mono text-highlighted">{{ collection.titleField ?? "None, the id names a document" }}</dd>
