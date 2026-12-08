@@ -505,7 +505,7 @@ describe("lazy sources", () => {
     let reportFailure!: () => void
     const failed = new Promise<void>((resolve) => { reportFailure = resolve })
     const materialization = createWorkspaceSourceView(definition, store).materializeSources({
-      abortSignal: abort.signal,
+      signal: abort.signal,
       onProgress(event) {
         if (event.status === "failed") reportFailure()
       },
@@ -1792,7 +1792,7 @@ describe("lazy sources", () => {
       },
     }, createMemoryWorkspaceStore())
 
-    await expect(view.materializeSources({ abortSignal: abort.signal, sources: ["docs"] })).rejects.toThrow("Canceled")
+    await expect(view.materializeSources({ signal: abort.signal, sources: ["docs"] })).rejects.toThrow("Canceled")
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ status: "ready" })],
     })
@@ -1828,7 +1828,7 @@ describe("lazy sources", () => {
 
     await view.materializeSources({ sources: ["docs"] })
     cancel = true
-    await expect(view.materializeSources({ abortSignal: abort.signal, path: "docs/b.md" })).rejects.toThrow("Canceled")
+    await expect(view.materializeSources({ signal: abort.signal, path: "docs/b.md" })).rejects.toThrow("Canceled")
 
     await expect(store.getMeta?.("workspace:lazy-scoped-cancel:source:docs:snapshot")).resolves.toMatchObject({
       status: "ready",
@@ -1875,7 +1875,7 @@ describe("lazy sources", () => {
     await materializing
 
     const abort = new AbortController()
-    const queued = second.materializeSources({ abortSignal: abort.signal, sources: ["docs"] })
+    const queued = second.materializeSources({ signal: abort.signal, sources: ["docs"] })
     abort.abort(new DOMException("Canceled", "AbortError"))
     await expect(queued).rejects.toThrow("Canceled")
 
@@ -2299,7 +2299,7 @@ describe("lazy sources", () => {
         }),
       },
     }, store)
-    await expect(view.materializeSources({ path: "docs/sub", abortSignal: abort.signal })).rejects.toThrow("Canceled")
+    await expect(view.materializeSources({ path: "docs/sub", signal: abort.signal })).rejects.toThrow("Canceled")
     await expect(store.readFile("docs/sub/a.md")).resolves.toMatchObject({ content: "sub/a.md" })
 
     await createWorkspaceSourceView({ name: "scoped-startup-cancel", sources: {} }, store).materializeSources()
@@ -3656,7 +3656,7 @@ describe("lazy sources", () => {
     const store = createMemoryWorkspaceStore()
     const preparing = createWorkspaceSourceView(definition, store)
     const controller = new AbortController()
-    const preparation = preparing.materializeSources({ abortSignal: controller.signal, sources: ["docs"] })
+    const preparation = preparing.materializeSources({ signal: controller.signal, sources: ["docs"] })
     await started
 
     const read = createWorkspaceSourceView(definition, store).readFile("docs/ready.txt")
@@ -3826,7 +3826,7 @@ describe("lazy sources", () => {
       },
     }, createMemoryWorkspaceStore())
     const current = view.materializeSources({
-      abortSignal: AbortSignal.timeout(1000),
+      signal: AbortSignal.timeout(1000),
       async onProgress(event) {
         if (event.source !== "aa" || event.status !== "started") return
         entered.resolve()
@@ -3938,7 +3938,7 @@ describe("lazy sources", () => {
       },
     }, store)
 
-    await expect(view.materializeSources({ abortSignal: abort.signal, sources: ["docs"] })).rejects.toThrow("Canceled")
+    await expect(view.materializeSources({ signal: abort.signal, sources: ["docs"] })).rejects.toThrow("Canceled")
   })
 
   it("reports cache disposition and opt-in file deltas", async () => {
@@ -4105,7 +4105,7 @@ describe("lazy sources", () => {
       return value
     }
     const abort = new AbortController()
-    const materialization = view.materializeSources({ abortSignal: abort.signal, sources: ["docs"] })
+    const materialization = view.materializeSources({ signal: abort.signal, sources: ["docs"] })
     await snapshotObserved
     abort.abort(new Error("cancel cached materialization"))
     releaseSnapshot()
@@ -4151,7 +4151,7 @@ describe("lazy sources", () => {
     try {
       const listing = view.list("docs", { recursive: true })
       await preparationObserved
-      const materialization = view.materializeSources({ abortSignal: abort.signal, sources: ["docs"] })
+      const materialization = view.materializeSources({ signal: abort.signal, sources: ["docs"] })
       abort.abort(new DOMException("Canceled", "AbortError"))
       releasePreparation()
 
@@ -4560,7 +4560,7 @@ describe("lazy sources", () => {
       },
     }, createMemoryWorkspaceStore())
 
-    await expect(view.materializeSources({ abortSignal: abort.signal, path: "docs", sources: ["docs"] })).resolves.toMatchObject({
+    await expect(view.materializeSources({ signal: abort.signal, path: "docs", sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ status: "error" })],
     })
     abort.abort(new DOMException("Canceled", "AbortError"))
@@ -4833,7 +4833,7 @@ describe("lazy sources", () => {
 
     await view.materializeSources({ sources: ["third"] })
     await expect(view.materializeSources({
-      abortSignal: abort.signal,
+      signal: abort.signal,
       sources: ["first", "second", "third"],
     })).rejects.toThrow("Canceled")
     await expect(view.list("first")).resolves.toContainEqual(expect.objectContaining({ path: "first/one.md", type: "file" }))

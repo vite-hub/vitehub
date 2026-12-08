@@ -139,7 +139,7 @@ pnpm vitehub push --override-lease
 ```
 
 ```ts fragment
-await workspace.history.commit({ ref: 'draft', ifHead, changes, metadata: { lease: 'override' } })
+const [error] = await workspace.history.commit({ ref: 'draft', ifHead, changes, metadata: { lease: 'override' } })
 ```
 
 An Agent or an MCP client may override only when you allow it with `operations({ overrideLeases: true })`. Content's own writes, such as saves, seeding the draft, publishing, live rooms, and schedules, checked the lease of their caller already and skip this check. The `published` ref and the working tree have no lease check.

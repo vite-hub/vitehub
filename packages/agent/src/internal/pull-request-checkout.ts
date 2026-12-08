@@ -242,7 +242,7 @@ export async function preparePullRequestCheckout(
       : []),
   ].join("\n")
   const result = await session.exec("sh", ["-c", script], {
-    abortSignal: options.abortSignal,
+    signal: options.abortSignal,
     cwd: "/workspace",
     env: { ...gitEnv, ...options.env },
     timeout: options.timeout,

@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, expect, it } from "vitest"
 
 import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
-import { isWorkspaceName, useWorkspaceFiles } from "../src/files.ts"
+import { isWorkspaceName, openWorkspaceFiles } from "../src/internal/files.ts"
 import { resetWorkspaceRegistry, setWorkspaceRegistry } from "../src/core/registry.ts"
 import { registerWorkspace } from "../src/test.ts"
 import { createBlobStorage } from "../../blob/src/storage.ts"
@@ -35,7 +35,7 @@ async function historyStore() {
 
 it("lists the files that changed between two revisions on any ref", async () => {
   const store = await historyStore()
-  const workspace = useWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: store() } })
+  const workspace = openWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: store() } })
   const base = await workspace.history.commit({ ifHead: null, files: { "app.vue": "<NuxtPage />", "server/api/events.get.ts": "export default []", "README.md": "Meetups" } })
   const run = await workspace.history.commit({
     ref: "run-42",
@@ -52,7 +52,7 @@ it("lists the files that changed between two revisions on any ref", async () => 
   ])
   expect(diff.entries[1]).toMatchObject({ before: { type: "file", size: 17 }, after: { type: "file", size: 22 } })
 
-  const readonly = useWorkspaceFiles("meetups", { definition: { name: "meetups", store: store() } })
+  const readonly = openWorkspaceFiles("meetups", { definition: { name: "meetups", store: store() } })
   expect(await readonly.history.diff({ from: base.id, to: run.id })).toEqual(diff)
   expect((await readonly.history.diff({ to: base.id })).entries.map(({ path, type }) => `${type} ${path}`)).toEqual([
     "added README.md",
@@ -64,7 +64,7 @@ it("lists the files that changed between two revisions on any ref", async () => 
 
 it("reports retained attribute changes without a change to the bytes", async () => {
   const store = await historyStore()
-  const workspace = useWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: store() } })
+  const workspace = openWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: store() } })
   const base = await workspace.history.commit({ ifHead: null, files: {
     "note.md": { content: "Hello", metadata: { stage: "draft" } },
     "note.txt": { content: "Hello", mediaType: "text/plain" },

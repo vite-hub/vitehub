@@ -1,5 +1,5 @@
 import { RealtimeDocumentConflict } from "@vite-hub/realtime"
-import { isWorkspaceConflict } from "@vite-hub/workspace/files"
+import { isWorkspaceConflict } from "@vite-hub/workspace/internal/files"
 
 import { contentEditorRealtime, loadComarkEditor } from "./editor-codec.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"

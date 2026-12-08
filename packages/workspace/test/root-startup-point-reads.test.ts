@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { custom, file } from "../src/index.ts"
-import { registerWorkspace, useWorkspace } from "../src/runtime.ts"
+import { registerWorkspace } from "../src/runtime.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { normalizeWorkspaceSourceMetadata, readWorkspaceSourceMaterializationStatus } from "../src/source-metadata.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 
@@ -22,7 +23,7 @@ describe("root startup Source point reads", () => {
           },
           store: createMemoryWorkspaceStore(),
         })
-        const { fs } = useWorkspace(name)
+        const { fs } = useWorkspaceFacade(name)
 
         if (operation === "readFile") {
           await expect(fs.readFile(skillPath, { encoding: "utf8" })).resolves.toBe("# Foo")
@@ -54,25 +55,25 @@ it.each(["", "shared"])("isolates same-key startup snapshots across Workspaces a
   const secondSource = source("second.md")
   registerWorkspace(second, { sources: { docs: secondSource }, store })
 
-  await useWorkspace(first).fs.list("")
-  await useWorkspace(second).fs.list("")
+  await useWorkspaceFacade(first).fs.list("")
+  await useWorkspaceFacade(second).fs.list("")
   await expect(store.readFile(path("first.md"))).resolves.toMatchObject({ content: "first.md", metadata: { source: "docs" } })
   await expect(store.readFile(path("second.md"))).resolves.toMatchObject({ content: "second.md", metadata: { source: "docs" } })
 
   registerWorkspace(first, { sources: { docs: source("updated.md") }, store })
-  await useWorkspace(first).fs.list("")
+  await useWorkspaceFacade(first).fs.list("")
   await expect(store.stat(path("first.md"))).resolves.toBeUndefined()
   await expect(store.readFile(path("updated.md"))).resolves.toMatchObject({ content: "updated.md" })
   await expect(store.readFile(path("second.md"))).resolves.toMatchObject({ content: "second.md" })
   await expect(readWorkspaceSourceMaterializationStatus(
-    useWorkspace(second), normalizeWorkspaceSourceMetadata("docs", secondSource),
+    useWorkspaceFacade(second), normalizeWorkspaceSourceMetadata("docs", secondSource),
   )).resolves.toMatchObject({ status: "ready" })
 
   registerWorkspace(first, { sources: {}, store })
-  await useWorkspace(first).fs.list("")
+  await useWorkspaceFacade(first).fs.list("")
   await expect(store.stat(path("updated.md"))).resolves.toBeUndefined()
   await expect(store.readFile(path("second.md"))).resolves.toMatchObject({ content: "second.md" })
-  await expect(useWorkspace(second).fs.readFile(path("second.md"), { encoding: "utf8" })).resolves.toBe("second.md")
+  await expect(useWorkspaceFacade(second).fs.readFile(path("second.md"), { encoding: "utf8" })).resolves.toBe("second.md")
 })
 
 
@@ -83,14 +84,14 @@ it.each(["remove", "refresh"])("preserves another Workspace's same-key, same-pat
   const source = (content: string) => custom({ files: [{ path: "shared.md", content }], materialize: "startup", mount: "" })
   registerWorkspace(first, { sources: { docs: source("first") }, store })
   registerWorkspace(second, { sources: { docs: source("second") }, store })
-  await useWorkspace(first).fs.list("")
-  await useWorkspace(second).fs.list("")
+  await useWorkspaceFacade(first).fs.list("")
+  await useWorkspaceFacade(second).fs.list("")
   await expect(store.readFile("shared.md")).resolves.toMatchObject({ content: "second" })
 
   registerWorkspace(first, { sources: action === "remove" ? {} : { docs: custom({ files: [], materialize: "startup", mount: "" }) }, store })
-  await useWorkspace(first).fs.list("")
+  await useWorkspaceFacade(first).fs.list("")
   await expect(store.readFile("shared.md")).resolves.toMatchObject({ content: "second" })
-  await expect(useWorkspace(second, { refresh: false }).fs.readFile("shared.md", { encoding: "utf8" })).resolves.toBe("second")
+  await expect(useWorkspaceFacade(second, { refresh: false }).fs.readFile("shared.md", { encoding: "utf8" })).resolves.toBe("second")
 })
 
 
@@ -102,10 +103,10 @@ it.each(["", "shared"])("revalidates inspection snapshot ownership at mount %j",
   const path = [mount, "shared.md"].filter(Boolean).join("/")
   registerWorkspace(first, { sources: { docs: source("first") }, store })
   registerWorkspace(second, { sources: { docs: source("second") }, store })
-  await useWorkspace(first).fs.list("")
-  await useWorkspace(second).fs.list("")
-  const inspection = useWorkspace(first, { mode: "read", refresh: false })
+  await useWorkspaceFacade(first).fs.list("")
+  await useWorkspaceFacade(second).fs.list("")
+  const inspection = useWorkspaceFacade(first, { mode: "read", refresh: false })
   await expect(inspection.fs.readFile(path, { encoding: "utf8" })).resolves.toBe("first")
-  await useWorkspace(second, { refresh: false }).fs.readFile(path, { encoding: "utf8" })
+  await useWorkspaceFacade(second, { refresh: false }).fs.readFile(path, { encoding: "utf8" })
   await expect(inspection.fs.readFile(path, { encoding: "utf8" })).resolves.toBe("first")
 })
