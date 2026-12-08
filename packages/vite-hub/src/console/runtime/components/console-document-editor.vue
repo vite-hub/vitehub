@@ -34,6 +34,7 @@ import {
   consoleTranslationLabel,
   isConsoleConflict,
   isConsoleDocumentId,
+  isConsoleRenameTaken,
   consoleLocalScheduleTime,
   stableConsoleJSON,
 } from "../client/documents"
@@ -1232,6 +1233,53 @@ async function unscheduleDraft(): Promise<void> {
   }
 }
 
+const renaming = ref(false);
+const renameTo = ref("");
+const renameError = ref<string>();
+const renameBusy = ref(false);
+const canRename = computed(() => editable.value && !single.value && !local.value && !liveActive.value && !props.locale && state.value !== "deleted");
+
+function startRename(): void {
+  renameTo.value = id.value;
+  renameError.value = undefined;
+  renaming.value = true;
+}
+
+function cancelRename(): void {
+  if (renameBusy.value) return;
+  renaming.value = false;
+  renameError.value = undefined;
+}
+
+async function rename(): Promise<void> {
+  const to = renameTo.value.trim();
+  if (renameBusy.value) return;
+  if (to === id.value) return cancelRename();
+  if (!isConsoleDocumentId(to)) {
+    renameError.value = "Id can use letters, numbers, dashes, and slashes, such as hello-world or 2026/launch.";
+    return;
+  }
+  renameBusy.value = true;
+  renameError.value = undefined;
+  try {
+    if (dirty.value) await save();
+    await settled();
+    if (dirty.value || !base.value || !(await session.claim())) return;
+    const renamed = await props.client.rename(props.collection.name, id.value, to, base.value.digest, consoleTabSession);
+    renaming.value = false;
+    notifyChanged();
+    await router.replace(documentRoute(renamed.id));
+  }
+  catch (error) {
+    renameError.value = isConsoleRenameTaken(error)
+      ? "Already taken"
+      : isConsoleConflict(error) ? `This ${noun.value.toLowerCase()} changed since you opened it. Reload, then rename it.` : consoleErrorMessage(error, "Couldn't rename. Try again.");
+  }
+  finally {
+    renameBusy.value = false;
+  }
+}
+
 async function remove(): Promise<void> {
   clearTimeout(autosaveTimer);
   await settled();
@@ -2136,8 +2184,33 @@ const menuItems = computed(() => [[
                 </template>
               </ConsoleInput>
             </ConsolePropertyRow>
-            <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File">
-              <span class="flex h-8 min-w-0 items-center px-2.5 font-mono text-xs text-muted" :title="base.path">
+            <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File" :control="renaming ? 'field-file' : undefined" :error="renaming ? renameError : undefined">
+              <template v-if="renaming">
+                <ConsoleInput
+                  id="field-file"
+                  v-model="renameTo"
+                  class="w-full font-mono"
+                  variant="ghost"
+                  autofocus
+                  :readonly="renameBusy"
+                  :aria-invalid="renameError ? 'true' : undefined"
+                  :aria-describedby="renameError ? 'field-file-error' : 'field-file-hint'"
+                  @keydown.enter.prevent="rename"
+                  @keydown.escape.stop.prevent="cancelRename"
+                  @blur="cancelRename"
+                />
+                <p v-if="!renameError" id="field-file-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs text-dimmed">Enter to rename, Esc to cancel. Links to the old name will stop working.</p>
+              </template>
+              <button
+                v-else-if="canRename"
+                type="button"
+                class="flex h-8 w-full min-w-0 items-center rounded-md px-2.5 text-start font-mono text-xs text-muted hover:bg-elevated"
+                :title="`${base.path}. Click to rename.`"
+                @click="startRename"
+              >
+                <span class="truncate">{{ base.path }}</span>
+              </button>
+              <span v-else class="flex h-8 min-w-0 items-center px-2.5 font-mono text-xs text-muted" :title="base.path">
                 <span class="truncate">{{ base.path }}</span>
               </span>
             </ConsolePropertyRow>

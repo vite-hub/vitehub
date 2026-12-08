@@ -604,11 +604,13 @@ export interface ViteHubConsoleDocumentRevision {
   id: string
   ref: string
   createdAt: string
-  /** `save`, `remove`, `restore`, or `publish`. */
+  /** `save`, `remove`, `restore`, `rename`, or `publish`. */
   action: string
   message?: string
   /** Display name of the person or Agent that made the change, when recorded. */
   author?: string
+  /** The id the document had before a `rename` revision. */
+  renamedFrom?: string
 }
 
 export interface ViteHubConsoleDocumentPublished {
@@ -873,6 +875,12 @@ export interface ViteHubConsoleDocumentActions {
   /** `live: true` when the tab edits in the live room of the document, which holds the lease for everyone in it. */
   remove(input: { collection: string, id: string, ifDigest: string, session?: string, live?: boolean, locale?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<void>
   /**
+   * Moves a document and its translations to the id `to` on the draft, and returns it at `to`. `ifDigest` is the draft
+   * digest that the editor read. Fails with `409 CONTENT_RENAME_TARGET_EXISTS` when the draft has `to`, and with
+   * `409 CONTENT_RENAME_SCHEDULED` while a schedule publishes `id`. A singleton has no rename.
+   */
+  rename(input: { collection: string, id: string, to: string, ifDigest: string, session?: string, live?: boolean }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocument>
+  /**
    * Publishes exactly the reviewed drafts. When a draft digest no longer matches, it publishes nothing and fails with
    * `WORKSPACE_CONFLICT` and `details.documents`: `{ id, expected, actual }` for each document that changed.
    */
@@ -908,7 +916,7 @@ export interface ViteHubConsoleDocumentActions {
 
 export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup">
 
-export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "raw", "references", "remove", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "unschedule"]
+export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "raw", "references", "remove", "rename", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "unschedule"]
 
 /** Creates the document actions from the namespace of the application module that `entry` found. */
 export type ViteHubConsoleDocumentActionsFactory = (module: Record<string, unknown>) => ViteHubConsoleDocumentActions
