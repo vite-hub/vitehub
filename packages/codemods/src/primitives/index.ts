@@ -252,7 +252,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result") continue
       if (!importedFunction(path, node.callee, row.module, row.call)
         && (row.kind !== "renamed-option" || row.module !== "workspace" || workspaceOptionCall(path, callee) !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]

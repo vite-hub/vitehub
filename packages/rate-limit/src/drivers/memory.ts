@@ -1,5 +1,6 @@
 import type { RateLimitAlgorithm, RateLimitDriver, RateLimitDriverInput, RateLimitDriverResult } from "../types.ts"
-import { memoryRateLimitCapabilities, rateLimitAlgorithmsOf } from "../capabilities.ts"
+import { memoryRateLimitCapabilities } from "../capabilities.ts"
+import { rateLimitAlgorithmsOf } from "../internal/algorithms.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 interface Hit {

@@ -9,7 +9,7 @@ let workspace: MemoryWorkspace | undefined
 defineShellConformance({
   name: "just-bash",
   column: "`just-bash`",
-  capabilities: justBashCapabilities(true),
+  capabilities: justBashCapabilities,
   async setup(files) {
     workspace = new MemoryWorkspace(files)
   },

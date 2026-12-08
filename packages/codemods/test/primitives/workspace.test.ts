@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest"
+
+import { runCodemod } from "../../src/index.ts"
+import { planRenames } from "../../src/primitives/index.ts"
+
+import { renames } from "@vite-hub/internal/renames"
+
+import { scratchApps } from "./helpers.ts"
+
+const createApp = scratchApps("workspace")
+
+describe("primitives: workspace", () => {
+  it("reports the removed Workspace source namespace", async () => {
+    const cwd = await createApp({
+      "server/workspaces/docs.ts": "import { source } from \"vite-hub/workspace\"\nexport const docs = source.github({ repo: \"acme/docs\" })\n",
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`source` no longer exists in `vite-hub/workspace`")
+    expect(messages).toContain("`github(options)`")
+  })
+
+  it("renames abortSignal to signal on Workspace calls", () => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const [, session] = await workspace.startSession({ abortSignal })",
+      "await session.exec(\"ls\", [], { abortSignal: controller.signal })",
+      "async function deploy(session, workspace) {",
+      "  await workspace.startSession({ abortSignal })",
+      "  await session.exec(\"ls\", [], { abortSignal })",
+      "}",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const [, session] = await workspace.startSession({ signal: abortSignal })",
+      "await session.exec(\"ls\", [], { signal: controller.signal })",
+      "async function deploy(session, workspace) {",
+      "  await workspace.startSession({ abortSignal })",
+      "  await session.exec(\"ls\", [], { abortSignal })",
+      "}",
+      "",
+    ].join("\n"))
+  })
+
+  it("renames the movePath and copyPath tool opt-outs", () => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const tools = workspace.tools.write({ writeFile: true, copyPath: false, movePath: false })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const tools = workspace.tools.write({ writeFile: true, copyFile: false, rename: false })",
+      "",
+    ].join("\n"))
+  })
+})

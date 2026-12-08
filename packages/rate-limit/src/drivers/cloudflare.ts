@@ -1,6 +1,7 @@
 import { toResultError } from "@vite-hub/runtime"
 
-import { cloudflareRateLimitCapabilities, rateLimitAlgorithmsOf } from "../capabilities.ts"
+import { cloudflareRateLimitCapabilities } from "../capabilities.ts"
+import { rateLimitAlgorithmsOf } from "../internal/algorithms.ts"
 import type { RateLimitDriver } from "../types.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 

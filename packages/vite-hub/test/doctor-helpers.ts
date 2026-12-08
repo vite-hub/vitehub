@@ -28,3 +28,5 @@ export const nuxtServerAutoImportsConfig = "export default defineNuxtConfig({ ex
 export async function nuxtAutoImportCodes(rule: DoctorRule, files: Record<string, string>) {
   return projectCodes(rule, { "nuxt.config.ts": nuxtServerAutoImportsConfig, ...files }, "nuxt")
 }
+
+export const lines = (...source: string[]) => `${source.join("\n")}\n`
