@@ -98,7 +98,7 @@ Pick Workspace for writable file trees with rules and diffs. Pick Source for rea
   `diff()` lists changes and `snapshot()` saves versions. Retained history needs Blob + Database or GitHub.
   :::
 
-  :::product-feature-item{title="Pick a durable Store" icon="i-lucide-server" to="/docs/workspace/configure#store-drivers"}
+  :::product-feature-item{title="Pick a durable Store" icon="i-lucide-server" to="/docs/workspace/stores#store-drivers"}
   Dev uses disk. Cloudflare defaults to memory. Vercel uses memory without build-time Blob env vars. Pick a durable Store.
   :::
 ::

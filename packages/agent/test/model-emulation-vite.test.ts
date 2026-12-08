@@ -164,14 +164,26 @@ it("replaces the rules and the reset seed when a restart changes them", async ()
   expect(await ask(url, "hello")).toBe("Budget used.")
 }, 60_000)
 
-it("starts a new emulator on a new port after a full stop", async () => {
+it("starts an emulator with a fresh rule budget after a full stop", async () => {
   const root = await app()
-  const first = await devServer(true, root)
-  const url = process.env.VITEHUB_EMULATE_URL!
+  const seed = {
+    rules: [
+      { id: "once", match: { textContains: "hello" }, times: 1, reply: [{ type: "text", text: "Fresh budget." }] },
+      { id: "fallback", match: {}, reply: [{ type: "text", text: "Budget used." }] },
+    ],
+  } satisfies AgentModelsEmulateSeed
+  const first = await devServer(seed, root)
+  const firstUrl = process.env.VITEHUB_EMULATE_URL!
+  expect(await ask(firstUrl, "hello")).toBe("Fresh budget.")
+  expect(await ask(firstUrl, "hello")).toBe("Budget used.")
+
   await first.close()
-  await devServer(true, root)
-  expect(process.env.VITEHUB_EMULATE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
-  expect(process.env.VITEHUB_EMULATE_URL).not.toBe(url)
+  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
+
+  await devServer(seed, root)
+  const secondUrl = process.env.VITEHUB_EMULATE_URL!
+  expect(secondUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+  expect(await ask(secondUrl, "hello")).toBe("Fresh budget.")
 }, 30_000)
 
 it("shares one emulator between apps with the same setting until the last one closes", async () => {

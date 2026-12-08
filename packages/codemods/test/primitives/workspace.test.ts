@@ -70,4 +70,18 @@ describe("primitives: workspace", () => {
       "",
     ].join("\n"))
   })
+
+  it("leaves mixed Workspace tool spellings for manual migration", () => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const tools = workspace.tools.write({ copyPath: false, copyFile: true, movePath: false, rename: true })",
+    ].join("\n")
+    const result = planRenames("a.ts", code, renames)
+    expect(result?.after).toBeUndefined()
+    expect(result?.followUps).toEqual([
+      { line: 3, message: expect.stringContaining("`movePath` and `rename`") },
+      { line: 3, message: expect.stringContaining("`copyPath` and `copyFile`") },
+    ])
+  })
 })
