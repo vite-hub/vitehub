@@ -45,10 +45,10 @@ describe("decodeFile", () => {
 
 describe("Workspace transfers", () => {
   it.each([
-    ["copyPath", false],
-    ["movePath", false],
-    ["copyPath", true],
-    ["movePath", true],
+    ["copyFile", false],
+    ["rename", false],
+    ["copyFile", true],
+    ["rename", true],
   ] as const)("%s preserves validated text and a rejected replacement (resolved: %s)", async (operation, resolved) => {
     const definition = registerWorkspace("binary-read", defineWorkspace({
       store: { driver: "memory" },

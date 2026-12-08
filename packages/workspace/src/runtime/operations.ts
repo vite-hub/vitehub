@@ -370,7 +370,7 @@ export async function runWorkspaceOperation(operation: "history" | "refs" | "sho
 function describeFailure(workspace: string, error: unknown): Error {
   const code = errorCode(error)
   if (!(error instanceof Error) || !code) return withStatus(workspaceErrorDiagnostics.WORKSPACE_HISTORY_FAILED({ workspace, cause: error }), 500, error instanceof Error ? error.message : String(error))
-  if (code === "WORKSPACE_R0069") {
+  if (code === "WORKSPACE_OPERATION_UNSUPPORTED") {
     return withStatus(error, 409, `Workspace "${workspace}" has no retained history because its Store does not keep revisions. Use the Blob + Database Store, createBlobDatabaseWorkspaceStore() from @vite-hub/workspace/blob-database, to keep refs and revisions.`)
   }
   if (code === "WORKSPACE_NOT_FOUND" && error.message.includes(`Workspace "${workspace}" is not registered.`)) {

@@ -1,3 +1,4 @@
+import { blobDatabaseStoreCapabilities } from "../core/capabilities.ts"
 import { is } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
 import { ViteHubError } from "@vite-hub/runtime"
@@ -81,6 +82,7 @@ function publicRevision(row: HistoryRevisionRow): WorkspaceRevision {
 }
 
 class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
+  readonly capabilities = blobDatabaseStoreCapabilities
   #namespace: Promise<string[]>
   #ready?: Promise<string>
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>

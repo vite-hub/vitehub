@@ -60,4 +60,5 @@ export const capabilityReaders: readonly CapabilityReader[] = [
   packageReader("schedule"),
   packageReader("shell"),
   packageReader("workflow"),
+  packageReader("workspace"),
 ]
