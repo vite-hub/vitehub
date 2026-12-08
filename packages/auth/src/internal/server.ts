@@ -65,7 +65,7 @@ import type { AuthMemberErrorCode } from "../members.ts"
 import type { Result } from "@vite-hub/runtime"
 import { signedOutError } from "../caller.ts"
 import { isJwsToken, mcpOAuthResources } from "../mcp-config.ts"
-import type { AuthCallerResult, AuthCallerUser } from "../caller.ts"
+import type { AuthCaller, AuthCallerResult, AuthCallerUser } from "../caller.ts"
 
 export { createBetterAuthOptions, getAuthForDefinition } from "../auth-instance.ts"
 export { findVerifiedAuthUserId } from "../auth-instance.ts"
@@ -809,21 +809,21 @@ const callerReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<AuthCall
  * resource, the token must name the first resource of the origin. Like
  * `verifyMcpRequest()`, it accepts `jwt()` and an `oauthProvider()` with `resources` that the app adds without
  * `mcpOAuth()`. A bearer token that is not a JWT, such as a session token of `bearer()`, is read as a session.
- * Returns `AUTH_SIGNED_OUT` without either, and `AUTH_MCP_TOKEN_INVALID` for a JWT bearer token that fails a check.
- * `requireAuth()` stays session-only.
+ * Returns `[error, caller]`: `AUTH_SIGNED_OUT` without either, and `AUTH_MCP_TOKEN_INVALID` for a JWT bearer token
+ * that fails a check. `requireCaller()` throws in place of the error. `requireAuth()` stays session-only.
  *
  * ```ts [server/api/notes.delete.ts]
  * export default defineHandler(async (event) => {
- *   const [error, caller] = await requireCaller(event)
+ *   const [error, caller] = await checkCaller(event)
  *   if (error) throw new HTTPError({ status: 401, message: error.why })
  *   if (caller.kind !== "browser") throw new HTTPError({ status: 403, message: "Only the person can delete notes." })
  *   return deleteNotes(caller.user.id)
  * })
  * ```
  */
-export function requireCaller(event: AuthRequestInput, definition?: undefined): Promise<AuthCallerResult>
-export function requireCaller(event: AuthRequestInput, definition: AuthDefinition | undefined): Promise<AuthCallerResult<unknown>>
-export function requireCaller(event: AuthRequestInput, definition: AuthDefinition = resolveDefaultDefinition()): Promise<AuthCallerResult<unknown>> {
+export function checkCaller(event: AuthRequestInput, definition?: undefined): Promise<AuthCallerResult>
+export function checkCaller(event: AuthRequestInput, definition: AuthDefinition | undefined): Promise<AuthCallerResult<unknown>>
+export function checkCaller(event: AuthRequestInput, definition: AuthDefinition = resolveDefaultDefinition()): Promise<AuthCallerResult<unknown>> {
   const request = unwrapAuthRequest(event)
   let reads = callerReads.get(request)
   if (!reads) callerReads.set(request, reads = new WeakMap())
@@ -834,6 +834,26 @@ export function requireCaller(event: AuthRequestInput, definition: AuthDefinitio
     reads.set(definition, read)
   }
   return read
+}
+
+/**
+ * Return who calls, as `checkCaller()` reads it, or throw an `HTTPError` with status `401`. `data.code` is
+ * `AUTH_SIGNED_OUT` or `AUTH_MCP_TOKEN_INVALID`. An invalid MCP access token also gets `WWW-Authenticate: Bearer error="invalid_token"`.
+ *
+ * ```ts [server/api/notes.get.ts]
+ * export default defineHandler(async (event) => {
+ *   const caller = await requireCaller(event)
+ *   return listNotes(caller.user.id)
+ * })
+ * ```
+ */
+export function requireCaller(event: AuthRequestInput, definition?: undefined): Promise<AuthCaller>
+export function requireCaller(event: AuthRequestInput, definition: AuthDefinition | undefined): Promise<AuthCaller<unknown>>
+export async function requireCaller(event: AuthRequestInput, definition?: AuthDefinition): Promise<AuthCaller<unknown>> {
+  const [error, caller] = await checkCaller(event, definition)
+  if (!error) return caller
+  const headers = error.code === "AUTH_MCP_TOKEN_INVALID" ? { "www-authenticate": "Bearer error=\"invalid_token\"" } : undefined
+  throw new HTTPError({ cause: error, data: { code: error.code }, headers, message: error.message, status: 401 })
 }
 
 async function readCaller(event: AuthRequestInput, definition: AuthDefinition): Promise<AuthCallerResult<unknown>> {
