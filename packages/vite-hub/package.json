@@ -762,6 +762,11 @@
       "import": "./dist/runtime.js",
       "default": "./dist/runtime.js"
     },
+    "./runtime/body": {
+      "types": "./dist/runtime/body.d.ts",
+      "import": "./dist/runtime/body.js",
+      "default": "./dist/runtime/body.js"
+    },
     "./runtime/durability": {
       "types": "./dist/runtime/durability.d.ts",
       "import": "./dist/runtime/durability.js",

@@ -152,6 +152,22 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app
 ```
 ::
 
+## Read a body with a size limit
+
+`readBody()` reads the body of a `Response` and refuses a body that is too large. Use it for a response that you do not control, such as a page or a file at a URL that a user gave you.
+
+```ts [server/api/preview.post.ts] fragment
+import { readBody } from 'vite-hub/runtime/body'
+
+const response = await fetch(url)
+const html = await readBody(response, { maxBytes: 512 * 1024 })
+const image = await readBody(await fetch(imageUrl), { maxBytes: 5_000_000, as: 'bytes' })
+```
+
+- `as` is `'text'` (UTF-8, the default) or `'bytes'` (a `Uint8Array`).
+- It checks `Content-Length` first and refuses a larger body before it reads a byte. It also counts the bytes that arrive and cancels the body at the first chunk over the limit, so a server that sends no size, or a false one, cannot fill memory.
+- A body over `maxBytes` throws [`RUNTIME_BODY_TOO_LARGE`](/docs/runtime/diagnostics/runtime_body_too_large). To keep the first bytes of a large body instead, read the stream yourself.
+
 ## Node process lifecycle
 
 ViteHub packages use the private `@vite-hub/runtime/internal/node` entry for Node-only helpers. Apps do not import this entry. When you inspect it, it reads Node process data and, on Linux, `/proc` and cgroup v2 files.

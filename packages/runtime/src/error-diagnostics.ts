@@ -4,6 +4,7 @@ import type { Diagnostics } from "nostics"
 
 interface RuntimeCodeParams {
   counter?: string
+  limit?: string
   message?: unknown
   option?: string
   suggestion?: string
@@ -35,6 +36,7 @@ type RuntimeErrorCode =
   | "RUNTIME_R0016"
   | "RUNTIME_R0017"
   | "RUNTIME_R0018"
+  | "RUNTIME_BODY_TOO_LARGE"
   | "RUNTIME_CONSOLE_PATH_INVALID"
   | "RUNTIME_CONSOLE_PROJECT_URL_INVALID"
   | "RUNTIME_CONSOLE_URL_INVALID"
@@ -50,6 +52,10 @@ type RuntimeErrorCode =
   | "RUNTIME_SERIALIZED_RESPONSE_INVALID"
 
 const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
+  RUNTIME_BODY_TOO_LARGE: {
+    why: ({ limit }) => `\`readBody()\` stopped reading because the response body is larger than ${limit} bytes.`,
+    fix: "Skip the response, or tell the user that the file is too large. To accept larger bodies, raise `maxBytes` in the `readBody()` call, and keep it as small as the feature needs.",
+  },
   RUNTIME_R0001: { ...dynamicError, fix: "Pass `maxDepth` to `normalizeRuntimeDiagnosticError()` as an integer of 0 or more, or remove it to use the default." },
   RUNTIME_R0002: { ...dynamicError, fix: "Pass `maxErrors` to `normalizeRuntimeDiagnosticError()` as an integer of 1 or more, or remove it to use the default." },
   RUNTIME_R0003: { ...dynamicError, fix: "Pass `maxStringLength` to `normalizeRuntimeDiagnosticError()` as an integer of 64 or more, or remove it to use the default." },
