@@ -20,4 +20,11 @@ describe("@vite-hub/realtime package contract", () => {
     expect(Object.keys(server)).not.toContain("createRealtimeHandler")
     expect(typeof internal.createRealtimeHandler).toBe("function")
   })
+
+  it("exports the room handle from the package root and the server export", async () => {
+    const root = await import("@vite-hub/realtime")
+    const server = await import("@vite-hub/realtime/server")
+    expect(typeof root.useRealtime).toBe("function")
+    expect(root.useRealtime).toBe(server.useRealtime)
+  })
 })
