@@ -355,7 +355,7 @@ documents({
 })
 ```
 
-`infer` reads the frontmatter of Markdown files, or the fields of JSON and YAML files, that match a glob relative to the working folder. It needs no running app and no collection, so use it first on a folder that you already have. It writes no file. Paste the block into `defineContent({ collections })`.
+`infer` reads the frontmatter of Markdown files, or the fields of JSON and YAML files, that match a glob relative to the working folder. It needs no running app and no collection, so use it first on a folder that you already have. It writes no file. Paste the block into `defineContent({ collections })`. A glob that matches no file fails with [`CONTENT_INFER_NO_MATCH`](/docs/content/diagnostics/content_infer_no_match).
 
 A field type is the most common type among the files that have the key: `string`, `number`, `boolean`, `date`, a list of strings, or an object. A key that some files do not have is `.optional()`. `titleField` is set when a string `title`, `name`, `label`, or `heading` key exists. On stderr, the command names each field whose files disagree on a type, and each file that does not parse. `--json` prints the fields, the `block`, the files for each conflicting type, and the skipped files.
 

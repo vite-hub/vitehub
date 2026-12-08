@@ -52,6 +52,6 @@ describe("inferCollection", () => {
   })
 
   it("fails when no file matches", async () => {
-    await expect(inferCollection("none/**/*.md", cwd)).rejects.toThrow("found no file")
+    await expect(inferCollection("none/**/*.md", cwd)).rejects.toMatchObject({ code: "CONTENT_INFER_NO_MATCH", message: expect.stringContaining("found no file") })
   })
 })
