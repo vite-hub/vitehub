@@ -38,11 +38,13 @@ let root: string
 let worker: string
 
 const entry = `import { DurableObject } from "cloudflare:workers"
+import { getActiveCloudflareBinding } from ${JSON.stringify(resolve(import.meta.dirname, "../../internal/src/runtime/cloudflare-env.ts"))}
 import { createDaemonObjectClass } from ${JSON.stringify(resolve(import.meta.dirname, "../src/cloudflare.ts"))}
 
 const counter = {
   async run({ signal, state, onStop }) {
     const saved = await state.get() ?? { starts: 0, stops: 0 }
+    if (getActiveCloudflareBinding("DAEMON_TEST") !== "binding") throw new Error("Missing Daemon binding")
     const current = { ...saved, starts: saved.starts + 1 }
     await state.set(current)
     onStop(() => state.set({ ...current, stops: current.stops + 1 }))
@@ -88,6 +90,7 @@ function start(): Miniflare {
   return new Miniflare({
     compatibilityDate: "2026-07-30",
     compatibilityFlags: ["nodejs_compat"],
+    bindings: { DAEMON_TEST: "binding" },
     durableObjects: { [daemonBinding]: { className: daemonClassName, useSQLite: true } },
     durableObjectsPersist: join(root, "persist"),
     modules: true,

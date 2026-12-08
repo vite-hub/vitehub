@@ -2932,11 +2932,6 @@ async function runChatMention(
   delivery: AgentChannelDeliveryTracker | undefined,
   state: { keyPrefix: string, state: StateAdapter },
 ): Promise<void> {
-  const key = `${state.keyPrefix}on:mention:${channel}:${thread.id}:${message.id}`
-  if (!await state.state.setIfNotExists(key, true, chatMessageMentionRetentionMs)) {
-    if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "duplicate" })
-    return
-  }
   const data: ChatMention = {
     author: { id: message.author.userId, isBot: message.author.isBot === true, name: message.author.userName },
     direct: thread.isDM,
@@ -2944,15 +2939,30 @@ async function runChatMention(
     text: message.text,
     thread: thread.id,
   }
-  try {
-    await runChannelHandler(handler, channel, { name: "mention", id: message.id, data })
+  const { loadChannelDefinition, useChannel } = await import("@vite-hub/channels/server")
+  if ((await loadChannelDefinition(channel))?.on?.mention !== handler) {
+    const key = `${state.keyPrefix}on:mention:${channel}:${thread.id}:${message.id}`
+    if (!await state.state.setIfNotExists(key, true, chatMessageMentionRetentionMs)) {
+      if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "duplicate" })
+      return
+    }
+    try {
+      await runChannelHandler(handler, channel, { name: "mention", id: message.id, data })
+    }
+    catch (error) {
+      await state.state.delete(key)
+      if (delivery) await recordChannelDeliveryEvidence(delivery, { error: channelDeliveryError(error), type: "failed" })
+      throw error
+    }
+    if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "completed" })
+    return
   }
-  catch (error) {
-    await state.state.delete(key)
+  const [error, result] = await useChannel(channel).receive({ name: "mention", id: message.id, data })
+  if (error) {
     if (delivery) await recordChannelDeliveryEvidence(delivery, { error: channelDeliveryError(error), type: "failed" })
     throw error
   }
-  if (delivery) await recordChannelDeliveryEvidence(delivery, { type: "completed" })
+  if (delivery) await recordChannelDeliveryEvidence(delivery, { type: result.status === "duplicate" ? "duplicate" : "completed" })
 }
 
 async function claimChatMessageMentions(
