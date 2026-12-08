@@ -1010,7 +1010,7 @@ export default defineNuxtConfig({
 
 **Use ViteHub options that take effect.** Rule `vitehub/valid-vitehub-options`.
 
-The `vitehub()` options in `vite.config.ts`, or the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, have a key that ViteHub does not read:
+The `vitehub()` options in `vite.config.ts`, the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, or the default export of `vitehub.config.ts`, have a key that ViteHub does not read:
 
 - A top-level key is not a ViteHub option, such as `rate-limit` or `kvv`. The build fails with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option, such as `rateLimit` or `kv`. Without it, the feature would stay off with no message.
 - A key inside `logs`, `observability`, or `cloudflare` is not a ViteHub option. The build fails with `VITE_HUB_UNKNOWN_OPTION` and names the full key, such as `logs.evlog`.
@@ -1294,7 +1294,7 @@ export default defineConfig({
 })
 ```
 
-The fix names the `vitehub()` key. Run `npx @vite-hub/codemods owner-plugins` to move the plugins for you. Content, CMS, Forms, Sync, Webhooks, Source, and Markdown Template have no key: `vitehub()` adds them when the package is installed. A library without `vite-hub` can still use the owner plugins.
+The fix names the `vitehub()` key. When [`vitehub.config.ts`](/docs/reference/config-file) already sets that key, the fix names the key in that file. Run `npx @vite-hub/codemods owner-plugins` to move the plugins for you. Content, CMS, Forms, Sync, Webhooks, Source, and Markdown Template have no key: `vitehub()` adds them when the package is installed. A library without `vite-hub` can still use the owner plugins.
 
 ## Related
 
