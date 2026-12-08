@@ -29,7 +29,7 @@ Pass `signal` in the options of `startSession()`, `exec()`, and `materializeSour
 ## Install
 
 ```sh
-pnpm add vite-hub @vite-hub/workspace vite nitro h3
+pnpm add vite-hub @vite-hub/workspace vite nitro
 pnpm add -D typescript @types/node
 ```
 

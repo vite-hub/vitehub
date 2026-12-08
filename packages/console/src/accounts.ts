@@ -46,7 +46,7 @@ export interface ConsoleAccountAnswer {
    * The teams of the person, the oldest membership first. Every personal team is called "Personal", so a personal team
    * of another person has `owner`, the name of that person.
    */
-  teams: { id: string, name: string, slug: string, owner?: string }[]
+  teams: { id: string, name: string, slug: string, logo?: string, owner?: string }[]
   /** The team that the session opens. Not set when the session has no team, or the person left it. */
   teamId?: string
   /** The roles of the person in that team, such as `owner`. */
@@ -76,7 +76,7 @@ export async function readConsoleAccount(
     ))
     .limit(1)
   const [memberships, projects] = await Promise.all([
-    db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds })
+    db.select({ id: organization.id, name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
@@ -91,7 +91,7 @@ export async function readConsoleAccount(
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
     hasEmail: !isPasskeyEmail(email),
-    teams: memberships.map(({ id, name, slug, owner }) => ({ id, name, slug, ...(owner !== null ? { owner } : {}) })),
+    teams: memberships.map(({ id, name, slug, logo, owner }) => ({ id, name, slug, ...(logo ? { logo } : {}), ...(owner !== null ? { owner } : {}) })),
     ...(active ? { teamId: active.id } : {}),
     roles,
     projects: active ? projects.filter(project => !reached || reached.includes(project.id)) : [],

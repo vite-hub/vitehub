@@ -803,12 +803,37 @@ describe("vitehub inspect capabilities", () => {
     }
   })
 
+  it("prints exactCost of every Rate Limit driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("rate-limit")
+    const result = await run(rootDir, ["inspect", "capabilities", "rate-limit", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(Object.keys(byDriver).sort()).toEqual(["cloudflare", "durable-object", "kv", "memory"])
+    expect(byDriver.memory.flags).toMatchObject({ exactCost: true })
+    expect(byDriver.cloudflare.flags).toMatchObject({ exactCost: false })
+    expect(byDriver.cloudflare.reasons.exactCost).toContain("up to its cost")
+  })
+
+  it("prints the flags and reasons of every Shell driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("shell")
+    const result = await run(rootDir, ["inspect", "capabilities", "shell", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["just-bash", "sandbox"])
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("rejects a primitive that has no reader", async () => {
     const rootDir = await createTempDir()
     const result = await run(rootDir, ["inspect", "capabilities", "nope"])
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: kv, database, queue, blob, schedule, workflow, sandbox, sandbox-task, browser, email")
+    expect(result.stderr).toContain("Available primitives: blob, browser, database, email, kv, queue, rate-limit, sandbox, sandbox-task, schedule, shell, workflow")
   })
 })

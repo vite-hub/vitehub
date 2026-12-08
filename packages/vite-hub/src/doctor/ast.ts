@@ -419,6 +419,21 @@ export function walkScript(root: unknown, visit: (node: AstNode) => void): void 
   }
 }
 
+export function readsAsTuple(resolver: Resolver, target: unknown): boolean {
+  if (!isIdentifier(target)) return false
+  const binding = resolver.binding(target)
+  if (!binding) return false
+  let found = false
+  walkScript(resolver.ctx.file.scriptAst, (node) => {
+    if (found || node === target || !isIdentifier(node, target.name) || resolver.binding(node) !== binding) return
+    const { parent, child } = semanticParent(node)
+    if (parent?.type === "MemberExpression" && parent.object === child && parent.computed === true && numberValue(parent.property) !== undefined) found = true
+    else if (parent?.type === "VariableDeclarator" && parent.init === child && isNodeType(parent.id, "ArrayPattern")) found = true
+    else if (parent?.type === "AssignmentExpression" && parent.right === child && isNodeType(parent.left, "ArrayPattern")) found = true
+  })
+  return found
+}
+
 /** The `export default` value of a module, following `export default name` to its `const` initializer. */
 export function defaultExport(ctx: RuleContext): { node: AstNode, value: unknown } | undefined {
   const program = ctx.file.scriptAst

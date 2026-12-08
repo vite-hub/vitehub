@@ -21,7 +21,7 @@ export function defineRateLimitConformanceSuite(host: RateLimitConformanceHost):
 
   defineCapabilityConformance({
     capabilities,
-    facts: ["cost", "fixed-window", "sliding-window", "token-bucket"],
+    facts: ["cost", "exactCost", "fixed-window", "sliding-window", "token-bucket"],
     operations: {
       peek: async () => await fixed().peek({ key: "capabilities" }),
       refund: async () => {
@@ -78,7 +78,7 @@ export function defineRateLimitConformanceSuite(host: RateLimitConformanceHost):
       expect(decision?.resetAt).toBeUndefined()
     })
 
-    it.runIf(host.exactCost)("spends the cost of a call", async () => {
+    it.runIf(host.capabilities.exactCost)("spends the cost of a call", async () => {
       const limiter = host.create({ limit: 5, window: "1m" })
       await expect(limiter.consume({ cost: 3, key: "user" })).resolves.toMatchObject([undefined, { limit: 5 }])
       await expect(limiter.consume({ cost: 3, key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])

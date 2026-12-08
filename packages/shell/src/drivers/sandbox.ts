@@ -1,4 +1,4 @@
-import { sandboxShellCapabilities } from "../capabilities.ts"
+import { sandboxShellCapabilities } from "../internal/capabilities.ts"
 
 import type { CommandRunner } from "@vite-hub/runtime/execution"
 import type { ShellDriver, ShellDriverExecOptions, ShellObservation } from "../runtime/types.ts"

@@ -129,6 +129,16 @@ describe("readConsoleAccount", () => {
     await expect(readConsoleAccount(db, { id: "u2", name: "Bob", email: "u2@passkey.invalid" }, undefined)).resolves.toMatchObject({ projects: [], roles: [] })
   })
 
+  it("answers the logo of a team that has one", async () => {
+    const db = await consoleDatabase()
+    await db.run(sql`UPDATE organization SET logo = 'https://logos.example.com/shop.svg' WHERE id = 't2'`)
+    const { teams } = await readConsoleAccount(db, { id: "u1", name: "Ada", email: "ada@example.com" }, "t1")
+    expect(teams).toEqual([
+      { id: "t1", name: "Personal", slug: "personal-u1" },
+      { id: "t2", name: "Shop", slug: "shop", logo: "https://logos.example.com/shop.svg" },
+    ])
+  })
+
   it("names the owner of a personal team of another person, so two Personal teams differ", async () => {
     const db = await consoleDatabase()
     await db.run(sql`INSERT INTO user (id, name, email) VALUES ('U3', 'Chris', 'chris@example.com')`)

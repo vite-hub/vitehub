@@ -7,6 +7,7 @@ export default defineConfig({
     ...packDefaults,
     entry: [
       "src/index.ts",
+      "src/capabilities.ts",
       "src/providers/just-bash.ts",
       { workspace: "src/workspace/index.ts" },
     ],

@@ -22,7 +22,6 @@ defineRateLimitConformanceSuite({
   capabilities: cloudflareRateLimitCapabilities,
   counts: false,
   create: options => createRateLimiter({ ...options, driver: cloudflareRateLimitDriver({ binding: fakeBinding(options.limit) }), name: "conformance" }),
-  exactCost: false,
   name: "cloudflare",
   slidingExact: false,
   windowReset: false,

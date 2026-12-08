@@ -79,4 +79,12 @@ export interface ContextField {
   fix: string
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | ContextField | RemovedMethod
+export interface TupleResult {
+  kind: "tuple-result"
+  module: string
+  use: string
+  receiver?: string
+  methods?: readonly string[]
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | ContextField | RemovedMethod | TupleResult

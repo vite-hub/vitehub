@@ -125,9 +125,9 @@ function normalizeDriverResult(
 }
 
 function assertDriverSupportsPolicy(options: CreateRateLimiterOptions, capabilities: ResolvedDriverCapabilities, policy: ResolvedRateLimitPolicy, driverName = options.driver.name): void {
-  const reason = inspectCapabilities(options.driver.flags)?.reasons[policy.algorithm]
   const { windowMs } = policy
   if (!capabilities.algorithms.includes(policy.algorithm)) {
+    const reason = inspectCapabilities(options.driver.flags)?.reasons[policy.algorithm]
     throw rateLimitErrorDiagnostics.RATE_LIMIT_ALGORITHM_UNSUPPORTED({ message: `[vitehub] Rate Limit driver "${driverName}" cannot count with the ${policy.algorithm} algorithm. It counts with: ${capabilities.algorithms.join(", ")}.${reason ? ` ${reason}` : ""}` })
   }
   const requestedEnforcement = options.enforcement ?? "best-effort"
@@ -276,10 +276,12 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
   }
   let policy: ResolvedRateLimitPolicy
   let capabilities: ResolvedDriverCapabilities
+  let exactCost: boolean
   try {
     policy = normalizeRateLimitPolicy(inspected.policy)
     capabilities = resolveDriverCapabilities(inspected.policy, inspected.capabilities, inspected.driverName)
     assertDriverSupportsPolicy(inspected.policy, capabilities, policy, inspected.driverName)
+    exactCost = inspectCapabilities(inspected.policy.driver.flags)?.flags.exactCost === true
   }
   catch (error) {
     if (isRateLimitDiagnostic(error)) throw error
@@ -326,7 +328,7 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
   }
 
   return {
-    capabilities: { ...capabilities, ...operations },
+    capabilities: { ...capabilities, ...operations, exactCost },
     async consume(input) {
       if (!input || !v.is(v.string(), input.key) || input.key.length === 0) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0030({ message: "[vitehub] Rate Limiter consume() requires a non-empty key." })

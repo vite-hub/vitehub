@@ -22,7 +22,7 @@ You need Node.js 24.15 or newer, pnpm, and a Vite server app. Run the commands f
 Install Sandbox and Nitro:
 
 ```bash [commands/install]
-pnpm add @vite-hub/sandbox nitro h3
+pnpm add @vite-hub/sandbox nitro
 ```
 
 The package gives you `useSandbox()` and the portable file and command types. It does
