@@ -238,7 +238,7 @@ export interface SandboxPorts {
 export interface SandboxSession {
   readonly cwd: string;
   readonly executionAuthority: ExecutionAuthority;
-  readonly files: SandboxFiles;
+  readonly fs: SandboxFiles;
   readonly id: string;
   readonly inspectionConcurrency?: number;
   readonly ports?: SandboxPorts;
