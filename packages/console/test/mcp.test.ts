@@ -250,6 +250,7 @@ describe("ViteHub MCP at /mcp/account", () => {
     const { body } = await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.bob)
     const contractTools = consoleOperations.flatMap(operation => operation.mcp && !operation.oauthScope ? [operation.mcp.name] : [])
     expect(body!.result.tools.map(tool => tool.name).sort()).toEqual([...contractTools, ...docsAndPassthroughTools].sort())
+    expect(body!.result.tools.map(tool => tool.name)).not.toContain("create_site_phone_link")
     const annotations = Object.fromEntries(body!.result.tools.map(tool => [tool.name, tool.annotations]))
     expect(annotations.read_operation).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     expect(annotations.run_operation).toMatchObject({ destructiveHint: false, readOnlyHint: false })

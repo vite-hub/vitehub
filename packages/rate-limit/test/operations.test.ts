@@ -63,8 +63,8 @@ describe("rate-limit operations", () => {
     setRateLimitRuntimeConfig({ driver: "durable-object", namespace: "app" })
     const env = { [rateLimitDurableObjectBinding]: memoryDurableObjects() }
     const other = durableObjectRateLimitDriver({ binding: env[rateLimitDurableObjectBinding], namespace: "app" })
-    await other.consume({ key: "192.0.2.20", limit: 5, name: "do-login", windowMs: 60_000 })
-    await other.consume({ key: "192.0.2.20", limit: 5, name: "do-login", windowMs: 60_000 })
+    await other.consume({ algorithm: "fixed-window", cost: 1, key: "192.0.2.20", limit: 5, name: "do-login", windowMs: 60_000 })
+    await other.consume({ algorithm: "fixed-window", cost: 1, key: "192.0.2.20", limit: 5, name: "do-login", windowMs: 60_000 })
 
     await runWithActiveCloudflareEnv(env, async () => {
       const target = { key: "192.0.2.20", name: "do-login" }

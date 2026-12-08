@@ -177,7 +177,7 @@ export interface WorkspaceSyncOptions {
 }
 
 export interface WorkspaceSessionOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   attach?: boolean
   /**
    * Set when the caller owns `target` and deletes it after `close()`.
@@ -236,7 +236,7 @@ export interface WorkspaceSessionHost {
 }
 
 export interface ExecOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   cwd?: string
   env?: Record<string, string>
   timeout?: number
@@ -261,13 +261,13 @@ export interface WorkspaceSession {
   list(path?: string, options?: ListOptions): Promise<WorkspaceEntry[]>
   glob(pattern: string | string[], options?: GlobOptions): Promise<WorkspaceEntry[]>
   search(query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]>
-  diff(options?: { abortSignal?: AbortSignal }): Promise<WorkspaceDiff>
-  commit(options?: { abortSignal?: AbortSignal, message?: string }): Promise<void>
+  diff(options?: { signal?: AbortSignal }): Promise<WorkspaceDiff>
+  commit(options?: { signal?: AbortSignal, message?: string }): Promise<void>
   exec(command: string, args?: string[], options?: ExecOptions): Promise<ExecResult>
   tools?: {
     aiSdk?(): Promise<Record<string, unknown>>
   }
-  close(options?: { abortSignal?: AbortSignal }): Promise<void>
+  close(options?: { signal?: AbortSignal }): Promise<void>
 }
 
 declare global {
@@ -909,7 +909,7 @@ export interface WorkspaceLoaderSource extends WorkspaceSource {
 }
 
 export interface LoaderContext {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   workspace: string
   rootDir: string
   sourceRootDir?: string
@@ -1142,7 +1142,7 @@ export interface WorkspaceMaterializeSourcesProgressEvent {
 }
 
 export interface WorkspaceMaterializeSourcesOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   details?: "paths"
   onProgress?: (event: WorkspaceMaterializeSourcesProgressEvent) => void | Promise<void>
   sources?: string[]

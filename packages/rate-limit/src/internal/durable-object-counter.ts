@@ -72,7 +72,7 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
       if (windows.length) save(windows, true)
       else store.clear()
     },
-    consume(limit: number, windowMs: number): RateLimitDriverResult {
+    consume(limit: number, windowMs: number, cost = 1): RateLimitDriverResult {
       const timestamp = now()
       const resetAt = windowEnd(timestamp, windowMs)
       const windows = live(timestamp)
@@ -83,12 +83,12 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
         windows.push(window)
       }
       window.limit = limit
-      if (window.admitted >= limit) {
-        window.rejected += 1
+      if (window.admitted + cost > limit) {
+        window.rejected += cost
         save(windows, created)
-        return { allowed: false, remaining: 0, resetAt, retryAfter: Math.max(1, Math.ceil((resetAt - timestamp) / 1_000)), used: used(window) }
+        return { allowed: false, remaining: Math.max(0, limit - window.admitted), resetAt, retryAfter: Math.max(1, Math.ceil((resetAt - timestamp) / 1_000)), used: used(window) }
       }
-      window.admitted += 1
+      window.admitted += cost
       save(windows, created)
       return { allowed: true, refundToken: window.id, remaining: limit - window.admitted, resetAt, used: used(window) }
     },
@@ -96,11 +96,11 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
       const window = live(now()).find(candidate => candidate.windowMs === windowMs)
       return window ? { admitted: window.admitted, resetAt: window.resetAt, used: used(window) } : { admitted: 0, resetAt: undefined, used: 0 }
     },
-    refund(windowMs: number, token: string): void {
+    refund(windowMs: number, token: string, cost = 1): void {
       const windows = live(now())
       const window = windows.find(candidate => candidate.windowMs === windowMs && candidate.id === token)
       if (!window || window.admitted === 0) return
-      window.admitted -= 1
+      window.admitted = Math.max(0, window.admitted - cost)
       save(windows, false)
     },
     reset(windowMs?: number): void {

@@ -55,12 +55,12 @@ describe("@vite-hub/content package contract", () => {
 
     expect(workspaceOrDatabase(await startupImports("index.js"))).toEqual([])
     expect(workspaceOrDatabase(await startupImports("vite.js"))).toEqual([])
-    expect(workspaceOrDatabase(await startupImports("collections.js"))).toContain("@vite-hub/workspace/files")
+    expect(workspaceOrDatabase(await startupImports("collections.js"))).toContain("@vite-hub/workspace/internal/files")
   })
 
   it.each(["collections.js", "realtime.js"])("keeps built %s off the Workspace Agent tool graph", async entry => {
     const graph = await readBuiltWorkspaceImports(new URL(entry, dist))
-    expect([...graph.imports].sort()).toEqual(entry === "collections.js" ? ["@vite-hub/workspace/files", "@vite-hub/workspace/lineage"] : ["@vite-hub/workspace/files"])
+    expect([...graph.imports].sort()).toEqual(entry === "collections.js" ? ["@vite-hub/workspace/internal/files", "@vite-hub/workspace/lineage"] : ["@vite-hub/workspace/internal/files"])
     expect(graph.code).not.toContain("maxShellCalls")
     expect(graph.code).not.toContain("@vite-hub/shell/workspace")
   })

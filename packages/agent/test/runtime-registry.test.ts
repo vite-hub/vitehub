@@ -421,7 +421,7 @@ export async function inspect() {
   const content = useWorkspace('content', { mode: 'write' })
   await content.fs.writeFile('guide.md', '# Edited guide')
   return {
-    text: await content.fs.readFile('guide.md'),
+    text: (await content.fs.readFile('guide.md'))[1],
     ${withWorkspace ? "agent: (await resolveRegisteredWorkspaceDefinition('review')).name," : ''}
   }
 }`)
@@ -458,14 +458,14 @@ it('replaces owned Workspaces after route reloads without removing application W
     await server.ssrLoadModule(route)
     await expect(runtime.resolveRegisteredWorkspaceDefinition('review')).rejects.toThrow('not registered')
     expect((await runtime.resolveRegisteredWorkspaceDefinition('renamed')).name).toBe('renamed')
-    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toBe('# Preserved guide')
+    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toEqual([undefined, '# Preserved guide'])
 
     await writeFile(join(root, 'server/agents/renamed/agent.ts'), "import { defineAgent } from '@vite-hub/agent'; export default defineAgent({ driver: { run: () => 'unused' }, runtime: false })")
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
     server.moduleGraph.invalidateAll()
     await server.ssrLoadModule(route)
     await expect(runtime.resolveRegisteredWorkspaceDefinition('renamed')).rejects.toThrow('not registered')
-    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toBe('# Preserved guide')
+    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toEqual([undefined, '# Preserved guide'])
   } finally { await server.close() }
 }, 30_000)
 

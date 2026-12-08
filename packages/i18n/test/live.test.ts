@@ -19,16 +19,41 @@ import { messageId, readRecords } from "../src/records.ts"
 import { configureI18n, getI18n, setLocale, translate } from "../src/runtime.ts"
 import { i18nCatalogResponse, installI18nServer, useTranslations } from "../src/server.ts"
 import { hubI18n } from "../src/vite.ts"
+import { useWorkspace } from "../../workspace/src/core/use-tools.ts"
+import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { WritableTranslationsWorkspace } from "../src/live.ts"
 import type { SourceMessages } from "../src/manifest.ts"
+
+interface RawRevisionView {
+  list(path: string, options?: { recursive?: boolean }): Promise<Array<{ path: string, type: string }>>
+  readFile(path: string, options: { encoding: "utf8" }): Promise<string>
+}
+
+interface RawWorkspace {
+  history: {
+    head(options: { ref: string }): Promise<{ id: string } | null>
+    open(id: string): Promise<RawRevisionView>
+    commit(options: Parameters<WritableTranslationsWorkspace["history"]["commit"]>[0]): Promise<{ id: string }>
+  }
+}
+
+async function settle<T>(run: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return [undefined, await run()]
+  }
+  catch (error) {
+    return [error as ResultError, undefined]
+  }
+}
 
 function memoryWorkspace() {
   const revisions = new Map<string, Record<string, string>>()
   const heads = new Map<string, string>()
   let failing = false
   let reads = 0
-  const workspace: WritableTranslationsWorkspace = {
+  const raw: RawWorkspace = {
     history: {
       async head({ ref }) {
         reads++
@@ -59,7 +84,20 @@ function memoryWorkspace() {
       },
     },
   }
-  return { workspace, heads, fail: (value: boolean) => { failing = value }, reads: () => reads }
+  const workspace: WritableTranslationsWorkspace = {
+    history: {
+      head: options => settle(() => raw.history.head(options)),
+      open: id => settle(async () => {
+        const view = await raw.history.open(id)
+        return {
+          list: (path, options) => settle(() => view.list(path, options)),
+          readFile: (path, options) => settle(() => view.readFile(path, options)),
+        }
+      }),
+      commit: options => settle(() => raw.history.commit(options)),
+    },
+  }
+  return { workspace, raw, heads, fail: (value: boolean) => { failing = value }, reads: () => reads }
 }
 
 const config = { ...resolveI18nLocaleConfig({ locales: ["en", "es"] }), catalogs: {} }
@@ -105,7 +143,7 @@ describe("Workspace records", () => {
       renderStart.call(client)
       await writeBundle.call(client)
       const store = memoryWorkspace()
-      const revision = await store.workspace.history.commit({
+      const revision = await store.raw.history.commit({
         ref: "published",
         ifHead: null,
         changes: { put: { [recordPath("es", deploy.hash)]: JSON.stringify(record(deploy.message, "Publica tu agente")) } },
@@ -161,8 +199,8 @@ describe("Workspace records", () => {
 
   it("can list missing Spanish messages when another locale directory is unavailable", async () => {
     const store = memoryWorkspace()
-    const open = store.workspace.history.open.bind(store.workspace.history)
-    vi.spyOn(store.workspace.history, "open").mockImplementation(async (id) => {
+    const open = store.raw.history.open.bind(store.raw.history)
+    vi.spyOn(store.raw.history, "open").mockImplementation(async (id) => {
       const view = await open(id)
       return {
         ...view,
@@ -172,7 +210,7 @@ describe("Workspace records", () => {
         },
       }
     })
-    await store.workspace.history.commit({ ref: "published", ifHead: null, changes: {}, message: "Start translations" })
+    await store.raw.history.commit({ ref: "published", ifHead: null, changes: {}, message: "Start translations" })
     installI18nServer({ hooks: { hook: () => undefined } }, {
       config: { ...config, locales: ["en", "es", "fr"] },
       messages: {},
@@ -197,7 +235,7 @@ describe("Workspace records", () => {
     })
     let head: string | null = null
     for (const translation of ["Primera", "Segunda"]) {
-      const revision = await store.workspace.history.commit({
+      const revision = await store.raw.history.commit({
         ref: "published",
         ifHead: head,
         changes: { put: {
@@ -217,7 +255,7 @@ describe("Workspace records", () => {
     const store = memoryWorkspace()
     const valid = record(deploy.message, "Publica tu agente", context)
     const id = messageId(valid.source, valid.salt)
-    const revision = await store.workspace.history.commit({
+    const revision = await store.raw.history.commit({
       ref: "published",
       ifHead: null,
       changes: { put: {
@@ -225,12 +263,12 @@ describe("Workspace records", () => {
         [recordPath("es", note.hash)]: JSON.stringify({ ...record(deploy.message, "Wrong message", context), hash: note.hash }),
       } },
     })
-    expect(await readRevisionRecords(await store.workspace.history.open(revision.id), ["es"])).toEqual({ es: { [id]: valid } })
+    expect(await readRevisionRecords((await store.workspace.history.open(revision.id))[1]!, ["es"])).toEqual({ es: { [id]: valid } })
   })
 
   it("skips malformed JSON without blocking valid records in later revisions", async () => {
     const store = memoryWorkspace()
-    const first = await store.workspace.history.commit({
+    const first = await store.raw.history.commit({
       ref: "published",
       ifHead: null,
       changes: { put: {
@@ -251,7 +289,7 @@ describe("Workspace records", () => {
     await live.refresh()
     expect(live.revision).toBe(first.id)
     expect(live.messages("es")).toEqual({ [deploy.id]: compileMessage("Primera") })
-    const second = await store.workspace.history.commit({
+    const second = await store.raw.history.commit({
       ref: "published",
       ifHead: first.id,
       changes: { put: { [recordPath("es", deploy.hash)]: JSON.stringify(record(deploy.message, "Segunda")) } },
@@ -267,11 +305,11 @@ describe("forced Workspace refreshes", () => {
   it("reads the newly published head after an in-flight refresh captured the old head", async () => {
     const store = memoryWorkspace()
     const put = (translation: string) => ({ [recordPath("es", deploy.hash)]: JSON.stringify(record(deploy.message, translation)) })
-    const first = await store.workspace.history.commit({ ref: "published", ifHead: null, changes: { put: put("Primera") } })
+    const first = await store.raw.history.commit({ ref: "published", ifHead: null, changes: { put: put("Primera") } })
     const entered = deferred()
     const release = deferred()
-    const head = store.workspace.history.head.bind(store.workspace.history)
-    const reads = vi.spyOn(store.workspace.history, "head").mockImplementationOnce(async (options) => {
+    const head = store.raw.history.head.bind(store.raw.history)
+    const reads = vi.spyOn(store.raw.history, "head").mockImplementationOnce(async (options) => {
       const revision = await head(options)
       entered.resolve()
       await release.promise
@@ -286,7 +324,7 @@ describe("forced Workspace refreshes", () => {
     })
     const pending = live.refresh()
     await entered.promise
-    const second = await store.workspace.history.commit({ ref: "published", ifHead: first.id, changes: { put: put("Segunda") } })
+    const second = await store.raw.history.commit({ ref: "published", ifHead: first.id, changes: { put: put("Segunda") } })
     const forced = live.refresh({ force: true })
     const alsoForced = live.refresh({ force: true })
     release.resolve()
@@ -298,14 +336,14 @@ describe("forced Workspace refreshes", () => {
   })
 })
 
-function setup(store = memoryWorkspace()) {
+function setup(store = memoryWorkspace(), open = (): WritableTranslationsWorkspace => store.workspace) {
   const context = new AsyncLocalStorage<object>()
   const hooks: ((event: object) => unknown)[] = []
   installI18nServer({ hooks: { hook: (name: string, callback: (...args: never[]) => unknown) => name === "request" && hooks.push(callback as (event: object) => unknown) } }, {
     config,
     messages: { en: {}, es: { [deploy.id]: compileMessage("Despliega tu agente"), [note.id]: compileMessage("Nota del servidor") } },
     current: () => context.getStore(),
-    workspace: { name: "translations", open: () => store.workspace, clientIds: [deploy.id], interval: 0 },
+    workspace: { name: "translations", open, clientIds: [deploy.id], interval: 0 },
   })
   const request = async <T>(run: () => T, language = "es"): Promise<T> => {
     const event = { req: new Request("http://app.test/", { headers: { "accept-language": language } }), context: {} }
@@ -323,7 +361,7 @@ describe("translations in a Workspace", () => {
     const existing = record("menu\u0000Open", "Abrir")
     const target = messageSegment("Open", "menu")
     expect(existing.hash).toBe(target.hash)
-    await store.workspace.history.commit({ ref, ifHead: null, changes: { put: { [recordPath("es", target.hash)]: JSON.stringify(existing) } } })
+    await store.raw.history.commit({ ref, ifHead: null, changes: { put: { [recordPath("es", target.hash)]: JSON.stringify(existing) } } })
 
     const translations = useTranslations()
     const [error] = await translations.save({ locale: "es", source: "Open", context: "menu", translation: "", by: "ana" })
@@ -378,28 +416,40 @@ describe("translations in a Workspace", () => {
   })
 
   it("returns I18N_SAVE_CONFLICT when another save moves the draft first", async () => {
-    const { store } = setup()
-    const translations = useTranslations()
-    const commit = store.workspace.history.commit
-    store.workspace.history.commit = async (options) => {
-      store.workspace.history.commit = commit
-      await commit({ ...options, onHeadConflict: undefined, message: "Other save" })
-      return await commit(options)
+    const github = createFakeGitHub({ owner: "example", repo: "translations" })
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(github.fetch)
+    try {
+      const workspace = useWorkspace("translations", { mode: "write", definition: {
+        name: "translations",
+        store: { driver: "github", repo: "example/translations", root: "", token: "token", refs: { published: "main", draft: "translations-draft" } },
+      } })
+      setup(undefined, () => workspace)
+      const translations = useTranslations()
+      const commit = workspace.history.commit
+      workspace.history.commit = async (options) => {
+        workspace.history.commit = commit
+        const [error] = await commit({ ...options, onHeadConflict: undefined, message: "Other save" })
+        if (error) throw error
+        return await commit(options)
+      }
+
+      const [error, saved] = await translations.save({ locale: "es", source: deploy.message, translation: "Publica tu agente", review: "machine" })
+
+      expect(saved).toBeUndefined()
+      expect(error).toMatchObject({ code: "I18N_SAVE_CONFLICT", status: 409, cause: expect.objectContaining({ code: "WORKSPACE_CONFLICT" }) })
+      expect(toResponse(error).status).toBe(409)
     }
-
-    const [error, saved] = await translations.save({ locale: "es", source: deploy.message, translation: "Publica tu agente", review: "machine" })
-
-    expect(saved).toBeUndefined()
-    expect(error).toMatchObject({ code: "I18N_SAVE_CONFLICT", status: 409, cause: expect.objectContaining({ code: "WORKSPACE_CONFLICT" }) })
-    expect(toResponse(error).status).toBe(409)
+    finally {
+      fetch.mockRestore()
+    }
   })
 
   it.each(["published", "draft"])("propagates a conflict on %s from a hook after the draft was committed", async (ref) => {
     const { store } = setup()
     const translations = useTranslations()
-    const commit = store.workspace.history.commit
+    const commit = store.raw.history.commit
     const conflict = Object.assign(new Error(`${ref} moved`), { code: "WORKSPACE_CONFLICT", details: { ref, expected: null, actual: `${ref}-1` } })
-    store.workspace.history.commit = async (options) => {
+    store.raw.history.commit = async (options) => {
       await commit(options)
       throw conflict
     }
@@ -434,7 +484,7 @@ describe("translations in a Workspace", () => {
       const original = record(source, "Pago recibido", context)
       const path = recordPath("es", original.hash)
       await writeRecord(root, "es", original)
-      await store.workspace.history.commit({
+      await store.raw.history.commit({
         ref: "published",
         ifHead: null,
         changes: { put: { [path]: await readFile(join(root, path), "utf8") } },
@@ -446,7 +496,7 @@ describe("translations in a Workspace", () => {
 
       const [error, saved] = await translations.save({ locale: "es", source, context, translation: "Pago hecho", review, by: "ana" })
       expect(error).toBeUndefined()
-      const view = await store.workspace.history.open(saved!.revision)
+      const view = await store.raw.history.open(saved!.revision)
       const contents = await view.readFile(path, { encoding: "utf8" })
       const savedRecord = parseRecord(JSON.parse(contents))
       expect(savedRecord).toMatchObject({ hash: original.hash, salt: context, text: "Pago hecho", origin: review === "machine" ? "mt" : "human", review: review === "machine" ? "none" : review })
@@ -470,7 +520,7 @@ describe("translations in a Workspace", () => {
     const { store, request } = setup()
     const extra = { hash: messageSegment("Live only message").hash, id: messageId("Live only message"), message: "Live only message" }
     const paths = [recordPath("es", deploy.hash), recordPath("es", extra.hash)]
-    const first = await store.workspace.history.commit({
+    const first = await store.raw.history.commit({
       ref: "published",
       ifHead: null,
       changes: { put: {
@@ -481,7 +531,7 @@ describe("translations in a Workspace", () => {
     const render = () => [translate(deploy), translate(extra), translate(note)]
     expect(await request(render)).toEqual(["Publica tu agente", "Solo en vivo", "Nota del servidor"])
 
-    await store.workspace.history.commit({
+    await store.raw.history.commit({
       ref: "published",
       ifHead: first.id,
       changes: change === "deleted" ? { delete: paths } : { put: {
@@ -576,7 +626,7 @@ describe("translations in a Workspace", () => {
     const put = (translation: string) => Object.fromEntries(["es", "fr"].map(locale => [
       recordPath(locale, deploy.hash), JSON.stringify(record(deploy.message, translation)),
     ]))
-    const first = await store.workspace.history.commit({ ref: "published", ifHead: null, changes: { put: put("Primera") } })
+    const first = await store.raw.history.commit({ ref: "published", ifHead: null, changes: { put: put("Primera") } })
     const onError = vi.fn()
     const live = createLiveTranslations({
       workspace: () => store.workspace,
@@ -590,10 +640,10 @@ describe("translations in a Workspace", () => {
     await live.refresh()
     expect(live.revision).toBe(first.id)
     const catalogs = [live.messages("es"), live.messages("fr"), live.clientMessages("es"), live.clientMessages("fr")]
-    const second = await store.workspace.history.commit({ ref: "published", ifHead: first.id, changes: { put: put("Segunda") } })
+    const second = await store.raw.history.commit({ ref: "published", ifHead: first.id, changes: { put: put("Segunda") } })
     const error = new Error("store revision read failed")
-    const open = store.workspace.history.open.bind(store.workspace.history)
-    const failing = vi.spyOn(store.workspace.history, "open").mockImplementationOnce(async (id) => {
+    const open = store.raw.history.open.bind(store.raw.history)
+    const failing = vi.spyOn(store.raw.history, "open").mockImplementationOnce(async (id) => {
       const view = await open(id)
       vi.spyOn(view, method).mockRejectedValueOnce(error)
       return view

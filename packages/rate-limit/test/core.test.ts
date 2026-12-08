@@ -262,6 +262,7 @@ describe("Rate Limit core", () => {
   it("validates and normalizes policies", () => {
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver(), limit: 10, window: "1m" })
     expect(limiter.policy).toEqual({
+      algorithm: "fixed-window",
       enforcement: "best-effort",
       failure: "deny",
       limit: 10,
@@ -453,7 +454,7 @@ describe("Rate Limit core", () => {
     }
     const [, decision] = await createRateLimiter({ driver, limit: 2, name: "api", window: "1m" }).consume({ key: "user" })
     await expect(decision!.refund()).resolves.toEqual([undefined, undefined])
-    expect(refund).toHaveBeenCalledWith({ key: "user", limit: 2, name: "api", token: "window-1", windowMs: 60_000 })
+    expect(refund).toHaveBeenCalledWith({ algorithm: "fixed-window", cost: 1, key: "user", limit: 2, name: "api", token: "window-1", windowMs: 60_000 })
   })
 
   it("rejects malformed custom refund outcomes and returns driver errors", async () => {
@@ -601,6 +602,7 @@ describe("Rate Limit core", () => {
   it("exposes resolved driver capabilities", () => {
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver(), limit: 1, window: "1m" })
     expect(limiter.capabilities).toEqual({
+      algorithms: ["fixed-window", "sliding-window", "token-bucket"],
       enforcement: "strict",
       peek: true,
       refund: true,

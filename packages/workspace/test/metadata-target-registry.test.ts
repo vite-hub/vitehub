@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { custom, defineWorkspace, useWorkspace, type ReadonlyWorkspaceFacade, type WritableWorkspaceFacade } from "../src/index.ts"
+import { custom, defineWorkspace, type ReadonlyWorkspaceFacade, type WritableWorkspaceFacade } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { forwardWorkspaceMetadataView } from "../src/runtime.ts"
@@ -32,8 +33,8 @@ describe("Workspace metadata target", () => {
     const store = createMemoryWorkspaceStore()
     registerWorkspace("support", defineWorkspace({ store, sources: { docs } }))
     const core = createWorkspace({ name: "support", sources: { docs }, store })
-    const writable = useWorkspace("support", { mode: "write" })
-    const readonly = useWorkspace("support")
+    const writable = useWorkspaceFacade("support", { mode: "write" })
+    const readonly = useWorkspaceFacade("support")
 
     await expect(resolveWorkspaceMetadataTarget(core)).resolves.toMatchObject({ workspaceName: "support" })
     await expect(resolveWorkspaceMetadataTarget(writable)).resolves.toMatchObject({ workspaceName: "support" })
@@ -64,8 +65,8 @@ describe("Workspace metadata target", () => {
     await store.writeFile("notes/b.md", { path: "notes/b.md", content: "b" })
     await store.setMeta!("app:state", { ok: true })
     registerWorkspace("support", defineWorkspace({ store }))
-    const writable: WritableWorkspaceFacade = useWorkspace("support", { mode: "write" })
-    const readonly = useWorkspace("support")
+    const writable: WritableWorkspaceFacade = useWorkspaceFacade("support", { mode: "write" })
+    const readonly = useWorkspaceFacade("support")
     const target: ReadonlyWorkspaceFacade = { fs: readonly.fs, tools: readonly.tools, history: readonly.history }
     forwardWorkspaceMetadataView(writable, target, entries => entries.filter(entry => entry.path.startsWith("docs")))
 
