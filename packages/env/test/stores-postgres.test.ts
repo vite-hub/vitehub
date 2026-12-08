@@ -63,6 +63,14 @@ describe.skipIf(!url)("Env stores on Postgres", { timeout: 60_000 }, () => {
     }
   })
 
+  it("decrements the largest safe integer use count exactly", async () => {
+    const uses = Number.MAX_SAFE_INTEGER
+    const link = await seal("app:share", "hello", { uses, db: connect() })
+    expect(await unseal("app:share", link, { db: connect() })).toEqual([undefined, "hello"])
+    expect(await db!.execute(sql`SELECT CAST(uses AS TEXT) AS uses FROM vitehub_env_seal_uses`))
+      .toEqual([{ uses: String(uses - 1) }])
+  })
+
   it("returns ENV_SEAL_EXPIRED after the ttl and keeps only an id, the uses, and the expiry", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     const fresh = connect()

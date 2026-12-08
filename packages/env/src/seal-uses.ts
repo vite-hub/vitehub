@@ -47,7 +47,7 @@ function initialize(db: SealUsesDatabase): Promise<Query> {
       const define = async (statement: string) => {
         await query(statement).catch(async () => await query(statement))
       }
-      await define(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, uses INTEGER NOT NULL, expires_at BIGINT)`)
+      await define(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, uses BIGINT NOT NULL, expires_at BIGINT)`)
       await define(`CREATE INDEX IF NOT EXISTS ${table}_expires_at ON ${table} (expires_at)`)
       return query
     })()
