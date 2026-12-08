@@ -122,7 +122,7 @@ describe("Console schema form model", () => {
     ])
     expect(fields.productMenu?.fields?.[0]).toMatchObject({ kind: "list", item: { kind: "object" } })
     expect(fields.rows).toMatchObject({ kind: "list", item: { kind: "string-list" } })
-    expect(fields.menus).toMatchObject({ kind: "list", item: { kind: "enum", enum: ["product", "company"] } })
+    expect(fields.menus).toMatchObject({ kind: "enum-list", enum: ["product", "company"] })
     expect(fields.menus?.item).toBeUndefined()
   })
 
