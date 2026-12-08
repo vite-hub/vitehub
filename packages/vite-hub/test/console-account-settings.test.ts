@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Window } from "happy-dom"
+import { Window, type HTMLButtonElement } from "happy-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createApp, nextTick } from "vue"
 
@@ -21,8 +21,9 @@ function showAccount(name: string) {
 }
 
 function mount() {
-  const rename = Promise.withResolvers<Response>()
-  const send = vi.fn(() => rename.promise)
+  let resolveRename!: (response: Response) => void
+  const rename = new Promise<Response>((resolve) => { resolveRename = resolve })
+  const send = vi.fn(() => rename)
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => path === "/api/operations/account.update" && init?.method === "POST"
     ? send()
     : Promise.resolve(new Response(null, { status: 503 })))
@@ -43,7 +44,7 @@ function mount() {
       await nextTick()
     },
     submit: () => form.dispatchEvent(new Event("submit", { cancelable: true })),
-    finish: () => rename.resolve(Response.json({ ok: true, value: {} })),
+    finish: () => resolveRename(Response.json({ ok: true, value: {} })),
   }
 }
 
