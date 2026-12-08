@@ -34,7 +34,7 @@ async function verified(webhook: WebhookOptions, secrets: string[], request: Req
   let valid = false
   for (const secret of secrets) {
     valid = (typeof signature === "object" && "verify" in signature
-      ? await signature.verify({ header, rawBody, request, secret })
+      ? await signature.verify({ header, rawBody, request: request.clone(), secret })
       : await verifyInboundWebhook({ signature, secret, header, rawBody, receivedAt })) || valid
   }
   return valid
@@ -56,9 +56,10 @@ async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
  * Serves one inbound webhook of the Channel `name`: it checks the signature through `@vite-hub/webhooks`, reads the
  * event name and delivery ID, and gives the event to `useChannel(name).receive()`. That stores the delivery ID, so a
  * retry of the same delivery is a `duplicate`, and the `vitehub-channels` Queue retries the `on` handler when it throws.
- * It answers 401 for a bad signature and 503 when the provider should send the delivery again.
+ * It answers 401 for a bad signature and 503 when the provider should send the delivery again. Routes that advertise
+ * their own access check set `requireSignature` so unsigned deliveries are never dispatched through them.
  */
-export async function handleChannelWebhook(name: string, request: Request): Promise<Response> {
+export async function handleChannelWebhook(name: string, request: Request, options: { requireSignature?: boolean } = {}): Promise<Response> {
   const receivedAt = Date.now()
   const definition = await loadChannelDefinition(name)
   const adapter = definition?.adapter
@@ -68,7 +69,7 @@ export async function handleChannelWebhook(name: string, request: Request): Prom
   const rawBody = new Uint8Array(await request.clone().arrayBuffer())
   const secrets = await resolveSecrets(webhook.secret)
   if (secrets === undefined) return errorResponse(channelErrors.CHANNEL_WEBHOOK_SECRET_UNSET({ channel: name }), 500)
-  if (secrets !== false && !await verified(webhook, secrets, request, rawBody, receivedAt)) {
+  if (secrets === false ? options.requireSignature : !await verified(webhook, secrets, request, rawBody, receivedAt)) {
     const signature = webhook.signature
     const header = webhook.header ?? (signature === undefined || (typeof signature === "object" && "verify" in signature) ? "signature" : inboundWebhookSignatureHeader(signature) ?? "signature")
     return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header }), 401)
