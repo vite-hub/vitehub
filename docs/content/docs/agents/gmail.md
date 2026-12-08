@@ -245,7 +245,7 @@ import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
   cron: '*/5 * * * *',
-  async handler() {
+  async run() {
     await pollGmailChannel(inbox)
   },
 })
@@ -281,7 +281,7 @@ import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
   cron: '0 6 * * *',
-  async handler() {
+  async run() {
     await syncGmailChannel(inbox, { apply: true })
   },
 })

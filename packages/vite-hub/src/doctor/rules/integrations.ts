@@ -1,3 +1,6 @@
+import { resolve } from "node:path"
+
+import { locateViteHubConfig, staticViteHubConfigObject } from "@vite-hub/internal/config-edit"
 import { findOwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import type { OwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import { createRule } from "vite-doctor/extension"
@@ -6,8 +9,9 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
+import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
 const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
@@ -55,6 +59,7 @@ function isViteHubPluginCall(r: Resolver, node: unknown): boolean {
 
 const nuxtConfigFile = /(?:^|\/)nuxt\.config\.[cm]?[jt]s$/
 const viteConfigFile = /(?:^|\/)vite\.config\.[cm]?[jt]s$/
+const vitehubConfigFile = /(?:^|\/)vitehub\.config\.m?[jt]s$/
 
 function configObject(ctx: RuleContext): AstNode | undefined {
   const exported = unwrap(defaultExport(ctx)?.value)
@@ -310,12 +315,26 @@ export const noViteHubPluginInNuxt: DoctorRule = createRule({
 })
 
 
-function ownerPluginFix(name: string, plugin: OwnerPlugin, nuxt: boolean): string {
+function ownerPluginFix(ctx: RuleContext, name: string, plugin: OwnerPlugin, nuxt: boolean): string {
   const remove = `Remove \`${name}()\` from ${nuxt ? "`vite.plugins`" : "the Vite plugins"}.`
   if (!plugin.key) return `${remove} \`vitehub()\` adds it when the package is installed. If it had options, run \`npx @vite-hub/codemods owner-plugins\` to see where they go.`
-  const where = nuxt ? `the \`vitehub\` key of \`nuxt.config.ts\`, such as \`vitehub: { ${plugin.key}: ... }\`` : `\`vitehub({ ${plugin.key}: ... })\``
+  const root = resolve(ctx.project.root, workspacePrefix(ctx))
+  const read = (path: string) => ctx.fs.readText(resolve(root, path))
+  const framework = frameworkConfig(read)
+  const key = plugin.key
+  const higher = framework?.config
+  const override = highestConfigLayer(higher, key)
+  const file = standaloneConfig(read, framework)
+  const config = file && locateViteHubConfig(file.name, file.text)
+  const useFile = file && config?.ok && !config.site.spread && config.site.layers.some(layer => Object.hasOwn(layer.keys, key))
+    && !override && (higher?.ok || higher?.reason === "no-vitehub")
+  const where = useFile ? `\`${key}\` of \`${file.name}\`, which already sets it`
+    : nuxt && override ? `the highest-priority Nuxt ViteHub options that set \`${key}\` (inline module options take precedence over the \`vitehub\` key)`
+    : nuxt ? `the \`vitehub\` key of \`nuxt.config.ts\`, such as \`vitehub: { ${key}: ... }\`` : `\`vitehub({ ${key}: ... })\``
   const bare = plugin.form === "off-or-object" ? `\`vitehub()\` turns ${plugin.key} on by default` : `set \`${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}\``
-  return `${remove} Pass its options in ${where}. If it had no options, ${bare}. \`npx @vite-hub/codemods owner-plugins\` moves it for you.`
+  const caution = override || (higher && !higher.ok && higher.reason !== "no-vitehub")
+    ? ` Make sure no framework value or spread overrides \`${key}\`.` : ""
+  return `${remove} Pass its options in ${where}.${caution} If it had no options, ${bare}. \`npx @vite-hub/codemods owner-plugins\` moves it for you.`
 }
 
 export const noOwnerPlugins: DoctorRule = createRule({
@@ -337,7 +356,7 @@ export const noOwnerPlugins: DoctorRule = createRule({
         if (!origin || !plugin) return
         ctx.report(diagnostics.VHUB0040({
           why: `\`${origin.name}()\` from \`${origin.source}\` is a part of \`vitehub()\`. In an app, it is a second config place that \`vitehub()\` does not read, so the host checks, the Console, the CLI, and the features that depend on it do not see its options.`,
-          fix: ownerPluginFix(origin.name, plugin, nuxt),
+          fix: ownerPluginFix(ctx, origin.name, plugin, nuxt),
         }), { range: ctx.range(node) })
       },
     }
@@ -410,6 +429,19 @@ export const validViteHubOptions: DoctorRule = createRule({
         checkViteHubOptions(ctx, objectValue(scope.config, "vitehub"), scope.name ? `the \`${scope.name}.vitehub\` key` : "the `vitehub` key")
         checkViteHubOptions(ctx, module?.options, "the inline `vite-hub/nuxt` options")
       }
+      return
+    }
+    if (vitehubConfigFile.test(ctx.file.relativePath)) {
+      const root = resolve(ctx.project.root, workspacePrefix(ctx))
+      const file = standaloneConfig(path => ctx.fs.readText(resolve(root, path)))
+      if (!file || resolve(root, file.name) !== resolve(ctx.project.root, ctx.file.relativePath)) return
+      const object = staticViteHubConfigObject(file.text)
+      if (!object) return
+      walkScript(ctx.file.scriptAst, (node) => {
+        if (node.type === "ObjectExpression" && node.start === object.start && node.end === object.end) {
+          checkViteHubOptions(ctx, node, `\`${ctx.file.relativePath}\``)
+        }
+      })
       return
     }
     if (!viteConfigFile.test(ctx.file.relativePath)) return
@@ -505,7 +537,8 @@ const removedPaths = new Map([
   ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ...["vite-hub/content/presets/cms", "@vite-hub/content/presets/cms", "vite-hub/cms", "@vite-hub/cms"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles", note: "The `cms` Content preset was removed. Content keeps its collections in the default store without `extends`." }]),
-  ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
+  ["vite-hub/schedule/runtime/driver", { replacement: "`useSchedule(name).start()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `useSchedule(name).start()`." }],
+  ...["vite-hub/schedule/runtime", "vite-hub/schedule/runtime/kv", "vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime", "@vite-hub/schedule/runtime/kv", "@vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime/static"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useSchedule(name)` from `vite-hub/schedule`", note: "The Schedule runtime wiring is internal. Run and start Schedules through `useSchedule(name)`, and let ViteHub pick the run store." }]),
   ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ...["vite-hub/workspace/files", "@vite-hub/workspace/files"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useWorkspace(name, { mode })` from `vite-hub/workspace`. Each method returns `[error, data]`", note: "`useWorkspaceFiles()` was removed. `useWorkspace()` is the one way in." }]),
@@ -566,7 +599,7 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
   },
   {
     modules: module => module === "schedule" || module === "schedule/runtime",
-    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "startSchedule"]]),
+    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "useSchedule"]]),
   },
 ]
 
@@ -599,12 +632,20 @@ export const noRemovedApis: DoctorRule = createRule({
     const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
     const importsModule = (module: string): boolean => imported.has(module)
     const methods = renamedMethodVisitors(ctx, importsModule)
+    const fields = resultFieldVisitors(ctx, r)
+    const context = contextFieldVisitors(ctx, r)
     return {
-      ...resultFieldVisitors(ctx, r),
+      MemberExpression(node) {
+        fields.MemberExpression?.(node)
+        context.MemberExpression?.(node)
+      },
       Literal(node) {
         checkErrorCode(ctx, node)
       },
-      Property: methods.Property,
+      Property(node) {
+        methods.Property?.(node)
+        context.Property?.(node)
+      },
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
         if (removed) {

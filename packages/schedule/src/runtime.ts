@@ -13,7 +13,7 @@ export type {
   ScheduleDefinition,
   ScheduleDefinitionOptions,
   ScheduleDefinitionRegistry,
-  ScheduleHandler,
+  ScheduleRunFunction,
   ScheduleRegistryDefinition,
   ScheduleRunContext,
   ScheduleRunListOptions,

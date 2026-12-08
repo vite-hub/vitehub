@@ -36,7 +36,7 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
     vi.spyOn(store, operation).mockRejectedValueOnce(failure)
 
     async function tick() {
-      await runStartedSchedules({ id: "tick", idempotencyKey: "tick", scheduledAt: new Date(), waitUntil: () => {} })
+      await runStartedSchedules({ scheduledAt: new Date(), waitUntil: () => {} })
     }
 
     if (source === "static") {
@@ -45,7 +45,7 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
         intervalMs: 60_000,
         leases,
         onError,
-        registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", handler }) },
+        registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
         scheduleRunStore: store,
       }))
       await vi.advanceTimersByTimeAsync(0)
@@ -54,7 +54,7 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
     else {
       setScheduleRunStore(store)
       setScheduleOccurrenceClaims(createOccurrenceClaims({ doneTtlMs: 240_000, leases, reportError: onError, ttlMs: 60_000 }))
-      installStartedSchedules({ registry: { daily: async () => defineSchedule({ handler }) }, store: startedStore })
+      installStartedSchedules({ registry: { daily: async () => defineSchedule({ run: handler }) }, store: startedStore })
       await startedStore.put({
         ...(source === "started-once" ? { at: scheduledAt } : { cron: "0 8 * * *" }),
         createdAt: new Date("2026-11-09T07:00:00.000Z"),
@@ -71,7 +71,7 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
     await vi.advanceTimersByTimeAsync(60_000)
     if (source !== "static") await tick()
     expect(handler).toHaveBeenCalledTimes(1)
-    expect((await store.getRun(runId))?.status).toBe("succeeded")
+    expect((await store.getRun(runId))?.status).toBe("completed")
     expect((await leases.get(occurrenceDoneKey(runId)))[1]).not.toBeNull()
     if (source === "started-once") expect(await startedStore.get("daily")).toBeUndefined()
   })
@@ -88,7 +88,7 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
         intervalMs: 60_000,
         leases,
         onError,
-        registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", handler }) },
+        registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
         scheduleRunStore: store,
       }))
       await vi.advanceTimersByTimeAsync(60_000)
@@ -97,10 +97,10 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
       const startedStore = createMemoryStartedScheduleStore()
       setScheduleRunStore(store)
       setScheduleOccurrenceClaims(createOccurrenceClaims({ doneTtlMs: 240_000, leases, reportError: onError, ttlMs: 60_000 }))
-      installStartedSchedules({ registry: { daily: async () => defineSchedule({ handler }) }, store: startedStore })
+      installStartedSchedules({ registry: { daily: async () => defineSchedule({ run: handler }) }, store: startedStore })
       await startedStore.put({ ...(source === "started-once" ? { at: scheduledAt } : { cron: "0 8 * * *" }), createdAt: new Date("2026-11-09T07:00:00.000Z"), id: "daily", name: "daily" })
       for (let index = 0; index < 2; index++) {
-        await runStartedSchedules({ id: "tick", idempotencyKey: "tick", scheduledAt, waitUntil: () => {} })
+        await runStartedSchedules({ scheduledAt, waitUntil: () => {} })
       }
     }
     const runId = `srun_${source === "static" ? "static" : "started"}_daily_${scheduledAt.toISOString()}`

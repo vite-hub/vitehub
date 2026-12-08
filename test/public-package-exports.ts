@@ -144,7 +144,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/schedule/vite", { "vite": "both" }],
   ["@vite-hub/workflow/vite", { "vite": "both" }],
   ["@vite-hub/workspace/vite", { "vite": "declaration" }],
-  ["@vite-hub/schedule/runtime/kv", { "@vite-hub/kv": "runtime" }],
+  ["@vite-hub/schedule/internal/runtime/kv", { "@vite-hub/kv": "runtime" }],
 ])
 
 function optionalPeersForExport(specifier: string, subpath: string, manifest: ReturnType<typeof readPackageManifest>) {

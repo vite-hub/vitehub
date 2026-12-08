@@ -1,24 +1,23 @@
 import { existsSync } from "node:fs"
-import { readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
+import { readdir, readFile, rm, rmdir } from "node:fs/promises"
 import process from "node:process"
 
-import { editViteHubConfig, locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hasDefinitionFiles, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
 import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { confirmSetupChange, readFeatureId, setupDiff } from "./add.ts"
+import { assertConfigFilesUnchanged, confirmSetupChange, readFeatureId, setupDiff, writeConfigFiles } from "./add.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { readSetupProject } from "./project.ts"
+import { editSetupConfig, readSetupProject } from "./project.ts"
 import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
 import type { FeatureId, FeatureStarter } from "@vite-hub/internal/features"
 import type { SetupChange } from "./add.ts"
-import type { SetupProject } from "./project.ts"
+import type { SetupConfigPatch, SetupProject } from "./project.ts"
 import type { SetupStatus } from "./status.ts"
 
 export interface SetupRemoveArgs {
@@ -141,7 +140,8 @@ function optionPrerequisites(id: FeatureId, value: JsonValue | undefined, unknow
 /** A `vitehub remove` plan with the file contents that applying it checks and writes. */
 export interface PlannedRemove {
   plan: SetupRemovePlan
-  configFile?: { path: string, before: string, after: string }
+  /** The config files that the plan changes: the framework config, `vitehub.config.*`, or both. */
+  configFiles: SetupConfigPatch[]
   restartRequired: boolean
   /** Starter Definitions to delete. */
   deletes: { path: string, content: string }[]
@@ -151,8 +151,7 @@ export interface PlannedRemove {
 /** Plans `vitehub remove` without writing anything. Throws `SetupFailure` when the change is not safe or not possible. */
 export async function planSetupRemove(project: SetupProject, args: SetupRemoveArgs, env: NodeJS.ProcessEnv): Promise<PlannedRemove> {
   const status = setupStatus(project, env)
-  const configFile = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
-  const manual = (reason: string) => {
+  const manual = (reason: string, configFile = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")) => {
     const snippet = args.features.map(id => `${id}: false,`).join("\n")
     return setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file: configFile, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
   }
@@ -160,13 +159,12 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   if (host === "unknown") throw manual(project.config && !project.config.ok ? project.config.reason : "dynamic-options")
 
   const keys = project.config?.ok ? project.config.site.keys : {}
-  const before = project.configFile ? await readFile(join(project.root, project.configFile), "utf8") : ""
-  const simulate = (edits: readonly ConfigEdit[], withoutDefinitions?: ReadonlySet<FeatureId>): { code?: string, status: SetupStatus } => {
-    if (!edits.length) return { status: withoutDefinitions ? setupStatus(project, env, withoutDefinitions) : status }
-    if (!project.config?.ok || !project.configFile) throw manual(project.config && !project.config.ok ? project.config.reason : "no-vitehub")
-    const result = editViteHubConfig(project.configFile, before, edits)
-    if (!result.ok) throw manual(result.reason)
-    return { code: result.code, status: setupStatus({ ...project, config: locateViteHubConfig(project.configFile, result.code) }, env, withoutDefinitions) }
+  const simulate = (edits: readonly ConfigEdit[], withoutDefinitions?: ReadonlySet<FeatureId>): { patches: SetupConfigPatch[], config: SetupProject["config"], status: SetupStatus } => {
+    if (!edits.length) return { config: project.config, patches: [], status: withoutDefinitions ? setupStatus(project, env, withoutDefinitions) : status }
+    if (!project.config?.ok) throw manual(project.config ? project.config.reason : "no-vitehub")
+    const result = editSetupConfig(project, edits)
+    if (!result.ok) throw manual(result.reason, result.file)
+    return { config: result.config, patches: result.patches, status: setupStatus({ ...project, config: result.config }, env, withoutDefinitions) }
   }
   const enabled = (state: SetupStatus, id: FeatureId) => state.features.find(item => item.id === id)!
   const contentStore = setupContentStore(project)
@@ -213,7 +211,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   }
   const remaining = featureIds.filter(id => enabled(after.status, id).enabled !== "off")
   const wasEnabled = featureIds.filter(id => enabled(status, id).enabled !== "off")
-  const afterKeys = after.code && project.configFile ? locateViteHubConfig(project.configFile, after.code) : project.config
+  const afterKeys = after.config
   const valueOf = (source: typeof project.config, id: FeatureId): JsonValue | undefined => {
     const key = source?.ok ? source.site.keys[id] : undefined
     return key?.kind === "literal" ? key.value : undefined
@@ -302,8 +300,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     }
   }
   const retained = unkeyed.size ? featureIds.filter(id => enabled(written.status, id).enabled !== "off") : remaining
-  const writtenKeys = written.code && project.configFile ? locateViteHubConfig(project.configFile, written.code) : project.config
-  const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, writtenKeys, retained)))
+  const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, written.config, retained)))
 
   const prod: string[] = []
   const dev: string[] = []
@@ -318,9 +315,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   const command = uninstall.length ? [project.packageManager, ...uninstallArgs(project.packageManager, uninstall)].join(" ") : undefined
 
   const changes: SetupChange[] = []
-  if (written.code !== undefined && written.code !== before) {
-    changes.push({ after: written.code, before, diff: setupDiff(project.configFile!, before, written.code), kind: "patch", path: project.configFile! })
-  }
+  for (const patch of written.patches) changes.push({ after: patch.after, before: patch.before, diff: setupDiff(patch.path, patch.before, patch.after), kind: "patch", path: patch.path })
   const deletes: PlannedRemove["deletes"] = []
   const kept: SetupRemovePlan["kept"][number][] = []
   for (const [path, content] of starters) {
@@ -333,8 +328,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   }
   for (const path of edited) kept.push({ path, reason: "edited" })
 
-  const configPatch = written.code !== undefined && written.code !== before ? { after: written.code, before, path: project.configFile! } : undefined
-  const restartRequired = !configPatch && deletes.length > 0 && emptied.size > 0
+  const restartRequired = !written.patches.length && deletes.length > 0 && emptied.size > 0
   const nextSteps: string[] = restartRequired ? ["Restart the dev server to load the new feature configuration."] : []
   if (command && !args.uninstall) nextSteps.push(`Uninstall the packages: ${command}`)
   if (edited.length) nextSteps.push(`${edited.join(", ")} stayed because ${edited.length === 1 ? "it differs" : "they differ"} from the starter. Delete or move ${edited.length === 1 ? "it" : "them"} by hand.`)
@@ -359,7 +353,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     turnedOff,
     uninstall: { devPackages: dev, packages: prod, ...(command ? { command } : {}) },
   }
-  return { deletes, plan, restartRequired, uninstall, ...(configPatch ? { configFile: configPatch } : {}) }
+  return { configFiles: written.patches, deletes, plan, restartRequired, uninstall }
 }
 
 async function deleteStarter(root: string, path: string): Promise<void> {
@@ -372,15 +366,13 @@ async function deleteStarter(root: string, path: string): Promise<void> {
 
 /** Applies a removal. In-server sessions defer the restart-triggering config until cleanup finishes. */
 export async function applySetupRemove(project: SetupProject, planned: PlannedRemove, args: Pick<SetupRemoveArgs, "uninstall">, context: Pick<ViteHubCliContext, "env" | "spawn">, options: { configLast?: boolean } = {}): Promise<void> {
-  if (planned.configFile && await readFile(join(project.root, planned.configFile.path), "utf8") !== planned.configFile.before) {
-    throw setupFailure(cliErrorDiagnostics.SETUP_STALE_PLAN({ file: planned.configFile.path }), setupExitCodes.stalePlan)
-  }
+  await assertConfigFilesUnchanged(project.root, planned.configFiles)
   for (const file of planned.deletes) {
     if (await readFile(join(project.root, file.path), "utf8").catch(() => undefined) !== file.content) {
       throw setupFailure(cliErrorDiagnostics.SETUP_STALE_PLAN({ file: file.path }), setupExitCodes.stalePlan)
     }
   }
-  if (planned.configFile && !options.configLast) await writeFile(join(project.root, planned.configFile.path), planned.configFile.after)
+  if (!options.configLast) await writeConfigFiles(project.root, planned.configFiles)
   for (const file of planned.deletes) await deleteStarter(project.root, file.path)
   if (args.uninstall && planned.uninstall.length) {
     const commandArgs = uninstallArgs(project.packageManager, planned.uninstall)
@@ -389,13 +381,7 @@ export async function applySetupRemove(project: SetupProject, planned: PlannedRe
       throw setupFailure(cliErrorDiagnostics.SETUP_UNINSTALL_FAILED({ command: [project.packageManager, ...commandArgs].join(" "), configWritten: !options.configLast, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)
     }
   }
-  if (planned.configFile && options.configLast) {
-    const file = join(project.root, planned.configFile.path)
-    if (await readFile(file, "utf8").catch(() => undefined) !== planned.configFile.before) {
-      throw setupFailure(cliErrorDiagnostics.SETUP_STALE_PLAN({ file: planned.configFile.path }), setupExitCodes.stalePlan)
-    }
-    await writeFile(file, planned.configFile.after)
-  }
+  if (options.configLast) await writeConfigFiles(project.root, planned.configFiles)
 }
 
 function writePlan(plan: SetupRemovePlan, context: ViteHubCliContext): void {

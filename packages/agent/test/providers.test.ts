@@ -622,7 +622,7 @@ describe("agent Vite plugin", () => {
     try {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(projectRoot, "nuxt.config.ts"), "export default {}\n", "utf8")
-      await writeFile(join(projectRoot, "cleanup.schedule.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', handler: () => 'ok' })\n", "utf8")
+      await writeFile(join(projectRoot, "cleanup.schedule.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })\n", "utf8")
       const artifacts = await generateProviderOutputs({ rootDir: projectRoot, clientOutDir: "dist/client" })
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ runtime: "deno" })
@@ -2012,7 +2012,7 @@ describe("agent Vite plugin", () => {
       expect(gatewayRoute).toContain("waitUntil: waitUntilFromContext(request)")
       expect(gatewayRoute).not.toContain("'h3'")
       expect(gatewayRoute).toContain("webhookUrl")
-      expect(gatewayRoute).not.toContain("@vite-hub/schedule/runtime")
+      expect(gatewayRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
       const handlerSource = gatewayRoute.slice(gatewayRoute.indexOf("const discordGatewayRoutePattern")).replace("export default ", "return ")
       const { code } = await transform(handlerSource, { loader: "ts" })
@@ -2122,7 +2122,7 @@ describe("agent Vite plugin", () => {
 
       for (const route of [webhookRoute, gatewayRoute]) {
         expect(route).not.toContain("#vitehub/schedule/registry")
-        expect(route).not.toContain("@vite-hub/schedule/runtime")
+        expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
         expect(route).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
         expect(route).toContain("const vitehubAgentRouteCapabilities = { connections: vitehubConnections }")
         expect(route).toContain("capabilities: vitehubAgentRouteCapabilities")
@@ -2142,7 +2142,7 @@ describe("agent Vite plugin", () => {
       }
       const denoServer = await readFile(join(root, ".vitehub/agent/deno-server.ts"), "utf8")
       expect(denoServer).not.toContain("schedule-registry.js")
-      expect(denoServer).not.toContain("@vite-hub/schedule/runtime")
+      expect(denoServer).not.toContain("@vite-hub/schedule/internal/runtime")
       expect(denoServer).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
       expect(denoServer).toContain('import { agentDb as vitehubDb } from "@vite-hub/database/runtime/registry"')
       expect(denoServer).toContain("vitehubSetAgentHostCapabilities(vitehubAgentRouteCapabilities)")
@@ -2168,7 +2168,7 @@ describe("agent Vite plugin", () => {
       for (const route of [wrapper, bundle]) {
         expect(route).not.toContain("#vitehub/schedule/registry")
         expect(route).not.toContain("schedule-registry.js")
-        expect(route).not.toContain("@vite-hub/schedule/runtime")
+        expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
       }
       expect(wrapper).toContain("Object.hasOwn(values, key)")
     } finally {
@@ -2655,7 +2655,7 @@ describe("agent Vite plugin", () => {
         "return await handler(toWebhookRequest(request), { agentIdentity: agentIdentities[agent], cloudflare, runtime: 'vite', event: request, waitUntil })",
       )
       expect(webhookRoute).toContain("return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
-      expect(webhookRoute).not.toContain("@vite-hub/schedule/runtime")
+      expect(webhookRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
       const patterns = webhookRoute.slice(webhookRoute.indexOf("const chatRoutePattern"), webhookRoute.indexOf("const webhookAliases"))
       const { code } = await transform(patterns, { loader: "ts", format: "esm" })
@@ -3306,7 +3306,7 @@ export default defineAgent({
       expect(denoServer).toContain(
         "return isWebhookRoute ? await handler(request, webhook, { agentIdentity: agentIdentities[agent], state: viteHubChatStateResolver, webhookState: viteHubChatStateResolver }) : await handler(request, { agentIdentity: agentIdentities[agent], state: viteHubChatStateResolver })",
       )
-      expect(denoServer).not.toContain("@vite-hub/schedule/runtime")
+      expect(denoServer).not.toContain("@vite-hub/schedule/internal/runtime")
       expect(denoServer).toContain("function resolveDenoServeOptions(args)")
       expect(denoServer).toContain("const serveOptions = resolveDenoServeOptions(Deno.args)")
       expect(denoServer).toContain("const stopWebhookQueues = resumeWebhookQueues()")

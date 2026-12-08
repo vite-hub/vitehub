@@ -46,7 +46,7 @@ import support from '../agents/support'
 
 export default defineSchedule({
   cron: '0 8 * * *',
-  async handler(schedule) {
+  async run(schedule) {
     const [error] = await runAgent(support, {
       prompt: 'Write the daily digest.',
       context: { invoker: { id: process.env.DIGEST_USER_ID!, kind: 'authUser' } },

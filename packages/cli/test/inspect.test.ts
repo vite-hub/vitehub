@@ -672,6 +672,21 @@ describe("vitehub inspect capabilities", () => {
     }
   })
 
+  it("prints the flags and reasons of every Schedule driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("schedule")
+    const result = await run(rootDir, ["inspect", "capabilities", "schedule", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "deno", "netlify", "process", "vercel"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.process.flags).toEqual({ catchUp: true, history: true, start: true })
+    expect(byDriver.deno.reasons.start).toContain("Deno.cron")
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("prints one line for each flag of each driver in human output", async () => {
     const rootDir = await createPrimitiveProject()
     const result = await run(rootDir, ["inspect", "capabilities", "workflow"])
@@ -762,6 +777,6 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: kv, database, queue, blob, workflow, sandbox, sandbox-task")
+    expect(result.stderr).toContain("Available primitives: kv, database, queue, blob, schedule, workflow, sandbox, sandbox-task")
   })
 })

@@ -49,7 +49,7 @@ import content from '../content'
 
 export default defineSchedule({
   cron: '* * * * *',
-  handler: () => content.publishDue(),
+  run: () => content.publishDue(),
 })
 ```
 

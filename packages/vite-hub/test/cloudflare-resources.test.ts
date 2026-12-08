@@ -96,7 +96,7 @@ async function build(modules: unknown[]): Promise<string> {
   await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "cloudflare-resources", private: true, type: "module" }))
   await mkdir(join(root, "server/schedules"), { recursive: true })
-  await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * 1-5', handler() {} })\n")
+  await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * 1-5', run() {} })\n")
   const options = {
     agent: false, auth: false, blob: false, database: false, env: false, host: "cloudflare", kv: false, queue: false,
     rateLimit: false, realtime: false, sandboxTask: false, schedule: true, workflow: false, workspace: false,
@@ -137,7 +137,7 @@ it("checks the final Wrangler config in a Nuxt Cloudflare build", async () => {
   await mkdir(join(root, "server/schedules"), { recursive: true })
   await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
   await writeFile(join(root, "app.vue"), "<template><div /></template>\n")
-  await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")
+  await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * *', run() {} })\n")
   await writeFile(join(root, "nuxt.config.ts"), `
     import { unlink } from "node:fs/promises"
     import { join } from "node:path"

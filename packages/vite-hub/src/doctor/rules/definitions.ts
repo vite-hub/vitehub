@@ -16,7 +16,7 @@ const namedCalls: readonly NamedCall[] = [
   { modules: ["channels", "channels/server"], names: ["useChannel"], kind: "channel", label: "Channel" },
   { modules: ["browser"], names: ["runBrowser"], kind: "browser", label: "Browser" },
   { modules: ["sandbox/task"], names: ["useSandboxTask"], kind: "sandboxTask", label: "Sandbox Task" },
-  { modules: ["schedule"], names: ["runSchedule"], kind: "schedule", label: "Schedule" },
+  { modules: ["schedule"], names: ["useSchedule"], kind: "schedule", label: "Schedule" },
   { modules: ["connections", "connections/server"], names: ["useConnection"], kind: "connection", label: "Connection" },
   { modules: ["agent/vue"], names: ["useAgent"], kind: "agent", label: "Agent" },
 ]
@@ -387,14 +387,17 @@ export const manualScheduleRun: DoctorRule = createRule({
     if (!schedules?.length) return
     return {
       CallExpression(node) {
-        if (!isExport(r.callee(node), ["schedule"], "runSchedule")) return
-        const argument = callArguments(node)[0]
+        const callee = unwrap(node.callee)
+        if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property, "run")) return
+        const handle = unwrap(callee.object)
+        if (!isNodeType(handle, "CallExpression") || !isExport(r.callee(handle), ["schedule"], "useSchedule")) return
+        const argument = callArguments(handle)[0]
         const name = stringValue(argument)
         const schedule = schedules.find(definition => definition.name === name)
         if (!schedule || schedule.manual !== false) return
         ctx.report(diagnostics.VHUB0022({
-          why: `\`runSchedule("${schedule.name}")\` runs a Schedule that sets \`manual: false\`. It throws \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
-          fix: `Remove \`manual: false\` from \`defineSchedule()\` in \`${schedule.file}\`, or do not call \`runSchedule("${schedule.name}")\`.`,
+          why: `\`useSchedule("${schedule.name}").run()\` runs a Schedule that sets \`manual: false\`. It returns \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
+          fix: `Remove \`manual: false\` from \`defineSchedule()\` in \`${schedule.file}\`, or do not call \`useSchedule("${schedule.name}").run()\`.`,
         }), { range: ctx.range(argument) })
       },
     }

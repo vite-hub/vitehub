@@ -356,7 +356,7 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
 
 describe("scheduled publishing on Schedule hosts", { timeout: 30_000 }, () => {
   function runner(content: Awaited<ReturnType<typeof setup>>["content"]) {
-    return defineSchedule({ cron: "* * * * *", manual: true, handler: () => content.publishDue() })
+    return defineSchedule({ cron: "* * * * *", manual: true, run: () => content.publishDue() })
   }
 
   async function due() {
@@ -391,7 +391,7 @@ describe("scheduled publishing on Schedule hosts", { timeout: 30_000 }, () => {
     const { content, posts } = await due()
     const definition = runner(content)
     const run = await runScheduleFrom({ "content-publish": async () => ({ default: definition }) }, "content-publish")
-    expect(run.status).toBe("succeeded")
+    expect(run.status).toBe("completed")
     await expect(posts.get("hello")).resolves.not.toBeNull()
   })
 })
