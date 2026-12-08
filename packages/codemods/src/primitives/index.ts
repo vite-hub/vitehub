@@ -23,6 +23,7 @@ function importedModules(program: ReturnType<typeof parseProgram>): Set<string> 
   const modules = new Set<string>()
   for (const statement of program.program.body) {
     if (statement.type !== "ImportDeclaration") continue
+    if (statement.source.value === "vite-hub") modules.add("")
     const match = /^(?:@)?vite-hub\/(.+)$/.exec(statement.source.value)
     if (!match?.[1]) continue
     const segments = match[1].split("/")
@@ -183,7 +184,7 @@ function handleFieldRow(path: NodePath, owner: Node | null | undefined, field: s
 
 export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
   const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
-  if (!/vite-hub\//.test(code) && !errorCodes.size) return undefined
+  if (!/vite-hub[/"']/.test(code) && !errorCodes.size) return undefined
   const program = parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
   const modules = importedModules(program)
   const present = rows.filter(row => row.kind !== "renamed-error-code" && modules.has(row.module))
