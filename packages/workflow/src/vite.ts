@@ -139,9 +139,9 @@ function retainContributions(contributions: readonly CollectedWorkflowContributi
   return contributions.map(contribution => ({ ...contribution, definition: { ...contribution.definition, module: retainedSources?.resolve(contribution.definition.module) ?? contribution.definition.module } }))
 }
 
-function workflowProjectRoot(config: ResolvedConfig): string {
+function workflowProjectRoot(config: Pick<UserConfig, "root">): string {
   const configured: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
-  return resolveViteHubProjectRoot(config.root, { projectRoot: typeof configured === "string" ? configured : undefined })
+  return resolveViteHubProjectRoot(config.root || process.cwd(), { projectRoot: typeof configured === "string" ? configured : undefined })
 }
 
 function resolveStringAliases(config: ResolvedConfig): Record<string, string> {
@@ -198,8 +198,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   }>()
   let serverDirs: string[] | undefined
   let contributions: CollectedWorkflowContribution[] = []
-  async function collectPluginWorkflowContributions(plugins: readonly unknown[] | undefined, root: string, dirs = serverDirs): Promise<CollectedWorkflowContribution[]> {
-    return await collectWorkflowContributions(plugins, { projectRoot: resolveViteHubProjectRoot(root), root, serverDirs: dirs })
+  async function collectPluginWorkflowContributions(config: { root?: string, plugins?: readonly unknown[] }, dirs = serverDirs, projectRoot = workflowProjectRoot(config)): Promise<CollectedWorkflowContribution[]> {
+    return await collectWorkflowContributions(config.plugins, { projectRoot, root: resolve(config.root || process.cwd()), serverDirs: dirs })
   }
   const stagedArtifactDirs = new WeakMap<object, string>()
   const rejectedBuilds = new WeakSet<object>()
@@ -277,7 +277,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
     const aliases = await providerImportAliases(config)
     // SAFETY: The framework adds optional forwarded server directories to the active Vite configuration.
     const workflowServerDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? build?.serverDirs
-    const scheduleContributions = await collectPluginWorkflowContributions(config.plugins, config.root, workflowServerDirs)
+    const scheduleContributions = await collectPluginWorkflowContributions(config, workflowServerDirs, rootDir)
     const providerSources = discoverWorkflowProviderSources(config.root, workflowServerDirs, scheduleContributions)
     const retainedSources = artifactDir
       ? await retainProviderOutputSources({
@@ -439,13 +439,12 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         startupBuild = env.command === "build"
         generatedOwner = viteHubGeneratedOwner(config)
         configPlugins = config.plugins
-        contributions = await collectPluginWorkflowContributions(config.plugins, resolve(config.root || process.cwd()))
+        contributions = await collectPluginWorkflowContributions(config)
         if (startupBuild && internalOptions.hosting) resolveWorkflow(workflow)
         devWorkflow = resolveDevWorkflow()
         contributeServerEnv(config, "workflow", workflowServerEnv(devWorkflow))
         if (startupBuild && !internalOptions.hosting && !resolveNitroVercelFunctionName(config, "workflow")) return
-        const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
-        devRootDir = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined })
+        devRootDir = workflowProjectRoot(config)
         const { middleware, plugin } = await writeDevRegistry(devRootDir, startupBuild ? undefined : devWorkflow ?? false)
         devStartupPlugin = plugin
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
@@ -538,15 +537,15 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       }
       const buildServerDirs = buildConfig[VITEHUB_SERVER_DIRS] ?? buildConfig.__vitehubWorkflowServerDirs
       serverDirs = buildServerDirs
-      contributions = await collectPluginWorkflowContributions(config.plugins, config.root)
+      const projectRoot = workflowProjectRoot(config)
+      contributions = await collectPluginWorkflowContributions(config, buildServerDirs, projectRoot)
       const scheduled = { config, providerOutput, workflow, serverDirs: buildServerDirs, environmentNames: new Set<string>(), environmentAssociation }
       scheduleBuildConfigs.set(config, scheduled)
       const configs = (scheduledBuildConfigsByRoot.get(config.root) ?? []).filter(previous => previous.config !== config)
       configs.push(scheduled)
       scheduledBuildConfigsByRoot.set(config.root, configs)
       if (devRootDir) {
-        const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
-        devRootDir = resolveViteHubProjectRoot(config.root, { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined })
+        devRootDir = projectRoot
         devWorkflow = resolveDevWorkflow()
         databasePlugin = findDatabasePlugin(config.plugins)
         postgresDatabaseImport = postgresDatabaseImportFor(readPostgresDefaultDatabase(databasePlugin))
@@ -559,7 +558,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           ? devWorkflow && (buildNeedsStartupRegistry() || vercel) ? devWorkflow : undefined
           : devWorkflow ?? false, vercel)
       }
-      const typesRoot = devRootDir ?? resolveViteHubProjectRoot(config.root)
+      const typesRoot = devRootDir ?? projectRoot
       const typesWorkflow = devRootDir ? devWorkflow : resolveDevWorkflow()
       await writeWorkflowTypes(typesRoot, workflow === false ? [] : discoverWorkflowDevDefinitions(typesRoot, buildServerDirs, registersAgentWorkflows(typesWorkflow), contributions), internalOptions.importBase)
     },
@@ -601,11 +600,11 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             label: "Workflows",
             list: () => {
               const rootDir = resolved?.root ?? process.cwd()
-              return inspectWorkflowDefinitions({ contributions, projectRoot: resolveViteHubProjectRoot(rootDir), rootDir, serverDirs })
+              return inspectWorkflowDefinitions({ contributions, projectRoot: workflowProjectRoot(resolved ?? {}), rootDir, serverDirs })
             },
           }] : [],
           providerOutput: (() => {
-          const rootDir = resolveViteHubProjectRoot(resolved?.root ?? process.cwd())
+          const rootDir = workflowProjectRoot(resolved ?? {})
           const nitro = Reflect.get(resolved ?? {}, "nitro") as { rollupConfig?: { plugins?: Array<{ name?: string }> } } | undefined
           const cloudflareInNitro = nitro?.rollupConfig?.plugins?.some(plugin => plugin?.name === "vitehub-workflow-cloudflare-exports") ?? false
           if (outputs.cloudflare && cloudflareInNitro) return [{ description: "Cloudflare Workflow bindings in Nitro's Wrangler config", owner: "workflow", path: resolve(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json") }]
@@ -618,7 +617,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             const cloudflare = resolveOutputs(workflow).cloudflare
             if (!cloudflare) return []
             const viteRoot = resolved?.root ?? process.cwd()
-            const projectRoot = resolveViteHubProjectRoot(viteRoot)
+            const projectRoot = workflowProjectRoot(resolved ?? {})
             const nitro = Reflect.get(resolved ?? {}, "nitro") as { rollupConfig?: { plugins?: Array<{ name?: string }> } } | undefined
             const inNitro = nitro?.rollupConfig?.plugins?.some(plugin => plugin?.name === "vitehub-workflow-cloudflare-exports") ?? false
             const resources = inspectWorkflowResources({ binding: cloudflare.binding, contributions, name: cloudflare.name, projectRoot, rootDir: inNitro ? projectRoot : viteRoot, serverDirs })
@@ -635,7 +634,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           const input = viteConfig ? { ...nitro, preset: nitro.preset ?? internalOptions.hosting } : nitro
           const configured = await createCloudflareWorkflowNitroConfig({
             agentModules: agentWorkflowModules(viteConfig?.plugins),
-            contributions: viteConfig ? await collectPluginWorkflowContributions(viteConfig.plugins, projectRoot, nitroServerDirs) : contributions,
+            contributions: viteConfig ? await collectPluginWorkflowContributions(viteConfig, nitroServerDirs, projectRoot) : contributions,
             nitro: input,
             rootDir: projectRoot,
             serverDirs: nitroServerDirs,
@@ -754,7 +753,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           cloudflare: providerRuntimeImportAliases("cloudflare", generation, buildProviderOutput),
           vercel: providerRuntimeImportAliases("vercel", generation, buildProviderOutput),
         }
-        const buildContributions = await collectPluginWorkflowContributions(config.plugins, config.root, workflowServerDirs)
+        const buildContributions = await collectPluginWorkflowContributions(config, workflowServerDirs, rootDir)
         const providerSources = discoverWorkflowProviderSources(config.root, workflowServerDirs, buildContributions)
         const outputs = resolveOutputs(workflowOptions)
         const nativeOutputInNitro = Boolean(separateNitroConfig && outputs.vercel)

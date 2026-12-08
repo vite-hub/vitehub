@@ -1,13 +1,14 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
-import { createDefaultCloudflareOutputRoot } from "@vite-hub/internal/build/deployment-output"
+import { createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot } from "@vite-hub/internal/build/deployment-output"
 import { afterEach, expect, it } from "vitest"
 import { build } from "vite"
 
 import { getCloudflareWorkflowBindingName, getCloudflareWorkflowClassName } from "../src/integrations/cloudflare.ts"
 import { workflowDevGeneratedDirectory } from "../src/internal/dev-registry.ts"
+import { getVercelWorkflowId } from "../src/internal/vite-build.ts"
 import { hubWorkflow } from "../src/vite.ts"
 
 import type { Plugin } from "vite"
@@ -82,4 +83,38 @@ it("registers a contributed Workflow in the Node startup registry like a file Wo
   expect(registry).toContain(module)
   expect(registry).toContain(JSON.stringify("welcome"))
   expect(registry).toContain(join(app, "server", "workflows", "welcome.ts"))
+})
+
+it("builds native Vercel steps with imports from the installed contributor", { timeout: 120_000 }, async () => {
+  const { app } = await createProject()
+  const packageDir = join(app, "node_modules", "fixture-package")
+  const dependencyDir = join(packageDir, "node_modules", "fixture-dependency")
+  const module = join(packageDir, "tick.mjs")
+  await mkdir(dependencyDir, { recursive: true })
+  await writeFile(join(packageDir, "package.json"), JSON.stringify({
+    name: "fixture-package",
+    imports: { "#callback": { import: "./callback.mjs" } },
+  }))
+  await writeFile(join(packageDir, "callback.mjs"), "export const callback = () => 'private callback ran'\n")
+  await writeFile(join(dependencyDir, "package.json"), JSON.stringify({
+    name: "fixture-dependency",
+    exports: { import: "./index.mjs" },
+  }))
+  await writeFile(join(dependencyDir, "index.mjs"), "export const other = () => 'package dependency ran'\n")
+  await writeFile(module, [
+    'import { callback } from "#callback"',
+    'import { other } from "fixture-dependency"',
+    'export default { run: async (_event, step) => [await step.do("callback", callback), await step.do("other", other)] }',
+  ].join("\n"))
+
+  await buildApp(app, [hubWorkflow({ driver: "vercel" }, { hosting: "vercel" }), fixturePackage(module)])
+
+  const output = join(createDefaultVercelOutputRoot(app), "functions", ".well-known", "workflow", "v1")
+  expect(await readFile(join(output, "manifest.json"), "utf8")).toContain(getVercelWorkflowId("fixture/tick"))
+  const flow = join(output, "flow.func")
+  const files = await readdir(flow, { recursive: true })
+  const steps = (await Promise.all(files.filter(file => /\.(?:js|mjs)$/.test(file))
+    .map(file => readFile(join(flow, file), "utf8")))).join("\n")
+  expect(steps).toContain("private callback ran")
+  expect(steps).toContain("package dependency ran")
 })

@@ -1364,6 +1364,35 @@ async function checkWorkflowDefinitions(definitions: DiscoveredWorkflowDefinitio
   await Promise.all(checkableWorkflowDefinitions(definitions).map(async definition => checkWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler)))
 }
 
+async function resolveContributedWorkflowImports(source: string, handler: string): Promise<Map<string, string>> {
+  const { program } = scanModule(source, handler)
+  const imports = new Set(program.body.flatMap((node) => {
+    if (node.type !== "ImportDeclaration" && node.type !== "ExportNamedDeclaration" && node.type !== "ExportAllDeclaration") return []
+    const specifier = node.source?.value
+    return specifier && !specifier.startsWith(".") && !isAbsolute(specifier) ? [specifier] : []
+  }))
+  const paths = new Map<string, string>()
+  if (!imports.size) return paths
+  await build({
+    bundle: true,
+    platform: "node",
+    stdin: { contents: "" },
+    write: false,
+    plugins: [{
+      name: "vitehub-contributed-workflow-imports",
+      setup(builder) {
+        builder.onStart(async () => {
+          await Promise.all([...imports].map(async (specifier) => {
+            const result = await builder.resolve(specifier, { importer: handler, kind: "import-statement", resolveDir: dirname(handler) })
+            if (!result.errors.length && isAbsolute(result.path)) paths.set(specifier, `${result.path}${result.suffix}`)
+          }))
+        })
+      },
+    }],
+  })
+  return paths
+}
+
 /**
  * Compiles each discovered Workflow file for Workflow DevKit into `<generatedDir>/vercel-native`, with
  * `transformVercelWorkflowSource()`. It returns the entry file of each Workflow name. Agent Workflows run inline, so
@@ -1377,9 +1406,11 @@ export async function writeVercelNativeWorkflowFiles(generatedDir: string, defin
   const files = await Promise.all(nativeDefinitions.map(async (definition) => {
     const extension = /\.(?:c|m)?ts$/i.test(definition.handler) ? ".ts" : /\.tsx$/i.test(definition.handler) ? ".tsx" : /\.jsx$/i.test(definition.handler) ? ".jsx" : ".mjs"
     const file = resolve(vercelNativeDir, `${generatedVercelWorkflowFileName(definition.name)}${extension}`)
-    const { code } = transformVercelWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler, {
+    const source = await readFile(definition.handler, "utf8")
+    const imports = definition.source === "vite-plugin-contribution" ? await resolveContributedWorkflowImports(source, definition.handler) : undefined
+    const { code } = transformVercelWorkflowSource(source, definition.handler, {
       exportName: getGeneratedVercelWorkflowExport(definition.name),
-      importPath: specifier => specifier.startsWith(".") ? resolve(dirname(definition.handler), specifier) : specifier,
+      importPath: specifier => specifier.startsWith(".") ? resolve(dirname(definition.handler), specifier) : imports?.get(specifier) ?? specifier,
       name: definition.name,
       stepRuntime: workflowRuntimeModule("vercel-step-attempt"),
       workflowRuntime: workflowRuntimeModule("vercel-step"),
