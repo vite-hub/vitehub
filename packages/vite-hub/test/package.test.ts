@@ -107,6 +107,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/rate-limit/capabilities",
   "@vite-hub/shell/capabilities",
   "@vite-hub/email/capabilities",
+  "@vite-hub/channels/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
