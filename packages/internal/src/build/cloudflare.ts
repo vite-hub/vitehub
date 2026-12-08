@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import { resolve } from "node:path"
 
+import { workerEnvKey } from "../runtime/cloudflare-env-lookup.ts"
 import { cleanProviderOutputConfig, writeProviderOutputConfig } from "./provider-output-config.ts"
 import { toSafeAppName } from "./user-entry.ts"
 
@@ -12,6 +13,23 @@ export type { CollapseWranglerConfigOptions, WranglerEntryConflict, WranglerEntr
 export const defaultCloudflareCompatibilityDate = "2026-04-20"
 export const cloudflareRuntimeExternal = "cloudflare:*"
 export const vitehubD1BindingsFile = ".vitehub/d1-bindings.json"
+
+/**
+ * The Nitro plugin that gives `getActiveCloudflareEnv()` the env of `cloudflare:workers` when the Worker loads. Code
+ * that runs outside a Worker request, such as a Durable Object socket message, close, or alarm, then finds its
+ * bindings. A request env still comes first. The plugin does nothing outside Workers, such as in a Node prerender
+ * that replaces `cloudflare:workers` with an empty env.
+ */
+export function renderCloudflareWorkerEnvPlugin(): string {
+  return [
+    "import { env } from \"cloudflare:workers\"",
+    "",
+    "export default function vitehubCloudflareWorkerEnvPlugin() {}",
+    "",
+    `if (globalThis.navigator?.userAgent === "Cloudflare-Workers") globalThis[Symbol.for(${JSON.stringify(workerEnvKey.description)})] = env`,
+    "",
+  ].join("\n")
+}
 
 interface CloudflareWranglerConfigOptions {
   outputRoot?: string
