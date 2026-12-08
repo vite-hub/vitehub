@@ -162,6 +162,8 @@ class CDPBrowserLocator implements BrowserLocator {
     private readonly queuePageOperation: <TResult>(operation: () => Promise<TResult>) => QueuedPageOperation<TResult>,
     private readonly assertPageUsable: () => void,
     private readonly invalidatePage: (error: Error) => void,
+    private readonly runQueued: <TResult>(operation: string, run: () => Promise<TResult>) => Promise<TResult>,
+    private readonly kitesurf: boolean,
   ) {}
 
   private async evaluate<TResult>(
@@ -215,11 +217,20 @@ class CDPBrowserLocator implements BrowserLocator {
   }
 
   async hover(): Promise<void> {
-    const point = await this.evaluate<{ x: number, y: number }>("hover")
-    await this.queuePageOperation(async () => {
+    const operation = `hover over Browser locator ${JSON.stringify(this.locator.selector)}`
+    await this.runQueued(operation, async () => {
+      const point = evaluateResult(await this.send<{ exceptionDetails?: unknown, result?: { value?: { x: number, y: number } } }>("Runtime.evaluate", {
+        expression: locatorExpression("hover", this.locator),
+        returnByValue: true,
+      }), operation)
+      this.assertPageUsable()
       await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
-      await this.send("Runtime.evaluate", { awaitPromise: true, expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))" })
-    }).promise
+      if (this.kitesurf) {
+        this.assertPageUsable()
+        const result = await this.send<EvaluateResponse>("Runtime.evaluate", { awaitPromise: true, expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))" })
+        if (result.exceptionDetails) throw browserProviderError("cdp", operation)
+      }
+    })
   }
 
   async inputValue(): Promise<string> {
@@ -587,7 +598,9 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       }))
     },
     async pdf() {
-      const { data } = await runQueued("print the page to PDF", () => send<{ data: string }>("Page.printToPDF", { printBackground: true }))
+      const operation = "print the page to PDF"
+      const { data, error } = await runQueued(operation, () => send<{ data: string, error?: string }>("Page.printToPDF", { printBackground: true }))
+      if (error !== undefined) throw browserProviderError("cdp", operation, { cause: error })
       return decodeBase64(data)
     },
     async url() {
@@ -673,7 +686,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       })
     },
     locator(selector: string, options: BrowserLocatorOptions = {}) {
-      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, queuePageOperation, assertPageUsable, invalidatePage)
+      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, queuePageOperation, assertPageUsable, invalidatePage, runQueued, kitesurf)
     },
     async press(key) {
       assertPageUsable()

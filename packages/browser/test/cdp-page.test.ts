@@ -56,20 +56,61 @@ describe("CDP page", () => {
     expect(fake.send.mock.calls.slice(move + 1).some(([method, params]) => method === "Runtime.evaluate" && params?.expression?.includes("requestAnimationFrame"))).toBe(true)
   })
 
-  it("bounds waitForLoad by its timeout while an earlier page operation runs", async () => {
-    const fake = fakeClient()
+  it("rejects hover when the frame probe throws", async () => {
+    const fake = fakeClient("kitesurf")
     const { page } = await attachCDPPage(fake.client)
-    const original = fake.send.getMockImplementation()!
-    fake.send.mockImplementation(async (method, params) => {
-      if (params?.expression === "slow") return await new Promise(resolve => setTimeout(() => resolve({ result: { value: 1 } }), 300))
-      if (params?.expression === "document.readyState") return { result: { value: "complete" } }
-      return await original(method, params)
-    })
-    const slow = page.evaluate("slow")
-    const started = Date.now()
-    await expect(page.waitForLoad({ timeout: "20ms" })).rejects.toThrow()
-    expect(Date.now() - started).toBeLessThan(200)
-    await slow
+    fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ exceptionDetails: { text: "Frame probe failed" } })
+
+    await expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+  })
+
+  it("bounds hover when no frame arrives", async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = fakeClient("kitesurf")
+      const { page } = await attachCDPPage(fake.client)
+      fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
+        .mockResolvedValueOnce({})
+        .mockImplementationOnce(() => new Promise(() => {}))
+
+      const result = expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await result
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("rejects a PDF provider error even when fallback bytes are returned", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockResolvedValueOnce({ data: btoa("%PDF-1.4"), error: "Render failed" })
+
+    await expect(page.pdf()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR", cause: "Render failed" })
+  })
+
+  it("bounds waitForLoad by its timeout while an earlier page operation runs", async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = fakeClient()
+      const { page } = await attachCDPPage(fake.client)
+      fake.send.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ result: { value: 1 } }), 100)))
+      const slow = page.evaluate("slow")
+      const result = expect(page.waitForLoad({ timeout: "20ms" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      await vi.advanceTimersByTimeAsync(20)
+      await result
+
+      await vi.advanceTimersByTimeAsync(80)
+      await slow
+      await expect(page.evaluate("true")).resolves.toBe(true)
+      expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.objectContaining({ expression: "document.readyState" }), "page-session")
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it("creates a page target when the browser opens empty", async () => {
