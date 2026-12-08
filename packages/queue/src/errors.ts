@@ -21,7 +21,10 @@ export function queueRemovedOptionsError(capabilities: QueueCapabilities, option
   if (!options) return
   const flags: CapabilityFlags = capabilities
   for (const [name, reason] of Object.entries(removedEnqueueOptions)) {
-    if (Object.hasOwn(options, name)) return unsupportedOperation("QUEUE", flags, name, reason)
+    if (!Object.hasOwn(options, name)) continue
+    const error = unsupportedOperation("QUEUE", flags, name, reason)
+    error.fix = reason
+    return error
   }
 }
 

@@ -90,7 +90,11 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
     const item = { payload: {}, [key]: 60 }
     const options = { delay: "1m" as const, [key]: 60 }
     for (const result of [await client.sendBatch([{ payload: {} }, item]), await client.sendBatch([{ payload: {} }], options)]) {
-      expect(result).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", why: expect.stringContaining(key) }, undefined])
+      expect(result).toMatchObject([{
+        code: "QUEUE_OPERATION_UNSUPPORTED",
+        data: { operation: key, reason: expect.stringContaining(key) },
+        fix: expect.stringContaining(key === "delaySeconds" ? '{ delay: "60s" }' : '{ retention: "1h" }'),
+      }, undefined])
     }
   }
   const item = { body: {}, transaction }

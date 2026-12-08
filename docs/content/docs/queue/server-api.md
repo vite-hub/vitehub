@@ -317,6 +317,8 @@ if (error) throw error
 | `driver` | The active driver: `cloudflare`, `netlify`, `vercel`, `postgres`, or `local`. |
 | `name` | The queue name. |
 
+Read `driver` on the Queue handle, not on the result of `send()`, `sendBatch()`, or `stats()`.
+
 `send()` and `sendBatch()` load the driver on the first call. Config errors, such as an unknown queue name, reject that call. You can create the handle at module scope, but send and read `driver` or `capabilities` only after the server starts, such as in a request handler. Before that, they throw [`QUEUE_RUNTIME_NOT_INSTALLED`](/docs/queue/limits-and-errors#queue_runtime_not_installed).
 
 For a name from outside input, check it against your own list before you call `useQueue()`. At runtime, an unknown name throws `QUEUE_DEFINITION_NOT_FOUND`. ViteHub does not check the payload shape. Validate outside data yourself.
