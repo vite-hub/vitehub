@@ -35,6 +35,7 @@ defineRateLimitConformanceSuite({
   capabilities: kvRateLimitCapabilities,
   counts: true,
   create: options => createRateLimiter({ ...options, driver: kvRateLimitDriver({ now: () => clock, storage: fakeKV() }), name: "conformance" }),
+  exactCost: true,
   name: "kv",
   slidingExact: false,
   windowReset: true,

@@ -96,7 +96,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
 
   function consumeFixed(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): RateLimitDriverResult {
     if (entry.count + input.cost > input.limit) {
-      return { allowed: false, remaining: input.limit - entry.count, resetAt: entry.resetAt, retryAfter: seconds(entry.resetAt - timestamp), used: entry.count }
+      return { allowed: false, remaining: Math.max(0, input.limit - entry.count), resetAt: entry.resetAt, retryAfter: seconds(entry.resetAt - timestamp), used: entry.count }
     }
     entry.count += input.cost
     return { allowed: true, refundToken: String(entry.id), remaining: input.limit - entry.count, resetAt: entry.resetAt, used: entry.count }
@@ -200,7 +200,10 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
       }
       if (input.algorithm === "sliding-window") {
         const [entryId, hitId] = input.token.split(":")
-        if (String(entry.id) === entryId) entry.hits = entry.hits.filter(hit => String(hit.id) !== hitId)
+        if (String(entry.id) === entryId) {
+          entry.hits = entry.hits.filter(hit => String(hit.id) !== hitId)
+          track(entry, input)
+        }
       }
       return [undefined, undefined]
     },

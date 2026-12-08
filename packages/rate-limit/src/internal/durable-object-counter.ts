@@ -86,7 +86,7 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
       if (window.admitted + cost > limit) {
         window.rejected += cost
         save(windows, created)
-        return { allowed: false, remaining: limit - window.admitted, resetAt, retryAfter: Math.max(1, Math.ceil((resetAt - timestamp) / 1_000)), used: used(window) }
+        return { allowed: false, remaining: Math.max(0, limit - window.admitted), resetAt, retryAfter: Math.max(1, Math.ceil((resetAt - timestamp) / 1_000)), used: used(window) }
       }
       window.admitted += cost
       save(windows, created)

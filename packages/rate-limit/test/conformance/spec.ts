@@ -78,7 +78,7 @@ export function defineRateLimitConformanceSuite(host: RateLimitConformanceHost):
       expect(decision?.resetAt).toBeUndefined()
     })
 
-    it("spends the cost of a call", async () => {
+    it.runIf(host.exactCost)("spends the cost of a call", async () => {
       const limiter = host.create({ limit: 5, window: "1m" })
       await expect(limiter.consume({ cost: 3, key: "user" })).resolves.toMatchObject([undefined, { limit: 5 }])
       await expect(limiter.consume({ cost: 3, key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])

@@ -164,7 +164,7 @@ async function play(setup: Setup, clock: Clock, limit: number, windows: [number,
         break
       case "peek": {
         const entry = liveEntry(name)
-        const remaining = setup.name === "durable-object" ? { remaining: limit - (entry?.count ?? 0) } : {}
+        const remaining = setup.name === "durable-object" || setup.name === "kv" ? { remaining: limit - (entry?.count ?? 0) } : {}
         await expect(setup.driver.peek(input(step.key))).resolves.toEqual({ ...remaining, resetAt: entry?.resetAt, used: entry ? used(entry) : 0 })
         break
       }

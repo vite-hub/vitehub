@@ -10,7 +10,7 @@ function fakeBinding(limit: number): CloudflareRateLimitBinding {
   return {
     async limit({ delta = 1, key }) {
       const count = counts.get(key) ?? 0
-      if (count + delta > limit) return { success: false }
+      if (count >= limit) return { success: false }
       counts.set(key, count + delta)
       return { success: true }
     },
@@ -22,6 +22,7 @@ defineRateLimitConformanceSuite({
   capabilities: cloudflareRateLimitCapabilities,
   counts: false,
   create: options => createRateLimiter({ ...options, driver: cloudflareRateLimitDriver({ binding: fakeBinding(options.limit) }), name: "conformance" }),
+  exactCost: false,
   name: "cloudflare",
   slidingExact: false,
   windowReset: false,

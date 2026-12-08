@@ -12,7 +12,7 @@ This table lists what each driver supports. `limiter.capabilities` reports the s
 
 | Capability | Memory | KV | Durable Object | Cloudflare binding |
 | --- | --- | --- | --- | --- |
-| `cost` | Yes | Yes. One `increment` adds the cost. | Yes | Yes. The cost is the `delta` of `limit()`. |
+| `cost` | Yes | Yes. One `increment` adds the cost. | Yes | Yes. The cost is the `delta` of `limit()`. A call can cross the limit by up to its cost. |
 | `fixed-window` | Yes | Yes | Yes | Yes. Only `10s` and `1m` windows. |
 | `peek` | Yes | Yes | Yes | No. The binding has only `limit()`, which consumes a token. |
 | `refund` | Yes | Yes | Yes | No. The binding cannot give back a request. |

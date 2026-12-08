@@ -144,13 +144,19 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     return await readCounter(counterWindow(input, timestamp, prefix, 1), ["count", "refunds", "rejected"])
   }
 
+  function slideDelay(carried: number, room: number, windowMs: number, elapsed: number): number {
+    if (carried === 0) return 0
+    return Math.max(0, windowMs * (1 - (room + 0.5) / carried) - elapsed + 1)
+  }
+
   function waitForSlide(input: RateLimitDriverInput, window: CounterWindow, timestamp: number, previous: Counter | undefined, before: number): number {
+    const untilReset = window.resetAt - timestamp
     const room = input.limit - before - input.cost
-    const previousAdmitted = previous ? admitted(previous) : 0
-    if (room < 0 || previousAdmitted === 0) return window.resetAt - timestamp
-    const share = (room + 1) / previousAdmitted
-    const wait = input.windowMs * (1 - share) - (timestamp - window.start) + 1
-    return Math.min(window.resetAt - timestamp, Math.max(0, wait))
+    if (room >= 0) {
+      const wait = slideDelay(previous ? admitted(previous) : 0, room, input.windowMs, timestamp - window.start)
+      if (wait <= untilReset) return wait
+    }
+    return untilReset + slideDelay(before, input.limit - input.cost, input.windowMs, 0)
   }
 
   return {
@@ -192,13 +198,17 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     async peek(input) {
       const timestamp = now()
       const window = counterWindow(input, timestamp, prefix)
-      const [counterResult, previousResult] = await Promise.all([readCounter(window, ["count", "refunds"]), readPrevious(input, timestamp)])
+      const [counterResult, previousResult] = await Promise.all([readCounter(window, ["count", "refunds", "rejected"]), readPrevious(input, timestamp)])
       const [counterError, counter] = counterResult
       if (counterError) return [counterError, undefined]
       const [previousError, previous] = previousResult
       if (previousError) return [previousError, undefined]
       const share = previousShare(previous, input, window, timestamp)
-      const result: RateLimitDriverPeekResult = { resetAt: counter.count + share > 0 ? window.resetAt : undefined, used: Math.max(0, counter.count - counter.refunds) + share }
+      const result: RateLimitDriverPeekResult = {
+        remaining: Math.max(0, input.limit - admitted(counter) - share),
+        resetAt: counter.count + share > 0 ? window.resetAt : undefined,
+        used: Math.max(0, counter.count - counter.refunds) + share,
+      }
       return [undefined, result]
     },
     async refund(input) {

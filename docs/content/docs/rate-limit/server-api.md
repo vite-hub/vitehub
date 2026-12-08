@@ -101,7 +101,7 @@ With `failure: 'allow'`, an unavailable driver returns a decision with `cause` s
 
 ## Weigh a request and pick an algorithm
 
-`cost` sets how many requests one call uses. Use it when a call does more work than the rest, such as an export of 20 pages. A call with a cost above `limit` is always refused. `cost` is a runtime value, so it can change for each call.
+`cost` sets how many requests one call uses. Use it when a call does more work than the rest, such as an export of 20 pages. A call with a cost above `limit` is always refused. `cost` is a runtime value, so it can change for each call. The Cloudflare binding decides with the count before the call, so a call can pass the limit by up to its cost.
 
 ```ts fragment
 const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100, window: '1h' })

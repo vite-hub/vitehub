@@ -10,6 +10,7 @@ export interface RateLimitConformanceOptions {
 export interface RateLimitConformanceHost {
   capabilities: RateLimitCapabilities
   counts: boolean
+  exactCost: boolean
   create: (options: RateLimitConformanceOptions) => RateLimiter
   advance: (milliseconds: number) => void
   name: string
