@@ -15,10 +15,13 @@
 ```ts
 import { useWorkspace } from "@vite-hub/workspace"
 
-const workspace = useWorkspace("docs", { mode: "write" })
-const [writeError] = await workspace.fs.writeFile("guide.md", "# Guide\n")
-if (writeError) return writeError
-const [error, snapshot] = await workspace.history.checkpoint({ message: "Update guide" })
+export async function updateGuide() {
+  const workspace = useWorkspace("docs", { mode: "write" })
+  const [writeError] = await workspace.fs.writeFile("guide.md", "# Guide\n")
+  if (writeError) return writeError
+  const [error, snapshot] = await workspace.history.checkpoint({ message: "Update guide" })
+  return error ?? snapshot
+}
 ```
 
 Pass `signal` in the options of `startSession()`, `exec()`, and `materializeSources()` to cancel them.
