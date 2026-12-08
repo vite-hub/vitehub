@@ -8,7 +8,7 @@ import { isEmailProviderError } from "../provider.ts"
 import { readTimeout, runWithSendOptions } from "../send-options.ts"
 import { createMemoryEmailDriver } from "../test.ts"
 
-import type { EmailClient, EmailEnvelope, EmailMessage, EmailResult, EmailSendMessage, EmailTemplateMessage } from "../types.ts"
+import type { EmailBatchResult, EmailClient, EmailEnvelope, EmailMessage, EmailResult, EmailSendMessage, EmailSendOptions, EmailTemplateMessage } from "../types.ts"
 
 type TemplateSend = Omit<EmailEnvelope, "subject"> & { data?: Record<string, unknown>, subject?: string, template: string }
 
@@ -49,6 +49,24 @@ function configuredClient() {
   return client ??= generated ? createClient(generated) : undefined
 }
 
+async function prepare(input: EmailSendMessage, options: EmailSendOptions | undefined): Promise<{ message: EmailMessage, options: EmailSendOptions | undefined } | { error: ReturnType<typeof sendError> }> {
+  if (!isTemplateMessage(input)) return { message: input, options }
+  const timeout = readTimeout(options)
+  const started = performance.now()
+  let rendered: EmailResult<EmailMessage>
+  try {
+    rendered = await runWithSendOptions(options, timeout, () => "email", () => true, () => renderTemplate(input))
+  }
+  catch (error) {
+    if (!isEmailProviderError(error)) throw error
+    return { error: sendError(error, "email") }
+  }
+  const [error, message] = rendered
+  if (error) return { error }
+  if (timeout === undefined || timeout >= Number.MAX_SAFE_INTEGER) return { message, options }
+  return { message, options: { ...options, timeout: `${Math.max(0, Math.ceil(timeout - (performance.now() - started)))}ms` } }
+}
+
 /**
  * Sends messages through the provider of `vitehub({ email })`. A `template` send renders a template of `server/emails`
  * once, and uses its subject unless the message passes `subject`.
@@ -64,27 +82,39 @@ export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean 
   async send(input, options) {
     const client = configuredClient()
     if (!client) throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({})
-    let message: EmailMessage
-    let sendOptions = options
-    if (isTemplateMessage(input)) {
-      const timeout = readTimeout(options)
-      const started = performance.now()
-      let rendered: EmailResult<EmailMessage>
+    const prepared = await prepare(input, options)
+    if ("error" in prepared) return [prepared.error, undefined]
+    return await client.send(prepared.message, prepared.options)
+  },
+  async sendBatch(inputs, options) {
+    const client = configuredClient()
+    if (!client) throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({})
+    const timeout = readTimeout(options)
+    const started = performance.now()
+    const remaining = (): EmailSendOptions | undefined => timeout === undefined || timeout >= Number.MAX_SAFE_INTEGER
+      ? options
+      : { ...options, timeout: `${Math.max(0, Math.ceil(timeout - (performance.now() - started)))}ms` }
+    const errors: EmailBatchResult["errors"] = []
+    const messages: EmailMessage[] = []
+    const indexes: number[] = []
+    for (const [index, input] of inputs.entries()) {
       try {
-        rendered = await runWithSendOptions(options, timeout, () => "email", () => true, () => renderTemplate(input))
+        const prepared = await prepare(input, remaining())
+        if ("error" in prepared) errors.push({ error: prepared.error, index })
+        else {
+          messages.push(prepared.message)
+          indexes.push(index)
+        }
       }
       catch (error) {
-        if (!isEmailProviderError(error)) throw error
-        return [sendError(error, "email"), undefined]
-      }
-      const [error, renderedMessage] = rendered
-      if (error) return [error, undefined]
-      message = renderedMessage
-      if (timeout !== undefined && timeout < Number.MAX_SAFE_INTEGER) {
-        sendOptions = { ...options, timeout: `${Math.max(0, Math.ceil(timeout - (performance.now() - started)))}ms` }
+        if (!emailErrorDiagnostics.EMAIL_TEMPLATE_NOT_FOUND.is(error) && !emailErrorDiagnostics.EMAIL_TEMPLATE_SUBJECT_REQUIRED.is(error)) throw error
+        errors.push({ error: markRetryable(emailErrorDiagnostics.EMAIL_INVALID_MESSAGE({ cause: error, driver: "email" }), false), index })
       }
     }
-    else message = input
-    return await client.send(message, sendOptions)
+    const result = await client.sendBatch(messages, remaining())
+    return {
+      created: result.created.map(item => ({ ...item, index: indexes[item.index]! })),
+      errors: [...errors, ...result.errors.map(item => ({ ...item, index: indexes[item.index]! }))].sort((a, b) => a.index - b.index),
+    }
   },
 }

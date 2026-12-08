@@ -8,7 +8,7 @@ import * as encoding from "lib0/encoding"
  * - `claim`: the connection-time awareness client id of a peer; retires that client's old socket ownership.
  * - `sync`: an instance opened the room and asks for what it lacks. `data` is its Yjs state vector.
  * - `reset`: the room re-seeded at `epoch`. Instances at another epoch load the room again.
- * - `refresh`: `refreshRealtimeDocument()` ran on an instance.
+ * - `refresh`: `room.refresh()` ran on an instance.
  * - `frame`: a protocol frame to relay to every peer as it is, such as a Workspace change.
  */
 export const realtimeBusMessageTypes = Object.freeze({ update: 0, awareness: 1, sync: 2, reset: 3, refresh: 4, frame: 5, claim: 6 } as const)

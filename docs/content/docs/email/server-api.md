@@ -39,10 +39,10 @@ The direct `@vite-hub/email` and `@vite-hub/email/markdown` paths remain stable 
 | `attachments` | `readonly EmailAttachment[]` | No | In-memory string or `Uint8Array` content with a non-empty filename. |
 | `unsubscribe` | `{ url?, mailto?, oneClick? }` | No | Adds the `List-Unsubscribe` headers. |
 | `tags`, `metadata` | `readonly { name, value }[]`, `Record<string, string>` | No | Resend only. |
-| `scheduledAt` | `string \| Date` | No | Resend only. |
-| `idempotencyKey` | `string` | No | Resend only. |
+| `delay` | `Duration` | No | Sends the message after a duration such as `'1h'`. Resend only. |
+| `idempotencyKey` | `string` | No | Sends one message for each key. Resend, or any driver when the app has a Database. |
 
-`EmailAttachment` also takes optional `contentType`, `cid`, and `disposition: 'attachment' | 'inline'`. The Cloudflare Email driver returns an error for the fields marked Resend only.
+`EmailAttachment` also takes optional `contentType`, `cid`, and `disposition: 'attachment' | 'inline'`. A driver that lacks an option returns `EMAIL_OPERATION_UNSUPPORTED`. See [what each driver can do](/docs/email/hosts#what-each-driver-can-do). `scheduledAt` is now `delay`: pass a duration such as `'1h'`, not a date.
 
 A message without `text`, `html`, or `template` does not compile, and `send()` returns `EMAIL_INVALID_MESSAGE` for it. ViteHub does not render provider templates, React, JSX, MJML, Handlebars, or Liquid. Render the body yourself, for example with [`renderEmailMarkdown()`](#compose-dynamic-markdown) or `render()` from `@react-email/render`, and pass the result:
 
@@ -67,6 +67,32 @@ The driver decides address rules, message limits, and sender authorization. Chec
 | --- | --- | --- |
 | `id` | `string` | The non-empty message ID returned by the driver. |
 | `driver` | `string` | The driver that accepted the message. |
+
+## Send many messages
+
+`email.sendBatch(messages, options?)` takes a list and returns `{ created, errors }`. It does not return a tuple, because some messages can work while others fail.
+
+```ts [server/announce.ts]
+import { email } from 'vite-hub/email'
+
+export async function announce(recipients: string[]) {
+  const { created, errors } = await email.sendBatch(recipients.map(to => ({
+    from: 'hello@example.com',
+    to,
+    subject: 'We shipped it',
+    text: 'Read the notes on the site.',
+  })))
+  for (const { index, error } of errors) console.error(recipients[index], error.code)
+  return created.length
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `created` | `{ index, id, driver }[]` | The messages that the driver accepted. `index` is the position in your list. |
+| `errors` | `{ index, error }[]` | The messages that failed, each with the same `EmailError` that `send()` returns. |
+
+A message that is not valid, or that uses an option the driver lacks, goes to `errors` and the others still send. When the `signal` aborts or the `timeout` passes, the messages not yet sent get that error. The provider can have accepted a message that was in flight.
 
 ## Compose dynamic Markdown
 

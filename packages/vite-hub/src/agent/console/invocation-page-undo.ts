@@ -36,7 +36,7 @@ export async function undoConsolePageChange(input: { change: string, id: string 
   const loadRealtime = consoleState().agentRealtime
   const agentRealtime = loadRealtime ? (await loadRealtime()).agentRealtime : undefined
   if (!agentRealtime?.available()) throw actionError(409, "This app has no Realtime, so it cannot reach the page.")
-  const [error, answer] = await agentRealtime.request("agent-pages", change.page, { method: "undo", input: { change: change.id } }, { timeout: 30_000, user: change.user === "anonymous" ? null : change.user })
+  const [error, answer] = await agentRealtime.useRealtime("agent-pages").room(change.page, { user: change.user === "anonymous" ? null : change.user }).request({ method: "undo", input: { change: change.id } }, { timeout: "30s" })
   const page = answer && typeof answer === "object" ? answer : {}
   const restored = !error && "ok" in page && page.ok === true
   const notRestored = "notRestored" in page && Array.isArray(page.notRestored) ? page.notRestored : []

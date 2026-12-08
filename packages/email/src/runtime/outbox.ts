@@ -53,7 +53,7 @@ export interface EmailOutboxMessage {
   /** Provider driver that sends the message, or that would send it in capture-only mode. */
   provider: string
   replyTo?: string[]
-  scheduledAt?: string
+  delay?: string
   subject: string
   tags?: Array<{ name: string, value: string }>
   text?: string
@@ -170,11 +170,6 @@ function redactMetadata(metadata: Record<string, string>): Record<string, string
   return redactHeaders(metadata)
 }
 
-function isoDate(value: Date | string): string {
-  const date = value instanceof Date ? value : new Date(value)
-  return Number.isNaN(date.getTime()) ? String(value) : date.toISOString()
-}
-
 function optional<TKey extends string, TValue>(key: TKey, value: TValue | undefined): Partial<Record<TKey, TValue>> {
   // SAFETY: The computed property is exactly key and contains the provided TValue.
   return value === undefined ? {} : { [key]: value } as Record<TKey, TValue>
@@ -204,7 +199,7 @@ export function summarizeEmailOutboxMessage(
     ...optional("metadata", message.metadata ? redactMetadata(message.metadata) : undefined),
     provider: options.provider,
     ...optional("replyTo", addressList(message.replyTo)),
-    ...optional("scheduledAt", message.scheduledAt === undefined ? undefined : isoDate(message.scheduledAt)),
+    ...optional("delay", message.delay),
     subject: message.subject,
     ...optional("tags", message.tags?.map(tag => ({ name: tag.name, value: tag.value }))),
     ...optional("text", message.text),
