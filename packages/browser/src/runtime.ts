@@ -13,6 +13,8 @@ import { attachCDPPage } from "./internal/cdp-page.ts"
 import { resolveConfiguredClient } from "./internal/configured-client.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
+import { browserTestBackend } from "./internal/test-runs.ts"
 
 import type {
   BrowserActionInput,
@@ -42,6 +44,7 @@ import type {
 } from "./registry-types.ts"
 import type { BrowserRunErrorCode } from "./run-errors.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
+import type { ViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 const ATTACH_TIMEOUT_MS = 30_000
@@ -271,10 +274,30 @@ export async function executeBrowserDefinition<TInput, TResult>(
   return result
 }
 
+async function runTestBrowserDefinition(test: ViteHubTestMode, name: string, input: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
+  const { runs, scripts } = browserTestBackend(test)
+  runs.push({ browser: name, input: structuredClone(input) })
+  const run = scripts.get(name)
+  if (!run) {
+    return [browserRunErrors.BROWSER_UNAVAILABLE({
+      reason: "Tests start no Chromium.",
+      fix: `Set the result of this Definition in the test with \`hub.setBrowser(${JSON.stringify(name)}, input => result)\` from \`vite-hub/test\`.`,
+    }), undefined]
+  }
+  try {
+    return [undefined, await run(input)]
+  }
+  catch (cause) {
+    return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause }), undefined]
+  }
+}
+
 async function runBrowserDefinition(name: string, input?: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
-  if (!availability.available) return unavailableResult(browserUnavailableError())
+  const test = getViteHubTestMode()
+  if (!test && !availability.available) return unavailableResult(browserUnavailableError())
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
   if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
+  if (test) return await runTestBrowserDefinition(test, name, input)
 
   let loaded: unknown
   try {

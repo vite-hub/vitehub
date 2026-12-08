@@ -1,6 +1,6 @@
 ---
 title: Testing
-description: Test server routes with Vitest or node --test against local storage, captured emails, Queue jobs, and signed-in users, with no mocks.
+description: Test server routes with Vitest or node --test against local storage, captured emails, Queue jobs, scripted Browser runs, and signed-in users, with no mocks.
 navigation.order: 34
 navigation.group: Proof and recovery
 icon: i-lucide-flask-conical
@@ -125,6 +125,7 @@ Auth creates the user when no user has this email. Other fields, such as the `ro
 | Rate Limit | Memory counters, also when the host is Cloudflare. A request without a client address counts as one client. | `checkRateLimit()` |
 | Server Env | The values of `hub.setEnv()`, read before `process.env` | `useServerEnv()` |
 | Auth | The Definition's database. Without `database`, memory tables that `reset()` empties. | `hub.signIn()`, `requireAuth()` |
+| Browser | No Chromium. `useBrowser(name).run()` returns what `hub.setBrowser()` set for the name. | `hub.browserRuns` |
 
 `reset()` deletes the test folders, closes the databases, empties the lists, and clears the `setEnv()` values. The configured drivers are not used: a test never writes to `.vitehub/data` or to a provider.
 
@@ -157,6 +158,34 @@ test('the nightly Schedule resets the counter', async () => {
   expect(await kv.get('signups')).toEqual([undefined, null])
 })
 ```
+
+## Script a Browser Definition
+
+Tests start no Chromium. `hub.setBrowser(name, run)` sets what `useBrowser(name).run(input)` returns until the next `reset()`: `run` receives the input, and its value is the result. Your code still calls `useBrowser()`, so it needs no test seam.
+
+```ts [test/capture.test.ts] fragment
+import { expect, test } from 'vitest'
+import { blob } from 'vite-hub/blob'
+import { setupViteHubTest } from 'vite-hub/test'
+
+import { captureScreenshot } from '../server/utils/capture'
+
+const hub = setupViteHubTest()
+
+test('the screenshot goes to Blob', async () => {
+  hub.setBrowser('capture', ({ url }) => ({ image: new Uint8Array([1, 2, 3]), url }))
+
+  const key = await captureScreenshot('https://example.com')
+
+  expect(hub.browserRuns).toEqual([{ browser: 'capture', input: { url: 'https://example.com' } }])
+  const [, file] = await blob.get(key)
+  expect(new Uint8Array(await file!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+})
+```
+
+With the generated types of your app, `run` gets the Definition's input type and must return its result type. A throw in `run` gives `BROWSER_RUN_FAILED` with the error in `error.cause`, as a failed page does. A Definition without a stand-in returns `BROWSER_UNAVAILABLE`, so code that handles a missing browser runs as on a host without one. A misspelled name still returns `BROWSER_DEFINITION_NOT_FOUND`.
+
+The stand-in replaces the whole Definition, so this does not test the Definition's own `run`. The `useBrowser()` actions without a name, such as `useBrowser().screenshot()`, have no test backend yet.
 
 ## Deliver a Channel message to an Agent
 
@@ -199,6 +228,8 @@ The Channel adapter still calls the provider API for replies and files, so stub 
 | `jobs` | Queue jobs as `{ queue, payload, options, id }`, in send order. |
 | `workflows` | Workflow runs as `{ workflow, payload, id, deferred, status }`, in start order. |
 | `runSchedule(definition, options?)` | Runs a Schedule Definition once and returns its run record. `options.scheduledAt` (default now) and `options.name` (default `schedule`) shape the run. |
+| `setBrowser(name, run)` | Sets what `useBrowser(name).run(input)` returns until the next reset. `run` receives the input. A throw gives `BROWSER_RUN_FAILED`. |
+| `browserRuns` | Browser runs as `{ browser, input }`, in call order. |
 | `deliverChannel(agent, channel, body, options?)` | Sends one webhook delivery and waits for its work. `options.headers` and `options.agentName` (default `agent`) shape the request. A string or bytes body goes as is; any other body goes as JSON. |
 
 `vite-hub/test` loads no Primitive. Each Primitive switches to its test backend only when your code calls it, so a test pays only for the features that the app uses. Only a test that calls `signIn()` loads `@vite-hub/auth`.
