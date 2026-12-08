@@ -3247,7 +3247,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await runNitroConfigHook(config)
     expect(config).not.toHaveProperty("cloudflare.wrangler.ratelimits.0")
     expect(config).toHaveProperty("cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
-    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", provider: "durable-object" }] })
+    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", driver: "durable-object" }] })
   })
 
   it("validates Cloudflare dev startup and updates against inferred production KV", async () => {
@@ -3267,7 +3267,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(kv.api.getConfig().kv).toMatchObject({ store: { driver: "cloudflare" } })
     await writeFile(definition, policy("1d"))
     await Reflect.apply(rateLimit.configResolved as Function, {}, [config])
-    await expect(readFile(resolve(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+    await expect(readFile(resolve(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('"driver":"memory"')
     await writeFile(definition, policy("1h"))
     await Reflect.apply(rateLimit.handleHotUpdate as Function, {}, [{ file: definition, server: { config } }])
     expect(error).not.toHaveBeenCalled()
