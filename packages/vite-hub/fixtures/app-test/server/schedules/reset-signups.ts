@@ -3,7 +3,7 @@ import { kv } from "vite-hub/kv"
 
 export default defineSchedule({
   cron: "0 0 * * *",
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     const [error] = await kv.set("last-reset", scheduledAt.toISOString())
     if (error) throw error
     const [deleteError] = await kv.delete("signups")

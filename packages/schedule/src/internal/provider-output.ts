@@ -27,7 +27,7 @@ import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
 import { isRecord } from "@vite-hub/internal/object"
 
 export const schedulePackageName = "@vite-hub/schedule"
-const scheduleStaticRuntimeImport = "@vite-hub/schedule/runtime/static"
+const scheduleStaticRuntimeImport = "@vite-hub/schedule/internal/runtime/static"
 const productName = "schedule"
 const cloudflareOutputStateFileName = "cloudflare-output.json"
 const cloudflareScheduleWorkerMarker = "vitehub-schedule-provider-output"

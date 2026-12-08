@@ -8,9 +8,9 @@ import { ViteHubError } from "@vite-hub/runtime"
 import { createBrowser } from "../src/client.ts"
 import { cdp } from "../src/controllers/cdp.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
-import { findChromiumExecutable, localBrowser } from "../src/providers/local.ts"
+import { findChromiumExecutable, localBrowser } from "../src/drivers/local.ts"
 
-const busyRunnerStartupTimeout = 45_000
+const busyRunnerStartupTimeout = "45s"
 const markerExtension = join(import.meta.dirname, "fixtures", "marker-extension")
 
 const tempDirectories: string[] = []
@@ -51,7 +51,7 @@ describe("localBrowser", () => {
       "",
     ].join("\n"))
     await chmod(executablePath, 0o755)
-    const provider = localBrowser({ executablePath, startupTimeout: 100 })
+    const provider = localBrowser({ executablePath, startupTimeout: "100ms" })
 
     const startedAt = Date.now()
     await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
@@ -84,7 +84,7 @@ describe("localBrowser", () => {
     const executablePath = join(root, "chromium")
     await writeFile(executablePath, `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(join(root, "args.json"))}, JSON.stringify(process.argv.slice(2)))\n`)
     await chmod(executablePath, 0o755)
-    const provider = localBrowser({ executablePath, startupTimeout: 2_000 })
+    const provider = localBrowser({ executablePath, startupTimeout: "2s" })
     const args = async () => JSON.parse(await readFile(join(root, "args.json"), "utf8")) as string[]
 
     await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
@@ -142,9 +142,12 @@ describe("localBrowser", () => {
   })
 
   it("rejects invalid startup timeouts before opening a browser", () => {
-    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: 0 })).toThrow("startupTimeout must be greater than zero")
-    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: Number.NaN })).toThrow("startupTimeout must be greater than zero")
-    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: 2_147_483_648 })).toThrow("no greater than 2147483647ms")
+    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: "0ms" })).toThrow("startupTimeout must be greater than zero")
+    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: "2147483648ms" })).toThrow("no greater than 2147483647ms")
+    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: 15_000 as never })).toThrow(expect.objectContaining({
+      code: "RUNTIME_DURATION_INVALID",
+      fix: expect.stringContaining("\"15s\""),
+    }))
   })
 })
 

@@ -863,7 +863,7 @@ describe("access capability", () => {
     const result = await resolved.tools!.shell.execute!({ command: `rg -i "months.*stock" portal/app --max-depth 3` }) as { stdout: string }
 
     expect(result.stdout).toBe("native rg\n")
-    expect(startSession).toHaveBeenCalledWith({ paths: ["portal/app"] })
+    expect(startSession).toHaveBeenCalledWith({ abortSignal: expect.any(AbortSignal), paths: ["portal/app"] })
     expect(exec).toHaveBeenCalledWith("sh", ["-c", `rg -i "months.*stock" portal/app --max-depth 3`], expect.objectContaining({ cwd: "/workspace" }))
     expect(close).toHaveBeenCalled()
   })

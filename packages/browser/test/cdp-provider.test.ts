@@ -7,8 +7,8 @@ import { createBrowser } from "../src/client.ts"
 import { cdp } from "../src/controllers/cdp.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 import { hostBrowserDriver } from "../src/internal/host-driver.ts"
-import { cdpBrowser } from "../src/providers/cdp.ts"
-import { findChromiumExecutable, localBrowser } from "../src/providers/local.ts"
+import { cdpBrowser } from "../src/drivers/cdp.ts"
+import { findChromiumExecutable, localBrowser } from "../src/drivers/local.ts"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -123,7 +123,7 @@ describe.skipIf(!findChromiumExecutable())("shared Chromium", () => {
       const address = server.address()
       if (!address || typeof address === "string") throw new TypeError("Expected a TCP address")
       const url = `http://127.0.0.1:${address.port}`
-      const chromium = await localBrowser({ sandbox: false, startupTimeout: 45_000 }).open()
+      const chromium = await localBrowser({ sandbox: false, startupTimeout: "45s" }).open()
       try {
         const socket = new URL(chromium.connection.endpoint)
         const driver = cdpBrowser({ url: endpointType === "HTTP" ? `http://${socket.host}` : socket.href })

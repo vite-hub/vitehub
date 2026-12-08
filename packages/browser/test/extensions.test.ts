@@ -4,8 +4,8 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { createBrowser } from "../src/client.ts"
-import { cdpBrowser } from "../src/providers/cdp.ts"
-import { findChromiumExecutable, localBrowser } from "../src/providers/local.ts"
+import { cdpBrowser } from "../src/drivers/cdp.ts"
+import { findChromiumExecutable, localBrowser } from "../src/drivers/local.ts"
 import { defineBrowser, executeBrowserDefinition } from "../src/runtime.ts"
 
 import type { AddressInfo } from "node:net"
@@ -114,14 +114,14 @@ describe.skipIf(!findChromiumExecutable(process.env, { extensions: true }))("Bro
 
   it("loads an unpacked extension that the page sees", async () => {
     const result = await executeBrowserDefinition(marker, { url }, {
-      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: 45_000 }) }),
+      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: "45s" }) }),
     })
 
     expect(result).toEqual({ extensions: true, marker: "loaded" })
   }, 60_000)
 
   it("opens a remote CDP session without the extensions when they are not required", async () => {
-    const chromium = await localBrowser({ sandbox: false, startupTimeout: 45_000 }).open()
+    const chromium = await localBrowser({ sandbox: false, startupTimeout: "45s" }).open()
     try {
       const result = await executeBrowserDefinition(marker, { url }, {
         client: createBrowser({ driver: cdpBrowser({ url: chromium.connection.endpoint }) }),

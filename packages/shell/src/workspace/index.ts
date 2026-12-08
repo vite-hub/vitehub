@@ -1,3 +1,4 @@
+import { sandboxShell } from "../drivers/sandbox.ts"
 import { createReadonlyWorkspaceFs, createWritableWorkspaceFs, workspaceMountPoint } from "./filesystem.ts"
 import { runWorkspaceInspectionCommand } from "./inspection.ts"
 import { cleanWorkspaceMutationPath, cleanWorkspaceShellPath } from "./path.ts"
@@ -11,5 +12,6 @@ export {
   cleanWorkspaceMutationPath,
   cleanWorkspaceShellPath,
   runWorkspaceInspectionCommand,
+  sandboxShell,
   workspaceMountPoint,
 }
