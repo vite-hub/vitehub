@@ -88,7 +88,7 @@ Use each primitive alone, or use them together in one app.
 
 ```ts
 // server/api/settings.get.ts
-import { defineEventHandler } from "h3";
+import { defineEventHandler } from "nitro/h3";
 import { kv } from "vite-hub/kv";
 
 export default defineEventHandler(async () => {
@@ -113,7 +113,7 @@ Support is different for each primitive. Read the [support matrix](https://viteh
 ## Get started
 
 ```bash
-pnpm add vite-hub @vite-hub/kv nitro h3
+pnpm add vite-hub @vite-hub/kv nitro
 pnpm add -D vite
 ```
 

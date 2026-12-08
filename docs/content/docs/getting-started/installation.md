@@ -42,10 +42,10 @@ allowBuilds:
   esbuild: false
 ```
 
-**2. Install ViteHub**, with H3 and Valibot for the route examples:
+**2. Install ViteHub**, with Valibot for the route examples:
 
 ```bash pm [commands/install-nuxt]
-pnpm add vite-hub@latest h3@^2.0.8 valibot
+pnpm add vite-hub@latest valibot
 ```
 
 **3. Register the module** in `nuxt.config.ts`. Keep your other options.
@@ -82,7 +82,7 @@ cd vitehub-app
 ```
 
 ```bash pm [commands/install-vite]
-pnpm add vite-hub nitro@3.0.261103-rc h3@2.0.8 valibot
+pnpm add vite-hub nitro@3.0.261103-rc valibot
 pnpm add -D vite@^8 typescript@^6 @types/node@^24
 ```
 
@@ -132,7 +132,7 @@ You can also put the options in an optional `vitehub.config.ts`. See [Config fil
 Create `server/api/health.get.ts`, if the create command did not write it. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from "nitro/h3"
+import { defineEventHandler } from "vite-hub/server"
 
 export default defineEventHandler(() => ({ ok: true }))
 ```

@@ -19,7 +19,6 @@ const pagesAllowingH3Imports: Record<string, string> = {
   "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",
   "frameworks/nitro.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
   "frameworks/vite.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
-  "getting-started/installation.md": "The health route matches the tutorial fixtures, which import from nitro/h3.",
   "reference/doctor-rules.md": "The import rule shows the h3 import that it reports.",
 }
 
