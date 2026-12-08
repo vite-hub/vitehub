@@ -563,6 +563,12 @@ async function openSchemaFields(browser, { properties, required = [], data = {},
   return { controls, page };
 }
 
+async function savedData(controls, check) {
+  for (let tries = 0; tries < 100 && !check(controls.saves.at(-1)?.data ?? {}); tries++)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  return controls.saves.at(-1)?.data ?? {};
+}
+
 test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -599,6 +605,40 @@ test("URL and email fields use their own input type without the browser bubble",
     await page.keyboard.press("Control+Enter");
     await page.keyboard.press("Tab");
     assert.equal(await page.locator("#field-contact-error").innerText(), "Contact must be a valid email address.");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A small enum is a segmented control with no silent default", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const properties = {
+    status: { type: "string", enum: ["draft", "review", "live"] },
+    category: { type: "string", enum: ["guide", "release"], default: "guide" },
+  };
+  try {
+    const { controls, page } = await openSchemaFields(browser, { properties, required: ["status"], data: { category: "release" } });
+    const status = page.getByRole("radiogroup", { name: "Status" });
+    assert.equal(await status.getByRole("radio").count(), 3);
+    assert.equal(await status.locator("[aria-checked='true']").count(), 0, "a required field with no value shows no option as chosen");
+    assert.equal(await page.locator("label[for='field-status'] .bg-error").count(), 1, "the red dot stays");
+    assert.equal(await page.getByRole("radiogroup", { name: "Category" }).getByRole("radio", { name: "release" }).getAttribute("aria-checked"), "true");
+    await status.getByRole("radio", { name: "review" }).click();
+    assert.equal(await status.getByRole("radio", { name: "review" }).getAttribute("aria-checked"), "true");
+    await page.keyboard.press("ArrowRight");
+    const live = status.getByRole("radio", { name: "live" });
+    assert.equal(await live.getAttribute("aria-checked"), "true");
+    assert.equal(await live.evaluate((radio) => radio === document.activeElement), true);
+    assert.equal((await savedData(controls, (data) => data.status === "live")).status, "live");
+    assert.equal(await page.locator("label[for='field-status'] .bg-error").count(), 0);
+    await page.close();
+
+    const narrow = await openSchemaFields(browser, { properties, required: ["status"], data: { category: "release" }, width: 390 });
+    const fit = await narrow.page.getByRole("radiogroup", { name: "Status" }).evaluate((group) => ({
+      right: group.getBoundingClientRect().right,
+      row: group.closest("[data-vitehub-field]").getBoundingClientRect().right,
+    }));
+    assert.ok(fit.right <= fit.row, `the control ends at ${fit.right}px inside a row that ends at ${fit.row}px`);
   } finally {
     await browser.close();
   }

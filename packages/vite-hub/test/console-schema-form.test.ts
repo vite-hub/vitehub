@@ -16,6 +16,7 @@ import {
 } from "../src/console/runtime/client/documents.ts"
 import {
   compactConsoleFieldValues,
+  consoleEnumControl,
   consoleFieldIssueMessage,
   consoleItemTitle,
   consoleFieldLabel,
@@ -192,6 +193,29 @@ describe("Console schema form model", () => {
       { autocomplete: "email", inputmode: "email", type: "email" },
       { type: "text" },
     ])
+  })
+
+  it("shows small enums of a field that always has a value as a segmented control", () => {
+    const fields = Object.fromEntries(describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["draft", "review", "live"] },
+        category: { type: "string", enum: ["guide", "release"], default: "guide" },
+        level: { type: "integer", enum: [1, 2, 3] },
+        tone: { type: "string", enum: ["calm", "loud"] },
+        size: { type: "string", enum: ["small", "medium", "large", "huge"] },
+        region: { type: "string", enum: ["Northern Europe", "Southeast Asia", "Americas"] },
+      },
+      required: ["status", "level", "size", "region"],
+    }).map(field => [field.name, field]))
+    expect(Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, consoleEnumControl(field)]))).toEqual({
+      status: "segmented",
+      category: "segmented",
+      level: "segmented",
+      tone: "select",
+      size: "select",
+      region: "select",
+    })
   })
 
   it("keeps acronyms in field labels", () => {

@@ -3,12 +3,13 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncre
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
-import { consoleFieldValueIssue, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
+import { consoleEnumControl, consoleFieldValueIssue, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleRadioGroup from "./console-radio-group.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleSwitch from "./console-switch.vue";
 import ConsoleTextarea from "./console-textarea.vue";
@@ -129,6 +130,13 @@ const enumValue = computed({
   get: () => (String(model.value) === model.value || Number(model.value) === model.value ? model.value : undefined),
   set: (value: string | number | undefined) => {
     model.value = value;
+  },
+});
+const enumSegments = computed(() => (props.field.enum ?? []).map(option => ({ label: String(option), value: String(option) })));
+const enumSegment = computed({
+  get: () => (enumValue.value === undefined ? undefined : String(enumValue.value)),
+  set: (value: string | undefined) => {
+    model.value = props.field.enum?.find(option => String(option) === value);
   },
 });
 
@@ -378,6 +386,19 @@ function updateChild(name: string, value: unknown): void {
     </NumberInput>
     <div v-else-if="field.kind === 'boolean'" class="flex h-8 items-center px-2.5">
       <ConsoleSwitch :id="inputId" v-model="boolean" size="sm" :disabled="disabled" />
+    </div>
+    <div v-else-if="field.kind === 'enum' && consoleEnumControl(field) === 'segmented'" class="flex min-h-8 items-center px-1">
+      <ConsoleRadioGroup
+        :id="inputId"
+        v-model="enumSegment"
+        variant="segmented"
+        :items="enumSegments"
+        :invalid="Boolean(error)"
+        :disabled="disabled"
+        :aria-label="field.label"
+        :aria-invalid="error ? 'true' : undefined"
+        :aria-describedby="error ? `${inputId}-error` : undefined"
+      />
     </div>
     <ConsoleSelect
       v-else-if="field.kind === 'enum'"

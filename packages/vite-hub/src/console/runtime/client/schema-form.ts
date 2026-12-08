@@ -94,6 +94,17 @@ export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "form
   return { type: "text" }
 }
 
+/**
+ * How an `enum` field shows its options. A field that always has a value, because it is required or has a default, and
+ * that has at most 3 short options shows them all as a segmented control, which fits a 390px screen. Other fields use a select.
+ */
+export function consoleEnumControl(field: Pick<ConsoleSchemaField, "enum" | "required" | "schema">): "segmented" | "select" {
+  const options = field.enum ?? []
+  const characters = options.reduce<number>((total, option) => total + String(option).length, 0)
+  const filled = field.required || field.schema.default !== undefined
+  return filled && options.length <= 3 && characters <= 24 ? "segmented" : "select"
+}
+
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (record(schema["x-vitehub-blob"])) return "blob"
   if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(value => String(value) === value || Number.isFinite(value))) return "enum"
