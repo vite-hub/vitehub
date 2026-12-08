@@ -25,8 +25,9 @@ export type BrowserCapabilities = {
 export type BrowserRequirement = "fullChromium" | "liveHandoff" | "scale"
 
 const allActions: readonly BrowserAction[] = ["accessibilityTree", "content", "json", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"]
+const portableActions: readonly BrowserAction[] = allActions.filter(action => action !== "json")
 const maxViewport = { height: 10_000, width: 10_000 }
-const cdpActionsReason = "reads `content` through the Chrome DevTools Protocol. The other actions need Cloudflare Browser Run: build with `host: \"cloudflare\"`."
+const portableActionsReason = "runs each action in a page session, except `json`. `json` asks a model for the data, and only Cloudflare Browser Run has one: build with `host: \"cloudflare\"`, or read the page with `markdown()` and give it to your own model."
 
 /** Cloudflare Browser Run. A session uses Kitesurf, and Chromium when `open()` needs a capability that Kitesurf lacks. */
 export const cloudflareBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cloudflare", {
@@ -43,27 +44,27 @@ export const cloudflareBrowserCapabilities: BrowserCapabilities = defineDriverCa
 
 /** A Chromium that `localBrowser()` starts on this server. */
 export const localBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("local", {
-  actions: ["content"],
+  actions: portableActions,
   fullChromium: true,
   idleTimeout: false,
   liveHandoff: true,
   maxViewport,
   scale: true,
 }, {
-  actions: `The local driver ${cdpActionsReason}`,
+  actions: `The local driver ${portableActionsReason}`,
   idleTimeout: "A local Chromium runs until `session.close()`, so it has no idle timeout.",
 })
 
 /** A remote Chromium at a Chrome DevTools Protocol URL. */
 export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", {
-  actions: ["content"],
+  actions: portableActions,
   fullChromium: true,
   idleTimeout: false,
   liveHandoff: false,
   maxViewport,
   scale: true,
 }, {
-  actions: `The cdp driver ${cdpActionsReason}`,
+  actions: `The cdp driver ${portableActionsReason}`,
   idleTimeout: "The remote browser service sets its own idle timeout. Set it in the service.",
   liveHandoff: "The cdp driver disposes the Browser Context of the session when it disconnects, so another process cannot claim it.",
 })

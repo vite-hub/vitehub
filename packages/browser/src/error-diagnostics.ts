@@ -59,7 +59,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN: {
       ...dynamicError,
-      fix: "Use `runBrowserContent()` with a URL, or open a session with `browser.open()`. Other quick actions need Cloudflare Browser Run.",
+      fix: "Off Cloudflare, pass a URL or `{ url, timeout, viewport, userAgent, waitForSelector, screenshotOptions, elements }`. For other steps, open a session with `browser.open()`. Other Browser Run options need `host: \"cloudflare\"`.",
     },
     BROWSER_R0001: { ...dynamicError, fix: "Pass a non-empty `audience` string to `session.handoff()` and to `claim()`, and use the same value on both sides." },
     BROWSER_R0002: { ...dynamicError, fix: "Pass `mode: \"live\"` to `session.handoff()`, for example `session.handoff({ mode: \"live\", audience: \"worker\" })`." },

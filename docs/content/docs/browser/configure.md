@@ -90,7 +90,7 @@ npx vitehub inspect capabilities browser
 
 | Capability | `cloudflare` | `local` | `cdp` |
 | --- | --- | --- | --- |
-| `actions` | All nine | `content` | `content` |
+| `actions` | All nine | All except `json` | All except `json` |
 | `fullChromium` | Yes | Yes | Yes |
 | `idleTimeout` | Yes | No: the Chromium runs until `session.close()`. | No: the browser service sets its own. |
 | `liveHandoff` | Yes | Yes | No: the driver disposes the Browser Context on disconnect. |
