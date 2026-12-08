@@ -96,7 +96,7 @@ export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "form
 
 /**
  * How an `enum` field shows its options. A field that always has a value, because it is required or has a default, and
- * that has at most 3 short options shows them all as a segmented control, which fits a 390px screen. Other fields use a select.
+ * that has at most 3 short options shows them all as a segmented control. Other fields use a select.
  */
 export function consoleEnumControl(field: Pick<ConsoleSchemaField, "enum" | "required" | "schema">): "segmented" | "select" {
   const options = field.enum ?? []

@@ -132,11 +132,12 @@ const enumValue = computed({
     model.value = value;
   },
 });
-const enumSegments = computed(() => (props.field.enum ?? []).map(option => ({ label: String(option), value: String(option) })));
+const enumSegmentKey = (option: string | number) => `${typeof option}:${String(option)}`;
+const enumSegments = computed(() => enumItems.value.map(item => ({ ...item, value: enumSegmentKey(item.value) })));
 const enumSegment = computed({
-  get: () => (enumValue.value === undefined ? undefined : String(enumValue.value)),
+  get: () => (enumValue.value === undefined ? undefined : enumSegmentKey(enumValue.value)),
   set: (value: string | undefined) => {
-    model.value = props.field.enum?.find(option => String(option) === value);
+    model.value = props.field.enum?.find(option => enumSegmentKey(option) === value);
   },
 });
 
