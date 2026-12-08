@@ -6,7 +6,8 @@ import { join } from "node:path"
 
 import type { AgentToolSet, ResolvedAgentRuntimeContext } from "../src/types.ts"
 import { createWorkspace as createRuntimeWorkspace, custom, file, github, type ReadonlyWorkspaceFacade, type WorkspaceDefinition, type WorkspaceEntry, type WorkspaceSearchHit, type WorkspaceSourceRequestDescriptor, type WorkspaceSession, type WorkspaceStat } from "@vite-hub/workspace"
-import { attachWorkspaceSourceRequestExecution, registerWorkspace, useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { attachWorkspaceSourceRequestExecution, registerWorkspace } from "@vite-hub/workspace/runtime"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourceMetadata, readWorkspaceSourceMaterializationStatus } from "@vite-hub/workspace/source-metadata"
 
 function runtime(): ResolvedAgentRuntimeContext {
@@ -863,7 +864,7 @@ describe("access capability", () => {
     const result = await resolved.tools!.shell.execute!({ command: `rg -i "months.*stock" portal/app --max-depth 3` }) as { stdout: string }
 
     expect(result.stdout).toBe("native rg\n")
-    expect(startSession).toHaveBeenCalledWith({ abortSignal: expect.any(AbortSignal), paths: ["portal/app"] })
+    expect(startSession).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), paths: ["portal/app"] })
     expect(exec).toHaveBeenCalledWith("sh", ["-c", `rg -i "months.*stock" portal/app --max-depth 3`], expect.objectContaining({ cwd: "/workspace" }))
     expect(close).toHaveBeenCalled()
   })

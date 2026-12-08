@@ -180,6 +180,23 @@ describe("primitives", () => {
     expect(messages).toContain("`github(options)`")
   })
 
+  it("renames abortSignal to signal on Workspace calls", () => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const [, session] = await workspace.startSession({ abortSignal })",
+      "await session.exec(\"ls\", [], { abortSignal: controller.signal })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const [, session] = await workspace.startSession({ signal: abortSignal })",
+      "await session.exec(\"ls\", [], { signal: controller.signal })",
+      "",
+    ].join("\n"))
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })

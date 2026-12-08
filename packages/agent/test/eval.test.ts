@@ -59,8 +59,8 @@ vi.mock("@vite-hub/workspace", () => ({
   resolveRegisteredWorkspaceDefinition: vi.fn(() => undefined),
 }))
 
-vi.mock("@vite-hub/workspace/runtime", async importOriginal => ({
-  ...await importOriginal<typeof import("@vite-hub/workspace/runtime")>(),
+vi.mock("@vite-hub/workspace/internal/workspace", async importOriginal => ({
+  ...await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>(),
   useWorkspaceFacade: vi.fn(() => ({
     fs: { exists: async (path: string) => path === "skills/review/SKILL.md", list, readFile },
     tools: {

@@ -59,9 +59,9 @@ function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, prop
   }), { range: ctx.range(property) })
 }
 
-export function checkOptions(ctx: RuleContext, module: string, call: string, args: unknown[]): void {
+export function checkOptions(ctx: RuleContext, module: string | ((module: string) => boolean), call: string, args: unknown[]): void {
   for (const row of optionRows) {
-    if (row.module !== module || row.call !== call) continue
+    if ((typeof module === "string" ? row.module !== module : !module(row.module)) || row.call !== call) continue
     const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
     const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
     if (property) reportOption(ctx, row, property)

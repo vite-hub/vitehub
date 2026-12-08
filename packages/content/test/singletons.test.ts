@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
-import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
@@ -191,7 +191,7 @@ describe("singletons", { timeout: 30_000 }, () => {
 
   it("validates JSON and YAML from every Workspace writer and rejects a body", async () => {
     const { settings, workspace } = await setup()
-    const facade = useWorkspaceFacade(workspace as never, { mode: "write" })
+    const facade = openWorkspaceFiles(workspace as never, { mode: "write" })
     await expect(facade.fs.writeFile("settings.json" as never, "{ \"title\": 1 }")).rejects.toMatchObject({ code: "CONTENT_INVALID", details: { id: "settings" } })
     await expect(facade.fs.writeFile("settings.json" as never, "[]")).rejects.toMatchObject({ code: "CONTENT_INVALID" })
     await expect(facade.fs.writeFile("authors/ada.yaml" as never, "name: [unclosed\n")).rejects.toMatchObject({ code: "CONTENT_INVALID" })

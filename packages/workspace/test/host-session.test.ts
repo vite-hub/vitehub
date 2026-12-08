@@ -565,7 +565,7 @@ describe("workspace host sessions", () => {
 
     try {
       await expect(docs.startSession({
-        abortSignal: abort.signal,
+        signal: abort.signal,
         host: localHost(),
         onProgress(event) {
           if (event.id === "workspace.prepare.extract-archive" && event.status === "completed") abort.abort()
@@ -619,7 +619,7 @@ describe("workspace host sessions", () => {
 
     try {
       await expect(docs.startSession({
-        abortSignal: abort.signal,
+        signal: abort.signal,
         host,
         onProgress(event) {
           if (event.id === "workspace.prepare.extract-archive" && event.status === "completed") extracted = true
@@ -676,7 +676,7 @@ describe("workspace host sessions", () => {
     await docs.snapshot({ name: "baseline" })
 
     await expect(docs.startSession({
-      abortSignal: abort.signal,
+      signal: abort.signal,
       host,
       onProgress(event) {
         if (event.id === "workspace.prepare.read-files" && event.status === "started") abort.abort()
@@ -703,7 +703,7 @@ describe("workspace host sessions", () => {
       },
     })
 
-    await expect(docs.startSession({ abortSignal: abort.signal, host })).rejects.toThrow()
+    await expect(docs.startSession({ signal: abort.signal, host })).rejects.toThrow()
 
     expect(host.readText("/workspace/local.txt")).toBe("untouched")
   })
@@ -724,7 +724,7 @@ describe("workspace host sessions", () => {
       return await list(path, options)
     }
 
-    await expect(docs.startSession({ abortSignal: abort.signal, host })).rejects.toBe(reason)
+    await expect(docs.startSession({ signal: abort.signal, host })).rejects.toBe(reason)
     expect(observedSignal).toBe(abort.signal)
   })
 
@@ -1028,7 +1028,7 @@ describe("workspace host sessions", () => {
     await docs.writeFile("README.md", "before")
     await docs.snapshot({ name: "baseline" })
     const first = await docs.startSession({ host: memoryHost() })
-    const second = await docs.startSession({ abortSignal: abort.signal, host: memoryHost() })
+    const second = await docs.startSession({ signal: abort.signal, host: memoryHost() })
     await first.writeFile("README.md", "first")
     await second.writeFile("README.md", "second")
     const snapshot = docs.snapshot.bind(docs)
@@ -1116,7 +1116,7 @@ describe("workspace host sessions", () => {
       return result
     }
 
-    const session = await docs.startSession({ abortSignal: abort.signal, host })
+    const session = await docs.startSession({ signal: abort.signal, host })
     await session.writeFile("result.txt", "done")
     await expect(session.commit({ message: "published" })).resolves.toBeUndefined()
 
@@ -1140,7 +1140,7 @@ describe("workspace host sessions", () => {
       return result
     }
 
-    await expect(session.commit({ abortSignal: abort.signal, message: "published" })).resolves.toBeUndefined()
+    await expect(session.commit({ signal: abort.signal, message: "published" })).resolves.toBeUndefined()
 
     await expect(docs.readFile("first.txt")).resolves.toBe("first")
     await expect(docs.readFile("second.txt")).resolves.toBe("second")
@@ -1532,7 +1532,7 @@ describe("workspace host sessions", () => {
       materializeRevision,
     })
 
-    const session = await docs.startSession({ abortSignal: abort.signal, host })
+    const session = await docs.startSession({ signal: abort.signal, host })
     await session.writeFile("README.md", "failed mutation")
     abort.abort()
     await expect(session.close()).resolves.toBeUndefined()
@@ -1559,7 +1559,7 @@ describe("workspace host sessions", () => {
     const controller = new AbortController()
     const reason = new DOMException("cleanup deadline", "TimeoutError")
 
-    const closing = session.close({ abortSignal: controller.signal })
+    const closing = session.close({ signal: controller.signal })
     await vi.waitFor(() => expect(observedSignal).toBe(controller.signal))
     controller.abort(reason)
 
@@ -1733,7 +1733,7 @@ describe("workspace host sessions", () => {
     await vi.waitFor(() => expect(reads).toBe(1))
     const abort = new AbortController()
     const reason = new Error("inspection expired")
-    const second = session.diff({ abortSignal: abort.signal })
+    const second = session.diff({ signal: abort.signal })
     abort.abort(reason)
 
     await expect(second).rejects.toBe(reason)
@@ -1880,7 +1880,7 @@ describe("workspace host sessions", () => {
     }
     const controller = new AbortController()
     const reason = new Error("copy expired")
-    const starting = docs.startSession({ abortSignal: controller.signal, host, writeBack: false })
+    const starting = docs.startSession({ signal: controller.signal, host, writeBack: false })
     await vi.waitFor(() => expect(startedBeforeCleanup).toBe(2))
     controller.abort(reason)
     release()
@@ -1983,7 +1983,7 @@ describe("workspace host sessions", () => {
     const session = await docs.startSession({ host })
 
     await expect(session.exec("ln", ["-s", "../../outside", "escape"])).resolves.toMatchObject({ exitCode: 0 })
-    await expect(session.commit({ abortSignal: abort.signal, message: "capture unsafe link" })).resolves.toBeUndefined()
+    await expect(session.commit({ signal: abort.signal, message: "capture unsafe link" })).resolves.toBeUndefined()
 
     expect(host.readText("/workspace/escape")).toBe("../../outside")
     await expect(docs.readFile("escape")).resolves.toBe("../../outside")

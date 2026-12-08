@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { defineWorkspace } from "@vite-hub/workspace"
-import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { resolveAgentCapabilities, workspaceMaterializationPathsSymbol } from "../src/capability-runtime.ts"

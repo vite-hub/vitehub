@@ -1,4 +1,4 @@
-import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { resolveAgentCapabilities } from "../../src/capability-runtime.ts"
 import { browser } from "../../src/capabilities/browser.ts"
 

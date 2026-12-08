@@ -153,7 +153,6 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "sourceIgnores",
     "url",
     "useWorkspace",
-    "useWorkspaceFiles",
   ],
 }
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { lineageDigest, staleDerivedFiles } from "@vite-hub/workspace/lineage"
 
 import { documents } from "../src/collections.ts"
@@ -45,7 +45,7 @@ async function rejection(promise: Promise<unknown>): Promise<any> {
 }
 
 async function draftBytes(workspace: string, path: string): Promise<Uint8Array> {
-  const history = useWorkspaceFacade(workspace as never, { mode: "write" }).history
+  const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
   const head = await history.head({ ref: "draft" })
   return await (await history.open(head!.id)).readFile(path, { encoding: "binary" })
 }
@@ -173,7 +173,7 @@ describe("documents() with locales", () => {
     const { docs, workspace } = await setup()
     await docs.save("guide", { data: { title: "Guide" }, body: "Hello.\n" })
     await docs.save("intro", { data: { title: "Intro" } })
-    const history = useWorkspaceFacade(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const write = async (derivedFrom: { path: string, digest: string }) => {
       const head = await history.head({ ref: "draft" })
       const text = `---\ntitle: Guía\nderivedFrom:\n  path: ${derivedFrom.path}\n  digest: ${derivedFrom.digest}\n---\nHola.\n`

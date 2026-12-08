@@ -2,7 +2,6 @@ import { ViteHubError, type ViteHubErrorShape } from "@vite-hub/runtime"
 
 import type { WorkspaceErrorCode } from "@vite-hub/workspace"
 import { isWorkspaceName, registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
-import { useWorkspaceFiles } from "@vite-hub/workspace/files"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import type { BlobStorage } from "@vite-hub/blob"
 import type { DatabaseDefinition, RuntimeDrizzleDatabase } from "@vite-hub/database"
@@ -13,7 +12,7 @@ declare const definition: DatabaseDefinition<typeof workspaceHistorySchema>
 declare const project: string
 if (isWorkspaceName(project)) {
   useWorkspace(project)
-  useWorkspaceFiles(project, { mode: "write" })
+  useWorkspace(project, { mode: "write" })
 }
 else {
   project.toUpperCase()
@@ -27,8 +26,8 @@ const [commitError, revision] = await workspace.history.commit({ ifHead: null, f
 if (commitError) throw commitError
 const [openError, version] = await workspace.history.open(revision.id)
 if (openError) throw openError
-await version.readFile("a.txt") satisfies string
-await version.readFile("a.txt", { encoding: "binary" }) satisfies Uint8Array
+await version.readFile("a.txt") satisfies import("@vite-hub/workspace").WorkspaceResult<string>
+await version.readFile("a.txt", { encoding: "binary" }) satisfies import("@vite-hub/workspace").WorkspaceResult<Uint8Array>
 useWorkspace("published-types").history.head() satisfies Promise<import("@vite-hub/workspace").WorkspaceResult<import("@vite-hub/workspace").WorkspaceRevision | null>>
 // @ts-expect-error Read mode cannot publish a revision.
 useWorkspace("published-types").history.commit({ ifHead: null, files: {} })

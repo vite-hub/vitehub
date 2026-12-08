@@ -7,7 +7,7 @@ import { browserSkillContent } from "../src/internal/browser-skill.ts"
 
 import { createMessage, type AgentCapabilityContext } from "@vite-hub/agent"
 import { defineWorkspace } from "@vite-hub/workspace"
-import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 

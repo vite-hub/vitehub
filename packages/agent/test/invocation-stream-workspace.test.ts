@@ -82,17 +82,10 @@ vi.mock("@vite-hub/workspace/internal/runtime/hosted-vercel-blob", async (import
   }
 })
 
-vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vite-hub/workspace/runtime")>()
-  return {
-    ...actual,
-    useWorkspaceFacade,
-  }
-})
-
 vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => ({
   ...await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>(),
   resolveWorkspaceAutoCommit,
+  useWorkspaceFacade,
 }))
 
 function responseChunkText(chunk: unknown) {
@@ -459,7 +452,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       args: ["test", "--filter", "api"],
       command: "pnpm",
       exitCode: 0,
-      options: { abortSignal: {}, timeout: 1234 },
+      options: { signal: {}, timeout: 1234 },
       stderr: "",
       stdout: "ok\n",
     })
@@ -472,12 +465,12 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       }),
       mode: "write",
     })
-    expect(workspaceStartSession).toHaveBeenCalledWith(expect.objectContaining({ abortSignal: expect.any(AbortSignal), host: expect.objectContaining({
+    expect(workspaceStartSession).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.any(AbortSignal), host: expect.objectContaining({
       exec: expect.any(Function),
       files: expect.any(Object),
     }), paths: undefined }))
     expect(workspaceSessionExec).toHaveBeenCalledWith("pnpm", ["test", "--filter", "api"], {
-      abortSignal: expect.any(AbortSignal),
+      signal: expect.any(AbortSignal),
       timeout: 1234,
     })
     expect(workspaceSessionDiff).toHaveBeenCalled()
@@ -635,7 +628,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     let closeRequest: (() => void) | undefined
 
     workspaceSessionExec.mockImplementationOnce(async (command: string, args: string[] = [], options?: Record<string, unknown>) => {
-      const signal = options?.abortSignal
+      const signal = options?.signal
       expect(signal).toBeInstanceOf(AbortSignal)
       closeRequest?.()
       await new Promise<void>((resolve) => {
@@ -670,7 +663,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
 
     expect(response.statusCode).toBe(200)
     expect(workspaceSessionExec).toHaveBeenCalledWith("pnpm", ["dev"], {
-      abortSignal: expect.any(AbortSignal),
+      signal: expect.any(AbortSignal),
       timeout: 90_000,
     })
     expect(JSON.parse(response.body)).toMatchObject({

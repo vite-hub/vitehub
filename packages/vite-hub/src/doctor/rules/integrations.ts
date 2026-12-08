@@ -508,6 +508,7 @@ const removedPaths = new Map([
   ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
   ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
+  ...["vite-hub/workspace/files", "@vite-hub/workspace/files"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useWorkspace(name, { mode })` from `vite-hub/workspace`. Each method returns `[error, data]`", note: "`useWorkspaceFiles()` was removed. `useWorkspace()` is the one way in." }]),
   ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
   ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root." }],
   ["vite-hub/agent/observability", { replacement: "vite-hub/observability", note: "`useObservability()` has its own entry." }],
@@ -635,6 +636,7 @@ export const noRemovedApis: DoctorRule = createRule({
         checkNumberDurations(ctx, r, importsModule, node)
         const reference = r.callee(node)
         if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))
+        else if (isNodeType(node.callee, "MemberExpression") && isIdentifier(node.callee.object) && isIdentifier(node.callee.property)) checkOptions(ctx, importsModule, `${node.callee.object.name}.${node.callee.property.name}`, callArguments(node))
         if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
         }

@@ -1772,7 +1772,7 @@ async function createInspectionMetadataWorkspace<
   const options = definition.__vitehubWorkspaceAgentOptions
   const workspaceName = workspaceNameFromOptions(options, defaults, defaultsOverride.runtime?.agentIdentity)
 
-  const { createWorkspaceSourceResolutionFacade, hasWorkspaceSourceResolvers, useWorkspaceFacade } = await import("@vite-hub/workspace/runtime")
+  const [{ createWorkspaceSourceResolutionFacade, hasWorkspaceSourceResolvers }, { useWorkspaceFacade }] = await Promise.all([import("@vite-hub/workspace/runtime"), import("@vite-hub/workspace/internal/workspace")])
   const workspace = useWorkspaceFacade(workspaceName)
   const workspaceDefinition = workspaceDefinitionWithNameFromOptions(options, defaults, defaultsOverride.runtime?.agentIdentity)
 

@@ -8,19 +8,20 @@
 
 `@vite-hub/workspace` gives agents and server code a file-system context they can read, diff, and, when opened in write mode, update.
 
-## File access without Agent tools
+## One way in
 
-Use `useWorkspaceFiles()` from `@vite-hub/workspace/files` for file, history, and Content operations that do not need Agent tools. It accepts the same name, mode, and definition options as `useWorkspace()`. It returns a facade without `tools` whose methods throw instead of returning `[error, data]`. This entry skips constructing and loading Agent tools, including when Workspace is external to a consumer bundle.
+`useWorkspace(name)` is the only public entry. Each async method returns `[error, data]`, including the methods of the revision that `history.open(id)` returns. Check `error` first.
 
 ```ts
-import { useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { useWorkspace } from "@vite-hub/workspace"
 
-const workspace = useWorkspaceFiles("docs", { mode: "write" })
-await workspace.fs.writeFile("guide.md", "# Guide\n")
-await workspace.history.checkpoint({ message: "Update guide" })
+const workspace = useWorkspace("docs", { mode: "write" })
+const [writeError] = await workspace.fs.writeFile("guide.md", "# Guide\n")
+if (writeError) return writeError
+const [error, snapshot] = await workspace.history.checkpoint({ message: "Update guide" })
 ```
 
-Use `useWorkspace()` when you need `workspace.tools`.
+Pass `signal` in the options of `startSession()`, `exec()`, and `materializeSources()` to cancel them.
 
 ## Install
 
@@ -245,7 +246,7 @@ if (saved) {
 ```
 
 Use `isWorkspaceName(name)` to check a Workspace name from a request or a database
-before you pass it to `useWorkspace()` or `useWorkspaceFiles()`.
+before you pass it to `useWorkspace()`.
 
 `history.deleteRef({ ref, ifHead? })` deletes a ref. It returns `false` when the ref
 does not exist and no `ifHead` was supplied. It cannot delete `main` or the Store's

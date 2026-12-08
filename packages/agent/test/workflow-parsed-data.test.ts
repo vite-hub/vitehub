@@ -9,12 +9,12 @@ import { markAgentInvocationCallerAbortSignal } from "../src/internal/invocation
 import { hasResolvedAgentInvokerInput, withResolvedAgentInvokerInput } from "../src/invoker.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
-import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 
 const recoveryWorkflowPrefix = "vitehub-agent-invocation-recovery-"
 
-vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vite-hub/workspace/runtime")>()
+vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>()
   return { ...actual, useWorkspaceFacade: vi.fn(actual.useWorkspaceFacade) }
 })
 

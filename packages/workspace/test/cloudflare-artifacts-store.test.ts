@@ -288,7 +288,7 @@ describe("Cloudflare Artifacts workspace store", () => {
     })
 
     const { configureCloudflareWorkspaceRuntime } = await import("../src/cloudflare.ts")
-    const { useWorkspaceFacade } = await import("../src/runtime.ts")
+    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureCloudflareWorkspaceRuntime({
       env: {
         VITEHUB_WORKSPACE_ARTIFACTS_NAMESPACE: "tasks",
@@ -310,7 +310,7 @@ describe("Cloudflare Artifacts workspace store", () => {
     vi.stubGlobal("fetch", fake.fetch)
 
     const { configureHostedWorkspaceRuntime } = await import("../src/hosted.ts")
-    const { useWorkspaceFacade } = await import("../src/runtime.ts")
+    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureHostedWorkspaceRuntime({
       store: { branch: "main", driver: "github", repo: "onmax/repo", root: "mirror" },
     })
@@ -328,7 +328,7 @@ describe("Cloudflare Artifacts workspace store", () => {
     vi.stubGlobal("fetch", fake.fetch)
 
     const { configureCloudflareWorkspaceRuntime } = await import("../src/cloudflare.ts")
-    const { useWorkspaceFacade } = await import("../src/runtime.ts")
+    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureCloudflareWorkspaceRuntime({
       store: { branch: "main", driver: "github", repo: "onmax/repo", root: "mirror", token: "explicit-token" },
     })

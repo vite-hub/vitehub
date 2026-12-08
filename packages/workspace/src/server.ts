@@ -5,7 +5,7 @@ import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
 import { matchesAny, normalizeSafeWorkspacePath } from "./core/path.ts"
 import { workspaceDefinitionPlugins } from "./core/plugins.ts"
 import { resolveWorkspaceAutoCommit } from "./core/rules.ts"
-import { useWorkspaceFiles } from "./core/use.ts"
+import { openWorkspaceFiles } from "./core/use.ts"
 import { withWorkspaceProgress } from "./session/progress.ts"
 
 import type { ReadonlyWorkspaceFiles, WritableWorkspaceFiles } from "./core/use.ts"
@@ -55,7 +55,7 @@ export interface WorkspaceFileHandlerOptions<Name extends WorkspaceName = Worksp
 }
 
 export interface WorkspaceDevCommandInput<Name extends WorkspaceName = WorkspaceName> {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   args?: string[]
   command: string
   definition?: WorkspaceDefinition
@@ -208,7 +208,7 @@ export async function validateWorkspaceDevToken(rootDir: string, headers: Worksp
 async function resolveWorkspace<Name extends WorkspaceName>(
   workspace: WorkspaceInput<Name>,
 ): Promise<ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name>> {
-  if (typeof workspace === "string") return useWorkspaceFiles(workspace)
+  if (typeof workspace === "string") return openWorkspaceFiles(workspace)
   if (typeof workspace === "function") return await workspace()
   return workspace
 }
@@ -273,7 +273,7 @@ async function materializeWorkspaceDevSources(
   }, async () => {
     await Promise.all(paths.map(async (path) => {
       await materialize({
-        abortSignal: input.abortSignal,
+        signal: input.signal,
         onProgress: async event => await input.onProgress?.({
           data: { ...event },
           durationMs: event.durationMs,
@@ -366,14 +366,14 @@ export async function runWorkspaceDevCommand<Name extends WorkspaceName>(
   if (!command) throw workspaceErrorDiagnostics.WORKSPACE_R0040({ message: "Workspace Dev command cannot be empty." })
   const definition = input.definition
   const workspace = typeof input.workspace === "string"
-    ? await useWorkspaceFiles(input.workspace, definition ? { definition, mode: "write" } as { mode: "write" } : { mode: "write" })
+    ? await openWorkspaceFiles(input.workspace, definition ? { definition, mode: "write" } as { mode: "write" } : { mode: "write" })
     : input.workspace
   const starter = workspaceSessionStarter(workspace) ?? workspaceSessionStarter(workspace.fs)
   const startSession = starter?.startSession.bind(starter)
   if (!startSession) throw workspaceErrorDiagnostics.WORKSPACE_R0041({ message: "Workspace Dev command requires a Workspace Session." })
   await materializeWorkspaceDevSources(workspace, input)
   let session: WorkspaceSession | undefined
-  const execOptions = { abortSignal: input.abortSignal, timeout: input.timeout }
+  const execOptions = { signal: input.signal, timeout: input.timeout }
   let result
   try {
     await withWorkspaceProgress(input.onProgress, {
@@ -381,7 +381,7 @@ export async function runWorkspaceDevCommand<Name extends WorkspaceName>(
       id: "workspace.dev.start-session",
       label: "Starting workspace session",
     }, async () => {
-      session = await startSession({ abortSignal: input.abortSignal, host: input.host, paths: input.paths })
+      session = await startSession({ signal: input.signal, host: input.host, paths: input.paths })
       return session
     })
     if (!session) throw workspaceErrorDiagnostics.WORKSPACE_R0042({ message: "Workspace Dev Session did not start." })

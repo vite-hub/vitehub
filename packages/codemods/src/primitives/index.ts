@@ -166,7 +166,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         continue
       }
       if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method") continue
-      if (!importedFunction(path, node.callee, row.module, row.call)) continue
+      const member = memberCall(node)
+      if (!importedFunction(path, node.callee, row.module, row.call) && (!member || `${member.object}.${member.property}` !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue
       for (const property of options.properties) {

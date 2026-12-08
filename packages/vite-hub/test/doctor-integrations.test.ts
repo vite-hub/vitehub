@@ -620,6 +620,24 @@ describe("vitehub/no-removed-apis", () => {
     expect(JSON.stringify(result.diagnostics)).toContain("`github(options)`")
   })
 
+  it("reports the removed Workspace files entry and the abortSignal option", async () => {
+    const files = {
+      "server/api/files.ts": lines(
+        "import { useWorkspaceFiles } from \"vite-hub/workspace/files\"",
+        "import { useWorkspace } from \"vite-hub/workspace\"",
+        "export default async () => {",
+        "  const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+        "  const [, session] = await workspace.startSession({ abortSignal: AbortSignal.timeout(1000) })",
+        "  return useWorkspaceFiles",
+        "}",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`vite-hub/workspace/files` no longer exists")
+    expect(text).toContain("`workspace.startSession()` no longer reads `abortSignal`")
+  })
+
   it("reports the Shell rename table", async () => {
     const files = {
       "server/api/search.ts": lines(

@@ -88,6 +88,7 @@ vi.mock("@vite-hub/workspace", async (importOriginal) => {
 vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => ({
   ...await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>(),
   resolveWorkspaceAutoCommit,
+  useWorkspaceFacade,
 }))
 
 vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
@@ -99,7 +100,6 @@ vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
     isWorkspaceSourceRequestOnly,
     resolveRegisteredWorkspaceDefinition,
     workspaceSourceRequestDescriptorPath,
-    useWorkspaceFacade,
   }
 })
 

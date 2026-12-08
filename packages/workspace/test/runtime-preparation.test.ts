@@ -390,9 +390,9 @@ describe("Workspace runtime preparation", () => {
           if (attempts !== 1) return
           loading()
           await new Promise<void>((_resolve, reject) => {
-            const abort = () => reject(ctx.abortSignal?.reason)
-            if (ctx.abortSignal?.aborted) abort()
-            else ctx.abortSignal?.addEventListener("abort", abort, { once: true })
+            const abort = () => reject(ctx.signal?.reason)
+            if (ctx.signal?.aborted) abort()
+            else ctx.signal?.addEventListener("abort", abort, { once: true })
           })
         },
       }],
@@ -408,7 +408,7 @@ describe("Workspace runtime preparation", () => {
     const workspace = useWorkspaceFacade(name, { mode: "write" })
     const abort = new AbortController()
 
-    const materializing = workspace.materializeSources({ abortSignal: abort.signal })
+    const materializing = workspace.materializeSources({ signal: abort.signal })
     await loaderStarted
     const snapshotting = workspace.snapshot()
     abort.abort(new DOMException("Canceled", "AbortError"))
@@ -432,9 +432,9 @@ describe("Workspace runtime preparation", () => {
           if (attempts === 1) {
             loading()
             await new Promise<void>((_resolve, reject) => {
-              const abort = () => reject(ctx.abortSignal?.reason)
-              if (ctx.abortSignal?.aborted) abort()
-              else ctx.abortSignal?.addEventListener("abort", abort, { once: true })
+              const abort = () => reject(ctx.signal?.reason)
+              if (ctx.signal?.aborted) abort()
+              else ctx.signal?.addEventListener("abort", abort, { once: true })
             })
           }
         },

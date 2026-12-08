@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
-import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { pullWorkspaces, pushWorkspaces } from "@vite-hub/workspace/checkout"
 import { workspaceOperations } from "../../workspace/src/operations.ts"
@@ -257,7 +257,7 @@ describe("Content sessions", { timeout: 30_000 }, () => {
 
   it("refuses other Workspace writes to the draft of a leased document, and lets Content's own writes through", async () => {
     const { content, elapse, posts, workspace } = await setup()
-    const { history } = useWorkspaceFacade(workspace as never, { mode: "write" })
+    const { history } = openWorkspaceFiles(workspace as never, { mode: "write" })
     await history.commit({ ref: "published", ifHead: null, files: { "posts/hello.md": post("Published"), "posts/other.md": post("Other") } })
     await content.sessions.acquire("posts", "hello", { session: tabA, user: ana })
     const saved = await posts.save("hello", { data: { title: "By Ana" } }, { session: tabA })
@@ -298,7 +298,7 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     await content.sessions.acquire("posts", "a", { session: tabA, user: ana })
     await content.sessions.acquire("posts", "b", { session: tabB, user: ben })
     await content.sessions.acquire("settings", { session: "tab-ana-0002", user: ana })
-    const { history } = useWorkspaceFacade(workspace as never, { mode: "write" })
+    const { history } = openWorkspaceFiles(workspace as never, { mode: "write" })
     const head = (await history.head({ ref: "draft" }))!
 
     const error = await rejection(history.commit({ ref: "draft", ifHead: head.id, changes: { put: { "posts/a.md": post("A2"), "posts/b.md": post("B2"), "posts/c.md": post("C"), "settings.json": "{\"title\":\"Site\"}" } } }))
@@ -329,13 +329,13 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     await content.sessions.acquire("posts", "hello", { session: tabA, user: ana })
     await writeFile(join(rootDir, "content/posts/hello.md"), post("Local"))
     await writeFile(join(rootDir, "content/posts/other.md"), post("Local other"))
-    const head = (await useWorkspaceFacade(workspace as never).history.head({ ref: "draft" }))!
+    const head = (await openWorkspaceFiles(workspace as never).history.head({ ref: "draft" }))!
 
     const error = await rejection(pushWorkspaces(checkout, { workspace }))
 
     expect(error).toMatchObject({ code: "CONTENT_LEASE_HELD", message: "[vitehub] Ana is editing Content document \"posts/hello\". Nothing was saved.", fix: expect.stringContaining("--override-lease") })
     expect(commits).toHaveLength(1)
-    expect((await useWorkspaceFacade(workspace as never).history.head({ ref: "draft" }))!.id).toBe(head.id)
+    expect((await openWorkspaceFiles(workspace as never).history.head({ ref: "draft" }))!.id).toBe(head.id)
     const agent = { ...cli, surface: "agent" as const }
     await expect(runOperation(registry, "workspace.commit", { workspace, ref: "draft", ifHead: head.id, lease: "override", put: { "posts/hello.md": { content: post("Agent"), encoding: "utf8" } } }, agent))
       .resolves.toMatchObject({ ok: false, code: "WORKSPACE_FORBIDDEN", status: 403 })
@@ -343,7 +343,7 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     const [pushed] = await pushWorkspaces(checkout, { workspace, overrideLease: true })
 
     expect(pushed).toMatchObject({ pushed: ["posts/hello.md", "posts/other.md"] })
-    const revision = (await useWorkspaceFacade(workspace as never).history.head({ ref: "draft" }))!
+    const revision = (await openWorkspaceFiles(workspace as never).history.head({ ref: "draft" }))!
     expect(revision).toMatchObject({ id: pushed!.revision, metadata: { lease: "override", source: "cli" } })
     expect((await posts.get("hello", { ref: "draft" }))!.data).toEqual({ title: "Local" })
   })

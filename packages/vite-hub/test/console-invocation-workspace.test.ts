@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ inspector: vi.fn(), get: vi.fn(), definition: vi.fn(), glob: vi.fn(), exists: vi.fn(), stat: vi.fn(), readFile: vi.fn(), refs: vi.fn(), list: vi.fn(), open: vi.fn(), useWorkspaceFiles: vi.fn() }))
+const mocks = vi.hoisted(() => ({ inspector: vi.fn(), get: vi.fn(), definition: vi.fn(), glob: vi.fn(), exists: vi.fn(), stat: vi.fn(), readFile: vi.fn(), refs: vi.fn(), list: vi.fn(), open: vi.fn(), openWorkspaceFiles: vi.fn() }))
 vi.mock("@vite-hub/agent/server", () => ({ agentHostWorkspaceRoute: "/_vitehub/api/invocations/:id/workspace", getAgentHostWorkspaceInspector: mocks.inspector }))
 vi.mock("../src/console/runtime/server/invocations.ts", () => ({ getConsoleInvocations: () => ({ get: mocks.get }) }))
 vi.mock("../src/console/runtime/server/agents.ts", () => ({ getConsoleAgentDefinition: mocks.definition }))
-vi.mock("@vite-hub/workspace/files", () => ({ useWorkspaceFiles: mocks.useWorkspaceFiles }))
+vi.mock("@vite-hub/workspace/internal/files", () => ({ openWorkspaceFiles: mocks.openWorkspaceFiles }))
 import handlerRoute from "../src/agent/console/invocation-workspace.get.ts"
 import filesHandlerRoute from "../src/workspace/console/workspace-files.get.ts"
 import { allowed } from "./support/console-access.ts"
@@ -17,7 +17,7 @@ const request = (path?: string, query: Record<string, string> = {}) => {
 }
 beforeEach(() => {
   vi.resetAllMocks()
-  mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks })
+  mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks })
   mocks.get.mockResolvedValue({ agentName: "bot", observations: [{ attributes: { "vitehub.agent.configuration": { workspace: { name: "bot" } } } }] })
   mocks.definition.mockReturnValue({ workspace: { name: "bot" } })
   mocks.glob.mockResolvedValue([{ path: "AGENTS.md", type: "file" }, { path: ".env", type: "file" }, { path: "repo/.git/config", type: "file" }, { path: "src", type: "directory" }])
@@ -32,7 +32,7 @@ describe("Workspace files inspection", () => {
 
   it("shows mounted files when the Store exposes history methods but retains no history", async () => {
     mocks.refs.mockRejectedValue(Object.assign(new Error("No retained history"), { code: "WORKSPACE_R0069" }))
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await filesHandler(filesRequest())).toEqual({ paths: ["AGENTS.md"], repository: "bot", revision: "current" })
     expect(mocks.glob).toHaveBeenCalledOnce()
     expect(mocks.open).not.toHaveBeenCalled()
@@ -43,7 +43,7 @@ describe("Workspace files inspection", () => {
     const head = { id: "main-head", ref: "main", parentId: null, createdAt: "2026-11-07T09:00:00.000Z", files: 1, bytes: 4 }
     mocks.refs.mockResolvedValue([{ name: "main", head }])
     mocks[operation].mockRejectedValue(error)
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     await expect(filesHandler(filesRequest())).rejects.toBe(error)
     await expect(handler(request())).rejects.toBe(error)
     expect(mocks.glob).not.toHaveBeenCalled()
@@ -51,7 +51,7 @@ describe("Workspace files inspection", () => {
 
   it("reads a mounted file using the current revision returned by the browser descriptor", async () => {
     mocks.refs.mockRejectedValue(Object.assign(new Error("No retained history"), { code: "WORKSPACE_R0069" }))
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await filesHandler(filesRequest({ path: "AGENTS.md", revision: "current" }))).toEqual({
       path: "AGENTS.md", content: "test", revision: "current", size: 4,
     })
@@ -69,7 +69,7 @@ describe("Workspace files inspection", () => {
       stat: mocks.stat,
       readFile: mocks.readFile,
     }))
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await filesHandler(filesRequest({ revision: run.id, cursor: "run-1:2", ...selection }))).toMatchObject({
       ref: "run-1",
       revision: run.id,
@@ -92,7 +92,7 @@ describe("invocation Workspace inspection", () => {
     mocks.open.mockResolvedValue({ revision, list: mocks.glob, stat: mocks.stat, readFile: mocks.readFile })
     mocks.refs.mockResolvedValue([{ name: "main", head: revision }])
     mocks.list.mockResolvedValue({ revisions: [revision] })
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     mocks.definition.mockReturnValue(undefined)
     expect(await handler(request())).toMatchObject({ repository: "bot", revision: revision.id, ref: "main" })
     expect(mocks.open).toHaveBeenCalledWith(revision.id)
@@ -127,13 +127,13 @@ describe("invocation Workspace inspection", () => {
   it("identifies current mounted files without claiming a historical snapshot", async () => {
     expect(await handler(request())).toEqual({ paths: ["AGENTS.md"], repository: "bot", revision: "current" })
     expect(mocks.definition).toHaveBeenCalledWith("bot", "inspect")
-    expect(mocks.useWorkspaceFiles).toHaveBeenCalledWith("bot", { mode: "read", refresh: false })
+    expect(mocks.openWorkspaceFiles).toHaveBeenCalledWith("bot", { mode: "read", refresh: false })
   })
   it("returns retained refs and a paged revision list when the Workspace exposes history", async () => {
     const head = { id: "rev-2", ref: "main", parentId: "rev-1", createdAt: "2026-10-15T10:00:00.000Z", message: "Update docs", files: 2, bytes: 24, metadata: { url: "https://github.com/org/repo/commit/rev-2" } }
     mocks.refs.mockResolvedValue([{ name: "main", head }])
     mocks.list.mockResolvedValue({ revisions: [head], cursor: "main:2" })
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await handler(request())).toEqual({
       paths: ["AGENTS.md"],
       repository: "bot",
@@ -151,7 +151,7 @@ describe("invocation Workspace inspection", () => {
     mocks.open.mockResolvedValue(view)
     mocks.stat.mockResolvedValue({ type: "file", size: 4 })
     mocks.readFile.mockResolvedValue("old")
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await handler(request("AGENTS.md", { revision: "rev-2", ref: "main" }))).toEqual({ path: "AGENTS.md", content: "old", revision: "rev-2", size: 3 })
     expect(mocks.open).toHaveBeenCalledWith("rev-2")
     expect(mocks.readFile).toHaveBeenCalledWith("AGENTS.md", { encoding: "utf8" })
@@ -169,7 +169,7 @@ describe("invocation Workspace inspection", () => {
     mocks.list.mockResolvedValue({ revisions: [run] })
     mocks.definition.mockReturnValue(undefined)
     mocks.get.mockResolvedValue({ agentName: "coding-agent", observations: [{ attributes: { "vitehub.agent.configuration": { workspace: { name: "meetups", ref: "run-1", revision: "rev-run" } } } }] })
-    mocks.useWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
+    mocks.openWorkspaceFiles.mockReturnValue({ fs: mocks, history: { refs: mocks.refs, list: mocks.list, open: mocks.open } })
     expect(await handler(request(undefined, query))).toMatchObject({
       base: { ref: "main", revision: "rev-main" },
       changes: [
@@ -182,7 +182,7 @@ describe("invocation Workspace inspection", () => {
       repository: "meetups",
       revision: "rev-run",
     })
-    expect(mocks.useWorkspaceFiles).toHaveBeenCalledWith("meetups", { mode: "read", refresh: false })
+    expect(mocks.openWorkspaceFiles).toHaveBeenCalledWith("meetups", { mode: "read", refresh: false })
     expect(mocks.list).toHaveBeenCalledWith({ ref: "run-1", limit: 20 })
     expect(mocks.glob).not.toHaveBeenCalled()
   })

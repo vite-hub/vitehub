@@ -283,8 +283,8 @@ describe("createWorkspaceTools", () => {
       exitCode: 0,
       stdout: "session:sh -c rg orders models /workspace\n",
     })
-    expect(workspace.startSession).toHaveBeenCalledWith({ abortSignal: expect.any(AbortSignal), paths: ["models"] })
-    expect(exec).toHaveBeenCalledWith("sh", ["-c", "rg orders models"], expect.objectContaining({ abortSignal: expect.any(AbortSignal), cwd: "/workspace", timeout: 4000 }))
+    expect(workspace.startSession).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), paths: ["models"] })
+    expect(exec).toHaveBeenCalledWith("sh", ["-c", "rg orders models"], expect.objectContaining({ signal: expect.any(AbortSignal), cwd: "/workspace", timeout: 4000 }))
     await expect(runShell(tools, "cat $(python -c 'print(\"models/orders.sql\")')")).resolves.toMatchObject({
       event: "policy_denied",
       exitCode: 126,
@@ -487,7 +487,7 @@ describe("createWorkspaceTools", () => {
       exitCode: 0,
       stdout: "session\n",
     })
-    expect(workspace.startSession).toHaveBeenCalledWith({ abortSignal: expect.any(AbortSignal), paths: ["README.md"] })
+    expect(workspace.startSession).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), paths: ["README.md"] })
     expect(request).toHaveBeenCalledTimes(1)
 
     const sourceOnlyTools = createWorkspaceTools(workspace, {
