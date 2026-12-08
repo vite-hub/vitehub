@@ -52,12 +52,14 @@ function invalidMessage(message: unknown, driver: string): EmailProviderError | 
   if (removed) return emailProviderError(driver, "INVALID_OPTIONS", `ViteHub Email does not send \`${removed}\`. ${removedFields[removed]}`)
   const delay = "delay" in message ? message.delay : undefined
   if (delay !== undefined) {
+    const invalidDelay = (cause?: unknown) => emailProviderError(driver, "INVALID_OPTIONS", "`delay` must be a duration such as \"1h\".", { cause })
+    if (typeof delay !== "string") return invalidDelay()
     try {
-      if (typeof delay !== "string") throw new TypeError("delay must be a string.")
+      // SAFETY: parseDelay rejects any string that is not a duration, and the catch returns INVALID_OPTIONS.
       parseDelay(delay as Duration, { option: "delay" })
     }
     catch (cause) {
-      return emailProviderError(driver, "INVALID_OPTIONS", "`delay` must be a duration such as \"1h\".", { cause })
+      return invalidDelay(cause)
     }
   }
   const html = "html" in message ? message.html : undefined
