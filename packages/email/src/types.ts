@@ -1,4 +1,5 @@
-import type { Result } from "@vite-hub/runtime"
+import type { ResultError } from "@vite-hub/runtime"
+import type { EmailCapabilities } from "./capabilities.ts"
 
 export type MaybePromise<T> = T | Promise<T>
 
@@ -154,6 +155,8 @@ export interface EmailDriverContext {
 
 export interface EmailDriver {
   readonly name: string
+  /** What the driver can do. A driver without it is treated as one that supports every option. */
+  readonly capabilities?: EmailCapabilities
   initialize?: () => MaybePromise<void>
   send: (message: EmailMessage, context: EmailDriverContext) => MaybePromise<EmailDriverResult>
 }
@@ -168,6 +171,8 @@ export interface EmailSendResult {
 
 export interface EmailDefinition {
   driver: EmailDriverSource
+  /** What a driver factory can do. Set it when `driver` is a function, because `email.capabilities` cannot call the factory. */
+  capabilities?: EmailCapabilities
 }
 
 /** Codes that `send()` returns in the `[error, data]` tuple. Config errors throw instead. */
@@ -175,16 +180,31 @@ export type EmailErrorCode =
   | "EMAIL_AUTHENTICATION"
   | "EMAIL_INVALID_MESSAGE"
   | "EMAIL_NETWORK"
+  | "EMAIL_OPERATION_UNSUPPORTED"
   | "EMAIL_PROVIDER_FAILED"
   | "EMAIL_RATE_LIMITED"
   | "EMAIL_TEMPLATE_RENDER_FAILED"
   | "EMAIL_TIMEOUT"
 
+/**
+ * The error of `send()`. `retryable` is `true` when the same send can work later without a duplicate: a rate limit, or a
+ * failure of a provider that takes an `idempotencyKey`. It is `false` for an invalid message, an unsupported option, and a
+ * failure after which the provider can have accepted the message.
+ */
+export type EmailError = ResultError<EmailErrorCode> & { readonly retryable: boolean }
+
+/** What `send()` returns: `[error, data]`. */
+export type EmailResult<TData> =
+  | [error: EmailError, data: undefined]
+  | [error: undefined, data: TData]
+
 /** `createEmail()` clients take an `EmailMessage`. The `email` helper also takes an `EmailTemplateMessage`. */
 export interface EmailClient<TMessage = EmailMessage> {
+  /** What the driver can do. A `send()` with an option whose flag is `false` returns `EMAIL_OPERATION_UNSUPPORTED`. */
+  readonly capabilities: EmailCapabilities
   /**
    * Sends one message and returns `[error, data]`. `data` tells that the provider accepted the message.
    * `EMAIL_NOT_CONFIGURED` and an invalid driver throw, because the config must change.
    */
-  send: (message: TMessage) => Promise<Result<EmailSendResult, EmailErrorCode>>
+  send: (message: TMessage) => Promise<EmailResult<EmailSendResult>>
 }

@@ -66,7 +66,7 @@ it("requires a subject only when the template has none", () => {
 
 it("still sends a message with a body", async () => {
   const [error, sent] = await email.send({ ...envelope, text: "Hello" })
-  if (error) expectTypeOf(error.code).toEqualTypeOf<"EMAIL_AUTHENTICATION" | "EMAIL_INVALID_MESSAGE" | "EMAIL_NETWORK" | "EMAIL_PROVIDER_FAILED" | "EMAIL_RATE_LIMITED" | "EMAIL_TEMPLATE_RENDER_FAILED" | "EMAIL_TIMEOUT">()
+  if (error) expectTypeOf(error.code).toEqualTypeOf<"EMAIL_AUTHENTICATION" | "EMAIL_INVALID_MESSAGE" | "EMAIL_NETWORK" | "EMAIL_OPERATION_UNSUPPORTED" | "EMAIL_PROVIDER_FAILED" | "EMAIL_RATE_LIMITED" | "EMAIL_TEMPLATE_RENDER_FAILED" | "EMAIL_TIMEOUT">()
   else expectTypeOf(sent).toEqualTypeOf<{ driver: string, id: string }>()
   void email.send({ ...envelope, html: "<p>Hello</p>" })
   // @ts-expect-error A message without a template needs `text` or `html`.

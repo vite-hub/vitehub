@@ -13,6 +13,7 @@ function assertEmailDriver(value: unknown): asserts value is EmailDriver {
 function withInitialization(driver: EmailDriver): EmailDriver {
   let initialization: Promise<void> | undefined
   return {
+    capabilities: driver.capabilities,
     name: driver.name,
     initialize() {
       initialization ??= Promise.resolve().then(() => driver.initialize?.()).catch((error: unknown) => {

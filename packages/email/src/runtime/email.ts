@@ -1,12 +1,12 @@
 import definition, { emailPreview, renderEmailTemplate } from "#vitehub/email/definition"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
-import { createEmail } from "../client.ts"
+import { createEmail, markRetryable } from "../client.ts"
+import { customEmailCapabilities } from "../driver-capabilities.ts"
 import { emailErrorDiagnostics } from "../error-diagnostics.ts"
 import { createTestEmail } from "../test.ts"
 
-import type { Result } from "@vite-hub/runtime"
-import type { EmailClient, EmailEnvelope, EmailMessage, EmailSendMessage, EmailTemplateMessage } from "../types.ts"
+import type { EmailClient, EmailEnvelope, EmailMessage, EmailResult, EmailSendMessage, EmailTemplateMessage } from "../types.ts"
 
 type TemplateSend = Omit<EmailEnvelope, "subject"> & { data?: Record<string, unknown>, subject?: string, template: string }
 
@@ -17,7 +17,7 @@ function isTemplateMessage(message: EmailSendMessage): message is EmailTemplateM
   return message.template !== undefined
 }
 
-async function renderTemplate(message: TemplateSend): Promise<Result<EmailMessage, "EMAIL_TEMPLATE_RENDER_FAILED">> {
+async function renderTemplate(message: TemplateSend): Promise<EmailResult<EmailMessage>> {
   const { data, subject, template, ...envelope } = message
   const entry = emailPreview.templates.find(entry => entry.name === template)
   if (!entry || !renderEmailTemplate) {
@@ -32,7 +32,7 @@ async function renderTemplate(message: TemplateSend): Promise<Result<EmailMessag
     rendered = await renderEmailTemplate(entry.source, data, entry.name)
   }
   catch (cause) {
-    return [emailErrorDiagnostics.EMAIL_TEMPLATE_RENDER_FAILED({ cause, template }), undefined]
+    return [markRetryable(emailErrorDiagnostics.EMAIL_TEMPLATE_RENDER_FAILED({ cause, template }), false), undefined]
   }
   const resolvedSubject = subject ?? rendered.subject
   if (resolvedSubject === undefined) throw emailErrorDiagnostics.EMAIL_TEMPLATE_SUBJECT_REQUIRED({ template })
@@ -46,6 +46,9 @@ const generatedDefinition = () => (globalThis as typeof globalThis & { [runtimeD
  * once, and uses its subject unless the message passes `subject`.
  */
 export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean } = {
+  get capabilities() {
+    return (definition ?? generatedDefinition())?.capabilities ?? customEmailCapabilities
+  },
   get canSend() {
     const current = definition ?? generatedDefinition()
     return current !== undefined && current.canSend !== false

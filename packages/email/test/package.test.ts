@@ -18,6 +18,7 @@ describe("@vite-hub/email package contract", () => {
   it("exposes only the documented public entrypoints", () => {
     expect(Object.keys(packageExports).sort()).toEqual([
       ".",
+      "./capabilities",
       "./drivers/cloudflare",
       "./drivers/log",
       "./drivers/resend",

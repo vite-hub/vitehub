@@ -38,6 +38,7 @@ export function createTestEmail(): TestEmailClient {
   const driver = createMemoryEmailDriver()
   const client = createEmail({ driver })
   return {
+    capabilities: client.capabilities,
     clear: driver.clear,
     messages: driver.messages,
     send: client.send,
