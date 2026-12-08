@@ -136,7 +136,7 @@ async function writeFixtureFiles(overrides, vitePlus) {
     "    database: false,",
     "    env: false,",
     "    kv: false,",
-    "    sandboxTask: false,",
+    "    sandbox: { tasks: false },",
     "    schedule: false,",
     "    workflow: false,",
     "    workspace: false,",

@@ -36,7 +36,7 @@ it.each([
     const options = {
       agent: false, auth: false, blob: false, database: false,
       env: false, host: preset, kv: false, queue: true, rateLimit: false,
-      realtime: false, sandboxTask: false, schedule: customScheduleRoot ? { projectRoot: "./jobs" } : true, workflow: false, workspace: false,
+      realtime: false, sandbox: { tasks: false }, schedule: customScheduleRoot ? { projectRoot: "./jobs" } : true, workflow: false, workspace: false,
     } as const
     if (framework === "nuxt") {
       const hooks: Array<(config: Record<string, unknown>) => Promise<void>> = []
