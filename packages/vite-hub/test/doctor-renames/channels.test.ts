@@ -31,4 +31,19 @@ describe("vitehub/no-removed-apis: channels", () => {
     const result = await runRuleFixture({ rule: noRemovedApis, framework: "nuxt", files })
     expect(JSON.stringify(result.diagnostics)).not.toContain("webhook()")
   })
+
+  it("reports the webhook ackTimeoutMs option and a number ackTimeout", async () => {
+    const files = {
+      "server/channels/hooks.ts": lines(
+        "import { defineChannel } from \"vite-hub/channels\"",
+        "import { webhook } from \"vite-hub/channels/adapters\"",
+        "export const a = defineChannel({ adapter: webhook({ secret: \"s\", ackTimeoutMs: 2000 }) })",
+        "export const b = defineChannel({ adapter: webhook({ secret: \"s\", ackTimeout: 5000 }) })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("`webhook()` no longer reads `ackTimeoutMs`")
+    expect(text).toContain("Rename `ackTimeoutMs` to `ackTimeout`")
+    expect(text).toContain("`webhook()` no longer takes the number 5000")
+  })
 })

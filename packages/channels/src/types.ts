@@ -218,8 +218,8 @@ export interface WebhookAdapterBaseOptions<TData = unknown> {
   stateScope?: string
   /** Rejects requests with 503 unless the Agent State is durable. */
   durableState?: boolean
-  /** How long the route can take to answer, in milliseconds. Defaults to 5000. `false` waits for admission. */
-  ackTimeoutMs?: number | false
+  /** How long the route can take to answer, such as `"10s"`. Defaults to `"5s"`. `false` waits for admission. */
+  ackTimeout?: Duration | false
 }
 
 /**
