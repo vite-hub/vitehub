@@ -334,8 +334,13 @@ const disabledWorkspaceBlobId = "\0vite-hub/workspace-blob-disabled"
 const blobUnavailableMessage = "[vitehub] Blob is unavailable for this host. Configure an explicit Blob store before using Blob APIs or Agent Capabilities."
 const devRpcRuntimeSections: ReadonlySet<string> = new Set(["agents", "env", "schedules"])
 
-function workspaceStoreEntry() {
-  return isPackageInstalled("@vite-hub/workspace") ? fileURLToPath(import.meta.resolve("@vite-hub/workspace/blob-database")).replace(/\\/g, "/") : undefined
+function workspaceStoreDir() {
+  return isPackageInstalled("@vite-hub/workspace") ? `${dirname(fileURLToPath(import.meta.resolve("@vite-hub/workspace/blob-database"))).replace(/\\/g, "/")}/` : undefined
+}
+
+function isWorkspaceStoreModule(importer: string | undefined) {
+  const dir = workspaceStoreDir()
+  return Boolean(importer && dir && importer.replace(/\\/g, "/").startsWith(dir))
 }
 
 const nitroImport = /^nitro(?:\/|$)/
@@ -421,7 +426,7 @@ function frameworkDependencyResolver(
       filter: { id: frameworkDependencyIds },
       handler(id, importer, resolveOptions) {
         if (!blobEnabled && id === "@vite-hub/blob") {
-          if (importer && importer === workspaceStoreEntry()) return disabledWorkspaceBlobId
+          if (isWorkspaceStoreModule(importer)) return disabledWorkspaceBlobId
           throw viteHubErrorDiagnostics.VITE_HUB_R0075({ message: blobUnavailableMessage })
         }
         for (const specifier in providerImportAliases) {
@@ -1707,7 +1712,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       const facade = frameworkProviderImportAliases[specifier]
       if (facade) databaseRuntimeImports.set(facade, specifier)
     }
-    plugins.push(databaseDisabledPlugin(databaseRuntimeImports, options.database === false, workspaceStoreEntry()))
+    plugins.push(databaseDisabledPlugin(databaseRuntimeImports, options.database === false, isWorkspaceStoreModule))
   }
   plugins.push(unavailableServicesPlugin(plan, { browser: Boolean(options.browser), realtime: Boolean(options.realtime) }))
   if (plan.host === "cloudflare") plugins.push(cloudflareShSyntaxPlugin(), cloudflarePkceChallengePlugin(), cloudflareRedirectsFileVitePlugin())
