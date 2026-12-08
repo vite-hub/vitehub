@@ -3,7 +3,7 @@ import { removeStaleUsers } from "../utils/cleanup";
 
 export default defineSchedule({
   cron: "0 0 * * *",
-  handler: async () => {
+  run: async () => {
     await removeStaleUsers();
     console.log("cleaned");
   },

@@ -7,7 +7,7 @@ navigation.order: 1
 icon: i-lucide-calendar-clock
 ---
 
-::product-hero{headline="Run server code on a recurring schedule." tagline="Define cron files in `server/schedules`, or start a cron-less file with `startSchedule()`." hosts="Cloudflare, Vercel, Netlify, Node, Docker"}
+::product-hero{headline="Run server code on a recurring schedule." tagline="Define cron files in `server/schedules`, or start a cron-less file with `useSchedule(name).start()`." hosts="Cloudflare, Vercel, Netlify, Node, Docker"}
   :landing-demo{name="schedule"}
 ::
 
@@ -18,7 +18,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 // Runs every day at 08:00 UTC.
 export default defineSchedule({
   cron: '0 8 * * *',
-  handler({ scheduledAt }) {
+  run({ scheduledAt }) {
     console.log('Report for', scheduledAt.toISOString())
   },
 })
@@ -72,7 +72,7 @@ Pick Schedule for clock triggers. Pick Queue for background jobs, or Workflows f
   :::
 
   :::product-feature-item{title="Start schedules from code" icon="i-lucide-calendar-clock" to="/docs/schedule/server-api#start-a-schedule-from-code"}
-  Omit `cron` and call `startSchedule()`. Needs persistent KV to survive restarts. Node and Cloudflare tested.
+  Omit `cron` and call `useSchedule(name).start()`. Needs persistent KV to survive restarts. Node and Cloudflare tested.
   :::
 
   :::product-feature-item{title="Host cron or Node process" icon="i-lucide-cloud-cog" to="/docs/schedule/hosts#provider-output"}
@@ -86,7 +86,7 @@ Pick Schedule for clock triggers. Pick Queue for background jobs, or Workflows f
 - [Read the Schedule server API](/docs/schedule/server-api)
 
 ::agent-only
-Use Schedule for recurring wakeups or static cron declarations. When users pick the time, such as reminders, define the Schedule without `cron` and call `startSchedule(name, { at | cron, timeZone, payload })` from `vite-hub/schedule`. A scheduled run should hand off to idempotent application or Agent work.
+Use Schedule for recurring wakeups or static cron declarations. When users pick the time, such as reminders, define the Schedule without `cron` and call `useSchedule(name).start({ at | cron, timeZone, payload })` from `vite-hub/schedule`. A scheduled run should hand off to idempotent application or Agent work.
 
 Keep the schedule definition separate from the work it starts. Use a stable key and record the last completed run when the action must not repeat.
 

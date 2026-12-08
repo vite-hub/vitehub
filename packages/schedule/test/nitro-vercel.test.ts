@@ -14,7 +14,7 @@ import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
 
 const roots: string[] = []
 const scheduleGlobal = globalThis as typeof globalThis & {
-  vitehubVercelScheduleRun?: { cron: string, registered: boolean, scheduledAt: unknown }
+  vitehubVercelScheduleRun?: { id: string, registered: boolean, scheduledAt: unknown }
   vitehubVercelScheduleRuns?: number
 }
 
@@ -51,8 +51,8 @@ async function createApp(prefix: string): Promise<string> {
     "import { isRegistered } from '../../shared/registry.ts'",
     "export default defineSchedule({",
     "  cron: '*/5 * * * *',",
-    "  handler({ cron, scheduledAt }) {",
-    "    globalThis.vitehubVercelScheduleRun = { cron, registered: isRegistered(inboxChannel), scheduledAt }",
+    "  run({ id, scheduledAt }) {",
+    "    globalThis.vitehubVercelScheduleRun = { id, registered: isRegistered(inboxChannel), scheduledAt }",
     "    globalThis.vitehubVercelScheduleRuns = (globalThis.vitehubVercelScheduleRuns ?? 0) + 1",
     "  },",
     "})",
@@ -128,7 +128,7 @@ describe("Vercel cron jobs in a Nitro build", () => {
     expect(scheduleGlobal.vitehubVercelScheduleRun).toBeUndefined()
 
     expect((await wake("Bearer cron-secret")).status).toBe(204)
-    expect(scheduleGlobal.vitehubVercelScheduleRun).toMatchObject({ cron: "*/5 * * * *", registered: true })
+    expect(scheduleGlobal.vitehubVercelScheduleRun).toMatchObject({ id: expect.stringMatching(/^srun_static_poll_/), registered: true })
     expect(scheduleGlobal.vitehubVercelScheduleRun?.scheduledAt).toBeInstanceOf(Date)
   })
 
@@ -198,8 +198,8 @@ describe("Vercel cron jobs in a Nitro build", () => {
   it("rejects a server Schedule and a root Schedule that share a Vercel cron path", { timeout: 60_000 }, async () => {
     const root = await createApp("vitehub-schedule-nitro-vercel-mixed-")
     const defineSchedule = `import { defineSchedule } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/schedule")))}`
-    await writeFile(join(root, "server", "schedules", "foo.bar.ts"), `${defineSchedule}\nexport default defineSchedule({ cron: '0 * * * *', handler() {} })\n`)
-    await writeFile(join(root, "foo_bar.schedule.ts"), `${defineSchedule}\nexport default defineSchedule({ cron: '0 * * * *', handler() {} })\n`)
+    await writeFile(join(root, "server", "schedules", "foo.bar.ts"), `${defineSchedule}\nexport default defineSchedule({ cron: '0 * * * *', run() {} })\n`)
+    await writeFile(join(root, "foo_bar.schedule.ts"), `${defineSchedule}\nexport default defineSchedule({ cron: '0 * * * *', run() {} })\n`)
     const buildApp = async () => await (await createBuilder({
       configFile: false,
       logLevel: "silent",
@@ -217,7 +217,7 @@ describe("Vercel cron jobs in a Nitro build", () => {
     roots.push(root)
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     for (const name of ["foo.bar", "foo_bar"]) {
-      await writeFile(join(root, "server", "schedules", `${name}.ts`), "export default defineSchedule({ cron: '0 * * * *', handler() {} })\n")
+      await writeFile(join(root, "server", "schedules", `${name}.ts`), "export default defineSchedule({ cron: '0 * * * *', run() {} })\n")
     }
     const config = await createScheduleNitroConfig({ command: "build", nitroOwnsPaths: true, root })
     expect(config).not.toBeNull()

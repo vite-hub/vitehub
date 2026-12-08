@@ -94,4 +94,19 @@ describe("resolveTaskSandbox", () => {
       ["node"],
     )
   })
+
+  it("uses the configured runtime only when not restoring a snapshot", async () => {
+    const provider = await resolveVercelTaskSandbox({
+      local: {},
+      provider: { driver: "vercel", runtime: "node24" },
+    })
+    await provider.resolveSandbox(["node"])
+    expect(resolveVercelSandbox).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "node24" }), ["node"])
+
+    await provider.resolveSandbox(["node"], "snap_prepared")
+    expect(resolveVercelSandbox).toHaveBeenLastCalledWith(
+      expect.objectContaining({ runtime: undefined, source: { snapshotId: "snap_prepared", type: "snapshot" } }),
+      ["node"],
+    )
+  })
 })

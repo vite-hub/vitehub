@@ -102,6 +102,8 @@ Available namespaces:
 | `vitehub members` | Available | ViteHub CLI | [List the members of a team, change their roles, and remove them](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub invitations` | Available | ViteHub CLI | [Invite people to a team by email or GitHub login, and resend, cancel, list, and accept invitations](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
+| `vitehub app-env` | Available | ViteHub CLI | [List, set, reveal, and delete the env values of an app](/docs/console/account/app-env) in the Console. Does not load the project config. |
+| `vitehub access` | Available | ViteHub CLI | [Invite guests to a site or its comments, and revoke their invitations and sessions](/docs/console/account/access) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |
 | `vitehub agent dev` | Available | Agent Package | Talk to a discovered Agent through a running Vite Development Server. |
@@ -183,7 +185,7 @@ Available namespaces:
 | `vitehub schedule runs list` | Available | Schedule Package | List the recorded Schedule Runs, newest first, of every Schedule or of one. |
 | `vitehub schedule runs get` | Available | Schedule Package | List the attempts of one Schedule Run. |
 | `vitehub schedule run` | Available | Schedule Package | Run a manual Static Schedule Definition locally, or on a deployment with `--url`. |
-| `vitehub schedule list` | Available | Schedule Package | List the Static Schedule Definitions with their cron, and the Schedules that code started with `startSchedule()`. |
+| `vitehub schedule list` | Available | Schedule Package | List the Static Schedule Definitions with their cron, and the Schedules that code started with `useSchedule(name).start()`. |
 | `vitehub schedule start` | Available | Schedule Package | Start a Schedule Definition without `cron`, once with `--at` or on `--cron`. |
 | `vitehub schedule cancel` | Available | Schedule Package | Cancel a started Schedule. |
 | `vitehub i18n export` | Available | i18n Package | Write the messages and translations of one locale as a PO file. |

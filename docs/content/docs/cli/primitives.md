@@ -539,7 +539,7 @@ pnpm vitehub schedule run sync --at 2026-01-31T23:59:00Z
 pnpm vitehub schedule run sync --url https://app.example.com
 ```
 
-`--at` runs the definition as if its cron fired at that time, without checking the cron. The handler gets it as `scheduledAt`, and `vitehub schedule runs list <name>` lists the run under it. Use it to test code that depends on the fire time, such as a job near midnight or on a month's last day. The value is an ISO 8601 date-time with `Z` or an offset, such as `2026-01-31T23:59:00+01:00`. No time zone, a date only, or a day that does not exist (`2026-02-30`) fails with `SCHEDULE_INVALID_SCHEDULED_AT` (`400`), and nothing runs.
+`--at` runs the definition as if its cron fired at that time, without checking the cron. `run` gets it as `scheduledAt`, and `vitehub schedule runs list <name>` lists the run under it. Use it to test code that depends on the fire time, such as a job near midnight or on a month's last day. The value is an ISO 8601 date-time with `Z` or an offset, such as `2026-01-31T23:59:00+01:00`. No time zone, a date only, or a day that does not exist (`2026-02-30`) fails with `SCHEDULE_INVALID_SCHEDULED_AT` (`400`), and nothing runs.
 
 `schedule run` is the `schedule.run` [operation](/docs/console/operations) of the Schedules section. Without `--url`, the dev server runs the definition in its Nitro runtime, with the app's Nitro plugins and dev bindings, and the run shows in `vitehub schedule runs list <name>`. With `--url`, it calls the deployment with the [credentials below](/docs/cli/agents#inspect-and-cancel-on-a-deployed-app). The deployment runs only definitions that the [Console](/docs/console) installed with `invoke: true`, which is on in development and off in a production build.
 
@@ -560,7 +560,7 @@ pnpm vitehub schedule runs get srun_static_digest_2026-05-22T07:00:00.000Z
 
 ```txt [Output]
 RUN                                          SCHEDULE  STATUS     SCHEDULED AT              ATTEMPTS  ERROR
-srun_static_digest_2026-05-22T07:00:00.000Z  digest    succeeded  2026-05-22T07:00:00.000Z  1         -
+srun_static_digest_2026-05-22T07:00:00.000Z  digest    completed  2026-05-22T07:00:00.000Z  1         -
 ```
 
 Without a name, `runs list` lists the runs of every Schedule, newest first. Pass a Schedule Definition name or a started Schedule id to list the runs of one Schedule.
@@ -573,7 +573,7 @@ morning-brief  0 9 * * 1-5 (Europe/Copenhagen)
 pr-upkeep      */15 * * * *
 ```
 
-`start` and `cancel` work on the Schedules that code starts with [`startSchedule()`](/docs/schedule/server-api#start-a-schedule-from-code). The Definition has no `cron`. `start` takes `--at` for one run, or `--cron` and `--time-zone` for a repeating one. To pass a payload, give the whole input as JSON with `--input`.
+`start` and `cancel` work on the Schedules that code starts with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code). The Definition has no `cron`. `start` takes `--at` for one run, or `--cron` and `--time-zone` for a repeating one. To pass a payload, give the whole input as JSON with `--input`.
 
 ```bash [Terminal]
 pnpm vitehub schedule start reminder --at 2026-11-08T09:00:00Z

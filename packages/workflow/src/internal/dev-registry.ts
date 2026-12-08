@@ -10,6 +10,7 @@ import { createWorkflowRegistryContents, installedAgentWorkflowModules, withAgen
 
 import { defaultOpenWorkflowSqlitePath } from "./openworkflow-defaults.ts"
 
+import type { CollectedWorkflowContribution } from "../contributions.ts"
 import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions } from "../types.ts"
 import type { AgentWorkflowModules } from "./vite-build.ts"
 import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
@@ -30,10 +31,10 @@ const generatedFilesSeparatePerCommand = {
  * invocation recovery Workflow, as a provider build does. OpenWorkflow needs them: its worker registers the
  * definitions of this registry when it starts, and runs only those. Other providers keep running Agent turns inline.
  */
-export function discoverWorkflowDevDefinitions(rootDir: string, serverDirs?: string[], agents = false): DiscoveredWorkflowDefinition[] {
+export function discoverWorkflowDevDefinitions(rootDir: string, serverDirs?: string[], agents = false, contributions?: readonly CollectedWorkflowContribution[]): DiscoveredWorkflowDefinition[] {
   return agents
-    ? withAgentInvocationRecoveryDefinitions(discoverWorkflowDefinitions({ rootDir, serverDirs }))
-    : discoverWorkflowDefinitions({ mode: "standalone", rootDir, serverDirs })
+    ? withAgentInvocationRecoveryDefinitions(discoverWorkflowDefinitions({ contributions, rootDir, serverDirs }))
+    : discoverWorkflowDefinitions({ contributions, mode: "standalone", rootDir, serverDirs })
 }
 
 /** True when the startup registry must have the Agent Workflows, because an OpenWorkflow worker runs the Agent turns. */

@@ -638,7 +638,7 @@ describe("options", () => {
 
   it("takes a defineSchedule() result", async () => {
     const { defineSchedule } = await import("../src/definition.ts")
-    const [error, unit] = await install("skync", defineSchedule({ cron: "0 9 * * *", timeZone: "Europe/Madrid", handler: () => {} }), { command })
+    const [error, unit] = await install("skync", defineSchedule({ cron: "0 9 * * *", timeZone: "Europe/Madrid", run: () => {} }), { command })
     expect(error).toBeUndefined()
     expect(unit?.files).toHaveLength(2)
   })

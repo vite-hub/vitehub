@@ -227,20 +227,20 @@
       "import": "./dist/browser/controllers/playwright.js",
       "default": "./dist/browser/controllers/playwright.js"
     },
-    "./browser/providers/cdp": {
-      "types": "./dist/browser/providers/cdp.d.ts",
-      "import": "./dist/browser/providers/cdp.js",
-      "default": "./dist/browser/providers/cdp.js"
+    "./browser/drivers/cdp": {
+      "types": "./dist/browser/drivers/cdp.d.ts",
+      "import": "./dist/browser/drivers/cdp.js",
+      "default": "./dist/browser/drivers/cdp.js"
     },
-    "./browser/providers/cloudflare": {
-      "types": "./dist/browser/providers/cloudflare.d.ts",
-      "import": "./dist/browser/providers/cloudflare.js",
-      "default": "./dist/browser/providers/cloudflare.js"
+    "./browser/drivers/cloudflare": {
+      "types": "./dist/browser/drivers/cloudflare.d.ts",
+      "import": "./dist/browser/drivers/cloudflare.js",
+      "default": "./dist/browser/drivers/cloudflare.js"
     },
-    "./browser/providers/local": {
-      "types": "./dist/browser/providers/local.d.ts",
-      "import": "./dist/browser/providers/local.js",
-      "default": "./dist/browser/providers/local.js"
+    "./browser/drivers/local": {
+      "types": "./dist/browser/drivers/local.d.ts",
+      "import": "./dist/browser/drivers/local.js",
+      "default": "./dist/browser/drivers/local.js"
     },
     "./bundle": {
       "types": "./dist/bundle.d.ts",
@@ -781,21 +781,6 @@
       "types": "./dist/schedule/os.d.ts",
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
-    },
-    "./schedule/runtime": {
-      "types": "./dist/schedule/runtime.d.ts",
-      "import": "./dist/schedule/runtime.js",
-      "default": "./dist/schedule/runtime.js"
-    },
-    "./schedule/runtime/kv": {
-      "types": "./dist/schedule/runtime/kv.d.ts",
-      "import": "./dist/schedule/runtime/kv.js",
-      "default": "./dist/schedule/runtime/kv.js"
-    },
-    "./schedule/runtime/process": {
-      "types": "./dist/schedule/runtime/process.d.ts",
-      "import": "./dist/schedule/runtime/process.js",
-      "default": "./dist/schedule/runtime/process.js"
     },
     "./shell": {
       "types": "./dist/shell.d.ts",

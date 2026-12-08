@@ -42,13 +42,15 @@ it("does not wait for another request's unfinished SQLite table creation", async
   const second = check(request, "forms", { key: "a", ...policy })
   try {
     expect(all).toHaveBeenCalledTimes(2)
-    await expect(second).resolves.toEqual([undefined, { allowed: true }])
+    await expect(second).resolves.toEqual([undefined, { limit: policy.limit, windowMs: 60_000 }])
   }
   finally {
     finishFirstCreate()
     await Promise.all([first, second])
   }
-  await expect(check(request, "forms", { key: "a", ...policy })).resolves.toEqual([undefined, { allowed: false, retryAfter: 60 }])
+  const [error, decision] = await check(request, "forms", { key: "a", ...policy })
+  expect(decision).toBeUndefined()
+  expect(error).toMatchObject({ code: "RATE_LIMIT_LIMITED", data: { limit: policy.limit, retryAfter: 60, windowMs: 60_000 }, status: 429 })
 })
 
 describe.each([
@@ -59,12 +61,11 @@ describe.each([
     const db = create()
     const isolates = [createDatabaseRateLimit(db), createDatabaseRateLimit(db)]
 
-    const decisions = []
-    for (let index = 0; index < 4; index++) decisions.push((await isolates[index % 2]!(request, "forms", { key: "form:contact:1.2.3.4", ...policy }))[1])
+    const results = []
+    for (let index = 0; index < 4; index++) results.push(await isolates[index % 2]!(request, "forms", { key: "form:contact:1.2.3.4", ...policy }))
 
-    expect(decisions.map(decision => decision?.allowed)).toEqual([true, true, false, false])
-    expect(decisions[2]?.retryAfter).toBeGreaterThan(0)
-    expect(decisions[2]?.retryAfter).toBeLessThanOrEqual(60)
+    expect(results.map(([error]) => error === undefined)).toEqual([true, true, false, false])
+    expect(results[2]?.[0]).toMatchObject({ code: "RATE_LIMIT_LIMITED", data: { limit: 2, windowMs: 60_000, retryAfter: expect.any(Number) } })
   })
 
   it("counts each name and key apart, and opens a new window after the old one ends", async () => {
@@ -73,12 +74,12 @@ describe.each([
     await check(request, "forms", { key: "a", ...policy })
     await check(request, "forms", { key: "a", ...policy })
 
-    expect((await check(request, "forms", { key: "a", ...policy }))[1]?.allowed).toBe(false)
-    expect((await check(request, "forms", { key: "b", ...policy }))[1]?.allowed).toBe(true)
-    expect((await check(request, "comments", { key: "a", ...policy }))[1]?.allowed).toBe(true)
+    expect((await check(request, "forms", { key: "a", ...policy }))[0]).toMatchObject({ code: "RATE_LIMIT_LIMITED" })
+    expect((await check(request, "forms", { key: "b", ...policy }))[0]).toBeUndefined()
+    expect((await check(request, "comments", { key: "a", ...policy }))[0]).toBeUndefined()
 
     vi.advanceTimersByTime(61_000)
-    expect((await check(request, "forms", { key: "a", ...policy }))[1]?.allowed).toBe(true)
+    expect((await check(request, "forms", { key: "a", ...policy }))[0]).toBeUndefined()
   })
 
   it("returns the error when the Database fails, so the caller can count in memory", async () => {

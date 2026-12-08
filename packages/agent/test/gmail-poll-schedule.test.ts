@@ -39,7 +39,7 @@ it("polls from an isolated generated Netlify Schedule without loading a server p
       "import { defineSchedule } from '@vite-hub/schedule'",
       "import { pollGmailChannel } from '@vite-hub/agent/channels'",
       "import { inbox } from '../inbox'",
-      "export default defineSchedule({ cron: '*/5 * * * *', handler: async () => await pollGmailChannel(inbox) })",
+      "export default defineSchedule({ cron: '*/5 * * * *', run: async () => await pollGmailChannel(inbox) })",
     ].join("\n"))
     const plugin = hubAgent({ providers: { state: { driver: "libsql", url: `file:${join(root, "state.db")}` } } })
     if (typeof plugin.config !== "function") throw new Error("Expected config hook")

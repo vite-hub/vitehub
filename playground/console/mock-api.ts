@@ -806,7 +806,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
       id: `run_playground_${++scheduleRunCount}`,
       scheduleId: name,
       startedAt: startedAt.toISOString(),
-      status: "succeeded",
+      status: "completed",
     } })
     return true
   }

@@ -1,8 +1,8 @@
 export * from "./client.ts"
 export { isBrowserAvailable } from "./availability.ts"
 export {
-  runBrowserAction,
   runBrowserContent,
+  useBrowser,
 } from "./actions.ts"
 export {
   defineBrowser,
