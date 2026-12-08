@@ -96,7 +96,7 @@ export async function inferCollection(pattern: string, cwd: string): Promise<Con
   const matches: string[] = []
   for await (const file of glob(pattern, { cwd })) matches.push(file.split("\\").join("/"))
   matches.sort()
-  if (!matches.length) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] vitehub content infer found no file for ${JSON.stringify(pattern)}. Pass a glob such as 'posts/**/*.md', relative to the working folder.` })
+  if (!matches.length) throw contentErrorDiagnostics.CONTENT_INFER_NO_MATCH({ pattern })
   const documents: Array<{ file: string, fields: Record<string, unknown> }> = []
   const skipped: ContentInferResult["skipped"] = []
   for (const file of matches) {
