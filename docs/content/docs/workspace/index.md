@@ -51,7 +51,9 @@ import { useWorkspace } from 'vite-hub/workspace'
 // List every Markdown file
 export default defineEventHandler(async () => {
   const docs = useWorkspace('docs')
-  return docs.fs.glob('**/*.md')
+  const [error, files] = await docs.fs.glob('**/*.md')
+  if (error) throw error
+  return files
 })
 ```
 
@@ -63,8 +65,11 @@ import { useWorkspace } from 'vite-hub/workspace'
 export default defineEventHandler(async () => {
   const docs = useWorkspace('docs', { mode: 'write' })
 
-  await docs.fs.writeFile('drafts/hello.md', '# Hello')
-  return docs.diff()
+  const [writeError] = await docs.fs.writeFile('drafts/hello.md', '# Hello')
+  if (writeError) throw writeError
+  const [diffError, changes] = await docs.diff()
+  if (diffError) throw diffError
+  return changes
 })
 ```
 
@@ -86,7 +91,7 @@ Pick Workspace for writable file trees with rules and diffs. Pick Source for rea
   :::
 
   :::product-feature-item{title="Enforce write rules" icon="i-lucide-lock" to="/docs/workspace/configure#workspace-definition-options"}
-  `useWorkspace()` exposes `readFile()`, `glob()`, and write-mode `writeFile()`. Path rules restrict writes and media types, not reads.
+  `useWorkspace()` exposes `readFile()`, `glob()`, and write-mode `writeFile()`. Each returns `[error, data]`. Path rules restrict writes and media types, not reads.
   :::
 
   :::product-feature-item{title="Inspect diffs and history" icon="i-lucide-history" to="/docs/workspace/server-api#retained-folder-history"}

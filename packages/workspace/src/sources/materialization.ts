@@ -886,7 +886,7 @@ async function materializeWorkspaceSourcesInternal(
 ): Promise<WorkspaceMaterializeSourcesResult> {
   const workspace = definition.name
   const assertCurrent = () => {
-    if (!control.isCurrent()) throw options.abortSignal?.reason ?? workspaceError("[vitehub] Workspace source materialization was superseded.")
+    if (!control.isCurrent()) throw options.signal?.reason ?? workspaceError("[vitehub] Workspace source materialization was superseded.")
   }
   const started = Date.now()
   const configuredSources = normalizeWorkspaceSources(definition.sources)
@@ -904,7 +904,7 @@ async function materializeWorkspaceSourcesInternal(
   let bytes = 0
 
   for (const source of sources) {
-    throwIfAborted(options.abortSignal)
+    throwIfAborted(options.signal)
     const sourceStarted = Date.now()
     await reportMaterializationProgress(options, source, { status: "started" })
     let configHash: string
@@ -926,7 +926,7 @@ async function materializeWorkspaceSourcesInternal(
       }
       resultSources.push(failed)
       await reportMaterializationProgress(options, source, { counts: failed.counts, durationMs, error: message, status: "failed" })
-      if (options.abortSignal?.aborted) throw error
+      if (options.signal?.aborted) throw error
       continue
     }
     const completeSource = materializesCompleteSource(source, options)
@@ -974,7 +974,7 @@ async function materializeWorkspaceSourcesInternal(
           revision: existing?.revision,
           status: "failed",
         })
-        if (options.abortSignal?.aborted) throw error
+        if (options.signal?.aborted) throw error
       }
       continue
     }
@@ -1017,11 +1017,11 @@ async function materializeWorkspaceSourcesInternal(
     const paths: WorkspaceSourceMaterializationPathResult[] = []
     let preparedContext: SourceContext | undefined
     try {
-      const ctx = createSourceContext(definition, source, store, { abortSignal: options.abortSignal })
+      const ctx = createSourceContext(definition, source, store, { abortSignal: options.signal })
       preparedContext = ctx
-      throwIfAborted(options.abortSignal)
+      throwIfAborted(options.signal)
       await prepareWorkspaceSource(source.source, ctx)
-      throwIfAborted(options.abortSignal)
+      throwIfAborted(options.signal)
       if (source.mountPath) {
         await control.mutate(async () => {
           const mountExists = Boolean(await store.stat(source.mountPath))
@@ -1169,7 +1169,7 @@ async function materializeWorkspaceSourcesInternal(
             })
             fresh.push({ entry, item, fileMetadata, digest: await sha256(entry.content), size: contentSize(entry.content) })
           }
-          throwIfAborted(options.abortSignal)
+          throwIfAborted(options.signal)
           if (fresh.length) {
             await writeWorkspaceOwnedFiles(sourceStore, fresh.map(({ entry, item, fileMetadata, digest }) => ({
               file: { path: entry.path, content: entry.content, mediaType: item.mediaType, metadata: fileMetadata },
@@ -1201,7 +1201,7 @@ async function materializeWorkspaceSourcesInternal(
         for (const { entry, item } of replaced) await writeOne(entry, item)
       }
       for await (const entry of iterateMaterializationEntries(source, ctx, store, existing, configHash, options, workspace)) {
-        throwIfAborted(options.abortSignal)
+        throwIfAborted(options.signal)
         const path = entry.path
         nextPaths.add(path)
         const parts = path.split("/")
@@ -1230,7 +1230,7 @@ async function materializeWorkspaceSourcesInternal(
         await writeOne(entry, item)
       }
       await flush()
-      throwIfAborted(options.abortSignal)
+      throwIfAborted(options.signal)
       const removedDirectories = await removeStaleMaterializedSourceFiles(store, grant, workspace, source, configuredSources, nextPaths, options, control, existing, ownedDirectories, async (path, owned) => {
         const previouslyOwned = ownedDirectories.has(path)
         const previouslyOwnedMount = ownsMount
@@ -1350,7 +1350,7 @@ async function materializeWorkspaceSourcesInternal(
         items: checkpointItemsMetadata,
         cacheMaxAge: source.cache ? source.cache.maxAge : undefined,
       }
-      const checkpoint = options.abortSignal?.aborted
+      const checkpoint = options.signal?.aborted
         ? completeSource
           ? { ...failed, status: "updating" as const, error: undefined }
           : existing?.configHash === configHash
@@ -1375,7 +1375,7 @@ async function materializeWorkspaceSourcesInternal(
         revision,
         status: "failed",
       })
-      if (options.abortSignal?.aborted) throw error
+      if (options.signal?.aborted) throw error
     }
   }
 

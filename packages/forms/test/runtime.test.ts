@@ -164,7 +164,7 @@ describe("createFormsHandler", () => {
       calls.push([name, options])
       const used = (counts.get(options.key) ?? 0) + 1
       counts.set(options.key, used)
-      return [undefined, used <= options.limit ? { allowed: true } : { allowed: false, reason: "limited", retryAfter: 30 }]
+      return used <= options.limit ? [undefined, {}] : [{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined]
     }
     const one = createFormsHandler({ forms: { contact }, memory: true, rateLimit, context: () => ({ runtime: { clientAddress: "1.1.1.1" } }) })
     const two = createFormsHandler({ forms: { contact }, memory: true, rateLimit, context: () => ({ runtime: { clientAddress: "1.1.1.1" } }) })
@@ -191,7 +191,7 @@ describe("createFormsHandler", () => {
   it("counts in memory and logs when the shared Rate Limit does not answer", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     onTestFinished(() => error.mockRestore())
-    const rateLimit: FormsSharedRateLimit = async () => [undefined, { allowed: false, reason: "unavailable", cause: new Error("KV down") }]
+    const rateLimit: FormsSharedRateLimit = async () => [new Error("KV down"), undefined]
     const handler = createFormsHandler({ forms: { contact }, memory: true, rateLimit, context: () => ({ runtime: { clientAddress: "3.3.3.3" } }) })
     expect((await handler.fetch(post("contact").request)).status).toBe(201)
     expect((await handler.fetch(post("contact").request)).status).toBe(201)

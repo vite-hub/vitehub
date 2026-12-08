@@ -37,7 +37,7 @@ describe("Rate Limit core", () => {
     const driver = Object.assign(() => undefined, { capabilities: memory.capabilities, consume: memory.consume })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
 
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
   })
 
   it("accepts consume functions from another JavaScript realm", async () => {
@@ -47,7 +47,7 @@ describe("Rate Limit core", () => {
 
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
 
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
   })
 
   it.each([undefined, "not callable"]) ("rejects a driver without callable consume: %j", consume => {
@@ -84,7 +84,7 @@ describe("Rate Limit core", () => {
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
 
     expect(getter.mock.contexts).toEqual([driver])
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
     expect(getter.mock.contexts).toEqual([driver])
   })
 
@@ -102,7 +102,7 @@ describe("Rate Limit core", () => {
 
     const limiter = createRateLimiter(options)
 
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
     expect(reads).toBe(1)
   })
 
@@ -116,8 +116,8 @@ describe("Rate Limit core", () => {
     const limiter = createRateLimiter(options)
     const sameBudget = createRateLimiter({ driver, limit: 1, name: "inspected", window: "1m" })
 
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(sameBudget.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, reason: "limited", used: 1 })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(sameBudget.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { used: 1 } }, undefined])
   })
 
   it("keeps windows of different lengths apart in one memory driver", async () => {
@@ -125,10 +125,10 @@ describe("Rate Limit core", () => {
     const minute = createRateLimiter({ driver, limit: 1, window: "1m" })
     const hour = createRateLimiter({ driver, limit: 1, window: "1h" })
 
-    await expect(minute.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, resetAt: 60_000 })
-    await expect(hour.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, resetAt: 3_600_000, used: 1 })
+    await expect(minute.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 60_000 }])
+    await expect(hour.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 3_600_000, used: 1 }])
     await hour.reset({ key: "user" })
-    await expect(minute.peek({ key: "user" })).resolves.toMatchObject({ used: 1 })
+    await expect(minute.peek({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
   })
 
   it("keeps counter state usable after the driver methods change", async () => {
@@ -141,12 +141,12 @@ describe("Rate Limit core", () => {
       reset: () => { throw new Error("changed reset") },
     })
 
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, reason: "limited" })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ status: "known", remaining: 0, used: 1 })
-    await expect(limiter.reset({ key: "user" })).resolves.toMatchObject({ status: "reset" })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ status: "known", remaining: 1, used: 0 })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 0, used: 1 }])
+    await expect(limiter.reset({ key: "user" })).resolves.toEqual([undefined, undefined])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 1, used: 0 }])
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
   })
 
   it.each(["allow", "deny"] as const)("rejects malformed consume tuples before applying failure %s", async (failure) => {
@@ -173,7 +173,7 @@ describe("Rate Limit core", () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { consume: () => [cause, undefined] })
     const limiter = createRateLimiter({ driver, failure: "allow", limit: 1, window: "1m" })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, cause, reason: "unavailable" })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { cause }])
   })
 
   it.each([[], [new Error("offline")], [null, { used: 1 }], [undefined, { used: 1 }, "extra"], [new Error("offline"), { used: 1 }]].map(outcome => ({ outcome })))("rejects malformed custom peek outcomes: %j", async ({ outcome }) => {
@@ -210,8 +210,8 @@ describe("Rate Limit core", () => {
       for (const cause of [tagged, foreign]) {
         Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause, undefined] })
         const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-        await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ cause, status: "unavailable" })
-        await expect(limiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
+        await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
+        await expect(limiter.reset({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
       }
       Object.assign(driver, { peek: () => [spoof, undefined], reset: () => [spoof, undefined] })
       const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
@@ -229,8 +229,8 @@ describe("Rate Limit core", () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause, undefined] })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ cause, status: "unavailable" })
-    await expect(limiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
+    await expect(limiter.reset({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
   })
 
   it("accepts driver peek errors from another JavaScript realm", async () => {
@@ -238,7 +238,7 @@ describe("Rate Limit core", () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { peek: () => [cause, undefined] })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ cause, status: "unavailable" })
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
   })
 
   it("accepts driver reset errors from another JavaScript realm", async () => {
@@ -246,17 +246,17 @@ describe("Rate Limit core", () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { reset: () => [cause, undefined] })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
+    await expect(limiter.reset({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
   })
 
   it("accepts reset success and driver errors", async () => {
     const driver = memoryRateLimitDriver()
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.reset({ key: "user" })).resolves.toEqual({ status: "reset" })
+    await expect(limiter.reset({ key: "user" })).resolves.toEqual([undefined, undefined])
     const cause = new Error("offline")
     Object.assign(driver, { reset: () => [cause, undefined] })
     const errorLimiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(errorLimiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
+    await expect(errorLimiter.reset({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
   })
 
   it("validates and normalizes policies", () => {
@@ -358,11 +358,11 @@ describe("Rate Limit core", () => {
 
   it.each(["8640000000000000ms", "100000000d", "8640000000000000.000ms", "100000000.000000000d"] as const)("keeps %s counter reset timestamps inspectable", async (window) => {
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => 60_001 }), limit: 1, window })
-    const consumed = await limiter.consume({ key: "user" })
-    expect(consumed.resetAt).toBe(8.64e15)
+    const [, consumed] = await limiter.consume({ key: "user" })
+    expect(consumed?.resetAt).toBe(8.64e15)
     const counter = await limiter.peek({ key: "user" })
-    expect(counter).toMatchObject({ resetAt: 8.64e15, status: "known", used: 1 })
-    expect(new Date(consumed.resetAt!).toISOString()).toBe("+275760-09-13T00:00:00.000Z")
+    expect(counter).toMatchObject([undefined, { resetAt: 8.64e15, used: 1 }])
+    expect(new Date(consumed!.resetAt!).toISOString()).toBe("+275760-09-13T00:00:00.000Z")
   })
 
   it.each([
@@ -374,8 +374,8 @@ describe("Rate Limit core", () => {
 
     await expect(limiter.consume({ key: "user" })).rejects.toMatchObject({ code: "RATE_LIMIT_R0045" })
     expect(driver.size()).toBe(0)
-    const counter = await limiter.peek({ key: "user" })
-    expect(counter).toMatchObject({ status: "known", used: 0 })
+    const [, counter] = await limiter.peek({ key: "user" })
+    expect(counter).toMatchObject({ used: 0 })
     expect(counter).not.toHaveProperty("resetAt")
   })
 
@@ -401,46 +401,46 @@ describe("Rate Limit core", () => {
     }
     const limiter = createRateLimiter({ driver, limit: 2, window: "1m" })
 
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ resetAt: 8.64e15 })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ resetAt: 8.64e15, status: "known" })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 8.64e15 }])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 8.64e15 }])
   })
 
   it("gives back the request of an allowed decision in memory", async () => {
     let now = 60_001
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => now }), limit: 2, window: "1m" })
 
-    const first = await limiter.consume({ key: "user" })
+    const [, first] = await limiter.consume({ key: "user" })
     await limiter.consume({ key: "user" })
-    const rejected = await limiter.consume({ key: "user" })
-    expect(rejected).toMatchObject({ allowed: false })
-    await expect(rejected.refund()).resolves.toEqual({ reason: "Only a request that the Rate Limiter allowed and counted can be given back.", status: "unsupported" })
-    await expect(first.refund()).resolves.toEqual({ status: "refunded" })
-    await expect(first.refund()).resolves.toEqual({ reason: "This request was already given back.", status: "unsupported" })
-    const last = await limiter.consume({ key: "user" })
-    expect(last).toMatchObject({ allowed: true, remaining: 0, used: 2 })
+    const [rejected, refused] = await limiter.consume({ key: "user" })
+    expect(rejected).toMatchObject({ code: "RATE_LIMIT_LIMITED" })
+    expect(refused).toBeUndefined()
+    await expect(first!.refund()).resolves.toEqual([undefined, undefined])
+    await expect(first!.refund()).resolves.toMatchObject([{ code: "RATE_LIMIT_OPERATION_UNSUPPORTED", data: { reason: "This request was already given back." } }, undefined])
+    const [, last] = await limiter.consume({ key: "user" })
+    expect(last).toMatchObject({ remaining: 0, used: 2 })
     now = 120_001
-    await expect(last.refund()).resolves.toEqual({ status: "refunded" })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ used: 0 })
+    await expect(last!.refund()).resolves.toEqual([undefined, undefined])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { used: 0 }])
   })
 
   it("refunds the original key when the caller reuses the consume input", async () => {
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => 1 }), limit: 1, window: "1m" })
     const input = { key: "first" }
-    const first = await limiter.consume(input)
+    const [, first] = await limiter.consume(input)
     input.key = "second"
-    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume(input)).resolves.toMatchObject([undefined, {}])
 
-    await expect(first.refund()).resolves.toEqual({ status: "refunded" })
-    await expect(limiter.consume({ key: "first" })).resolves.toMatchObject({ allowed: true })
-    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: false })
+    await expect(first!.refund()).resolves.toEqual([undefined, undefined])
+    await expect(limiter.consume({ key: "first" })).resolves.toMatchObject([undefined, {}])
+    await expect(limiter.consume(input)).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
   })
 
   it("reports refund as unsupported for a driver without refund()", async () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { name: "custom", refund: undefined })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    const decision = await limiter.consume({ key: "user" })
-    await expect(decision.refund()).resolves.toEqual({ reason: "The \"custom\" Rate Limit driver cannot give back a request.", status: "unsupported" })
+    const [, decision] = await limiter.consume({ key: "user" })
+    await expect(decision!.refund()).resolves.toMatchObject([{ code: "RATE_LIMIT_OPERATION_UNSUPPORTED", data: { reason: "The \"custom\" Rate Limit driver cannot give back a request." } }, undefined])
   })
 
   it("gives the driver the token of the allowed result", async () => {
@@ -451,18 +451,18 @@ describe("Rate Limit core", () => {
       name: "custom",
       refund,
     }
-    const decision = await createRateLimiter({ driver, limit: 2, name: "api", window: "1m" }).consume({ key: "user" })
-    await expect(decision.refund()).resolves.toEqual({ status: "refunded" })
+    const [, decision] = await createRateLimiter({ driver, limit: 2, name: "api", window: "1m" }).consume({ key: "user" })
+    await expect(decision!.refund()).resolves.toEqual([undefined, undefined])
     expect(refund).toHaveBeenCalledWith({ key: "user", limit: 2, name: "api", token: "window-1", windowMs: 60_000 })
   })
 
   it("rejects malformed custom refund outcomes and returns driver errors", async () => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { refund: () => [undefined, 1] })
-    await expect((await createRateLimiter({ driver, limit: 1, window: "1m" }).consume({ key: "user" })).refund()).rejects.toMatchObject({ code: "RATE_LIMIT_REFUND_RESULT_INVALID" })
+    await expect((await createRateLimiter({ driver, limit: 1, window: "1m" }).consume({ key: "user" }))[1]!.refund()).rejects.toMatchObject({ code: "RATE_LIMIT_REFUND_RESULT_INVALID" })
     const cause = new Error("offline")
     Object.assign(driver, { refund: () => [cause, undefined] })
-    await expect((await createRateLimiter({ driver, limit: 1, window: "1m" }).consume({ key: "other" })).refund()).resolves.toEqual({ cause, status: "unavailable" })
+    await expect((await createRateLimiter({ driver, limit: 1, window: "1m" }).consume({ key: "other" }))[1]!.refund()).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
   })
 
   it.each([undefined, null, [], Symbol("options")])("classifies malformed limiter options (%s)", (options) => {
@@ -479,13 +479,13 @@ describe("Rate Limit core", () => {
       limiter.consume({ key: "user-1" }),
       limiter.consume({ key: "user-1" }),
     ])).resolves.toEqual([
-      expect.objectContaining({ allowed: true, remaining: 1, used: 1 }),
-      expect.objectContaining({ allowed: true, remaining: 0, used: 2 }),
-      expect.objectContaining({ allowed: false, reason: "limited", remaining: 0, used: 2 }),
+      [undefined, expect.objectContaining({ remaining: 1, used: 1 })],
+      [undefined, expect.objectContaining({ remaining: 0, used: 2 })],
+      [expect.objectContaining({ code: "RATE_LIMIT_LIMITED", data: expect.objectContaining({ remaining: 0, used: 2 }) }), undefined],
     ])
 
     now = 120_001
-    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject([undefined, { used: 1 }])
   })
 
   it("isolates named limiters that share a memory driver", async () => {
@@ -493,9 +493,9 @@ describe("Rate Limit core", () => {
     const first = createRateLimiter({ driver, limit: 1, name: "first", window: "1m" })
     const second = createRateLimiter({ driver, limit: 1, name: "second", window: "1m" })
 
-    await expect(first.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
-    await expect(first.consume({ key: "user" })).resolves.toMatchObject({ allowed: false })
-    await expect(second.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    await expect(first.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
+    await expect(first.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
+    await expect(second.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
   })
 
   it("isolates consumption when names and keys contain null characters", async () => {
@@ -503,10 +503,10 @@ describe("Rate Limit core", () => {
     const first = createRateLimiter({ driver, limit: 1, name: "tenant", window: "1m" })
     const second = createRateLimiter({ driver, limit: 1, name: "tenant\0admin", window: "1m" })
 
-    await expect(first.consume({ key: "admin\0user" })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(second.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(first.consume({ key: "admin\0user" })).resolves.toMatchObject({ allowed: false, used: 1 })
-    await expect(second.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, used: 1 })
+    await expect(first.consume({ key: "admin\0user" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(second.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(first.consume({ key: "admin\0user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { used: 1 } }, undefined])
+    await expect(second.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { used: 1 } }, undefined])
     expect(driver.size()).toBe(2)
   })
 
@@ -516,8 +516,8 @@ describe("Rate Limit core", () => {
     const second = createRateLimiter({ driver, limit: 1, name: "tenant\0admin", window: "1m" })
 
     await first.consume({ key: "admin\0user" })
-    await expect(first.peek({ key: "admin\0user" })).resolves.toMatchObject({ status: "known", used: 1 })
-    await expect(second.peek({ key: "user" })).resolves.toMatchObject({ status: "known", used: 0 })
+    await expect(first.peek({ key: "admin\0user" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(second.peek({ key: "user" })).resolves.toMatchObject([undefined, { used: 0 }])
   })
 
   it("isolates resets when names and keys contain null characters", async () => {
@@ -526,18 +526,18 @@ describe("Rate Limit core", () => {
     const second = createRateLimiter({ driver, limit: 1, name: "tenant\0admin", window: "1m" })
 
     await second.consume({ key: "user" })
-    await expect(first.reset({ key: "admin\0user" })).resolves.toEqual({ status: "reset" })
-    await expect(second.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, used: 1 })
+    await expect(first.reset({ key: "admin\0user" })).resolves.toEqual([undefined, undefined])
+    await expect(second.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { used: 1 } }, undefined])
     await second.reset({ key: "user" })
-    await expect(second.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(second.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
   })
 
   it("fails closed at capacity without evicting live counters", async () => {
     const driver = memoryRateLimitDriver({ maxEntries: 1, now: () => 1 })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.consume({ key: "A" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(limiter.consume({ key: "A" })).resolves.toMatchObject([undefined, { used: 1 }])
     await expect(limiter.consume({ key: "B" })).rejects.toThrow("reached maxEntries")
-    await expect(limiter.consume({ key: "A" })).resolves.toMatchObject({ allowed: false, used: 1 })
+    await expect(limiter.consume({ key: "A" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { used: 1 } }, undefined])
     expect(driver.size()).toBe(1)
   })
 
@@ -550,18 +550,18 @@ describe("Rate Limit core", () => {
     await second.consume({ key: "old" })
 
     now = 1_000
-    await expect(second.consume({ key: "new" })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(minute.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, used: 1 })
+    await expect(second.consume({ key: "new" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(minute.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { used: 1 } }, undefined])
     expect(driver.size()).toBe(2)
 
     now = 60_000
-    await expect(minute.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(minute.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
     expect(driver.size()).toBe(1)
 
     driver.clear()
     await second.consume({ key: "after-clear" })
     now = 61_000
-    await expect(second.consume({ key: "after-clear" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(second.consume({ key: "after-clear" })).resolves.toMatchObject([undefined, { used: 1 }])
   })
 
   it("validates driver guarantees before consumption", () => {
@@ -602,7 +602,10 @@ describe("Rate Limit core", () => {
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver(), limit: 1, window: "1m" })
     expect(limiter.capabilities).toEqual({
       enforcement: "strict",
+      peek: true,
+      refund: true,
       rejectedAttempts: "not-counted",
+      reset: true,
       scope: "process",
     })
   })
@@ -614,8 +617,8 @@ describe("Rate Limit core", () => {
     const allow = createRateLimiter({ driver, failure: "allow", limit: 1, window: "1m" })
     const deny = createRateLimiter({ driver, failure: "deny", limit: 1, window: "1m" })
 
-    await expect(allow.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, cause, reason: "unavailable" })
-    await expect(deny.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, cause, reason: "unavailable" })
+    await expect(allow.consume({ key: "user" })).resolves.toMatchObject([undefined, { cause }])
+    await expect(deny.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_UNAVAILABLE", cause }, undefined])
   })
 
   it("does not classify arbitrary driver defects as unavailability", async () => {

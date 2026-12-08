@@ -9,7 +9,7 @@ icon: i-lucide-network
 
 Pick one deployment host. A host is a named target, such as `node` or `cloudflare`. At build time, ViteHub finds your Definitions and writes the files and bindings that the host needs. Your code keeps ViteHub imports, not generated paths or provider SDKs.
 
-Frameworks register ViteHub and build the server with Nitro. See the [Frameworks overview](/docs/frameworks) to choose one. [Nitro and UnJS](/docs/frameworks-hosts/nitro-unjs) explains where ViteHub packages register Nitro handlers. To move a Nuxt app off NuxtHub, read [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).
+Frameworks register ViteHub and build the server with Nitro. See the [Frameworks overview](/docs/frameworks) to choose one. [How ViteHub uses Nitro](/docs/frameworks/nitro#how-vitehub-uses-nitro) explains where ViteHub packages register Nitro handlers. To move a Nuxt app off NuxtHub, read [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).
 
 ## Choose a host
 

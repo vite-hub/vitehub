@@ -31,6 +31,13 @@ describe("vitehub access", () => {
     expect(link.json).toMatchObject({ url: `${consoleUrl}/go/SECRETCODE` })
   })
 
+  it("warns that a browser keeps access after session revocation", async () => {
+    const home = await createProject()
+    const revoked = await runSetup(["access", "site-revoke-session", "app1", "s1", "--yes"], home, env(home), { fetch: fakeConsole().fetch })
+    expect(revoked.exitCode, revoked.stderr).toBe(0)
+    expect(revoked.stdout).toContain("The browser keeps access until its app cookie expires, up to 12 hours.")
+  })
+
   it("keeps comments access to owners and admins", async () => {
     const home = await createProject()
     const member = fakeConsole({ role: "member" })

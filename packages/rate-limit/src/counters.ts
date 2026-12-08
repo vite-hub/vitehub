@@ -127,9 +127,9 @@ export async function peekRateLimit(name: string, key: string): Promise<RateLimi
   if (limiters.length === 0) return { ...target, reason: target.provider === "kv" ? unusedKVReason : unusedReason, status: "unused" }
   const counters: RateLimitCounterSnapshot[] = []
   for (const limiter of limiters) {
-    const result = await limiter.peek({ key })
-    if (result.status === "unsupported") return { ...target, reason: result.reason, status: "unsupported" }
-    if (result.status === "unavailable") return { ...target, reason: unavailableReason(result.cause), status: "unavailable" }
+    const [error, result] = await limiter.peek({ key })
+    if (error?.code === "RATE_LIMIT_OPERATION_UNSUPPORTED") return { ...target, reason: error.why, status: "unsupported" }
+    if (error) return { ...target, reason: unavailableReason(error.cause), status: "unavailable" }
     counters.push({
       limit: result.limit,
       remaining: result.remaining,
@@ -153,9 +153,9 @@ export async function resetRateLimit(name: string, key: string): Promise<RateLim
   const limiters = listRuntimeRateLimiters(target.name)
   if (limiters.length === 0 && target.provider === "kv") return { ...target, reason: unusedKVReason, status: "unsupported" }
   for (const limiter of limiters) {
-    const result = await limiter.reset({ key })
-    if (result.status === "unsupported") return { ...target, reason: result.reason, status: "unsupported" }
-    if (result.status === "unavailable") return { ...target, reason: unavailableReason(result.cause), status: "unavailable" }
+    const [error] = await limiter.reset({ key })
+    if (error?.code === "RATE_LIMIT_OPERATION_UNSUPPORTED") return { ...target, reason: error.why, status: "unsupported" }
+    if (error) return { ...target, reason: unavailableReason(error.cause), status: "unavailable" }
   }
   return { ...target, scope: limiters[0]?.capabilities.scope ?? "process", status: "reset" }
 }

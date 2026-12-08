@@ -2018,11 +2018,11 @@ async function createAgentInvocationContext<
     )
       ? { definition: resolvedWorkspaceDefinition }
       : undefined
-    const workspaceModule = workspaceName ? await import("@vite-hub/workspace") : undefined
+    const workspaceModule = workspaceName ? await import("@vite-hub/workspace/internal/workspace") : undefined
     const baseWorkspace = workspaceName && workspaceModule
       ? workspaceMode === "write"
-        ? workspaceModule.useWorkspace(workspaceName, workspaceUseOptions ? { ...workspaceUseOptions, mode: "write" } : { mode: "write" })
-        : workspaceUseOptions ? workspaceModule.useWorkspace(workspaceName, { ...workspaceUseOptions, mode: "read" }) : workspaceModule.useWorkspace(workspaceName)
+        ? workspaceModule.useWorkspaceFacade(workspaceName, workspaceUseOptions ? { ...workspaceUseOptions, mode: "write" } : { mode: "write" })
+        : workspaceUseOptions ? workspaceModule.useWorkspaceFacade(workspaceName, { ...workspaceUseOptions, mode: "read" }) : workspaceModule.useWorkspaceFacade(workspaceName)
       : undefined
     const workspace = baseWorkspace
     const capabilityOptions = resolvedCapabilityDefinitions.length

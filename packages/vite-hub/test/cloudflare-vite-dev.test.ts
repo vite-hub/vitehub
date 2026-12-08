@@ -41,7 +41,11 @@ it.each([
     await writeFile(join(root, "server/routes/notes.ts"), [
       "import { defineHandler } from 'nitro'",
       "import { useWorkspace } from 'vite-hub/workspace'",
-      "export default defineHandler(async () => useWorkspace('notes').fs.glob('**/*.md'))",
+      "export default defineHandler(async () => {",
+      "  const [error, files] = await useWorkspace('notes').fs.glob('**/*.md')",
+      "  if (error) throw error",
+      "  return files",
+      "})",
       "",
     ].join("\n"))
     server = await createServer({

@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { custom, file, github, glob, markdown, mcpResources, url as urlSource } from "../src/index.ts"
-import {
-  normalizeWorkspaceSourceMetadata,
-  normalizeWorkspaceSourcesMetadata,
-  resolveWorkspaceSources,
-  useWorkspace,
-  workspaceSourceGrantPaths,
-} from "../src/runtime.ts"
+import { normalizeWorkspaceSourceMetadata, normalizeWorkspaceSourcesMetadata, resolveWorkspaceSources, workspaceSourceGrantPaths } from "../src/runtime.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { registerWorkspace } from "../src/test.ts"
 
@@ -297,7 +292,7 @@ describe("Workspace Source metadata", () => {
       probeKeys: ["status.txt"],
       requestOnly: false,
     })
-    await expect(useWorkspace("customer-status").fs.readFile("customers/acme/status.txt")).resolves.toBe("healthy")
+    await expect(useWorkspaceFacade("customer-status").fs.readFile("customers/acme/status.txt")).resolves.toBe("healthy")
     expect(request).toHaveBeenCalledOnce()
   })
 
@@ -326,7 +321,7 @@ describe("Workspace Source metadata", () => {
       sources: resolved.sources,
       store: { driver: "memory" },
     })
-    await expect(useWorkspace("prototype-source").fs.readFile("docs/value.txt")).resolves.toBe("prototype")
+    await expect(useWorkspaceFacade("prototype-source").fs.readFile("docs/value.txt")).resolves.toBe("prototype")
   })
 
   it("reads File, MCP, and Custom Sources through the Workspace runtime", async () => {
@@ -347,7 +342,7 @@ describe("Workspace Source metadata", () => {
       },
       store: { driver: "memory" },
     })
-    const workspace = useWorkspace("source-forms")
+    const workspace = useWorkspaceFacade("source-forms")
 
     await expect(workspace.fs.readFile("AGENTS.md")).resolves.toBe("instructions")
     await expect(workspace.fs.readFile("docs/guide.md")).resolves.toBe("guide")

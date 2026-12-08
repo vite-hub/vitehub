@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
-import { useWorkspaceFiles } from "../src/files.ts"
+import { openWorkspaceFiles } from "../src/internal/files.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { createGitHubWorkspaceStore } from "../src/providers/github/store.ts"
 import { createBlobStorage } from "../../blob/src/storage.ts"
@@ -52,7 +52,7 @@ async function objectCount(blob: BlobStorage) {
 describe("history.deleteRef() on the Blob + Database Store", () => {
   it("deletes a run ref, its revisions, and the bytes that no other ref uses", async () => {
     const { blob, database } = await historyDatabase()
-    const workspace = useWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "meetups" }) } })
+    const workspace = openWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "meetups" }) } })
     await workspace.history.commit({ ifHead: null, files: { "app.vue": "<NuxtPage />", "README.md": "Meetups" } })
     const run = await workspace.history.commit({ ref: "run-42", ifHead: null, files: { "app.vue": "<NuxtPage />", "server/api/rsvp.post.ts": "export default {}", "shared.ts": "both runs" } })
     await workspace.history.commit({ ref: "run-43", ifHead: null, files: { "shared.ts": "both runs" } })
@@ -74,7 +74,7 @@ describe("history.deleteRef() on the Blob + Database Store", () => {
 
   it("keeps the default ref", async () => {
     const { blob, database } = await historyDatabase()
-    const workspace = useWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "meetups" }) } })
+    const workspace = openWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "meetups" }) } })
     await workspace.history.commit({ ifHead: null, files: { "app.vue": "<NuxtPage />" } })
     await expect(workspace.history.deleteRef({ ref: "main" })).rejects.toMatchObject({ code: "WORKSPACE_DEFAULT_REF_DELETE" })
     expect((await workspace.history.refs()).map(ref => ref.name)).toEqual(["main"])
@@ -241,7 +241,7 @@ describe("history.deleteRef() on the GitHub Store", () => {
   it("deletes the branch of the ref", async () => {
     fake.commit("main", { "app.vue": "<NuxtPage />" })
     const run = fake.commit("run-42", { "rsvp.ts": "export default {}" })
-    const workspace = useWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token", root: "" }, "meetups") } })
+    const workspace = openWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store: createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token", root: "" }, "meetups") } })
 
     await expect(workspace.history.deleteRef({ ref: "run-42", ifHead: "0".repeat(40) })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
     expect(fake.head("run-42")).toBe(run)
@@ -260,7 +260,7 @@ describe("history.deleteRef() on the GitHub Store", () => {
     fake.commit("trunk", { "README.md": "Repository default" })
     const head = fake.commit(branch, { "app.vue": "<NuxtPage />" })
     const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token", root: "", branch, ...(refs ? { refs } : {}) }, "meetups")
-    const workspace = useWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store } })
+    const workspace = openWorkspaceFiles("meetups", { mode: "write", definition: { name: "meetups", store } })
 
     await expect(workspace.history.deleteRef({ ref })).rejects.toMatchObject({ code: "WORKSPACE_DEFAULT_REF_DELETE" })
     expect(fake.head(branch)).toBe(head)

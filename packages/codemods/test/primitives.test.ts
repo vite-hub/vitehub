@@ -129,6 +129,20 @@ describe("primitives", () => {
     expect(planned?.followUps).toEqual([{ line: 4, message: expect.stringContaining("`BLOB_PATHNAME_INVALID`, `BLOB_LIST_LIMIT_INVALID`") }])
   })
 
+  it("renames the Rate Limit error codes", () => {
+    const code = [
+      "import { checkRateLimit } from \"vite-hub/rate-limit\"",
+      "export async function limited(request: Request) {",
+      "  const [error] = await checkRateLimit(request, \"api\", { key: \"a\", limit: 1, window: \"1m\" })",
+      "  return error?.code === \"RATE_LIMIT_R0009\" || error?.code === \"RATE_LIMIT_R0013\"",
+      "}",
+      "",
+    ].join("\n")
+    const planned = planRenames("server/utils/limited.ts", code, renames)
+    expect(planned?.after).toContain("error?.code === \"RATE_LIMIT_UNAVAILABLE\" || error?.code === \"RATE_LIMIT_UNAVAILABLE\"")
+    expect(planned?.followUps).toEqual([])
+  })
+
   it("renames the Blob put option and lists the renamed result fields", () => {
     const code = [
       "import { blob } from \"vite-hub/blob\"",
@@ -185,6 +199,41 @@ describe("primitives", () => {
     const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
     expect(messages).toContain("`createShellRuntime` no longer exists in `vite-hub/shell`")
     expect(messages).toContain("`dispose()` is `close()`")
+  })
+
+  it("reports the removed Workspace source namespace", async () => {
+    const cwd = await createApp({
+      "server/workspaces/docs.ts": "import { source } from \"vite-hub/workspace\"\nexport const docs = source.github({ repo: \"acme/docs\" })\n",
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`source` no longer exists in `vite-hub/workspace`")
+    expect(messages).toContain("`github(options)`")
+  })
+
+  it("renames abortSignal to signal on Workspace calls", () => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const [, session] = await workspace.startSession({ abortSignal })",
+      "await session.exec(\"ls\", [], { abortSignal: controller.signal })",
+      "async function deploy(session, workspace) {",
+      "  await workspace.startSession({ abortSignal })",
+      "  await session.exec(\"ls\", [], { abortSignal })",
+      "}",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const [, session] = await workspace.startSession({ signal: abortSignal })",
+      "await session.exec(\"ls\", [], { signal: controller.signal })",
+      "async function deploy(session, workspace) {",
+      "  await workspace.startSession({ abortSignal })",
+      "  await session.exec(\"ls\", [], { abortSignal })",
+      "}",
+      "",
+    ].join("\n"))
   })
 
   it("applies the Schedule table", async () => {

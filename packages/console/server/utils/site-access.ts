@@ -40,11 +40,11 @@ import {
   sitePassSetCookie,
   siteTokenLocation,
 } from "../../src/site-access.ts"
-import { allowPrivateProjects, callProjectOperation, canManageProjects, consoleCallerUser, consoleJson, consoleProblem, consoleTeamCaller, projectNotFound, useConsoleProjects, type ConsoleCallOptions } from "./console.ts"
+import { allowPrivateProjects, callProjectOperation, canManageProjects, consoleCallerUser, consoleJson, consoleProblem, consoleTeamCaller, projectNotFound, useConsoleProjects } from "./console.ts"
 
 import type { SiteAccessPolicy, SiteCommentsAgent, SiteTokenTarget } from "@vite-hub/internal/site-token"
 import type { ConsoleSiteGrantRow, ConsoleSiteIntent, ConsoleSitePerson } from "../../src/site-access.ts"
-import type { ConsoleTeamCaller } from "./console.ts"
+import type { ConsoleCallOptions, ConsoleTeamCaller } from "./console.ts"
 
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" }
 const insecureSiteOriginMessage = "Site access needs HTTPS or a localhost name. To open this app from another device, serve it over HTTPS."

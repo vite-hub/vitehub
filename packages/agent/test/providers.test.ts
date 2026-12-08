@@ -3451,7 +3451,7 @@ describe("server helpers", () => {
       const workspace = useWorkspace("support-runtime")
 
       expect(preparedAgent).toBe(agent)
-      expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Support\n")
+      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Support\n"])
       await expect(
         runAgentInline(
           preparedAgent,
@@ -3502,7 +3502,7 @@ describe("server helpers", () => {
       const workspace = useWorkspace(workspaceName)
 
       expect(preparedAgent.__vitehubWorkspaceAgentOptions.workspace).toBe(workspaceName)
-      expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Registered\n")
+      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -3544,7 +3544,7 @@ describe("server helpers", () => {
         mode: "write",
         name: workspaceName,
       })
-      expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Registered\n")
+      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
     } finally {
       await rm(root, { force: true, recursive: true })
     }

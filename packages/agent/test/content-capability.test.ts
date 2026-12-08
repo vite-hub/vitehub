@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspacePlugin, useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { registerWorkspacePlugin, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { documents, singleton } from "../../content/src/collections.ts"
 import { defineContent } from "../../content/src/index.ts"
@@ -740,7 +740,7 @@ describe("content capability", () => {
     expect(queued).toEqual(["guides/install"])
     expect((await docs.status("guides/install"))?.translations).toEqual({ es: "current" })
 
-    const history = useWorkspaceFiles(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const head = await history.head({ ref: "draft" })
     await history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "docs/en/guides/install.md": { content: "---\ntitle: Install\n---\nRun it twice.\n" } } } })
     expect(queued).toEqual(["guides/install", "guides/install"])

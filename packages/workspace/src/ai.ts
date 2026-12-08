@@ -288,14 +288,14 @@ function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter, san
     },
     async exec(command: string, execOptions: ShellRuntimeExecOptions = {}) {
       const session = await starter.startSession({
-        ...(execOptions.signal ? { abortSignal: execOptions.signal } : {}),
+        ...(execOptions.signal ? { signal: execOptions.signal } : {}),
         paths: execOptions.workspacePaths,
       })
       const runner: CommandRunner = {
         exec: async (file, args = [], options = {}) => [undefined, await session.exec(file, [...args], {
           cwd: options.cwd,
           env: options.env,
-          ...(options.signal ? { abortSignal: options.signal } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
           ...(options.timeout ? { timeout: parseDuration(options.timeout) } : {}),
         })],
       }

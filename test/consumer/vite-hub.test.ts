@@ -1269,7 +1269,7 @@ export default {
           void history.checkpoint(checkpointOptions)
           const workspace = createWorkspace({ name: "packed-consumer" })
           void workspace.startSession({
-            abortSignal: new AbortController().signal,
+            signal: new AbortController().signal,
             host,
             onProgress(event: WorkspacePrepareSessionProgressEvent) {
               console.log(event.id, event.durationMs, event.data?.bytes, event.data?.files)

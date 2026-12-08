@@ -1,4 +1,4 @@
-import type { ReadonlyWorkspaceFiles } from "@vite-hub/workspace/files"
+import type { ReadonlyWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import * as v from "valibot"
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 import { consoleHttpError } from "./http-error.ts"
