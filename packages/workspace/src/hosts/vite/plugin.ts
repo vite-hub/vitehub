@@ -288,7 +288,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       }
       options.storeUsage?.add("unknown")
       if (store.usage) options.storeUsage?.add(store.usage)
-      if (store.driver === "github") options.storeUsage?.add("github")
+      if (store.driver === "github" || store.driver === "database") options.storeUsage?.add(store.driver)
       continue
     }
     if (options.storeUsage && !await readStaticWorkspaceStore(definitionFile, loader, definition.export)) {
@@ -475,24 +475,26 @@ function workspaceDefinitionLoaderAliases(aliases: AliasOptions): Record<string,
   ))
 }
 
-type HostedWorkspaceStoreDriver = "cloudflare" | "github" | "vercel"
+type HostedWorkspaceStoreDriver = "cloudflare" | "database" | "github" | "vercel"
 
 const hostedWorkspaceStoreDrivers: readonly HostedWorkspaceStoreDriver[] = ["cloudflare", "github", "vercel"]
 
 type WorkspaceDefinitionStoreUsage = Set<HostedWorkspaceStoreDriver | "default" | "implicit" | "unknown">
 
 function isHostedWorkspaceStore(store: ResolvedWorkspaceModuleOptions["store"]): store is Extract<ResolvedWorkspaceModuleOptions["store"], { driver: HostedWorkspaceStoreDriver }> {
-  return store.driver === "cloudflare" || store.driver === "github" || store.driver === "vercel"
+  return store.driver === "cloudflare" || store.driver === "database" || store.driver === "github" || store.driver === "vercel"
 }
 
 function resolveNitroHostedStoreProviders(
   config: false | ResolvedWorkspaceModuleOptions,
   definitionCount: number,
   storeUsage: WorkspaceDefinitionStoreUsage | undefined,
+  stores: StaticWorkspaceStores,
 ): Set<HostedWorkspaceStoreDriver> {
   const configProvider = config && isHostedWorkspaceStore(config.store) ? config.store.driver : undefined
-  if (!storeUsage) return new Set(configProvider || definitionCount > 0 ? hostedWorkspaceStoreDrivers : [])
-  if (storeUsage.has("unknown")) return new Set(hostedWorkspaceStoreDrivers)
+  const database: HostedWorkspaceStoreDriver[] = [...stores.values()].some(store => store?.driver === "database") ? ["database"] : []
+  if (!storeUsage) return new Set(configProvider || definitionCount > 0 ? [...hostedWorkspaceStoreDrivers, ...database] : [])
+  if (storeUsage.has("unknown")) return new Set([...hostedWorkspaceStoreDrivers, ...database, ...storeUsage.has("database") ? ["database" as const] : []])
   const providers = new Set<HostedWorkspaceStoreDriver>(configProvider ? [configProvider] : [])
   for (const usage of storeUsage) {
     if (usage === "unknown" || usage === "implicit") continue
@@ -763,9 +765,19 @@ function runtimeWorkspaceConfig(
 
 const hostedStoreInstallers: Record<HostedWorkspaceStoreDriver, { entry: string, name: string }> = {
   "cloudflare": { entry: "hosted", name: "installHostedCloudflareArtifactsWorkspaceStore" },
+  "database": { entry: "hosted-database", name: "installHostedDatabaseWorkspaceStore" },
   "github": { entry: "hosted", name: "installHostedGitHubWorkspaceStore" },
   "vercel": { entry: "hosted-vercel-blob", name: "installHostedVercelBlobWorkspaceRuntime" },
 }
+
+const hostedStoreConfigurers: Record<HostedWorkspaceStoreDriver, { entry: string, name: string }> = {
+  "cloudflare": { entry: "hosted", name: "configureHostedWorkspaceRuntime" },
+  "database": { entry: "hosted-database", name: "configureHostedDatabaseWorkspaceRuntime" },
+  "github": { entry: "hosted", name: "configureHostedWorkspaceRuntime" },
+  "vercel": { entry: "hosted-vercel-blob", name: "configureHostedVercelBlobWorkspaceRuntime" },
+}
+
+const installableWorkspaceStoreDrivers: readonly HostedWorkspaceStoreDriver[] = [...hostedWorkspaceStoreDrivers, "database"]
 
 function renderNitroWorkspacePlugin(
   config: false | ResolvedWorkspaceModuleOptions,
@@ -774,15 +786,11 @@ function renderNitroWorkspacePlugin(
   cloudflareRuntime: boolean,
 ): string {
   const runtimeImport = ownModule(import.meta.url, "runtime/registry")
-  const hostedConfig = config && isHostedWorkspaceStore(config.store) ? config : undefined
-  const isVercelBlobStore = hostedConfig?.store.driver === "vercel"
-  const configure = hostedConfig
-    ? isVercelBlobStore
-      ? { entry: "hosted-vercel-blob", name: "configureHostedVercelBlobWorkspaceRuntime" }
-      : { entry: "hosted", name: "configureHostedWorkspaceRuntime" }
-    : undefined
-  const installers = hostedWorkspaceStoreDrivers
-    .filter(driver => hostedStores.has(driver) && driver !== hostedConfig?.store.driver)
+  const hostedDriver = config && isHostedWorkspaceStore(config.store) ? config.store.driver : undefined
+  const hostedConfig = hostedDriver ? config : undefined
+  const configure = hostedDriver ? hostedStoreConfigurers[hostedDriver] : undefined
+  const installers = installableWorkspaceStoreDrivers
+    .filter(driver => hostedStores.has(driver) && driver !== hostedDriver)
     .map(driver => hostedStoreInstallers[driver])
   const importsByEntry = new Map<string, string[]>()
   for (const { entry, name } of [...(configure ? [configure] : []), ...installers]) {
@@ -849,7 +857,7 @@ async function writeNitroWorkspacePlugin(
     renderNitroWorkspacePlugin(
       runtimeConfig,
       moduleImportSpecifier(pluginFile, registryFile),
-      resolveNitroHostedStoreProviders(runtimeConfig, definitions.length, storeUsage),
+      resolveNitroHostedStoreProviders(runtimeConfig, definitions.length, storeUsage, stores),
       cloudflareRuntime,
     ),
   )

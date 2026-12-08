@@ -4,12 +4,12 @@ import { capabilityCases } from "../../internal/test-utils/conformance.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { useWorkspace } from "../src/core/use-tools.ts"
 
-import type { WorkspaceCapabilities, WorkspaceStore } from "../src/core/types.ts"
+import type { WorkspaceCapabilities, WorkspaceStoreOptions } from "../src/core/types.ts"
 
 export interface StoreConformanceOptions {
   title: string
   capabilities: WorkspaceCapabilities
-  create: () => Promise<WorkspaceStore> | WorkspaceStore
+  create: () => Promise<WorkspaceStoreOptions> | WorkspaceStoreOptions
   skip?: boolean
 }
 
@@ -17,7 +17,7 @@ export function defineStoreConformance({ capabilities, create, skip = false, tit
   describe.skipIf(skip)(title, () => {
     let workspace: ReturnType<typeof open>
 
-    function open(store: WorkspaceStore) {
+    function open(store: WorkspaceStoreOptions) {
       registerWorkspace("conformance", { store })
       return useWorkspace("conformance", { mode: "write" })
     }

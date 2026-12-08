@@ -894,6 +894,17 @@ describe("hubWorkspace", () => {
       expect(pluginSource).not.toContain(`from ${JSON.stringify(ownModule(import.meta.url, "hosted"))}`)
     })
 
+    it("installs the database Store only for a definition that selects it, and writes its static Store into the registry", async () => {
+      const root = await createViteRoot()
+      const pluginSource = await buildPlugin({
+        notes: `import { defineWorkspace } from "@vite-hub/workspace"\nexport default defineWorkspace({ store: { driver: "database", database: "history" } })\n`,
+      }, root)
+
+      expect(pluginSource).toContain(`import { installHostedDatabaseWorkspaceStore } from ${JSON.stringify(ownModule(import.meta.url, "hosted-database"))}`)
+      const registry = (await import(pathToFileURL(join(root, ".vitehub", "nitro", "workspace", "registry.js")).href)).default
+      expect(registry.notes.store).toEqual({ driver: "database" })
+    })
+
     it("installs every hosted store when the build cannot load a definition", async () => {
       const pluginSource = await buildPlugin({
         broken: `import { missing } from "./missing.ts"\nvoid missing\nexport default {}\n`,

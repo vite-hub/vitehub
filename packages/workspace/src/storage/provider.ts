@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
 import { readEnv, trimmed } from "@vite-hub/internal/env"
 
-import { cloudflareStoreCapabilities, githubStoreCapabilities, localStoreCapabilities, memoryStoreCapabilities, pendingStoreCapabilities, vercelStoreCapabilities, workspaceStoreCapabilities } from "../core/capabilities.ts"
+import { blobDatabaseStoreCapabilities, cloudflareStoreCapabilities, githubStoreCapabilities, localStoreCapabilities, memoryStoreCapabilities, pendingStoreCapabilities, vercelStoreCapabilities, workspaceStoreCapabilities } from "../core/capabilities.ts"
 import { workspaceError } from "../core/errors.ts"
 import { assertNoGitHubRepositoryKey } from "../providers/github/shared.ts"
 import { createGitHubWorkspaceStore } from "../providers/github/store.ts"
@@ -16,6 +16,7 @@ import { ownedBlobPrefix } from "./owned-blob-prefix.ts"
 
 import type {
   CloudflareArtifactsWorkspaceStoreOptions,
+  DatabaseWorkspaceStoreOptions,
   GitHubWorkspaceOption,
   GitHubWorkspaceStoreOptions,
   VercelBlobWorkspaceStoreOptions,
@@ -129,11 +130,20 @@ export function resolveGitHubWorkspaceStore(
   }
 }
 
+export function resolveDatabaseWorkspaceStore(config: Partial<DatabaseWorkspaceStoreOptions> = {}): DatabaseWorkspaceStoreOptions {
+  return {
+    blob: trimmed(config.blob) ?? "default",
+    database: trimmed(config.database) ?? "default",
+    driver: "database",
+    ...(config.prefix === undefined ? {} : { prefix: config.prefix }),
+  }
+}
+
 export function hasVercelWorkspaceBlobEnv(env: Record<string, string | undefined>): boolean {
   return Boolean(readEnv(env, "BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"))
 }
 
-const workspaceStoreDrivers = new Set<unknown>(["cloudflare", "github", "local", "memory", "vercel"])
+const workspaceStoreDrivers = new Set<unknown>(["cloudflare", "database", "github", "local", "memory", "vercel"])
 const renamedWorkspaceStoreDrivers = new Map([["cloudflare-artifacts", "cloudflare"], ["vercel-blob", "vercel"]])
 
 export function normalizeWorkspaceStoreOptions(
@@ -157,6 +167,7 @@ export function normalizeWorkspaceStoreOptions(
     throw workspaceErrorDiagnostics.WORKSPACE_UNKNOWN_STORE_DRIVER({ driver: JSON.stringify(store.driver), renamed: renamedWorkspaceStoreDrivers.get(String(store.driver)) })
   }
   if (store?.driver === "cloudflare") return resolveCloudflareArtifactsStore(store, env)
+  if (store?.driver === "database") return resolveDatabaseWorkspaceStore(store)
   if (store?.driver === "github") return resolveGitHubWorkspaceStore(store, env, input)
   if (store?.driver === "memory") return store
   if (store?.driver === "vercel") return resolveVercelBlobWorkspaceStore(store, env)
@@ -190,6 +201,7 @@ export function resolveWorkspaceDefinitionStore(
 
 const workspaceDriverCapabilities: Record<string, WorkspaceCapabilities> = {
   cloudflare: cloudflareStoreCapabilities,
+  database: blobDatabaseStoreCapabilities,
   github: githubStoreCapabilities,
   local: localStoreCapabilities,
   memory: memoryStoreCapabilities,
@@ -216,7 +228,7 @@ export function createWorkspaceStoreFromProvider(definition: WorkspaceDefinition
   const rootDir = definition.rootDir || process.cwd()
 
   if (store?.driver === "memory") return createMemoryWorkspaceStore()
-  if (store?.driver === "cloudflare" || store?.driver === "github" || store?.driver === "vercel") {
+  if (store?.driver === "cloudflare" || store?.driver === "database" || store?.driver === "github" || store?.driver === "vercel") {
     const hostedStore = getWorkspaceHostedStoreLoader()?.(store, definition.name)
     if (hostedStore) return hostedStore
     if (store.driver === "github") return createGitHubWorkspaceStore(store, definition.name)
