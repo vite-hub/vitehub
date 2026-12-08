@@ -112,7 +112,6 @@ vi.mock("@vite-hub/blob/vite", async () => ({
 vi.mock("@vite-hub/browser/vite", () => ({ hubBrowser: integrationMocks.hubBrowser }))
 vi.mock("@vite-hub/channels/vite", () => ({
   discoverChannelDefinitions: () => [],
-  findWebhookChannel: () => undefined,
   hubChannels: integrationMocks.hubChannels,
 }))
 vi.mock("@vite-hub/database/vite", async importOriginal => ({
