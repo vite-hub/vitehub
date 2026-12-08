@@ -616,7 +616,7 @@ describe("vitehub add", () => {
     expect(existsSync(starter)).toBe(false)
   })
 
-  it.each(["schedule.runtime.intervalMs=1000", "schedule.runtime.driver=other", "schedule.runtime=false"])("requires a valid Node Schedule runtime driver for %s", async (option) => {
+  it.each(["schedule.runtime.interval=30s", "schedule.runtime.driver=other", "schedule.runtime=false"])("requires a valid Node Schedule runtime driver for %s", async (option) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
     const before = await snapshot(root)
     const result = await add(["schedule", "--option", option, "--no-install", "--yes"], root)
@@ -626,7 +626,7 @@ describe("vitehub add", () => {
     const rerun = await runSetup<AddResult>(result.json.rerun!.split(" ").slice(1), root)
     expect(rerun.exitCode, rerun.stdout).toBe(0)
     const config = locateViteHubConfig("vite.config.ts", await readFile(join(root, "vite.config.ts"), "utf8"))
-    expect(config.ok && config.site.keys.schedule).toMatchObject({ value: { runtime: { driver: "process", ...(option.includes("intervalMs") ? { intervalMs: 1000 } : {}) } } })
+    expect(config.ok && config.site.keys.schedule).toMatchObject({ value: { runtime: { driver: "process", ...(option.includes("interval") ? { interval: "30s" } : {}) } } })
   })
 
   it.each(["node", "netlify"])("enables a disabled Database prerequisite on %s", async (host) => {
