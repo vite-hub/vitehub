@@ -1,0 +1,73 @@
+/*
+ * Owns the redirect loop of `publicFetch()`. It checks the URL of every hop with `privateDestination()` before the
+ * transport sends it, follows redirects the way `fetch()` does (303 and POST on 301/302 become GET, cross-origin hops
+ * drop credentials), and stops after 10. The transport sends one request with `redirect: "manual"`.
+ */
+import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
+import { privateDestination } from "./egress.ts"
+
+import type { Diagnostic } from "nostics"
+
+/** One request without redirects. `publicFetch()` calls it once for each hop. */
+export interface PublicFetchHop {
+  body: ArrayBuffer | undefined
+  headers: Headers
+  method: string
+  signal: AbortSignal
+  url: string
+}
+
+export type PublicFetchTransport = (hop: PublicFetchHop) => Promise<Response>
+
+/** The most redirects that `publicFetch()` follows for one call. */
+export const maxPublicFetchRedirects = 10
+
+const redirectStatuses = new Set([301, 302, 303, 307, 308])
+const bodyHeaders = ["content-encoding", "content-language", "content-location", "content-length", "content-type"]
+const credentialHeaders = ["authorization", "cookie", "proxy-authorization"]
+
+export function blockedFetch(url: string, reason: string): Diagnostic {
+  return runtimeErrorDiagnostics.RUNTIME_FETCH_BLOCKED({ reason, url })
+}
+
+export function isBlockedFetch(error: unknown): error is Diagnostic {
+  return runtimeErrorDiagnostics.RUNTIME_FETCH_BLOCKED.is(error)
+}
+
+function finalResponse(response: Response, url: URL, redirects: number): Response {
+  if (response.url !== url.href) Object.defineProperty(response, "url", { value: url.href })
+  if (redirects > 0) Object.defineProperty(response, "redirected", { value: true })
+  return response
+}
+
+/**
+ * Build a `fetch` that follows redirects itself and checks the scheme and host of every hop before the transport
+ * sends it. The transport must also refuse a public name that resolves to a private address when it can.
+ */
+export function createPublicFetch(transport: PublicFetchTransport): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const headers = new Headers(request.headers)
+    let body = request.body ? await request.arrayBuffer() : undefined
+    let method = request.method
+    let url = new URL(request.url)
+    for (let redirects = 0; ; redirects++) {
+      const reason = privateDestination(url)
+      if (reason) throw blockedFetch(url.href, reason)
+      const response = await transport({ body, headers, method, signal: request.signal, url: url.href })
+      const location = response.headers.get("location")
+      if (request.redirect === "manual" || !redirectStatuses.has(response.status) || location === null) return finalResponse(response, url, redirects)
+      await response.body?.cancel()
+      if (request.redirect === "error") throw new TypeError(`${url.href} redirected, and the request sets \`redirect: "error"\`.`)
+      if (redirects === maxPublicFetchRedirects) throw new TypeError(`${request.url} redirected more than ${maxPublicFetchRedirects} times.`)
+      const next = new URL(location, url)
+      if (next.origin !== url.origin) for (const name of credentialHeaders) headers.delete(name)
+      if ((response.status === 303 && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
+        method = "GET"
+        body = undefined
+        for (const name of bodyHeaders) headers.delete(name)
+      }
+      url = next
+    }
+  }
+}

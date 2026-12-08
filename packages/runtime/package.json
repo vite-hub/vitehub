@@ -62,6 +62,16 @@
       "import": "./dist/execution.js",
       "default": "./dist/execution.js"
     },
+    "./fetch": {
+      "types": "./dist/fetch.d.ts",
+      "import": "./dist/fetch.js",
+      "default": "./dist/fetch.js"
+    },
+    "./fetch.node": {
+      "types": "./dist/fetch.node.d.ts",
+      "import": "./dist/fetch.node.js",
+      "default": "./dist/fetch.node.js"
+    },
     "./grammar": {
       "types": "./dist/grammar.d.ts",
       "import": "./dist/grammar.js",
@@ -86,6 +96,11 @@
       "types": "./dist/internal/drain.d.ts",
       "import": "./dist/internal/drain.js",
       "default": "./dist/internal/drain.js"
+    },
+    "./internal/egress": {
+      "types": "./dist/internal/egress.d.ts",
+      "import": "./dist/internal/egress.js",
+      "default": "./dist/internal/egress.js"
     },
     "./internal/error-diagnostics": {
       "types": "./dist/internal/error-diagnostics.d.ts",
@@ -176,6 +191,7 @@
     "h3": "catalog:unjs",
     "nostics": "catalog:runtime",
     "standard-context": "catalog:runtime",
+    "undici": "8.13.1",
     "valibot": "catalog:runtime"
   },
   "devDependencies": {
