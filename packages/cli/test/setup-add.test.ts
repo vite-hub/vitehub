@@ -165,6 +165,14 @@ describe("vitehub add", () => {
     expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { tasks: { driver: "cloudflare", keepAlive: true, migrationTag: "v2" } } })
   })
 
+  it("enables Sandbox Tasks as sandbox.tasks", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
+    const result = await add(["sandbox", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const config = locateViteHubConfig("vite.config.ts", await readFile(join(root, "vite.config.ts"), "utf8"))
+    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { tasks: true } })
+  })
+
   it("enables Server Env and installs PostHog when selected", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node", env: false }') })
     const args = ["observability", "--option", "observability.service=api", "--option", "observability.posthog.apiKey=key", "--no-install", "--yes"]
