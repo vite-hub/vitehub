@@ -35,6 +35,13 @@ it("fails to start or read a run without the binding outside a development serve
   expect(handler).not.toHaveBeenCalled()
 })
 
+it("reads capabilities without the binding outside a development server", () => {
+  vi.stubEnv("NODE_ENV", "production")
+  cloudflareWorkerWithoutBinding()
+
+  expect(() => useWorkflow("welcome").capabilities).not.toThrow()
+})
+
 it("runs the Workflow inline without the binding on a development server", async () => {
   vi.stubEnv("NODE_ENV", "production")
   enableWorkflowDevRuns()

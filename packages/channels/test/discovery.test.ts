@@ -154,6 +154,7 @@ describe("readKnownChannelAdapter", () => {
   it("gives nothing for a custom adapter, a local function with the same name, or two kinds", async () => {
     expect(await read("export default { adapter: { kind: 'log', send() { return {} } } }\n")).toBeUndefined()
     expect(await read("function webhook() { return { kind: 'x' } }\nexport default { adapter: webhook() }\n")).toBeUndefined()
+    expect(await read("import { bluesky } from 'vite-hub/channels/adapters'\nexport default { adapter: process.env.CHANNEL_DRIVER === 'bluesky' ? bluesky({ connection: 'bluesky' }) : { kind: 'log', send() { return {} } } }\n")).toBeUndefined()
     expect(await read("import { stripe, webhook } from 'vite-hub/channels/adapters'\nexport default { adapter: [stripe(), webhook({ secret: false })] }\n")).toBeUndefined()
   })
 })

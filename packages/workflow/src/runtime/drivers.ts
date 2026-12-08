@@ -2,7 +2,7 @@ import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/int
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { cloudflareCapabilities, openWorkflowCapabilities } from "../capabilities.ts"
+import { cloudflareCapabilities, inlineWorkflowCapabilities, openWorkflowCapabilities } from "../capabilities.ts"
 import { createWorkflowError } from "../errors.ts"
 import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "../integrations/cloudflare.ts"
 
@@ -270,5 +270,10 @@ export function getWorkflowRuntimeDriver(
 
 /** The capabilities of the driver of `name`. */
 export function getWorkflowCapabilities(config: ResolvedWorkflowOptions, name: string, runtimeEvent: unknown): WorkflowCapabilities {
+  if (config.driver === "cloudflare") {
+    const env = getCloudflareEnv(runtimeEvent)
+    const hasBinding = Boolean(env && Object.hasOwn(env, config.binding || getCloudflareWorkflowBindingName(name)))
+    return hasBinding || !isDevelopmentServer() ? cloudflareCapabilities : inlineWorkflowCapabilities
+  }
   return getWorkflowRuntimeDriver(config, name, runtimeEvent).capabilities
 }

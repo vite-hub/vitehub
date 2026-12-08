@@ -11,7 +11,7 @@ import {
 } from "@vite-hub/internal/definition-catalog"
 import { resolve } from "pathe"
 
-import type { Node } from "@vite-hub/internal/build/scan-module"
+import type { CallExpression, Node } from "@vite-hub/internal/build/scan-module"
 import type { DiscoveredChannelDefinition, KnownChannelAdapter } from "./types.ts"
 
 const channelSuffixPattern = /\.channel\.(?:c|m)?[jt]s$/i
@@ -163,20 +163,24 @@ export function readKnownChannelAdapter(file: string): KnownChannelAdapter | und
     }
   }
   const found = new Set<KnownChannelAdapter>()
+  let adapterProperties = 0
+  const knownAdapterOf = (call: CallExpression): KnownChannelAdapter | undefined => {
+    const callee = unwrapExpression(call.callee)
+    const name = callee.type === "Identifier"
+      ? names.get(callee.name)
+      : callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)
+        ? callee.computed ? staticString(callee.property) : callee.property.type === "Identifier" ? callee.property.name : undefined
+        : undefined
+    return isKnownAdapter(name) ? name : undefined
+  }
   walk(module.program, (node) => {
-    if (node.type !== "CallExpression") return
-    const callee = unwrapExpression(node.callee)
-    if (callee.type === "Identifier") {
-      const name = names.get(callee.name)
-      if (isKnownAdapter(name)) found.add(name)
-    }
-    if (callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)) {
-      const name = callee.computed ? staticString(callee.property) : callee.property.type === "Identifier" ? callee.property.name : undefined
-      if (isKnownAdapter(name)) found.add(name)
-    }
+    if (node.type !== "Property" || node.computed || node.key.type !== "Identifier" || node.key.name !== "adapter") return
+    adapterProperties += 1
+    const known = node.value.type === "CallExpression" ? knownAdapterOf(node.value) : undefined
+    if (known) found.add(known)
   })
   const [only] = found
-  return found.size === 1 ? only : undefined
+  return adapterProperties === 1 && found.size === 1 ? only : undefined
 }
 
 function discoverServerChannels(scanDirs: string[]): DiscoveredChannelDefinition[] {
