@@ -14,7 +14,7 @@ describe("Content default store with only server/content.ts and vitehub({ host }
       "package.json": JSON.stringify({ name: "content-cms-postgres", private: true, type: "module" }),
       "server/content.ts": contentDefinition,
       ...(source === "definition" ? {
-        "server/databases/editor.ts": "import { defineDatabase } from 'vite-hub/database'\nexport default defineDatabase({ dialect: 'postgresql', schema: {} })\n",
+        "server/databases/editor.ts": "import { defineDatabase } from 'vite-hub/database'\nexport default defineDatabase({ name: 'editor', dialect: 'postgresql', schema: {} })\n",
       } : {}),
     })
     process.chdir(root)

@@ -482,7 +482,7 @@ describe("the GitHub store", () => {
     const root = await temporaryRoot()
     await writeProjectFile(root, "server/content.ts", githubSource("type: 'github', repo: 'onmax/docs', database: 'editor'"))
     await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: {} })\n")
-    await writeProjectFile(root, "server/databases/editor.ts", "export default defineDatabase({ dialect: 'postgresql', schema: {} })\n")
+    await writeProjectFile(root, "server/databases/editor.ts", "export default defineDatabase({ name: 'editor', dialect: 'postgresql', schema: {} })\n")
 
     expect(await hubCms().vitehub.databases({ projectRoot: root, root, rootDir: root })).toMatchObject([
       { database: "editor", definition: { export: "contentSessionsSchema", module: "@vite-hub/content/database/postgres" }, name: "content-sessions" },
