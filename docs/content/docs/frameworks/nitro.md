@@ -122,9 +122,11 @@ import { defineEventHandler } from "nitro/h3"
 import { kv } from "vite-hub/kv"
 
 export default defineEventHandler(async () => {
-  const [readError, visits] = await kv.get<number>("visits")
+  const [readError, stored] = await kv.get("visits")
   if (readError) throw readError
-  const next = (visits ?? 0) + 1
+  const visits = stored ?? 0
+  if (typeof visits !== "number") throw new TypeError("Expected a visit count")
+  const next = visits + 1
   const [writeError] = await kv.set("visits", next)
   if (writeError) throw writeError
   return { visits: next }
