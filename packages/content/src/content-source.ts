@@ -383,7 +383,7 @@ export async function contentSourceKeys(input: ContentSourceInput): Promise<stri
   const definition = contentSourceDefinition(input)
   if (!definition) return []
   const [error, keys] = await useSource(definition).keys()
-  if (error) throw error
+  if (error) throw error.cause ?? error
   return keys
 }
 
@@ -395,7 +395,7 @@ async function readerItems(reader: ContentSourceReader): Promise<ContentSourceIt
   const result = await reader.items()
   if (!isSourceResult(result)) return result
   const [error, items] = result
-  if (error) throw error
+  if (error) throw error.cause ?? error
   return items
 }
 

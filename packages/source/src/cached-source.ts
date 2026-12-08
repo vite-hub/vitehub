@@ -14,6 +14,10 @@ export type SourceReaderCacheOptions<TKey, TValue> =
   & Omit<CacheOptions<TValue, [key: TKey]>, "name">
   & { name: string }
 
+function isSerializedSuccess(value: unknown): value is [null, unknown] {
+  return Array.isArray(value) && value.length === 2 && value[0] === null
+}
+
 function isFailedResult(value: unknown): value is [object, undefined] {
   return Array.isArray(value) && value.length === 2 && typeof value[0] === "object" && value[0] !== null && value[1] === undefined
 }
@@ -33,6 +37,8 @@ export function cachedSource<const TReader extends KeyedSourceReader>(
 
   // SAFETY: The key and value types come from this reader's get method.
   const get = reader.get as (key: Key) => Promise<Value>
+
+  const resultReader = typeof Reflect.get(reader, "capabilities") === "function"
 
   async function readCached(key: Key) {
     cachedGet ??= import("nitro/cache").then(({ defineCachedFunction }) => defineCachedFunction(
@@ -54,7 +60,8 @@ export function cachedSource<const TReader extends KeyedSourceReader>(
     })
     const cached = await cachedGet
     try {
-      return await cached(key)
+      const hit = await cached(key)
+      return resultReader && isSerializedSuccess(hit) ? [undefined, hit[1]] : hit
     }
     catch (error) {
       const failure = typeof error === "object" && error !== null ? failures.get(error) : undefined

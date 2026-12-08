@@ -284,13 +284,13 @@ function isFunction(value: unknown): value is (...args: unknown[]) => unknown {
 
 async function headRevision(definition: GitHubDefinition): Promise<SourceRevision | undefined> {
   const [error, revision] = await useSource(definition).revision()
-  if (error) throw error
+  if (error) throw error.cause ?? error
   return revision
 }
 
 async function revisionItems(definition: GitHubDefinition, revision: SourceRevision): Promise<SourceItem[]> {
   const [error, items] = await useSource(definition, { revision }).items()
-  if (error) throw error
+  if (error) throw error.cause ?? error
   return items
 }
 

@@ -21,7 +21,7 @@ export const filesSourceCapabilities: SourceCapabilities = defineDriverCapabilit
   revision: "files() serves the entries of the app build. It has no revision.",
 })
 
-/** `glob()` reads the local files that match its patterns. */
+/** `glob()` reads the local files that match its patterns. A server build bundles a literal `glob()` as `files()`, which has no `meta`. */
 export const globSourceCapabilities: SourceCapabilities = defineDriverCapabilities("glob", { files: true, revision: false, meta: true }, {
   revision: "Local files have no revision. Each reader lists the files as they are now.",
 })

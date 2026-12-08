@@ -45,7 +45,7 @@ export function sourceResultError(error: unknown): ResultError<SourceErrorCode> 
     data: { ...shape?.details },
     docs: "https://vitehub.dev/docs/source/server-api#errors",
     fix: fixes[code],
-    why: shape?.message ?? (error instanceof Error ? error.message : String(error)),
+    why: shape?.message ?? "The Source loader failed. `error.cause` holds its error.",
   }))
 }
 

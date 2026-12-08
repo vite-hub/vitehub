@@ -60,7 +60,7 @@ describe("splitSource()", () => {
       .mockResolvedValue([{ key: "part", content: "recovered" }])
     const definition = splitSource({ source: docs, split })
 
-    await expect(useSource(definition).get("bars.md#part")).resolves.toMatchObject([{ why: expect.stringContaining("split failed") }, undefined])
+    await expect(useSource(definition).get("bars.md#part")).resolves.toMatchObject([{ code: "SOURCE_FAILED", cause: { message: "split failed" } }, undefined])
     await expect(useSource(definition).get("bars.md#part")).resolves.toMatchObject([undefined, { content: "recovered" }])
     expect(split).toHaveBeenCalledTimes(2)
   })

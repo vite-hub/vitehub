@@ -62,6 +62,16 @@ describe("cached Source readers", () => {
     })
   })
 
+  it("rebuilds the success tuple of a Source reader after cache serialization", async () => {
+    cache.set('tuples:["news"]', [null, "news"])
+    cache.set('generic:["news"]', [null, "news"])
+    const tuples = cachedSource({ capabilities: async () => [undefined, { files: true, meta: false, revision: false }], get: async (key: string) => [undefined, key] as const }, { name: "tuples" })
+    const generic = cachedSource({ get: async (key: string) => [null, key] as const }, { name: "generic" })
+
+    await expect(tuples.get("news")).resolves.toEqual([undefined, "news"])
+    await expect(generic.get("news")).resolves.toEqual([null, "news"])
+  })
+
   it("returns a failed result without caching it", async () => {
     const failure = { code: "SOURCE_FAILED" }
     const get = vi.fn(async (key: string): Promise<[typeof failure, undefined] | [undefined, string]> => get.mock.calls.length === 1 ? [failure, undefined] : [undefined, key])

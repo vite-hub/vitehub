@@ -1,3 +1,5 @@
+import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
+
 import { fileSourceCapabilities } from "../capabilities.ts"
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
 import { lookup } from "mrmime"
@@ -72,13 +74,18 @@ async function resolveSafeSourceFilePath(path: string, ctx: SourceContext) {
   return target
 }
 
+const inlineFileSourceCapabilities = defineDriverCapabilities("file", { files: true, revision: false, meta: false }, {
+  meta: "An inline file has no metadata. Pass `path` to read a local file with its metadata.",
+  revision: "An inline file has no revision.",
+})
+
 export function file<const TKey extends string = string>(input: FileSourceInput<TKey>): SingleFileSource<TKey> {
   const options = normalizeFileSourceOptions(input)
   const key = sourceKey(options)
   const mediaType = Object.hasOwn(options, "mediaType") && options.mediaType ? options.mediaType : lookup(key)
   return {
     name: "file",
-    capabilities: fileSourceCapabilities,
+    capabilities: Object.hasOwn(options, "path") && options.path ? fileSourceCapabilities : inlineFileSourceCapabilities,
     key,
     async getKeys() {
       return [key]

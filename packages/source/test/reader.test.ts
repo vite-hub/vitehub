@@ -109,10 +109,11 @@ describe("direct Source readers", () => {
 
   it("reports capabilities and returns SOURCE_OPERATION_UNSUPPORTED for the operations that a Source lacks", async () => {
     const reader = useSource(file({ workspacePath: "guide/start.md", content: "# Start" }))
-    await expect(reader.capabilities()).resolves.toEqual([undefined, { files: true, meta: true, revision: false }])
+    await expect(reader.capabilities()).resolves.toEqual([undefined, { files: true, meta: false, revision: false }])
+    await expect(reader.meta("guide/start.md")).resolves.toMatchObject([{ code: "SOURCE_OPERATION_UNSUPPORTED", data: { operation: "meta" } }, undefined])
     await expect(reader.revision()).resolves.toMatchObject([{
       code: "SOURCE_OPERATION_UNSUPPORTED",
-      data: { driver: "file", operation: "revision", reason: "A local file has no revision. Each reader reads the file as it is now." },
+      data: { driver: "file", operation: "revision", reason: "An inline file has no revision." },
     }, undefined])
 
     const records = useSource(defineSource({
@@ -135,6 +136,20 @@ describe("direct Source readers", () => {
     expect(first).toEqual({ items: [{ key: "a.md", type: "file" }, { key: "b.md", type: "file" }], cursor: "b.md" })
     await expect(reader.list("", { cursor: first?.cursor ?? undefined, limit: 2 })).resolves.toEqual([undefined, { items: [{ key: "c.md", type: "file" }], cursor: null }])
     await expect(reader.list("", { limit: 0 })).resolves.toMatchObject([{ code: "SOURCE_FAILED" }, undefined])
+  })
+
+  it("pages keys that compare equal in the locale", async () => {
+    const keys = ["caf\u00e9.md", "cafe\u0301.md"]
+    const reader = useSource(defineSource({
+      name: "accents",
+      async getKeys() { return keys },
+      async getItem(key: string) { return { key, content: key } },
+    }))
+
+    const [, first] = await reader.list("", { limit: 1 })
+    const [, second] = await reader.list("", { cursor: first?.cursor ?? undefined, limit: 1 })
+    expect([...first?.items ?? [], ...second?.items ?? []].map(entry => entry.key).sort()).toEqual([...keys].sort())
+    expect(second?.cursor).toBeNull()
   })
 
   it("pins one revision for concurrent operations and refreshes with another reader", async () => {

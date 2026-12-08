@@ -60,6 +60,10 @@ export function createSource(source: Source, context?: Partial<SourceContext>) {
 
 const maxListLimit = 1000
 
+function compareKeys(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 function customCapabilities(source: Source): SourceCapabilities {
   return defineDriverCapabilities(source.name, { files: true, revision: Boolean(source.resolveRevision), meta: Boolean(source.getMeta) }, {
     files: `The Source "${source.name}" reads the content of its items. An item without content fails with SOURCE_FAILED.`,
@@ -149,9 +153,9 @@ export function openSource(load: () => Source | Promise<Source>, name: string, c
       result.set(key, { key, type: "file" })
     }
 
-    const entries = [...result.values()].sort((left, right) => left.key.localeCompare(right.key))
+    const entries = [...result.values()].sort((left, right) => compareKeys(left.key, right.key))
     const cursor = options?.cursor
-    const start = cursor === undefined ? 0 : entries.findIndex(entry => entry.key.localeCompare(cursor) > 0)
+    const start = cursor === undefined ? 0 : entries.findIndex(entry => compareKeys(entry.key, cursor) > 0)
     const items = start === -1 ? [] : entries.slice(start, start + limit)
     const last = items.at(-1)
     return { items, cursor: last && start + limit < entries.length ? last.key : null }
