@@ -12,6 +12,13 @@ export const channelsRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "agent/channels", name: "ignored", fix: "Import `ignored` from `vite-hub/channels`.", importOnly: true },
   { kind: "removed-export", module: "agent/channels", name: "rejected", fix: "Import `rejected` from `vite-hub/channels`.", importOnly: true },
   { kind: "removed-export", module: "agent/channels", name: "retryLater", fix: "Import `retryLater` from `vite-hub/channels`.", importOnly: true },
+  { kind: "removed-export", module: "agent/server", name: "drainDeferredWebhookAdmissions", fix: "Import `drainDeferredWebhookAdmissions` from `vite-hub/channels/server`.", importOnly: true },
+  { kind: "removed-export", module: "agent/server", name: "webhookQueueShutdown", fix: "Import `webhookQueueShutdown` from `vite-hub/channels/server`.", importOnly: true },
+  { kind: "removed-export", module: "agent/server", name: "DrainDeferredWebhookAdmissionsOptions", fix: "Import the type from `vite-hub/channels/server`.", importOnly: true },
+  { kind: "removed-export", module: "agent/server", name: "DrainDeferredWebhookAdmissionsResult", fix: "Import the type from `vite-hub/channels/server`.", importOnly: true },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0593", to: ["CHANNEL_WEBHOOK_QUEUE_DELIVERY_INVALID"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0594", to: ["CHANNEL_WEBHOOK_QUEUE_STOPPED"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0776", to: ["CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID", "AGENT_R0776"] },
   ...[
     "BlueskyAdapterOptions",
     "BlueskyChannelAdapter",
