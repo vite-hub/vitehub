@@ -189,6 +189,15 @@ describe("browser error ingest", () => {
     expect((await handler.fetch(post(report))).status).toBe(204)
   })
 
+  it("counts the addresses of one IPv6 /64 network as one client", async () => {
+    const handler = createBrowserErrorsHandler(() => 0)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const from = (clientAddress: string) => Object.assign(post(report), { context: { clientAddress } })
+    for (let index = 0; index < 20; index++) expect((await handler.fetch(from(`2001:db8:1:2::${index + 1}`))).status).toBe(204)
+    expect((await handler.fetch(from("2001:db8:1:2:ffff::1"))).status).toBe(429)
+    expect((await handler.fetch(from("2001:db8:1:3::1"))).status).toBe(204)
+  })
+
   it("removes queries from the path and from URLs in the text, and cuts each field", () => {
     expect(parseBrowserErrorReport({
       ...report,
