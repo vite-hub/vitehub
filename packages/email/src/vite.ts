@@ -142,7 +142,6 @@ interface InternalEmailVitePluginOptions {
   hosting?: string
   importBase?: string
   runtimeEnvImport?: string
-  workflowDriver?: string
 }
 
 function isRuntimeEnvEntry(value: unknown): value is { default?: unknown, secret: boolean, source: Record<string, unknown> } {
@@ -340,6 +339,7 @@ function renderConfiguredEmailDefinitionModule(
   const devDriver = remoteDriver.length ? "createRemoteDriver" : "createProviderDriver"
   return [
     `import createDriver from ${JSON.stringify(driverImport)}`,
+    `import * as driverModule from ${JSON.stringify(driverImport)}`,
     `import { resolveServerEnv${cloudflare ? ", runWithCloudflareEnv" : ""} } from ${JSON.stringify(runtimeEnvImport)}`,
     ...(checkProvider ? [`import { getViteHubTestMode } from ${JSON.stringify(resolvePackageImport("@vite-hub/runtime/internal/test-mode"))}`] : []),
     `export { emailPreview, renderEmailTemplate } from ${JSON.stringify(previewImport)}`,
@@ -361,6 +361,7 @@ function renderConfiguredEmailDefinitionModule(
     `globalThis[Symbol.for(${JSON.stringify(emailCaptureKey)})] = ${dev ? outbox !== undefined : JSON.stringify("build")}`,
     `export const outboxRuntimeId = ${JSON.stringify(outbox?.runtimeId ?? "disabled")}`,
     "export const definition = {",
+    "  capabilities: Reflect.get(driverModule, \"capabilities\"),",
     outbox
       ? `  driver: () => createEmailDevOutboxDriver({ deliver: ${remote}, driver: ${devDriver}, limit: ${outbox.limit}, provider: ${JSON.stringify(definition.driver)}, runtimeId: ${JSON.stringify(outbox.runtimeId)} }),`
       : `  driver: ${devDriver},`,
@@ -651,7 +652,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       if (smtp && cloudflare) {
         throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "smtp" })
       }
-      vercel = hosting === "vercel" || internalOptions.workflowDriver === "vercel"
+      vercel = hosting === "vercel"
       contributeServerEnv(config, "email", emailServerEnv(configured.options))
       updateTemplateRoots(resolveEmailProjectRoot(config))
       if (cloudflare && configureNitroCloudflareWorkers(config as Record<string, unknown>, cloudflareEmail)) addedEmailBinding = true

@@ -1,6 +1,7 @@
 import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { databaseRenames } from "./database.ts"
+import { emailRenames } from "./email.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { rateLimitRenames } from "./rate-limit.ts"
@@ -32,6 +33,7 @@ export const renames: readonly RenameRow[] = [
   ...blobRenames,
   ...browserRenames,
   ...databaseRenames,
+  ...emailRenames,
   ...kvRenames,
   ...queueRenames,
   ...rateLimitRenames,

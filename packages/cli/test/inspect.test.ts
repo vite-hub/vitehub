@@ -768,6 +768,22 @@ describe("vitehub inspect capabilities", () => {
     }
   })
 
+  it("prints the flags and reasons of every Email driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("email")
+    const result = await run(rootDir, ["inspect", "capabilities", "email", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(Object.keys(byDriver).sort()).toEqual(["cloudflare", "log", "resend", "smtp"])
+    expect(byDriver.cloudflare.flags).toMatchObject({ multipleRecipients: false, scheduledAt: false })
+    expect(byDriver.cloudflare.reasons.multipleRecipients).toContain("one envelope recipient")
+    expect(byDriver.resend.flags).toMatchObject({ idempotencyKey: true, scheduledAt: true })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("prints reuse and warmStart of every Sandbox Task driver as JSON", async () => {
     const rootDir = await createTempDir()
     await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
@@ -818,6 +834,6 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: blob, browser, database, kv, queue, rate-limit, sandbox, sandbox-task, schedule, shell, workflow")
+    expect(result.stderr).toContain("Available primitives: blob, browser, database, email, kv, queue, rate-limit, sandbox, sandbox-task, schedule, shell, workflow")
   })
 })

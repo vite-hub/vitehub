@@ -63,7 +63,7 @@ describe("Email development outbox output", () => {
     const file = join(root, "public-email-server.mjs")
     await build({
       bundle: true,
-      entryPoints: [resolve("src/index.ts")],
+      stdin: { contents: `export { email } from ${JSON.stringify(resolve("src/index.ts"))}\nexport { emailOutboxRuntimeId } from ${JSON.stringify(resolve("src/runtime/console.ts"))}`, loader: "ts", resolveDir: process.cwd() },
       format: "esm",
       outfile: file,
       packages: "external",

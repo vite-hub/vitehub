@@ -46,6 +46,10 @@ describe("vitehub/no-removed-apis: rate-limit", () => {
         "  return decision",
         "}",
         "export const pass = (request: Request) => checkRateLimit(request, \"api\", { key: \"a\" })",
+        "export const store = async (request: Request) => {",
+        "  const result = await checkRateLimit(request, \"api\", { key: \"a\" })",
+        "  return result[1]",
+        "}",
       ),
     })).toEqual([])
   })

@@ -83,10 +83,35 @@ describe("vitehub/no-removed-apis: workspace", () => {
         "  const ws = useWorkspace(\"docs\")",
         "  return ws.fs.readFile(path)",
         "}",
+        "export const store = async (path: string) => {",
+        "  const ws = useWorkspace(\"docs\")",
+        "  const result = await ws.fs.readFile(path)",
+        "  const [error, data] = result",
+        "  let existence",
+        "  existence = await ws.fs.exists(path)",
+        "  return error ? null : [data, existence[1]]",
+        "}",
+        "export const fallback = async (cached: [undefined, string] | undefined, path: string) => {",
+        "  const ws = useWorkspace(\"docs\")",
+        "  const [, data] = cached ?? await ws.fs.readFile(path)",
+        "  return data",
+        "}",
         "export const local = async (fs: { exists(path: string): Promise<boolean> }) => {",
         "  if (await fs.exists(\"a\")) return 1",
         "}",
       ),
     })).toEqual([])
+  })
+
+  it.each(["enabled && await ws.fs.exists(path)", "enabled || await ws.fs.exists(path)", "enabled && (fallback || await ws.fs.exists(path))"])("reports a Workspace tuple tested in %s", async (condition) => {
+    expect(await codes(noRemovedApis, {
+      "server/api/notes.ts": lines(
+        "import { useWorkspace } from \"vite-hub/workspace\"",
+        "export const read = async (enabled: boolean, fallback: boolean, path: string) => {",
+        "  const ws = useWorkspace(\"docs\")",
+        `  if (${condition}) return null`,
+        "}",
+      ),
+    })).toEqual(["VHUB0033"])
   })
 })

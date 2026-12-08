@@ -4,6 +4,8 @@ import type { ViteHubConsoleRecord } from "@vite-hub/internal/console"
 import type { ViteHubDefinitionField } from "@vite-hub/internal/inspect"
 import type { EmailOutboxDelivery, EmailOutboxMessage } from "./outbox.ts"
 
+export { outboxRuntimeId as emailOutboxRuntimeId } from "#vitehub/email/definition"
+
 export type { EmailOutboxAttachment, EmailOutboxDelivery, EmailOutboxMessage } from "./outbox.ts"
 
 /** One row of `vitehub email outbox list`. Bodies, headers, and attachments are not included. */
