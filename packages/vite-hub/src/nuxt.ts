@@ -1387,7 +1387,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   })
   const nitro3ExternalLists = new WeakMap<object, readonly unknown[]>()
+  let incomingNitroConfig: Record<string, unknown> | undefined
+  nuxt.hook?.("build:before", async () => {
+    if (nuxt.options.dev || !incomingNitroConfig) return
+    await applyNitroConfig(replayPlugins, mergeConfig({}, incomingNitroConfig), nuxt, projectRoot, () => {})
+  })
   nuxt.hook?.("nitro:config", async (config) => {
+    incomingNitroConfig = mergeConfig({}, config)
     if (consoleUrl !== undefined) config.replace = { ...isRecord(config.replace) ? config.replace : {}, ...consoleUrlDefine }
     const previousExternalList = nitro3ExternalLists.get(config)
     if (previousExternalList && config.noExternals === previousExternalList) config.noExternals = false
