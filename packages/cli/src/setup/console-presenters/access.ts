@@ -14,7 +14,7 @@ function listText({ invites, sessions }: ConsoleAccessList): string {
   return `${people}\n\n${open}\n`
 }
 
-type RevokeName = "access.comments-revoke-access" | "access.comments-revoke-invite" | "access.site-revoke-invite" | "access.site-revoke-session"
+type RevokeName = "access.comments-revoke-access" | "access.comments-revoke-invite" | "access.site-revoke-invite"
 
 const revoked = (name: RevokeName, what: string): ConsolePresenter => async (call) => {
   const result = await callConsole(call, name)
@@ -45,5 +45,8 @@ export const presenters: ConsolePresenters = {
     return write(call, result, `Open this link on the other device before ${result.expiresAt}. It works once:\n${result.url}\n`)
   },
   "access.site-revoke-invite": revoked("access.site-revoke-invite", "invite"),
-  "access.site-revoke-session": revoked("access.site-revoke-session", "pass"),
+  "access.site-revoke-session": async (call) => {
+    const result = await callConsole(call, "access.site-revoke-session")
+    return write(call, result, "Revoked the pass. The browser keeps access until its app cookie expires, up to 12 hours.\n")
+  },
 }
