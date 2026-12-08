@@ -33,7 +33,7 @@ describe("inbound webhook check", () => {
     await expect(checkInboundWebhook([source], post(), { context: undefined }))
       .resolves.toEqual({ verified: false, reason: "header-missing", source, header: "x-hub-signature-256" })
     await expect(checkInboundWebhook([source], post(), { context: undefined, allowUnsigned: true }))
-      .resolves.toEqual({ verified: true })
+      .resolves.toEqual({ verified: true, unsigned: true })
   })
 
   it("rejects a missing custom verifier header without calling the verifier", async () => {
@@ -55,7 +55,7 @@ describe("inbound webhook check", () => {
     await expect(checkInboundWebhook([{}], post(), { context: undefined }))
       .resolves.toMatchObject({ verified: false, reason: "unconfigured" })
     await expect(checkInboundWebhook([{ secret: false }], post(), { context: undefined }))
-      .resolves.toMatchObject({ verified: true })
+      .resolves.toMatchObject({ verified: true, unsigned: true })
   })
 
   it("gives the caller context to secret functions and verifiers", async () => {
