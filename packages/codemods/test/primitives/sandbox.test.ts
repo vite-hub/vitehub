@@ -41,4 +41,36 @@ describe("primitives: sandbox", () => {
       "",
     ].join("\n"))
   })
+  it("renames the files namespace of a Sandbox handle and its session to fs", () => {
+    const code = [
+      "import { useSandbox } from \"vite-hub/sandbox\"",
+      "const sandbox = useSandbox()",
+      "await sandbox.files.readFile(\"a\")",
+      "await sandbox.files.read(\"a\")",
+      "await useSandbox(\"b\").files.writeFile(\"a\", \"b\")",
+      "const { files } = sandbox",
+      "const [error, session] = await sandbox.open()",
+      "await session.files.list(\".\")",
+      "const other = { files: [] }",
+      "other.files.push(1)",
+      "const inbox = { files: { read() {}, list() {} } }",
+      "inbox.files.list()",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useSandbox } from \"vite-hub/sandbox\"",
+      "const sandbox = useSandbox()",
+      "await sandbox.fs.readFile(\"a\")",
+      "await sandbox.fs.readFile(\"a\")",
+      "await useSandbox(\"b\").fs.writeFile(\"a\", \"b\")",
+      "const { fs: files } = sandbox",
+      "const [error, session] = await sandbox.open()",
+      "await session.fs.list(\".\")",
+      "const other = { files: [] }",
+      "other.files.push(1)",
+      "const inbox = { files: { readFile() {}, list() {} } }",
+      "inbox.files.list()",
+      "",
+    ].join("\n"))
+  })
 })

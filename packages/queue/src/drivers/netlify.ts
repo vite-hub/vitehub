@@ -56,7 +56,7 @@ export async function createNetlifyQueueClient(provider: NetlifyQueueDriverOptio
   }
 
   return {
-    provider: "netlify",
+    driver: "netlify",
     native: client,
     event,
     async send(payload, options) {

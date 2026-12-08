@@ -8,7 +8,7 @@ icon: i-lucide-globe
 ---
 
 Use Cloudflare Browser Run when a Worker needs a remote browser. You call each
-Browser Definition (one browser operation in a file) with `runBrowser()`.
+Browser Definition (one browser operation in a file) with `useBrowser(name).run()`.
 
 First, create the `page-html` operation and its POST route in
 [Run your first Browser Definition](/docs/browser/get-started). You need a
