@@ -27,7 +27,7 @@ export async function confirmLocalExtensions(connection: CDPBrowserConnection, c
       const { targetId } = await lease.client.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })
       try {
         const { page } = await attachCDPPage({ ...lease.client, preferredTargetId: targetId })
-        await page.goto("chrome://extensions/", { timeoutMs })
+        await page.goto("chrome://extensions/", { timeout: `${timeoutMs}ms` })
         const extensions = await page.evaluate(readExtensions)
         const loaded = Array.isArray(extensions)
           ? extensions.flatMap(extension => isRecord(extension) && extension.state === "ENABLED" && typeof extension.path === "string" ? [resolve(extension.path)] : [])

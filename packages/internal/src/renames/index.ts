@@ -1,14 +1,17 @@
 import { blobRenames } from "./blob.ts"
+import { browserRenames } from "./browser.ts"
 import { databaseRenames } from "./database.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
+import { scheduleRenames } from "./schedule.ts"
+import { shellRenames } from "./shell.ts"
 import { workflowRenames } from "./workflow.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
 
-export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedErrorCode, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
+export type { ContextField, NumberDuration, NumberUnit, RemovedExport, RemovedMethod, RemovedOption, RenamedErrorCode, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
   ...kvRenames,
@@ -17,7 +20,10 @@ export const renames: readonly RenameRow[] = [
   ...blobRenames,
   ...sandboxRenames,
   ...sandboxTaskRenames,
+  ...shellRenames,
   ...databaseRenames,
+  ...scheduleRenames,
+  ...browserRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

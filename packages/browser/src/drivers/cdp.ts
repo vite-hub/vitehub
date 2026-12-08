@@ -4,6 +4,7 @@ import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
+import { cdpBrowserCapabilities } from "../internal/capabilities.ts"
 import { attachManagedCDP } from "../internal/connections.ts"
 import { withBrowserTimeout } from "../internal/timeout.ts"
 
@@ -135,6 +136,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
   const headers = readTokenHeaders(options.token)
   let nextSession = 0
   return {
+    capabilities: cdpBrowserCapabilities,
     features: {
       liveHandoff: false,
     },

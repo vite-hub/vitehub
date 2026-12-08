@@ -502,9 +502,13 @@ export interface WorkflowDefinitionRegistry {
 
 export interface DiscoveredWorkflowDefinition {
   agentIdentity?: string
+  /** Name of the Vite plugin that contributed the definition through `vitehub.workflows`. */
+  contributor?: string
   /** The absolute path of the file that default-exports the definition. It is not the `run` function. */
   handler: string
   name: string
-  source?: "agent-workflow" | "agent-workflow-recovery" | "inline" | "server-workflows" | "vite-suffix"
+  /** Why the plugin contributed the definition. */
+  reason?: string
+  source?: "agent-workflow" | "agent-workflow-recovery" | "inline" | "server-workflows" | "vite-plugin-contribution" | "vite-suffix"
   sourceRootDir?: string
 }

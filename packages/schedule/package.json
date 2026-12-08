@@ -36,6 +36,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
@@ -46,22 +51,22 @@
       "import": "./dist/os.js",
       "default": "./dist/os.js"
     },
-    "./runtime": {
+    "./internal/runtime": {
       "types": "./dist/runtime.d.ts",
       "import": "./dist/runtime.js",
       "default": "./dist/runtime.js"
     },
-    "./runtime/kv": {
+    "./internal/runtime/kv": {
       "types": "./dist/runtime/kv.d.ts",
       "import": "./dist/runtime/kv.js",
       "default": "./dist/runtime/kv.js"
     },
-    "./runtime/process": {
+    "./internal/runtime/process": {
       "types": "./dist/runtime/process.d.ts",
       "import": "./dist/runtime/process.js",
       "default": "./dist/runtime/process.js"
     },
-    "./runtime/static": {
+    "./internal/runtime/static": {
       "types": "./dist/runtime/static.d.ts",
       "import": "./dist/runtime/static.js",
       "default": "./dist/runtime/static.js"
@@ -80,6 +85,7 @@
     "test": "vp run --cache -t @vite-hub/schedule#build && vp test"
   },
   "dependencies": {
+    "@standard-schema/spec": "catalog:runtime",
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "cron-schedule": "catalog:workflow",

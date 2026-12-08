@@ -23,7 +23,7 @@ describe("Schedule Console runtime records", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-startable-console-"))
     roots.push(root)
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ handler: () => {}, manual: true })\n")
+    await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {}, manual: true })\n")
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     const reminder = records.find(record => record.id === "definition:reminder")
     expect(reminder).toMatchObject({ cells: { manual: "Disabled", timing: "Started by code" }, runnable: false })
@@ -35,7 +35,7 @@ describe("Schedule Console runtime records", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-console-"))
     roots.push(root)
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "brief.ts"), "const zone = 'Europe/Madrid'\nexport default defineSchedule({ cron: '15 6 * * 1-5', timeZone: zone, handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "brief.ts"), "const zone = 'Europe/Madrid'\nexport default defineSchedule({ cron: '15 6 * * 1-5', timeZone: zone, run: () => {} })\n", "utf8")
     const [built] = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     expect(built!.fields).toContainEqual({ label: "Time zone", value: "Not a static string" })
 
@@ -43,7 +43,7 @@ describe("Schedule Console runtime records", () => {
     const cron = ["15", "6", "*", "*", "1-5"].join(" ")
     const controller = await installProcessScheduleRuntime({
       intervalMs: 60_000,
-      registry: { brief: async () => defineSchedule({ cron, handler: () => {}, timeZone: zone }) },
+      registry: { brief: async () => defineSchedule({ cron, run: () => {}, timeZone: zone }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
     try {
@@ -60,7 +60,7 @@ describe("Schedule Console runtime records", () => {
 
   it("shows UTC for a Schedule without a time zone", async () => {
     const controller = await installProcessScheduleRuntime({
-      registry: { report: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler: () => {} }) }) },
+      registry: { report: async () => ({ default: defineSchedule({ cron: "0 9 * * *", run: () => {} }) }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
     try {
@@ -78,8 +78,8 @@ describe("Schedule Console runtime records", () => {
   it("reads the scheduled snapshot without loading the registry again", async () => {
     const handler = vi.fn()
     const load = vi.fn()
-      .mockResolvedValueOnce(defineSchedule({ cron: "0 8 * * *", handler, timeZone: "Europe/Madrid" }))
-      .mockResolvedValue(defineSchedule({ cron: "0 9 * * *", handler, timeZone: "UTC" }))
+      .mockResolvedValueOnce(defineSchedule({ cron: "0 8 * * *", run: handler, timeZone: "Europe/Madrid" }))
+      .mockResolvedValue(defineSchedule({ cron: "0 9 * * *", run: handler, timeZone: "UTC" }))
     const controller = await installProcessScheduleRuntime({
       now: () => new Date("2026-07-15T06:00:00.000Z"),
       registry: { report: load },
@@ -103,7 +103,7 @@ describe("Schedule Console runtime records", () => {
   })
 
   it("keeps the build-time records for a registry without a Process Runtime", async () => {
-    const load = vi.fn(async () => defineSchedule({ cron: "0 9 * * *", handler: () => {} }))
+    const load = vi.fn(async () => defineSchedule({ cron: "0 9 * * *", run: () => {} }))
     setScheduleRuntimeRegistry({ report: load })
     expect(await readScheduleConsoleRecords()).toEqual([])
     expect(load).not.toHaveBeenCalled()
@@ -111,13 +111,13 @@ describe("Schedule Console runtime records", () => {
 
   it("restores the active snapshot when a replacement runtime fails to install", async () => {
     const controller = await installProcessScheduleRuntime({
-      registry: { report: async () => defineSchedule({ cron: "0 9 * * *", handler: () => {} }) },
+      registry: { report: async () => defineSchedule({ cron: "0 9 * * *", run: () => {} }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
     try {
       const expected = await readScheduleConsoleRecords()
       await expect(installProcessScheduleRuntime({
-        registry: { invalid: async () => ({ cron: "bad", handler: () => {} }) },
+        registry: { invalid: async () => ({ cron: "bad", run: () => {} }) },
         scheduleRunStore: createMemoryScheduleRunStore(),
       })).rejects.toThrow("five-field cron expression")
       expect(await readScheduleConsoleRecords()).toEqual(expected)
@@ -129,7 +129,7 @@ describe("Schedule Console runtime records", () => {
 
   it("keeps the active snapshot while a replacement loads and reconciles", async () => {
     const controller = await installProcessScheduleRuntime({
-      registry: { report: async () => defineSchedule({ cron: "0 9 * * *", handler: () => {}, timeZone: "Europe/Madrid" }) },
+      registry: { report: async () => defineSchedule({ cron: "0 9 * * *", run: () => {}, timeZone: "Europe/Madrid" }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
     const expected = await readScheduleConsoleRecords()
@@ -148,7 +148,7 @@ describe("Schedule Console runtime records", () => {
     const installing = installProcessScheduleRuntime({
       registry: { replacement: async () => {
         await loading
-        return defineSchedule({ cron: "0 10 * * *", handler: () => {} })
+        return defineSchedule({ cron: "0 10 * * *", run: () => {} })
       } },
       scheduleRunStore,
     })
@@ -178,12 +178,12 @@ describe("Schedule Console runtime records", () => {
 
   it.each(["previous", "replacement"] as const)("keeps only live snapshots when closing the %s controller first", async (first) => {
     const controller = await installProcessScheduleRuntime({
-      registry: { report: async () => defineSchedule({ cron: "0 9 * * *", handler: () => {} }) },
+      registry: { report: async () => defineSchedule({ cron: "0 9 * * *", run: () => {} }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
     const previous = await readScheduleConsoleRecords()
     const replacement = await installProcessScheduleRuntime({
-      registry: { replacement: async () => defineSchedule({ cron: "0 10 * * *", handler: () => {} }) },
+      registry: { replacement: async () => defineSchedule({ cron: "0 10 * * *", run: () => {} }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
     try {
@@ -227,7 +227,7 @@ describe("Schedule operations during Process Runtime installation", () => {
     }
     const installation = installProcessScheduleRuntime({
       catchUpMs: 120_000,
-      registry: { brief: async () => defineSchedule({ cron: "* * * * *", handler: () => {} }) },
+      registry: { brief: async () => defineSchedule({ cron: "* * * * *", run: () => {} }) },
       scheduleRunStore: store,
     })
 

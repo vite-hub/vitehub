@@ -1,4 +1,5 @@
 import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunContext } from "../types.ts"
+import { resolveAttemptPolicy, runAttempts } from "./attempts.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
 import { createScheduleError, invalidScheduleValueDetails } from "../errors.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
@@ -8,9 +9,10 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
 import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
-import { isScheduleDate, scheduleIdempotencyKey, validateScheduledAt } from "./date.ts"
+import { isScheduleDate, validateScheduledAt } from "./date.ts"
 import { cronWithWeekdayNames, isScheduleDue, latestCronMinute } from "./due.ts"
 import { isLoggedScheduleError, logScheduleRun, rememberLoggedScheduleError } from "./log.ts"
+import { toRunId } from "./run-id.ts"
 import { startedSchedulesTickName } from "./started-name.ts"
 
 export { cronWithWeekdayNames }
@@ -42,7 +44,7 @@ export interface ExecuteMatchingStaticSchedulesOptions {
 }
 
 export interface ExecuteCloudflareStaticSchedulesOptions {
-  /** Runs each due Schedule. Pass the recording `executeStaticSchedule()` of `@vite-hub/schedule/runtime`. */
+  /** Runs each due Schedule. Pass the recording `executeStaticSchedule()` of `@vite-hub/schedule/internal/runtime`. */
   run?: ExecuteMatchingStaticSchedulesOptions["run"]
   /** Cron per Schedule name that the host registered in place of the Definition's cron. */
   cronOverrides?: Readonly<Record<string, string>>
@@ -83,11 +85,6 @@ const intrinsicNativeErrorIsError = (() => {
     return undefined
   }
 })()
-
-export interface StaticScheduleRun extends ScheduleRunContext {
-  cron: string
-  scheduleId: string
-}
 
 export function missingScheduleDefinitionError(name: string): Error {
   return scheduleErrorDiagnostics.SCHEDULE_R0034({ message: `Missing schedule definition: ${name}` })
@@ -179,34 +176,30 @@ export function isTimeZoneWakeDue(definition: ScheduleDefinition & { cron: strin
 }
 
 export function createStaticScheduleRun(
-  options: Omit<ExecuteStaticScheduleOptions, "definition" | "waitUntil"> & { waitUntil: NonNullable<ExecuteStaticScheduleOptions["waitUntil"]> },
-): StaticScheduleRun {
+  options: Omit<ExecuteStaticScheduleOptions, "definition" | "waitUntil"> & { attempt: number, signal: AbortSignal, waitUntil: NonNullable<ExecuteStaticScheduleOptions["waitUntil"]> },
+): ScheduleRunContext {
   const scheduledAt = validateScheduledAt(options.scheduledAt)
   return {
-    cron: options.cron,
-    id: `run_${options.name}_${scheduledAt.toISOString()}`,
-    idempotencyKey: scheduleIdempotencyKey(options.name, scheduledAt),
-    scheduleId: options.name,
+    attempt: options.attempt,
+    id: toRunId("static", options.name, scheduledAt),
+    payload: undefined,
     scheduledAt,
+    signal: options.signal,
     waitUntil: options.waitUntil,
   }
 }
 
 export async function executeStaticSchedule(options: ExecuteStaticScheduleOptions): Promise<unknown> {
   const scheduledAt = validateScheduledAt(options.scheduledAt)
-  const execute = () => runInRunScopes(() => runWithScheduleWaitUntil(
-    async (waitUntil) => {
-      const run = createStaticScheduleRun({ ...options, scheduledAt, waitUntil })
-      try {
-        return await options.definition.handler(run)
-      }
-      catch (error) {
-        await emitRunFailed({ event: "schedule.failed", schedule: run.scheduleId, runId: run.id, error: toRunFailedError(error), failedAt: new Date().toISOString() })
-        throw error
-      }
-    },
-    options.waitUntil,
-  ))
+  const execute = async () => {
+    const runId = toRunId("static", options.name, scheduledAt)
+    return await runAttempts(resolveAttemptPolicy(options.definition), async ({ attempt, signal }) => await runInRunScopes(() => runWithScheduleWaitUntil(
+      waitUntil => options.definition.run(createStaticScheduleRun({ ...options, attempt, scheduledAt, signal, waitUntil })),
+      options.waitUntil,
+    )), async (_attempt, error, final) => {
+      if (final) await emitRunFailed({ event: "schedule.failed", schedule: options.name, runId, error: toRunFailedError(error), failedAt: new Date().toISOString() })
+    })
+  }
   if (options.name === startedSchedulesTickName) return await execute()
   const run = { name: options.name, source: "static" as const, scheduledAt }
   const startedAt = performance.now()
@@ -415,8 +408,8 @@ function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition
   return isRecord(value)
     && Object.hasOwn(value, "cron")
     && typeof value.cron === "string"
-    && Object.hasOwn(value, "handler")
-    && typeof value.handler === "function"
+    && Object.hasOwn(value, "run")
+    && typeof value.run === "function"
 }
 
 export function unwrapScheduleDefinition(loaded: unknown): (ScheduleDefinition & { cron: string }) | undefined {

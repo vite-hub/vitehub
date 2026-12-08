@@ -101,7 +101,7 @@ describe("discoverScheduleDefinitions", () => {
     const rootDir = await createTempDir("vitehub-schedule-ignore-inline-id-")
     await writeFile(
       join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule({ cron: '0 9 * * *', handler: () => {}, id: 'reports/daily' } as never)\n",
+      "export default defineSchedule({ cron: '0 9 * * *', run: () => {}, id: 'reports/daily' } as never)\n",
       "utf8",
     )
 
@@ -115,12 +115,12 @@ describe("discoverScheduleDefinitions", () => {
     const rootDir = await createTempDir("vitehub-schedule-manual-opt-in-")
     await writeFile(
       join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule({ cron: '0 9 * * *', handler: () => {}, manual: true /* manual runs */ })\n",
+      "export default defineSchedule({ cron: '0 9 * * *', run: () => {}, manual: true /* manual runs */ })\n",
       "utf8",
     )
     await writeFile(
       join(rootDir, "weekly.schedule.ts"),
-      "export default defineSchedule({ cron: '0 9 * * 1', handler: () => {}, manual: true // manual runs\n})\n",
+      "export default defineSchedule({ cron: '0 9 * * 1', run: () => {}, manual: true // manual runs\n})\n",
       "utf8",
     )
 
@@ -137,7 +137,7 @@ describe("discoverScheduleDefinitions", () => {
     const rootDir = await createTempDir("vitehub-schedule-handler-url-")
     await writeFile(
       join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule({ cron: '0 9 * * *', handler: () => fetch('https://example.com'), manual: true })\n",
+      "export default defineSchedule({ cron: '0 9 * * *', run: () => fetch('https://example.com'), manual: true })\n",
       "utf8",
     )
 
@@ -150,7 +150,7 @@ describe("discoverScheduleDefinitions", () => {
 
   it("rejects a literal cron that is not five fields", async () => {
     const rootDir = await createTempDir("vitehub-schedule-six-field-cron-")
-    await writeFile(join(rootDir, "daily.schedule.ts"), "export default defineSchedule({ cron: '0 0 9 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(rootDir, "daily.schedule.ts"), "export default defineSchedule({ cron: '0 0 9 * * *', run: () => {} })\n", "utf8")
 
     expect(() => discoverScheduleDefinitions({ rootDir })).toThrow(expect.objectContaining({ code: "SCHEDULE_C0002" }))
   })
@@ -159,7 +159,7 @@ describe("discoverScheduleDefinitions", () => {
     const rootDir = await createTempDir("vitehub-schedule-manual-generic-opt-in-")
     await writeFile(
       join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule<string>({ cron: '0 9 * * *', handler: () => 'ok', manual: true })\n",
+      "export default defineSchedule<string>({ cron: '0 9 * * *', run: () => 'ok', manual: true })\n",
       "utf8",
     )
 
@@ -175,7 +175,7 @@ describe("discoverScheduleDefinitions", () => {
     const rootDir = await createTempDir("vitehub-schedule-manual-arrow-generic-opt-in-")
     await writeFile(
       join(rootDir, "daily.schedule.ts"),
-      "export default defineSchedule<{ f: (x: string) => string }>({ cron: '0 9 * * *', handler: () => 'ok', manual: true })\n",
+      "export default defineSchedule<{ f: (x: string) => string }>({ cron: '0 9 * * *', run: () => 'ok', manual: true })\n",
       "utf8",
     )
 
@@ -191,7 +191,7 @@ describe("discoverScheduleDefinitions", () => {
     const rootDir = await createTempDir("vitehub-schedule-manual-parenthesized-opt-in-")
     await writeFile(
       join(rootDir, "daily.schedule.ts"),
-      "export default ((defineSchedule({ cron: '0 9 * * *', handler: () => 'ok', manual: true })))\n",
+      "export default ((defineSchedule({ cron: '0 9 * * *', run: () => 'ok', manual: true })))\n",
       "utf8",
     )
 
@@ -210,7 +210,7 @@ describe("discoverScheduleDefinitions", () => {
       [
         "export default defineSchedule({",
         "  cron: '0 9 * * *',",
-        "  handler: () => /}/.test('x'),",
+        "  run: () => /}/.test('x'),",
         "  manual: true,",
         "})",
       ].join("\n"),
@@ -230,9 +230,9 @@ describe("discoverScheduleDefinitions", () => {
     await writeFile(
       join(rootDir, "daily.schedule.ts"),
       [
-        "// export default defineSchedule({ cron: '0 8 * * *', handler: () => {}, manual: true })",
-        "const docs = \"export default defineSchedule({ cron: '0 8 * * *', handler: () => {}, manual: true })\"",
-        "export default defineSchedule({ cron: '0 9 * * *', handler: () => {}, manual: false })",
+        "// export default defineSchedule({ cron: '0 8 * * *', run: () => {}, manual: true })",
+        "const docs = \"export default defineSchedule({ cron: '0 8 * * *', run: () => {}, manual: true })\"",
+        "export default defineSchedule({ cron: '0 9 * * *', run: () => {}, manual: false })",
       ].join("\n"),
       "utf8",
     )

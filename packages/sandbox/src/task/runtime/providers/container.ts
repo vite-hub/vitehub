@@ -1,5 +1,5 @@
 import type { Sandbox, SandboxOpenOptions } from '../../../index.ts'
-import { containerCapabilities } from '../../../capabilities.ts'
+import { containerTaskCapabilities } from '../../capabilities.ts'
 import type { SandboxNetworkPolicy } from '../../../internal/network-policy.ts'
 import type { VercelSandboxNetworkPolicy } from '../../../vercel.ts'
 import { createContainerRuntime, defaultContainerImage } from '../../../internal/container.ts'
@@ -35,7 +35,7 @@ export async function resolveContainerTaskSandbox(options: { provider?: Containe
     ...(size.memory === undefined ? {} : { memory: Math.round(size.memory) }),
   })
   return {
-    capabilities: containerCapabilities,
+    capabilities: containerTaskCapabilities,
     check: async (signal) => {
       try {
         await runtime.check(signal)

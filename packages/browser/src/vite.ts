@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { normalize, relative, resolve } from "node:path"
+import { dirname, join, normalize, relative, resolve } from "node:path"
 
 import { unwrapExpression, walk } from "@vite-hub/internal/build/ast-walk"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
@@ -31,14 +32,12 @@ export { discoverBrowserDefinitions } from "./discovery.ts"
 
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { Plugin, ResolvedConfig } from "vite"
-import type { BrowserEngine, BrowserHostDriver } from "./types.ts"
+import type { BrowserHostDriver } from "./types.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 export interface BrowserOptions {
   /** The Cloudflare Browser Run binding. */
   binding?: string
-  /** The Browser Run engine. */
-  engine?: BrowserEngine
   /** Use the Cloudflare Browser Run binding in dev, not a local Chromium. */
   remote?: boolean
 }
@@ -95,14 +94,13 @@ const browserWranglerConfigOwnership = {
 
 function resolveOptions(options: BrowserOptions | false | undefined): Required<BrowserOptions> {
   const binding = options && options.binding || "BROWSER"
-  const engine = !options ? "kitesurf" : options.engine ?? "kitesurf"
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(binding)) {
     throw browserErrorDiagnostics.BROWSER_B0001({ message: "[vitehub:browser] Browser binding must be a valid Cloudflare binding name." })
   }
-  if (engine !== "chromium" && engine !== "kitesurf") {
-    throw browserErrorDiagnostics.BROWSER_B0002({ message: "[vitehub:browser] Browser engine must be \"chromium\" or \"kitesurf\"." })
+  if (options && Object.hasOwn(options, "engine")) {
+    throw browserErrorDiagnostics.BROWSER_B0002({ message: "[vitehub:browser] `browser: { engine }` was removed. Browser Run picks the engine for each session." })
   }
-  return { binding, engine, remote: Boolean(options && options.remote) }
+  return { binding, remote: Boolean(options && options.remote) }
 }
 
 /**
@@ -171,6 +169,16 @@ function configureNitroBrowser(value: unknown, options: Required<BrowserOptions>
   }
 }
 
+function hasPackage(root: string, name: string): boolean {
+  let directory = resolve(root)
+  while (true) {
+    if (existsSync(join(directory, "node_modules", name, "package.json"))) return true
+    const parent = dirname(directory)
+    if (parent === directory) return false
+    directory = parent
+  }
+}
+
 function isBrowserDefinitionUpdate(file: string, projectRoot: string, serverDirs: string[] | undefined): boolean {
   const normalized = normalize(file).replace(/\\/g, "/")
   if (/\.browser\.(?:c|m)?[jt]s$/i.test(normalized)) return true
@@ -234,14 +242,13 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     const config = enabled ? {
       binding: resolvedOptions.binding,
       driver,
-      engine: resolvedOptions.engine,
       ...(host ? { host } : {}),
     } : {}
     const cloudflare = enabled && driver === "cloudflare"
     const workerBuild = cloudflare && building
     return [
       ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
-      cloudflare && resolvedOptions.engine === "chromium"
+      cloudflare && hasPackage(projectRoot, "@cloudflare/playwright")
         ? "export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"
         : "export const loadCloudflarePlaywright = undefined",
       enabled && !cloudflare

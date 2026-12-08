@@ -57,7 +57,7 @@ async function nitroInventory(consoleOptions: true | ConsoleOptions): Promise<{ 
     "server/comments.ts": "import { defineComments } from 'vite-hub/comments'\nexport default defineComments({ authorize: () => true })\n",
     "server/connections-actor.ts": "export default () => ({ id: 'owner' })\n",
     "server/console-authorize.ts": "export default () => true\n",
-    "server/schedules/daily.ts": "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n",
+    "server/schedules/daily.ts": "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
   })
   const resolved = await resolveConfig({
     configFile: false,

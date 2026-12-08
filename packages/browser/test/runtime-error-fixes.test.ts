@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { createBrowser } from "../src/client.ts"
 import { browserErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { localBrowser } from "../src/providers/local.ts"
+import { localBrowser } from "../src/drivers/local.ts"
 import { defineBrowser } from "../src/runtime.ts"
 
 type RuntimeErrorCode = Extract<keyof typeof browserErrorDiagnostics, `BROWSER_R${string}`>
@@ -25,9 +25,9 @@ describe("Browser runtime error fixes", () => {
     }))
   })
 
-  it("names `driver` for the former provider option of createBrowser()", () => {
+  it("asks for `driver` when createBrowser() gets the former provider option", () => {
     expect(() => createBrowser({ provider: localBrowser({ executablePath: "/usr/bin/chromium" }) } as never)).toThrow(expect.objectContaining({
-      code: "BROWSER_RENAMED_PROVIDER_KEY",
+      code: "BROWSER_R0004",
       fix: expect.stringContaining("`createBrowser({ driver:"),
     }))
   })
@@ -40,7 +40,7 @@ describe("Browser runtime error fixes", () => {
   })
 
   it("names the startupTimeout range", () => {
-    expect(() => localBrowser({ executablePath: "/usr/bin/chromium", startupTimeout: 0 })).toThrow(expect.objectContaining({
+    expect(() => localBrowser({ executablePath: "/usr/bin/chromium", startupTimeout: "0ms" })).toThrow(expect.objectContaining({
       code: "BROWSER_R0008",
       fix: expect.stringContaining("`startupTimeout` of `localBrowser()`"),
     }))
@@ -57,7 +57,7 @@ describe("Browser runtime error fixes", () => {
     const handler = async () => "title"
     expect(() => defineBrowser(handler as never)).toThrow(expect.objectContaining({
       code: "BROWSER_DEFINITION_INVALID",
-      message: "`defineBrowser(handler)` was removed.",
+      message: "`defineBrowser()` expects one object with `handler`.",
       fix: expect.stringContaining("defineBrowser({ viewport: { width: 1280, height: 800 }, handler:"),
     }))
   })

@@ -96,6 +96,23 @@ describe("primitives", () => {
     ])
   })
 
+  it("reports the Browser table", async () => {
+    const cwd = await createApp({
+      "server/browsers/page.ts": [
+        "import { defineBrowser, runBrowserAction } from \"vite-hub/browser\"",
+        "export default defineBrowser({ handler: async (input, { browser }) => browser.run(\"pdf\", input) })",
+        "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
+        "",
+      ].join("\n"),
+      "server/browsers/alias.ts": "import { defineBrowser } from \"vite-hub/browser\"\nexport default defineBrowser({ async handler(input, context) { return await context.browser.run(\"pdf\", input) } })\n",
+      "server/api/unrelated.ts": "import { useBrowser } from \"vite-hub/browser\"\nexport const go = (browser: { run(): void }) => browser.run()\nexport const shot = () => useBrowser().pdf(\"https://example.com\")\n",
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`runBrowserAction` no longer exists in `vite-hub/browser`")
+    expect(run.result.followUps.filter(followUp => followUp.message.includes("`browser.run()` no longer exists in `vite-hub/browser`")).map(followUp => followUp.file).sort()).toEqual(["server/browsers/alias.ts", "server/browsers/page.ts"])
+  })
+
   it("renames the Blob error codes and lists the codes that split", () => {
     const code = [
       "export function status(error: { code: string }) {",
@@ -154,6 +171,57 @@ describe("primitives", () => {
     const run = await runCodemod("primitives", { cwd, dryRun: true })
     expect(run.result.edits[0]?.after).toContain("{ timeout: \"5s\" }")
     expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`resolveSandbox` no longer exists in `vite-hub/sandbox`")
+  })
+
+  it("applies the Shell table", async () => {
+    const cwd = await createApp({
+      "server/api/search.ts": [
+        "import { createShellRuntime } from \"vite-hub/shell\"",
+        "export const shell = (driver) => createShellRuntime({ driver })",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`createShellRuntime` no longer exists in `vite-hub/shell`")
+    expect(messages).toContain("`dispose()` is `close()`")
+  })
+
+  it("applies the Schedule table", async () => {
+    const cwd = await createApp({
+      "server/api/report.ts": [
+        "import { runSchedule } from \"vite-hub/schedule\"",
+        "export const run = () => runSchedule(\"report\")",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`runSchedule` no longer exists in `vite-hub/schedule`")
+  })
+
+  it("renames handler and the removed context fields of the Schedule table", () => {
+    const code = [
+      "import { defineSchedule } from \"vite-hub/schedule\"",
+      "export const a = defineSchedule({ cron: \"0 0 * * *\", async handler(context) { send(context.idempotencyKey, context.runId, context.scheduledAt, context.target) } })",
+      "export const b = defineSchedule({ handler: ({ idempotencyKey, attemptId: attempt }) => idempotencyKey })",
+      "export const c = (context) => context.runId",
+      "",
+    ].join("\n")
+    const result = planRenames("a.ts", code, renames)
+    expect(result?.after).toBe([
+      "import { defineSchedule } from \"vite-hub/schedule\"",
+      "export const a = defineSchedule({ cron: \"0 0 * * *\", async run(context) { send(context.idempotencyKey, context.id, context.scheduledAt, context.target) } })",
+      "export const b = defineSchedule({ run: ({ idempotencyKey, attemptId: attempt }) => idempotencyKey })",
+      "export const c = (context) => context.runId",
+      "",
+    ].join("\n"))
+    const idempotencyKey = "The context of `defineSchedule({ run })` no longer has `idempotencyKey`. To keep the same dedupe key, build it from the Schedule name and `scheduledAt`, such as `` `schedule:report:${scheduledAt.toISOString()}` ``. `id` is the run ID, and each manual run gets a new one."
+    expect(result?.followUps.map(followUp => followUp.message)).toEqual([
+      idempotencyKey,
+      "The context of `defineSchedule({ run })` no longer has `target`. Use the Schedule name, the file name under `server/schedules/`.",
+      idempotencyKey,
+      "The context of `defineSchedule({ run })` no longer has `attemptId`. Read `id` for the run and `attempt` for the attempt number, which starts at `1`.",
+    ])
   })
 
   it("does nothing for an app that is already current", async () => {

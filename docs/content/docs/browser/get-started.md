@@ -138,7 +138,7 @@ Keep a page open, take screenshots, and run browser actions.
 :::
 
 :::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/browser/configure"}
-Configure the binding, session engine, and remote mode.
+Configure the binding and remote mode, and read what each driver can do.
 :::
 
 :::card{title="Limits and errors" icon="i-lucide-triangle-alert" to="/docs/browser/limits-and-errors"}
