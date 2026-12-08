@@ -5,7 +5,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
 
 import type { OperationContext } from "@vite-hub/internal/operations"
-import type { AnyContentCollection, ContentDocumentStatus } from "./collections-types.ts"
+import type { AnyContentCollection, ContentDocumentStatus, ContentWriteOptions } from "./collections-types.ts"
 import type { ContentAction, ContentDocumentsRuntime } from "./index.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
@@ -42,6 +42,8 @@ const errorStatus = new Map([
   ["CONTENT_R0021", 409],
   ["CONTENT_R0022", 424],
   ["CONTENT_R0069", 400],
+  ["CONTENT_RENAME_SCHEDULED", 409],
+  ["CONTENT_RENAME_TARGET_EXISTS", 409],
   ["WORKSPACE_CONFLICT", 409],
 ])
 
@@ -112,6 +114,14 @@ export function guard(content: ContentOperationsRuntime, context: OperationConte
 
 export function modelSurface(context: OperationContext): boolean {
   return context.surface === "agent" || context.surface === "mcp"
+}
+
+export function leaseOption(lease: "override" | undefined, context: OperationContext): Pick<ContentWriteOptions, "lease"> {
+  if (lease === undefined) return {}
+  if (modelSurface(context) && !context.overrideLeases) {
+    throw withStatus(contentErrorDiagnostics.CONTENT_FORBIDDEN({}), 403, "Tell the person you work for who is editing it, and try again after they finish. A developer allows overrides with operations({ overrideLeases: true }).")
+  }
+  return { lease }
 }
 
 export async function write<T>(context: OperationContext, work: () => Promise<T>): Promise<T> {

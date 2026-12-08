@@ -8,12 +8,13 @@ import * as v from "valibot"
 import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dispatchContentRender } from "./preview.ts"
+import { renameOperation } from "./operations-rename.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
-import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, limit, metadata, modelSurface, notFound, optionalText, readableCollections, ref, selected, statusesOf, text, titleOf, withStatus, write } from "./operation-helpers.ts"
+import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, ref, selected, statusesOf, text, titleOf, withStatus, write } from "./operation-helpers.ts"
 
-import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
+import type { AnyOperation } from "@vite-hub/internal/operations"
 import type {
   AnyContentCollection,
   ContentDocumentState,
@@ -86,14 +87,6 @@ async function renderPage(request: Request): Promise<Response | undefined> {
 
 
 
-
-function leaseOption(lease: "override" | undefined, context: OperationContext): Pick<ContentWriteOptions, "lease"> {
-  if (lease === undefined) return {}
-  if (modelSurface(context) && !context.overrideLeases) {
-    throw withStatus(contentErrorDiagnostics.CONTENT_FORBIDDEN({}), 403, "Tell the person you work for who is editing it, and try again after they finish. A developer allows overrides with operations({ overrideLeases: true }).")
-  }
-  return { lease }
-}
 
 const expectations = v.pipe(v.array(expectation), v.minLength(1))
 
@@ -597,6 +590,7 @@ const publish = defineOperation({
           if (entry.state === "published" || !readable.has(entry.id)) continue
           const document: ContentDevPublishResult["documents"][number] = { change: pendingChange[entry.state], collection: entry.collection, digest: entry.draft, id: entry.id }
           if (entry.issues) document.issues = entry.issues
+          if (entry.renamedFrom !== undefined) document.renamedFrom = entry.renamedFrom
           documents.push(document)
         }
       }
@@ -812,4 +806,4 @@ const check = defineOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]
+export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]

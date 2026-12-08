@@ -123,6 +123,8 @@ The Console's new-document form offers each glob's folder and builds the path th
 Adding a glob can change existing ids. Ids are relative to the folder all globs share, so a glob in another folder moves that folder up: `posts/**/*.md` has ids like `hello`, but `['posts/**/*.md', 'news/*.md']` has ids like `posts/hello`. Schedules, saved `expect` entries, and links with ids then point at other documents. Ids stay the same when the new glob is inside the current folder, such as `['posts/**/*.md', 'posts/archive/**/*.md']`. Otherwise, change the collection `url` so URLs stay the same, publish or cancel pending schedules first, and expect each document's history under its new id.
 ::
 
+To change the id of one document, use [`rename()`](/docs/content/server-api#rename) or `vitehub content rename`. Its history then follows the old id.
+
 ### Find the document of a page
 
 `content.resolve(path)` finds the document a page shows, for example for an Edit button. It returns `{ collection, id }`, or `null`.

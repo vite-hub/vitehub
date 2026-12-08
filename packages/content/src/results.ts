@@ -112,6 +112,16 @@ export interface ContentDevRemoveResult {
   id: string
 }
 
+/** The document at its new `id` on the draft, and the old id it moved `from`. */
+export interface ContentDevRenameResult {
+  collection: string
+  id: string
+  from: string
+  path: string
+  digest: string
+  revision: string
+}
+
 export interface ContentDevStatusResult {
   documents: ContentDocumentStatus[]
 }

@@ -31,6 +31,7 @@ import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
 import { mergeContentDocument } from "./merge.ts"
 import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./sessions.ts"
 import { publishBranchPrefix } from "./source-access.ts"
+import { followCursor, pendingRenames, readFollowCursor, revisionDocuments, revisionEntry } from "./renames.ts"
 
 import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
@@ -283,6 +284,9 @@ export interface ContentWriteOptions {
   sourceDigest?: string
 }
 
+/** Options of `rename()`. `message` defaults to `Rename posts/old to posts/new`. */
+export type ContentRenameOptions = Pick<ContentWriteOptions, "ifDigest" | "lease" | "message" | "metadata" | "session">
+
 /**
  * - `draft`: saved but never published.
  * - `published`: the draft and the published version match.
@@ -325,6 +329,10 @@ export interface ContentDocumentStatus {
    * `{ es: 'stale', fr: 'missing' }`. Only source locale documents that exist on the draft have it.
    */
   translations?: Record<string, ContentTranslationState>
+  /** The id this draft document had before an unpublished `rename()`. The old id has `renamedTo`. */
+  renamedFrom?: string
+  /** The id that an unpublished `rename()` moved this deleted document to. */
+  renamedTo?: string
 }
 
 export interface ContentStatusOptions {
@@ -379,6 +387,8 @@ export interface ContentPublishedDocument {
   /** The locale of the document, in a collection with `locales`. */
   locale?: string
   change: "add" | "update" | "delete"
+  /** The old id of a document that `rename()` moved. That id is in the same publish with `change: "delete"`. */
+  renamedFrom?: string
 }
 
 /**
@@ -508,6 +518,12 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
   save(id: string, input: ContentSaveInput<ContentFieldsInput<TFields>>, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /** Delete a document from the `draft` ref. It stays published until the next publish. */
   remove(id: string, options?: ContentWriteOptions): Promise<void>
+  /**
+   * Move a document and its translations to another id in one `draft` revision. The published page keeps the old id
+   * until the next publish. Throws `CONTENT_RENAME_TARGET_EXISTS` when the draft has `to`, and `CONTENT_RENAME_SCHEDULED`
+   * while a schedule publishes `id`. `ifDigest` is the source locale draft digest.
+   */
+  rename(id: string, to: string, options?: ContentRenameOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /** Save the version of a document from an earlier revision as the new draft. */
   restore(id: string, revision: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /** Compare one document on `draft` and `published`. Null when it exists on neither. */
@@ -725,17 +741,6 @@ function assertRef(ref: unknown, fallback: ContentRef): ContentRef {
   }
   // SAFETY: Membership in contentRefs proves the literal.
   return ref as ContentRef
-}
-
-function revisionDocuments(revision: WorkspaceRevision): unknown[] {
-  const content: unknown = revision.metadata?.content
-  const documents: unknown = content !== null && Object(content) === content ? Reflect.get(Object(content), "documents") : undefined
-  return Array.isArray(documents) ? documents.filter(document => document !== null && Object(document) === document) : []
-}
-
-function revisionTouches(revision: WorkspaceRevision, collection: string, id: string, locale?: string, sourceLocale?: string): boolean {
-  return revisionDocuments(revision).some(document => Reflect.get(Object(document), "collection") === collection && Reflect.get(Object(document), "id") === id
-    && (Reflect.get(Object(document), "locale") ?? sourceLocale) === locale)
 }
 
 function draftBases(revision: WorkspaceRevision | null | undefined): Record<string, string | null> | undefined {
@@ -1120,16 +1125,17 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     published: OpenedRevision | undefined,
     draftHead: WorkspaceRevision | null,
     opened: OpenedRevision | undefined,
-    path: string,
-    current: string | null,
+    touched: Record<string, string | null>,
     reviewed: string | null | undefined,
   ): Promise<{ bases: Record<string, string | null>, synced?: string }> {
     const next: Record<string, string | null> = {}
     for (const [carried, base] of Object.entries(await trackedDraftBases(draftHead, published))) {
       if ((opened?.files.get(carried) ?? null) !== (published?.files.get(carried) ?? null)) next[carried] = base
     }
-    if (reviewed !== undefined) next[path] = reviewed
-    else if (!Object.hasOwn(next, path)) next[path] = current
+    for (const [path, current] of Object.entries(touched)) {
+      if (reviewed !== undefined) next[path] = reviewed
+      else if (!Object.hasOwn(next, path)) next[path] = current
+    }
     const synced = draftHead ? draftSynced(draftHead) : opened?.revision.id
     return { bases: next, ...(synced ? { synced } : {}) }
   }
@@ -1716,9 +1722,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     async function commitDocument(
       id: string,
       path: string,
-      change: { text: string, digest: string, data: Record<string, unknown>, body: string, issues?: ContentFieldIssue[] | undefined, derivedFrom?: ContentDerivedFrom | undefined } | { delete: true },
+      change: { text: string, digest: string, data: Record<string, unknown>, body: string, issues?: ContentFieldIssue[] | undefined, derivedFrom?: ContentDerivedFrom | undefined } | { delete: true } | { to: string },
       writeOptions: ContentWriteOptions,
-      action: "save" | "remove" | "restore",
+      action: "save" | "remove" | "restore" | "rename",
       locale: string | undefined,
     ): Promise<IndexedDocument | undefined> {
       if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== null && String(writeOptions.ifDigest) !== writeOptions.ifDigest) {
@@ -1734,8 +1740,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         throw contentErrorDiagnostics.CONTENT_WRITE_LEASE_INVALID()
       }
       const documents = [{ collection: name, id, ...localeKey(locale) }]
-      const metadata = writeMetadata(writeOptions.metadata, { action, documents })
-      const message = writeOptions.message ?? `${action[0]!.toUpperCase()}${action.slice(1)} ${name}/${id}${locale !== sourceLocale ? ` (${locale})` : ""}`
+      const message = writeOptions.message ?? ("to" in change ? `Rename ${name}/${id} to ${name}/${change.to}` : `${action[0]!.toUpperCase()}${action.slice(1)} ${name}/${id}${locale !== sourceLocale ? ` (${locale})` : ""}`)
       const translation = locale !== sourceLocale
       if (writeOptions.lease !== "override" && !translation) {
         const holder = await sessions.holder(sessionCollection, id, writeOptions.session)
@@ -1777,21 +1782,24 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
               actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
             })
           }
-          if ("delete" in change && current === null) throw contentNotFound(name, id)
-          if (!("delete" in change) && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
+          if (!("text" in change) && current === null) throw contentNotFound(name, id)
+          if ("text" in change && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
             const parsed = await parseEntry(opened, { path, digest: current })
             if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
           }
-          const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, path, current, writeOptions.ifPublishedDigest)
+          const moved = "to" in change && opened ? await renameChanges(opened, id, change.to) : undefined
+          const touched = moved?.touched ?? { [path]: current }
+          const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
+          const changed = moved?.documents ?? documents
           try {
             revision = await contentWrites.run("write", () => retained.commit({
               ref: "draft",
               ifHead: head?.id ?? null,
               ...(writeOptions.ifPublishedDigest !== undefined ? { ifHeads: { [baseRef ?? "published"]: publishedHead?.id ?? null } } : {}),
               ...(!head && base && baseRef !== undefined ? { startFrom: base.id } : {}),
-              changes: "delete" in change ? { delete: [path] } : { put: { [path]: change.text } },
+              changes: moved?.changes ?? ("text" in change ? { put: { [path]: change.text } } : { delete: [path] }),
               message,
-              metadata: recorded ? writeMetadata(writeOptions.metadata, { action, documents, ...recorded }) : metadata,
+              metadata: writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded }),
             }))
           }
           catch (error) {
@@ -1804,7 +1812,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           if (writeOptions.session !== undefined) await sessions.renew(sessionCollection, id, writeOptions.session)
           await refreshLiveRoom(id, writeOptions.session)
         }
-        if ("delete" in change) return
+        if (!("text" in change)) return
         texts.set(change.digest, change.text)
         return documentOf(id, { path, digest: change.digest }, change, revision, revision.createdAt, locale)
       }
@@ -1889,6 +1897,38 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       await commitDocument(id, pathFor(id, locale), { delete: true }, writeOptions, "remove", locale)
     }
 
+    /** Moves each locale of a document to `to`, and points the `derivedFrom` of its translations at the moved source. */
+    async function renameChanges(opened: OpenedRevision, id: string, to: string) {
+      const all = (locales ?? [undefined]).map(locale => ({ locale, from: pathFor(id, locale), target: pathFor(to, locale) }))
+      if (all.some(move => opened.files.has(move.target))) throw contentErrorDiagnostics.CONTENT_RENAME_TARGET_EXISTS({ collection: name, id: to })
+      const moves = all.filter(move => opened.files.has(move.from))
+      const source = { from: pathFor(id, sourceLocale), target: pathFor(to, sourceLocale) }
+      const put: Record<string, string> = {}
+      const touched: Record<string, string | null> = {}
+      for (const { from, target } of moves) {
+        const text = await readText(opened, from)
+        const file = parseDocumentFile(text, format)
+        const derivedFrom = "frontmatter" in file ? derivedFromOf(file.frontmatter) : undefined
+        put[target] = "frontmatter" in file && derivedFrom?.path === source.from
+          ? renderDocumentFile({ ...file.frontmatter, derivedFrom: { ...derivedFrom, path: source.target } }, file.body, format)
+          : text
+        touched[from] = opened.files.get(from) ?? null
+        touched[target] = null
+      }
+      const entries = (renamed: string, extra: { renamedFrom?: string }) => moves.map(move => ({ collection: name, id: renamed, ...localeKey(move.locale), ...extra }))
+      return { changes: { put, delete: moves.map(move => move.from) }, documents: [...entries(to, { renamedFrom: id }), ...entries(id, {})], touched }
+    }
+
+    async function rename(id: string, to: string, renameOptions: ContentRenameOptions = {}): Promise<IndexedDocument> {
+      const path = pathFor(id)
+      pathFor(to)
+      const schedule = await supportsScheduling() ? (await schedules.documentSchedules()).get(contentScheduleKey(name, id)) : undefined
+      if (schedule && schedule.status !== "failed") throw contentErrorDiagnostics.CONTENT_RENAME_SCHEDULED({ collection: name, id, schedule: schedule.id })
+      await commitDocument(id, path, { to }, renameOptions, "rename", sourceLocale)
+      // SAFETY: The rename commit put the document at `to` on the draft.
+      return (await get(to, { ref: "draft" }))!
+    }
+
     async function restore(id: string, revision: string, writeOptions: ContentWriteOptions = {}): Promise<IndexedDocument> {
       const locale = localeOf(writeOptions.locale)
       const path = pathFor(id, locale)
@@ -1931,6 +1971,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
       const draftEntries = draft.opened ? entries(draft.opened.files, locale) : new Map<string, CollectionEntry>()
       const publishedEntries = published.opened ? entries(published.opened.files, locale) : new Map<string, CollectionEntry>()
+      const renamedFrom = await draftRenames(name, [...draftEntries.keys()].filter(key => !publishedEntries.has(key)), new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))))
+      const renamedTo = new Map([...renamedFrom].map(([to, from]) => [from, to]))
       const issueCounts = new Map<string, number>()
       const counted = id === undefined ? [...draftEntries] : draftEntries.has(id) ? [[id, draftEntries.get(id)!] as const] : []
       if (draft.opened) await parseEntries(draft.opened, counted.map(([, entry]) => entry))
@@ -1980,6 +2022,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         if (conflicts.has(documentId)) status.conflict = { base: conflicts.get(documentId) ?? null }
         const states = translations.get(documentId)
         if (states) status.translations = states
+        const from = renamedFrom.get(documentId)
+        if (from !== undefined) status.renamedFrom = from
+        const to = renamedTo.get(documentId)
+        if (to !== undefined) status.renamedTo = to
         return status
       }
       if (id !== undefined) return statusOf(id)
@@ -2044,7 +2090,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     else {
       const components = (definition.kind === "documents" ? definition.components : undefined) ?? {}
       const singularLabel = definition.kind === "documents" ? definition.singularLabel : undefined
-      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, restore, status }
+      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, restore, status }
     }
 
     let warnedUrl = false
@@ -2272,11 +2318,19 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       if (invalid.length) throw contentInvalidDocuments("publish", invalid)
       if (!documents.length) return { revision: null, documents: [] }
+      for (const collection of new Set(documents.map(document => document.collection))) {
+        const ids = (change: ContentPublishedDocument["change"]) => documents.flatMap(document => document.collection === collection && document.change === change ? [document.id] : [])
+        const renamed = await draftRenames(collection, ids("add"), new Set(ids("delete")))
+        for (const document of documents) {
+          const from = document.collection === collection && document.change === "add" ? renamed.get(document.id) : undefined
+          if (from !== undefined) document.renamedFrom = from
+        }
+      }
       const commitMessage = publishOptions.message ?? `Publish ${documents.length} Content document${documents.length === 1 ? "" : "s"}`
       const commitMetadata = writeMetadata(publishOptions.metadata, {
         action: "publish",
         draft: draftHead.id,
-        documents: documents.map(({ collection, id, locale }) => ({ collection, id, ...(locale === undefined ? {} : { locale }) })),
+        documents: documents.map(({ collection, id, locale, renamedFrom }) => ({ collection, id, ...(locale === undefined ? {} : { locale }), ...(renamedFrom === undefined ? {} : { renamedFrom }) })),
         ...(schedule ? { schedule } : {}),
       })
       /** Commit the changes to `published`, or to a branch with a pull request into it. */
@@ -2453,7 +2507,21 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const page = await retained.list({ ref: "published", path: runtime.pathFor(touched, locale), limit, cursor: revisionOptions.cursor })
       return { revisions: page.revisions, ...(page.cursor ? { cursor: page.cursor } : {}), scanned: page.revisions.length }
     }
-    return await scanRevisions(revisionOptions, revision => revisionTouches(revision, runtime.name, touched, locale, runtime.locales?.[0]))
+    const followed = readFollowCursor(revisionOptions.cursor)
+    let tracked = followed?.id ?? touched
+    const result = await scanRevisions(followed ? { ...revisionOptions, cursor: followed.cursor } : revisionOptions, (revision) => {
+      const entry = revisionEntry(revision, runtime.name, tracked, locale, runtime.locales?.[0])
+      if (typeof entry?.renamedFrom === "string") tracked = entry.renamedFrom
+      return entry !== undefined
+    })
+    return result.cursor && tracked !== touched ? { ...result, cursor: followCursor(result.cursor, tracked) } : result
+  }
+
+  /** Pending renames of one collection: each added draft id that a rename moved from an id the draft deleted, to that old id. */
+  async function draftRenames(collection: string, added: readonly string[], deleted: ReadonlySet<string>): Promise<Map<string, string>> {
+    if (!added.length || !deleted.size) return new Map()
+    const retained = await history()
+    return await pendingRenames(cursor => retained.list({ ref: "draft", limit: 100, cursor }), collection, added, deleted, maxRevisionScan)
   }
 
   /** Revisions that Content wrote for documents of a defined collection, such as saves and publishes. */
