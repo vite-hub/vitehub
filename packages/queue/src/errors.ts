@@ -61,6 +61,25 @@ export function queueBatchOptionsError(provider: QueueDriver, capabilities: Queu
   }
 }
 
+interface QueueDedupeTimes {
+  dedupeSeconds?: number
+  retentionSeconds?: number
+}
+
+/**
+ * The errors of `dedupeFor` before any provider call: it needs a key, and Vercel holds a key for at most 24 hours and no
+ * longer than `retention`.
+ */
+export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: "vercel"): ResultError<"QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG"> | undefined
+export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: QueueDriver): ResultError<"QUEUE_DEDUPE_NEEDS_KEY"> | undefined
+export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: QueueDriver): ResultError<"QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG"> | undefined {
+  if (times.dedupeSeconds === undefined) return
+  if (options.idempotencyKey === undefined) return queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY()
+  if (rules === "vercel" && (times.dedupeSeconds > 24 * 60 * 60 || times.dedupeSeconds > (times.retentionSeconds ?? Number.POSITIVE_INFINITY))) {
+    return queueErrorDiagnostics.QUEUE_DEDUPE_WINDOW_TOO_LONG({ driver: "vercel", max: "24 hours or the `retention` of the job" })
+  }
+}
+
 export function queueIdempotencyPrerequisiteError(options: QueueEnqueueOptions, provider: QueueDriver, hasDefaultDatabase = false) {
   if (provider === "cloudflare" && !hasDefaultDatabase && options.idempotencyKey !== undefined) {
     return queueErrorDiagnostics.QUEUE_IDEMPOTENCY_NEEDS_DATABASE()

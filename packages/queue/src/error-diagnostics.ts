@@ -12,6 +12,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue }: { queue: string }) => `This worker lost the claim of a running "${queue}" job, so another worker can run it. ViteHub aborted the job's signal and failed this attempt, and the attempt's staged writes are dropped.`,
       fix: "Keep the event loop free and the jobs database reachable, so the worker renews the claim in time. Pass `job.signal` to `fetch()` and other calls, so they stop when the claim is lost. Delivery is at least once, so make side effects safe to repeat.",
     },
+    QUEUE_DEDUPE_NEEDS_KEY: {
+      why: "A send has `dedupeFor` but no `idempotencyKey`. The window belongs to a key, so there is nothing to hold. ViteHub sent nothing.",
+      fix: "Add an `idempotencyKey` to the send, such as `capture:example.com`, or remove `dedupeFor`.",
+    },
+    QUEUE_DEDUPE_WINDOW_TOO_LONG: {
+      why: ({ driver, max }: { driver: string, max: string }) => `The ${driver} driver holds an \`idempotencyKey\` for at most ${max}, and the send asks for a longer \`dedupeFor\`. ViteHub sent nothing.`,
+      fix: "Send with a shorter `dedupeFor`, and a `retention` that is at least as long as it. For a longer window, use a driver that keeps keys in your database: `postgres` or Cloudflare with a Default Database.",
+    },
     QUEUE_DELAY_TOO_LONG: {
       why: ({ driver, max, queue }: { driver: string, max: string, queue: string }) => `A "${queue}" job asked for a \`delay\` longer than the ${max} that the ${driver} driver keeps. ViteHub sent nothing.`,
       fix: "Send with a shorter `delay`, or start a Workflow and call `step.sleep()` for a longer wait. `useQueue(name).capabilities.delay.max` is the longest delay of the driver.",

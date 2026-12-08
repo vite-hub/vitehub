@@ -416,6 +416,56 @@ describe("local queue client", () => {
     expect((await engine.status()).queues.welcome?.pending).toBe(1)
   })
 
+  describe("dedupeFor", () => {
+    afterEach(() => vi.useRealTimers())
+
+    it("keeps a key taken after the job has run, until the window ends", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"))
+      const handler = vi.fn(async () => {})
+      const engine = engineFor({ welcome: { run: handler } })
+      const client = createLocalQueueClient(engine, "welcome")
+
+      const [, first] = await client.send({ n: 1 }, { dedupeFor: "24h", idempotencyKey: "capture:a.com" })
+      await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+
+      vi.setSystemTime(new Date("2026-01-01T23:00:00Z"))
+      const [, again] = await client.send({ n: 2 }, { idempotencyKey: "capture:a.com" })
+      expect(again?.messageId).toBe(first?.messageId)
+      const [, otherKey] = await client.send({ n: 3 }, { dedupeFor: "24h", idempotencyKey: "capture:b.com" })
+      expect(otherKey?.messageId).not.toBe(first?.messageId)
+
+      vi.setSystemTime(new Date("2026-01-02T00:00:01Z"))
+      const [, next] = await client.send({ n: 4 }, { dedupeFor: "24h", idempotencyKey: "capture:a.com" })
+      expect(next?.messageId).not.toBe(first?.messageId)
+      await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(3))
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+    })
+
+    it("keeps the window after a restart and forgets it on clear()", async () => {
+      const first = engineFor({ welcome: { run: async () => {} } })
+      const [, sent] = await createLocalQueueClient(first, "welcome").send({}, { dedupeFor: "1h", idempotencyKey: "k" })
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+      first.close()
+
+      const second = engineFor({ welcome: { run: async () => {} } })
+      const client = createLocalQueueClient(second, "welcome")
+      expect((await client.send({}, { idempotencyKey: "k" }))[1]?.messageId).toBe(sent?.messageId)
+      await second.clear()
+      expect((await client.send({}, { idempotencyKey: "k" }))[1]?.messageId).not.toBe(sent?.messageId)
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+    })
+
+    it("needs an idempotencyKey and a duration", async () => {
+      const client = createLocalQueueClient(engineFor({}), "welcome")
+      expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
+      // @ts-expect-error A number is not a Duration.
+      expect((await client.send({}, { dedupeFor: 60, idempotencyKey: "k" }))[0]).toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+      expect(await storedJobs()).toEqual([])
+    })
+  })
+
   it("rejects options that only a hosted provider has", async () => {
     const client = createLocalQueueClient(engineFor({}), "welcome")
 

@@ -454,6 +454,26 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(other?.messageId).not.toBe(first?.messageId)
   })
 
+  it("keeps a key taken for dedupeFor after the job has run, until the window ends", async () => {
+    const producer = engine({ table: table() })
+    const client = createPostgresQueueClient(producer, "jobs")
+    const [, first] = await client.send({ n: 1 }, { dedupeFor: "1h", idempotencyKey: "capture:a.com" })
+    await producer.clear()
+    expect(await producer.jobs()).toHaveLength(0)
+
+    const [, again] = await client.send({ n: 2 }, { idempotencyKey: "capture:a.com" })
+    expect(again?.messageId).toBe(first?.messageId)
+    expect(await producer.jobs()).toHaveLength(0)
+    const [, other] = await client.send({ n: 3 }, { dedupeFor: "1h", idempotencyKey: "capture:b.com" })
+    expect(other?.messageId).not.toBe(first?.messageId)
+
+    await sql!.unsafe(`update "${tables.at(-1)}_dedupe" set until = now() - interval '1 second'`)
+    const [, next] = await client.send({ n: 4 }, { dedupeFor: "1h", idempotencyKey: "capture:a.com" })
+    expect(next?.messageId).not.toBe(first?.messageId)
+    expect(await producer.jobs()).toHaveLength(2)
+    expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
+  })
+
   it("pages jobs with a cursor, keeps jobs created at the same time once, and ends without a cursor", async () => {
     const producer = engine({ table: table() })
     const client = createPostgresQueueClient(producer, "jobs")
