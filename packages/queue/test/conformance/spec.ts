@@ -11,7 +11,7 @@ import type { QueueConformanceHost } from "./host.ts"
 const TEST_TIMEOUT = 20_000
 
 interface Delivery {
-  enqueuedAt?: string
+  enqueuedAt?: Date
   id: string
   payload: unknown
   queue: string
@@ -163,7 +163,7 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         await host.queue("conformance").send({ order: 5 })
         const found = (await delivered("conformance", 1)).at(-1)
         if (!host.behavior.enqueuedAt) return expect(found?.enqueuedAt).toBeUndefined()
-        expect(Date.parse(found?.enqueuedAt ?? "")).toBeGreaterThanOrEqual(before)
+        expect((found?.enqueuedAt ?? new Date(Number.NaN)).getTime()).toBeGreaterThanOrEqual(before)
       }, TEST_TIMEOUT)
 
       it("gives run() the schema output", async () => {

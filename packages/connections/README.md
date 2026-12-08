@@ -62,6 +62,8 @@ Typed catalog methods and `useConnection().fetch()` can send the Connection toke
 
 An actor that only uses the provider's MCP endpoint can have the `"mcp"` preset instead of a rule object: `access: { "agent:support": "mcp" }`. It allows every method on the provider's `mcp` endpoint without approval, because MCP sends every protocol message as a POST and cannot wait for an approval. It denies every other request, including typed API methods. A Definition with the preset and no provider `mcp` is invalid.
 
+`inspect()` returns `connectedAt`, `refreshedAt` and `expiresAt` as `Date` values, and an approval has `createdAt` and `decidedAt` as `Date` values. Over JSON they are ISO strings.
+
 `useConnection(name).status()` returns `[error, status]`, for example `[undefined, "connected"]`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, is `"disconnected"`. Other failures, such as a database that cannot open, reject. Use it to skip work that needs a Connection.
 
 ## Use an API key

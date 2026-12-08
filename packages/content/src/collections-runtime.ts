@@ -390,7 +390,7 @@ export interface ContentRevision {
   /** The history ref this revision was committed to. */
   ref: string
   parentId: string | null
-  createdAt: string
+  createdAt: Date
   message?: string
   metadata?: Record<string, unknown>
   /** How many files the revision has, and their size. The GitHub store leaves them out of lists. */
@@ -995,7 +995,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     if (pending.size && opened.view.lastChanged) {
       const changes = await opened.view.lastChanged([...pending.keys()]).catch(() => undefined)
       for (const [path, change] of changes ?? []) {
-        if (pending.delete(path)) known.set(path, change?.createdAt ?? null)
+        if (pending.delete(path)) known.set(path, change?.createdAt.toISOString() ?? null)
       }
     }
     const retained = pending.size ? await history() : undefined
@@ -1033,14 +1033,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const touched = contentCommitPaths(revision)
       if (touched) {
         for (const path of touched) {
-          if (pending.delete(path)) known.set(path, revision.createdAt)
+          if (pending.delete(path)) known.set(path, revision.createdAt.toISOString())
         }
         continue
       }
       const parent = revision.parentId ? await openRevision(revision.parentId) : undefined
       for (const [path, digest] of pending) {
         if (parent?.files.get(path) === digest) continue
-        known.set(path, revision.createdAt)
+        known.set(path, revision.createdAt.toISOString())
         pending.delete(path)
       }
     }
@@ -1806,7 +1806,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
         if ("delete" in change) return
         texts.set(change.digest, change.text)
-        return documentOf(id, { path, digest: change.digest }, change, revision, revision.createdAt, locale)
+        return documentOf(id, { path, digest: change.digest }, change, revision, revision.createdAt.toISOString(), locale)
       }
     }
 

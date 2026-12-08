@@ -290,8 +290,8 @@ export type ResolvedQueueOptions =
 export interface QueueJob<TPayload = unknown> {
   /** Delivery count of this job, from 1. */
   attempts: number
-  /** When the job was sent, as an ISO time. Missing when the host does not tell: Netlify. */
-  enqueuedAt?: string
+  /** When the job was sent. Missing when the host does not tell: Netlify. */
+  enqueuedAt?: Date
   /** Message ID of this job. */
   id: string
   /** Delivery metadata of the provider, when it gives some. */
@@ -683,18 +683,18 @@ export interface LocalQueueStatus {
   queues: Record<string, { dead: number, pending: number, running: number }>
 }
 
-/** One stored job, as `vitehub queue jobs list` shows it. Times are ISO strings. */
+/** One stored job, as `vitehub queue jobs list` shows it. Times are `Date` values. Over JSON they are ISO strings. */
 export interface LocalQueueJob {
   attempts: number
   /** When a pending job runs next. */
-  availableAt: string
-  enqueuedAt: string
+  availableAt: Date
+  enqueuedAt: Date
   /** The last delivery error. A pending job has one after a failed attempt. */
   error?: QueueDeliveryErrorDetails
   /** When the job expires, for Vercel rules. */
-  expiresAt?: string
+  expiresAt?: Date
   /** When the job became dead. */
-  failedAt?: string
+  failedAt?: Date
   /** The message ID that `runQueue()` returned. */
   id: string
   queue: string

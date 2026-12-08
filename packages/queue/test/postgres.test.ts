@@ -231,7 +231,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [, nullSent] = await client.send(null)
     const [, emptySent] = await client.send(undefined)
     await until(async () => ran.length, count => count === 3)
-    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, enqueuedAt: expect.any(String), id: sent?.messageId, payload: { hello: "world" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
+    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, enqueuedAt: expect.any(Date), id: sent?.messageId, payload: { hello: "world" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
     expect(ran.find(job => job.id === nullSent!.messageId)?.payload).toBeNull()
     expect(ran.find(job => job.id === emptySent!.messageId)?.payload).toBeUndefined()
     await until(() => consumer.jobs(), jobs => jobs.length === 0)
@@ -522,7 +522,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(attempts).toEqual([1, 2, 3, 4])
     const dead = await consumer.job(id)
     expect(dead).toMatchObject({ attempts: 4, error: { message: "[vitehub] Queue Delivery failed." }, payload: { key: 1 }, state: "dead" })
-    expect(dead?.failedAt).toEqual(expect.any(String))
+    expect(dead?.failedAt).toEqual(expect.any(Date))
     expect(await consumer.status()).toMatchObject({ durability: "shared", queues: { jobs: { dead: 1, pending: 0, running: 0 } } })
 
     fail = false
@@ -558,7 +558,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const failed = Date.now()
     const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
-    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 9_000)
+    expect(job!.availableAt.getTime()).toBeGreaterThanOrEqual(failed + 9_000)
     expect(await consumer.job(sent!.messageId!)).toMatchObject({ attempts: 1, state: "pending" })
   }, 20_000)
 
@@ -568,8 +568,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const failed = Date.now()
     await createPostgresQueueClient(consumer, "jobs").send({})
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
-    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 2_000)
-    expect(Date.parse(job!.availableAt)).toBeLessThan(failed + 10_000)
+    expect(job!.availableAt.getTime()).toBeGreaterThanOrEqual(failed + 2_000)
+    expect(job!.availableAt.getTime()).toBeLessThan(failed + 10_000)
   }, 20_000)
 
   it("runs a job again after the job.retry delay and counts the attempt", async () => {
@@ -580,7 +580,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const started = Date.now()
     const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
-    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(started + 1_000)
+    expect(job!.availableAt.getTime()).toBeGreaterThanOrEqual(started + 1_000)
     expect(job!.error).toBeUndefined()
     await until(() => consumer.job(sent!.messageId!), found => found === undefined, 10_000)
     expect(attempts).toEqual([1, 2])
@@ -666,8 +666,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       const store = await getQueueRuntimeJobStore()
       expect(store?.base).toBe(`postgres://${new URL(url!).hostname}:${new URL(url!).port}${new URL(url!).pathname} (table vitehub_queue_jobs)`)
       const [pending] = await store!.jobs()
-      expect(pending?.availableAt).toBe(new Date(pending!.availableAt).toISOString())
-      expect(Date.parse(pending!.availableAt) - Date.now()).toBeGreaterThan(50_000)
+      expect(pending?.availableAt).toBeInstanceOf(Date)
+      expect(pending!.availableAt.getTime() - Date.now()).toBeGreaterThan(50_000)
     }
     finally {
       await closePostgresQueues()

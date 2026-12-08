@@ -110,7 +110,7 @@ export interface ContentDevRevision {
   id: string
   ref: string
   parentId: string | null
-  createdAt: string
+  createdAt: Date
   message?: string
   metadata?: Record<string, unknown>
 }

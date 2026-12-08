@@ -151,10 +151,10 @@ describe("vitehub connections", () => {
     const harness = cli(createTestRuntime(async () => defineConnection({ provider: { ...testProvider(), mcp: "https://mcp.example.com/mcp" }, scopes: [] })))
     await connect(harness.test)
     const expected = await harness.test.runtime.inspect("mail")
-    expect(expected).toMatchObject({ mcp: "https://mcp.example.com/mcp", connectedAt: expect.any(String), refreshedAt: expect.any(String) })
+    expect(expected).toMatchObject({ mcp: "https://mcp.example.com/mcp", connectedAt: expect.any(Date), refreshedAt: expect.any(Date) })
     expect(await harness.run(command, [...(command === "inspect" ? ["mail"] : []), "--json"])).toBe(0)
     const output = JSON.parse(harness.output.stdout)
-    expect(command === "list" ? output[0] : output).toEqual(expected)
+    expect(command === "list" ? output[0] : output).toEqual(JSON.parse(JSON.stringify(expected)))
     expect(harness.output.stdout).not.toContain(ACCESS_TOKEN)
     expect(harness.output.stdout).not.toContain(REFRESH_TOKEN)
   })
@@ -361,7 +361,7 @@ describe("vitehub connections", () => {
   it("exposes approval cursors in JSON and supports older-page decisions", async () => {
     const harness = cli()
     for (let index = 0; index < 101; index++) {
-      await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date().toISOString(), id: `approval-${index}`, input: {}, name: "mail", status: "pending" })
+      await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date(), id: `approval-${index}`, input: {}, name: "mail", status: "pending" })
     }
     expect(await harness.run("approvals", ["--name", "mail", "--json"])).toBe(0)
     const first = JSON.parse(harness.output.stdout) as { approvals: Array<{ id: string }>, nextCursor: string }
@@ -377,7 +377,7 @@ describe("vitehub connections", () => {
     harness.output.stdout = ""
     expect(await harness.run("approvals", ["--name", "mail"])).toBe(0)
     expect(harness.output.stdout).not.toContain("Next page:")
-    await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date().toISOString(), id: "new-pending", input: {}, name: "mail", status: "pending" })
+    await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date(), id: "new-pending", input: {}, name: "mail", status: "pending" })
     harness.output.stdout = ""
     expect(await harness.run("approvals", ["--name", "mail"])).toBe(0)
     expect(harness.output.stdout).toContain("Next page: repeat this command with --before approval-2.")

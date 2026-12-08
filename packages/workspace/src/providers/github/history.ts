@@ -255,7 +255,7 @@ function publicRevision(commit: GitHubCommit, ref: string, entries: GitHubHistor
     id: commit.sha,
     ref,
     parentId: commit.parents[0] || null,
-    createdAt: createdAt.toISOString(),
+    createdAt,
     ...(stored.message ? { message: stored.message } : {}),
     ...(metadata ? { metadata } : {}),
     ...(entries ? { files: entries.length, bytes: entries.reduce((total, entry) => total + entry.size, 0) } : {}),
@@ -590,7 +590,7 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
         if (!history.success) return
         const node = history.output.nodes[0]
         if (node && linear.has(node.oid)) {
-          known.set(path, { id: node.oid, createdAt: new Date(node.authoredDate).toISOString() })
+          known.set(path, { id: node.oid, createdAt: new Date(node.authoredDate) })
           changed = true
         }
         else if (!node && reachedRoot) {

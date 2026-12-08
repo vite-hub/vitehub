@@ -132,15 +132,15 @@ function compile(fragment: SqlFragment, params: unknown[]): string {
   })
 }
 
-const iso = (date: string) => new Date(date).toISOString()
+const instant = (date: string) => new Date(date)
 
 function toJobSummary(row: JobRow): LocalQueueJob {
   return {
     attempts: row.attempts,
-    availableAt: iso(row.run_at),
-    enqueuedAt: iso(row.created_at),
+    availableAt: instant(row.run_at),
+    enqueuedAt: instant(row.created_at),
     ...(row.last_error ? { error: row.last_error } : {}),
-    ...(row.failed_at ? { failedAt: iso(row.failed_at) } : {}),
+    ...(row.failed_at ? { failedAt: instant(row.failed_at) } : {}),
     id: row.message_id,
     queue: row.queue,
     state: row.status === "running" && !row.locked ? "pending" : row.status,
@@ -365,7 +365,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: iso(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
+      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: instant(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
     }
     catch (error) {
       failure = { error }

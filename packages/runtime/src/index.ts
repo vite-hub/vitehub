@@ -118,6 +118,7 @@ export {
 export {
   defineErrors,
   toResultError,
+  withRetryable,
   type DefineErrorsOptions,
   type ErrorCatalog,
   type ErrorCodes,

@@ -400,7 +400,7 @@ room.onChange(change => reload(change))
 | `states()` | The fields that each other client set with `setLocal()`, by client id. |
 | `setLocal(field, value)` | Sets one field of this browser's awareness state. `null` removes it. |
 | `status()` | `connecting`, `connected`, or `disconnected`. |
-| `saveStatus()` | The save status of the room document: `digest`, `savedAt`, `savedBy`, `error`, and `issues`. `undefined` until the room syncs. |
+| `saveStatus()` | The save status of the room document: `digest`, `savedAt`, `savedBy`, `error`, and `issues`. `savedAt` is a `Date`, or `null` before the first save. `undefined` until the room syncs. |
 | `notify(change)`, `onChange(listener)` | Send and receive change hints through the workspace events room. Both need `changes: true`. |
 | `onUpdate(listener)` | Runs when people, their fields, the status, or the save status change. Returns a function that removes it. |
 | `destroy()` | Leaves the room. |
@@ -535,7 +535,7 @@ The other site's Content Security Policy must allow the script in `script-src` a
 | Client call | Endpoint | Result |
 | --- | --- | --- |
 | Idle save | none | 2 s after the last edit, at most 10 s, and when the last client leaves ([Configure](/docs/realtime/configure#control-saves)). |
-| `realtime.save()` | `POST …?document=save` | Saves now, including every edit this client sent. Returns `[error, saved]`, where `saved` is `{ digest, document, issues, savedAt, savedBy, error }`. |
+| `realtime.save()` | `POST …?document=save` | Saves now, including every edit this client sent. Returns `[error, saved]`, where `saved` is `{ digest, document, issues, savedAt, savedBy, error }`. `savedAt` is a `Date`, or `null`. The Y.Map `status` and the HTTP response keep it as an ISO string. |
 | `realtime.refresh()` | `POST …?document=refresh` | Reloads the stored digest. If it changed, re-seeds the room and resets clients. Returns `[error, { digest, reseeded }]`. |
 | `realtime.history.checkpoint()` | `POST …?history=checkpoint` | Saves, then records a history entry through the adapter, in one room operation. Returns `[error, checkpoint]`: the save plus `snapshot`. |
 

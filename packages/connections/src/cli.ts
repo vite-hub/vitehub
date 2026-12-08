@@ -127,12 +127,13 @@ function isLoopback(url: URL): boolean {
   return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
 }
 
+const instantSchema = v.pipe(v.string(), v.isoTimestamp(), v.transform(value => new Date(value)))
 const inspectionSchema = v.object({
-  connectedAt: v.optional(v.string()),
-  refreshedAt: v.optional(v.string()),
+  connectedAt: v.optional(instantSchema),
+  refreshedAt: v.optional(instantSchema),
   mcp: v.optional(v.string()),
   docs: v.optional(v.string()),
-  expiresAt: v.optional(v.string()),
+  expiresAt: v.optional(instantSchema),
   chatgpt: v.optional(v.object({ clientId: v.optional(v.string()), hostId: v.string(), plan: v.picklist(["enabled", "disabled"]) })),
   account: v.optional(v.looseObject({ email: v.optional(v.string()), handle: v.optional(v.string()), id: v.string() })),
   actions: v.array(v.looseObject({ highRisk: v.boolean(), id: v.string(), method: v.string(), write: v.boolean() })),
@@ -145,7 +146,7 @@ const inspectionSchema = v.object({
   status: v.picklist(["connected", "disconnected", "reauth_required", "revoked"]),
 })
 const approvalSchema = v.looseObject({
-  action: v.string(), actor: v.string(), createdAt: v.string(), id: v.string(), input: v.unknown(), name: v.string(),
+  action: v.string(), actor: v.string(), createdAt: instantSchema, id: v.string(), input: v.unknown(), name: v.string(),
   status: v.picklist(["approved", "denied", "executed", "failed", "pending"]),
 })
 const connectionResponse = v.looseObject({ connection: inspectionSchema })
@@ -220,14 +221,14 @@ function describeConnection(connection: ConnectionInspection): string {
   const lines = [
     `${connection.name}  ${connection.provider}  ${connection.status}${connection.account?.email ? `  ${connection.account.email}` : ""}${connection.account?.handle ? `  @${connection.account.handle}  ${connection.account.id}` : ""}`,
   ]
-  if (connection.chatgpt) lines.push(`  plan: ${connection.chatgpt.plan}`, `  expires: ${connection.expiresAt ?? "none"}`, `  host: ${connection.chatgpt.hostId}`, `  client: ${connection.chatgpt.clientId ?? "not registered"}`)
+  if (connection.chatgpt) lines.push(`  plan: ${connection.chatgpt.plan}`, `  expires: ${connection.expiresAt?.toISOString() ?? "none"}`, `  host: ${connection.chatgpt.hostId}`, `  client: ${connection.chatgpt.clientId ?? "not registered"}`)
   if (connection.keySource === "fallback") lines.push(connection.keyError ? `  key: provider fallback failed (${connection.keyError})` : "  key: provider fallback")
   if (connection.scopes.missing.length) lines.push(`  missing scopes: ${connection.scopes.missing.join(" ")}`)
   return lines.join("\n")
 }
 
 function describeApproval(approval: ConnectionApproval): string {
-  return `${approval.id}  ${approval.status}  ${approval.name}  ${approval.action}  ${approval.actor}  ${approval.createdAt}`
+  return `${approval.id}  ${approval.status}  ${approval.name}  ${approval.action}  ${approval.actor}  ${approval.createdAt.toISOString()}`
 }
 
 function warnMissingCodex(connection: ConnectionInspection, parsed: ParsedArgs, context: CliContext): void {

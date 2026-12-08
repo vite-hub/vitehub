@@ -8,6 +8,8 @@ icon: i-lucide-code-2
 
 ## Public imports
 
+Every time that a Workspace returns is a `Date`: `createdAt` of a revision, a snapshot, a checkpoint and a `lastChanged()` entry. Over JSON, such as in the Console and the CLI, they are ISO strings.
+
 | Import | Use |
 | --- | --- |
 | `defineWorkspace` from `vite-hub/workspace` | Declare a Workspace Definition. |

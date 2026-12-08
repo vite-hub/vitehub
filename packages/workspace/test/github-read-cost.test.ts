@@ -29,7 +29,7 @@ it("finds a deleted path and distinguishes it from a path with no history", asyn
   const id = fake.commit("main", { "guide.md": null }, { author: { date: "2026-10-20T08:00:00.000Z", name: "Ada" } })
   const view = await history().open(id)
   expect(await view.lastChanged?.(["guide.md", "missing.md"])).toEqual(new Map([
-    ["guide.md", { id, createdAt: "2026-10-20T08:00:00.000Z" }],
+    ["guide.md", { id, createdAt: new Date("2026-10-20T08:00:00.000Z") }],
     ["missing.md", null],
   ]))
 })

@@ -1519,7 +1519,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     return {
       id: await sha256({ name, entries, createdAt: Date.now() }),
       name,
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(),
       entries,
     }
   }
