@@ -771,3 +771,66 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
     await browser.close();
   }
 });
+
+test("Short fields that follow each other share a row when the form is wide", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const fields = {
+    properties: {
+      date: { type: "string", format: "date" },
+      summary: { type: "string", maxLength: 500 },
+      featured: { type: "boolean" },
+      accent: { type: "string", "x-vitehub-color": true },
+      publishedAt: { type: "string", format: "date-time" },
+      category: { type: "string", enum: ["guide", "release", "changelog", "announcement"] },
+      stage: { type: "string", enum: ["draft", "in-review", "archived"], default: "draft" },
+      price: { type: "number" },
+    },
+    data: {
+      date: "2026-07-01",
+      summary: "Warm days and afternoon rain.",
+      accent: "#1e90ff",
+      publishedAt: "2026-07-01T09:30:00.000Z",
+      category: "announcement",
+      stage: "in-review",
+      price: 12,
+    },
+  };
+  const names = ["description", "date", "summary", "featured", "accent", "publishedAt", "category", "stage", "price"];
+  const pairs = [["description", "date"], ["featured", "accent"], ["publishedAt", "category"]];
+  try {
+    for (const width of [1280, 1024, 390]) {
+      const { page } = await openSchemaFields(browser, { ...fields, width });
+      const layout = await page.locator("[role='group'][aria-label='Properties']").evaluate((form, names) => ({
+        form: form.getBoundingClientRect().width,
+        order: [...form.querySelectorAll("[data-vitehub-field]")].map((row) => row.dataset.vitehubField),
+        rows: Object.fromEntries(names.map((name) => {
+          const row = form.querySelector(`[data-vitehub-field='field-${name}']`);
+          const box = row.getBoundingClientRect();
+          const right = Math.max(...[...row.querySelectorAll("*")].map((child) => child.getBoundingClientRect()).filter((child) => child.width).map((child) => child.right));
+          return [name, { left: box.left, overflow: right - box.right, top: box.top, width: box.width }];
+        })),
+      }), names);
+      const { form, rows } = layout;
+      assert.deepEqual(layout.order, names.map((name) => `field-${name}`), "the rows follow the field order");
+      for (const name of names) assert.ok(rows[name].overflow <= 0.5, `${name} at ${width}px overflows its row by ${rows[name].overflow}px`);
+      const full = (name) => assert.ok(rows[name].width >= form - 1, `${name} at ${width}px is ${rows[name].width}px of ${form}px`);
+      for (const name of ["summary", "stage", "price"]) full(name);
+      if (width === 1280) assert.ok(form >= 672, `the form is ${form}px at 1280px`);
+      if (form >= 672) {
+        for (const [first, second] of pairs) {
+          assert.equal(rows[second].top, rows[first].top, `${first} and ${second} share a row at ${width}px`);
+          assert.ok(rows[second].left >= rows[first].left + rows[first].width, `${second} sits after ${first}`);
+        }
+        await page.locator("#field-description").focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await page.evaluate(() => document.activeElement.closest("[data-vitehub-field]")?.dataset.vitehubField), "field-date");
+      } else {
+        for (const name of names) full(name);
+        assert.ok(rows.date.top > rows.description.top, `the fields stack in one column at ${width}px`);
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
