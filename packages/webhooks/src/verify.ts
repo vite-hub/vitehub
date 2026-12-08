@@ -192,7 +192,8 @@ export async function checkInboundWebhook<TContext, TSource extends InboundWebho
     if (isVerifier(signature)) {
       if (secrets === undefined && source.secret !== undefined) return rejected("secret-unset", source, header)
       for (const secret of secrets ?? [""]) {
-        if (await signature.verify({ context, header: value ?? "", rawBody: await readRawBody(), request: request.clone(), secret })) return { verified: true, source }
+        const rawBody = await readRawBody()
+        if (await signature.verify({ context, header: value ?? "", rawBody, request: request.method === "GET" || request.method === "HEAD" ? request : new Request(request, { body: Uint8Array.from(rawBody), method: request.method }), secret })) return { verified: true, source }
       }
       continue
     }
