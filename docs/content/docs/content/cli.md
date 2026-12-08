@@ -1,6 +1,6 @@
 ---
 title: Content CLI
-description: List, read, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues, edit leases, and pinned digests.
+description: List, read, infer fields, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues, edit leases, and pinned digests.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square
@@ -48,6 +48,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content pin <sha> [source]` | Serve one commit until `unpin`, for example to roll back. |
 | `vitehub content unpin [source]` | Remove the pin and move to the latest valid commit. |
 | `vitehub content check [source]` | Check frontmatter, links, titles, and descriptions. With `--dir`, check a folder without an app. |
+| `vitehub content infer <pattern>` | Read existing files and print the `documents()` call that describes their fields. It needs no app and writes no file. |
 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
@@ -333,6 +334,29 @@ The pull request is private, so each link has a signed token. Anyone with a link
 A pull request from the same repository gets plain links and no note. A private one, such as a CMS publish, gets links with a token that works for one hour, or `--max-age` seconds up to 86400. A fork pull request without the `preview:enabled` label gets plain links that open after a maintainer adds the label. `--site` sets the origin of the links; without it, they use `seo.site`, else they are paths.
 
 `--post` creates the comment on the pull request, or updates the comment that starts with `<!-- vitehub-content-previews -->`, so each run keeps one comment. It uses `VITEHUB_GITHUB_TOKEN` from the environment of the command, which must be able to write pull request comments. Without it, the command fails with [`CONTENT_R0077`](/docs/content/diagnostics/content_r0077). The command signs links, so it needs the whole `content` section of the Console access. To post from CI, see [Comment preview links from GitHub Actions](/docs/content/preview#comment-preview-links-from-github-actions).
+
+## Infer fields
+
+```bash [Terminal]
+pnpm vitehub content infer 'posts/**/*.md'
+```
+
+```txt [Output]
+documents({
+  path: "posts/**/*.md",
+  titleField: "title",
+  fields: {
+    date: z.coerce.date(),
+    tags: z.array(z.string()).optional(),
+    title: z.string(),
+    views: z.number().optional(),
+  },
+})
+```
+
+`infer` reads the frontmatter of Markdown files, or the fields of JSON and YAML files, that match a glob relative to the working folder. It needs no running app and no collection, so use it first on a folder that you already have. It writes no file. Paste the block into `defineContent({ collections })`.
+
+A field type is the most common type among the files that have the key: `string`, `number`, `boolean`, `date`, a list of strings, or an object. A key that some files do not have is `.optional()`. `titleField` is set when a string `title`, `name`, `label`, or `heading` key exists. On stderr, the command names each field whose files disagree on a type, and each file that does not parse. `--json` prints the fields, the `block`, the files for each conflicting type, and the skipped files.
 
 ## Check
 

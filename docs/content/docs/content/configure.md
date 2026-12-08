@@ -106,6 +106,8 @@ export default defineContent({
 
 A document id is the file path below the collection folder, without extension: `posts/hello.md` is `hello`, `posts/2026/launch.md` is `2026/launch`. The Markdown after the frontmatter is the `body`.
 
+To start from files that you already have, run [`vitehub content infer 'posts/**/*.md'`](/docs/content/cli#infer-fields). It prints the `documents()` call that fits them.
+
 ### Several folders
 
 Pass a list of globs when one collection's documents are in several folders. All globs use one extension.
