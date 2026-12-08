@@ -224,7 +224,7 @@ const importPattern = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'";]*?from\s*)?["
 
 function startupGraph(server) {
   const seen = new Set()
-  const stack = [join(server, "index.mjs")]
+  const stack = [join(server, existsSync(join(server, "server.mjs")) ? "server.mjs" : "index.mjs")]
   while (stack.length) {
     const file = stack.pop()
     if (seen.has(file) || !existsSync(file)) continue
@@ -996,7 +996,7 @@ async function main() {
     printTable(rows)
     log(`\n${rows.length - failed.length} of ${rows.length} rows pass at ${commit}.`)
     log(`Console glue: output bytes that the server sourcemaps trace to ${consoleSources.join(", ")}.`)
-    log("Startup code: the source modules and bytes that server sourcemaps trace in the output chunks that index.mjs imports statically. An added module or more than 1 kB of traced growth fails. If traced and unmapped growth together exceed 1 kB without a traced failure, the result is inconclusive. A module that only moves to another chunk does not count.")
+    log("Startup code: the source modules and bytes that server sourcemaps trace in the output chunks that the server entry imports statically (server.mjs on Node with the compile cache, otherwise index.mjs). An added module or more than 1 kB of traced growth fails. If traced and unmapped growth together exceed 1 kB without a traced failure, the result is inconclusive. A module that only moves to another chunk does not count.")
     log("Server owners: the source package of each output byte, per chunk. The row fails when a new or changed chunk adds any bytes of a primitive the fixture does not configure. A Console-on chunk whose code (without import and export lines) is the same as a Console-off chunk does not count; each Console-off chunk matches one Console-on chunk at most.")
     log(`Node rows run the Node build. Memory: ${memoryRounds} rounds of off A, on, off B, RSS ${settleMs / 1000} s after the first 200 from /api/touch. The change is the median of on minus the mean of the two off readings in each round. The range uses the medians of on minus the higher and lower off readings. It passes if the range fits within ±${formatBytes(memoryBudget, MB, "MB")}, fails if the range is entirely outside the budget on one side, and is otherwise inconclusive. The result is also inconclusive when twice the mean off/off gap exceeds ${formatBytes(memoryNoiseLimit, MB, "MB")}. Tables: after one Agent run, then ${operationProbes.length} operation probes and the Site link redeem. Cloudflare env rows read the deployment manifest only.`)
     if (options.json) {

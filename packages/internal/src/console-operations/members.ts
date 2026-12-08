@@ -12,6 +12,8 @@ export interface ConsoleMemberEntry {
   email: string | null
   image: string | null
   role: string
+  /** The apps of the team that the member may reach, or `null` for every app. Only a member with the role `member` can have a list. */
+  projectIds: string[] | null
   createdAt: string
 }
 
@@ -39,7 +41,7 @@ const teamRole = v.picklist(["owner", "admin", "member"])
 export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[], team: { id: string, name: string, role: string } }>()({
   name: "members.list",
   kind: "read",
-  description: "List the members of a team, each with the member id that update_member and remove_member take, the name, the email, and the role (owner, admin, or member). Any member of the team may list. Pass team (see list_teams) to choose the team.",
+  description: "List the members of a team, each with the member id that update_member and remove_member take, the name, the email, the role (owner, admin, or member), and projectIds: the apps that the member may reach, or null for every app. Any member of the team may list. Pass team (see list_teams) to choose the team.",
   input: v.object({ team: teamInput }),
   mcp: { name: "list_members", title: "List members", idempotent: true },
   cli: { namespace: "members", command: "list" },
@@ -48,14 +50,15 @@ export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[
 export const membersUpdate = defineConsoleOperation<{ member: ConsoleMemberEntry }>()({
   name: "members.update",
   kind: "write",
-  description: "Change the role of a member of a team. Only owners and admins may change roles. Only an owner can make a member an owner, or change an owner. A team always keeps one owner, so the last owner cannot be demoted.",
+  description: "Change the role of a member of a team, or the apps that the member may reach. Pass role, projectIds, or both. Only owners and admins may do it. Only an owner can make a member an owner, or change an owner. A team always keeps one owner, so the last owner cannot be demoted. projectIds limits a member with the role member to those apps of the team (see list_apps); an empty list gives no app, and null gives every app again. A new app is not in the list until you add it. Owners and admins always reach every app, so a new role of admin or owner removes the list.",
   input: v.object({
     team: teamInput,
     id: memberId,
-    role: v.pipe(teamRole, v.description("The new role: owner, admin, or member")),
+    role: v.optional(v.pipe(teamRole, v.description("The new role: owner, admin, or member"))),
+    projectIds: v.optional(v.nullable(v.pipe(v.array(v.string()), v.description("The ids of the apps of the team that the member may reach. An empty list gives no app, null gives every app. Only for the role member.")))),
   }),
   oauthScope: "teams:write",
-  mcp: { name: "update_member", title: "Change a member's role", idempotent: true },
+  mcp: { name: "update_member", title: "Change a member's role or apps", idempotent: true },
   cli: { namespace: "members", command: "update", positional: ["id"] },
 })
 
@@ -73,7 +76,7 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
   name: "invitations.list",
   kind: "read",
   description: "List the pending invitations of a team, each with its id, invitee (an email, or @login when it was made from a GitHub login), role, expiry, and the link that the invited person opens to accept. Only owners and admins may list.",
-  input: v.object({ team: teamInput }),
+  input: v.object({ team: teamInput, includeExpired: v.optional(v.pipe(v.boolean(), v.description("Include expired invitations that can still be renewed"))) }),
   mcp: { name: "list_invitations", title: "List invitations", idempotent: true },
   cli: { namespace: "invitations", command: "list" },
 })
@@ -81,7 +84,7 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
 export const invitationsCreate = defineConsoleOperation<{ invitation: ConsoleInvitation, created: boolean, next: string }>()({
   name: "invitations.create",
   kind: "write",
-  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of a person who signed in to this Console with GitHub: the invitation goes to that Console account and its email is never shown to you. If nobody with that GitHub login signed in to the Console, the call fails: pass email instead. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry.",
+  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of any existing GitHub account. The invitation is bound to the GitHub id of that login and shows only @login. If the account is not linked to the Console yet, GitHub sign-in must be configured. The invitation then waits until the person signs in with that GitHub account. A login that GitHub does not know fails. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry.",
   input: v.object({
     team: teamInput,
     email: v.optional(v.pipe(v.string(), v.description("The email address of the person to invite. Pass email or github, not both."))),

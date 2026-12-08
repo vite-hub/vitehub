@@ -55,9 +55,11 @@ type BuiltSnapshots = { file: string, snapshots: Record<string, BuiltContentSnap
 async function writeContentOperationsModule(projectRoot: string, file: string): Promise<string> {
   const module = join(projectRoot, ".vitehub/nitro/content/operations.mjs")
   const code = [
-    `import { contentOperations, installContentModule } from ${JSON.stringify(ownModule(import.meta.url, "operations"))}`,
+    `import { contentOperations, installContentModule, installContentRender } from ${JSON.stringify(ownModule(import.meta.url, "operations"))}`,
+    `import { serverFetch } from "nitro"`,
     "",
     `installContentModule(() => import(${JSON.stringify(pathToFileURL(file).href)}))`,
+    "installContentRender(request => serverFetch(request))",
     "",
     "export { contentOperations }",
     "",
@@ -152,7 +154,7 @@ function importsGitHubSource(source: string, file: string, parse: typeof parseAs
 
 /**
  * Content build integration. When the app defines `server/content.ts`, it adds the `vitehub content` commands, the
- * Content operations, and the Content Definition inspector. The `cms` preset and the infrastructure it needs come from
+ * Content operations, and the Content Definition inspector. The default store of `collections` and the infrastructure it needs come from
  * `@vite-hub/cms/vite`.
  *
  * A server build also parses the read-only `glob()` and `files()` Sources of `server/content.ts` once and ships the
@@ -329,8 +331,7 @@ export interface ContentConsoleOptions {
    */
   schedules?: readonly string[]
   /**
-   * False when the Workspace store of the collections cannot schedule publishes, such as the GitHub store of the
-   * `cms` preset. The Console then does not ask for a Schedule Definition that calls `content.publishDue()`.
+   * False when the Workspace store of the collections cannot schedule publishes, such as the GitHub store. The Console then does not ask for a Schedule Definition that calls `content.publishDue()`.
    */
   scheduling?: boolean
 }
@@ -354,7 +355,7 @@ function callsPublishDue(node: unknown): boolean {
 
 /**
  * The Schedule Definition that runs scheduled Content publishes: the first file that calls `publishDue()`, such as
- * `handler: () => content.publishDue()`. Discovery reads the files without running them, so the call must be in the
+ * `run: () => content.publishDue()`. Discovery reads the files without running them, so the call must be in the
  * Schedule Definition file itself. Returns undefined when no file calls it.
  */
 export async function findContentPublishRunner(schedules: readonly string[]): Promise<string | undefined> {

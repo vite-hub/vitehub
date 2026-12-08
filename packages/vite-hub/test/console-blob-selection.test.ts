@@ -27,8 +27,8 @@ it("reloads selected metadata into the replacement client when read-only access 
   const grant = new Promise<boolean>(resolve => { resolveGrant = resolve })
   mocks.access.mockReturnValue(grant)
   mocks.request.mockResolvedValue({
-    blobs: [{ contentType: "image/png", httpEtag: "selected-etag", customMetadata: { alt: "Selected" }, httpMetadata: {}, pathname: "images/selected.png", size: 10, uploadedAt: "2026-01-01T00:00:00Z" }],
-    hasMore: false, store: "default", stores: ["default"],
+    items: [{ contentType: "image/png", etag: "selected-etag", metadata: { alt: "Selected" }, pathname: "images/selected.png", size: 10, uploadedAt: "2026-01-01T00:00:00Z" }],
+    cursor: null, folders: [], store: "default", stores: ["default"],
   })
   const app = renderer.createApp({ ...Blob, render: () => null }, { agentsBase: "/agents", blobBase: "/blob", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections" })
   app.provide(ssrContextKey, {})
@@ -40,7 +40,7 @@ it("reloads selected metadata into the replacement client when read-only access 
     resolveGrant?.(true)
     await vi.waitFor(() => {
       expect(state.client).not.toBe(previous)
-      expect(state.client.object("images/selected.png")).toMatchObject({ contentType: "image/png", httpEtag: "selected-etag", customMetadata: { alt: "Selected" } })
+      expect(state.client.object("images/selected.png")).toMatchObject({ contentType: "image/png", etag: "selected-etag", metadata: { alt: "Selected" } })
     })
     expect(mocks.request).toHaveBeenCalledTimes(2)
   }

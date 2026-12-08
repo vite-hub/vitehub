@@ -20,7 +20,7 @@ const problem = ref<string>();
 
 const targets = computed(() => teams.value
   .filter(team => team.id !== account.value?.teamId && (team.roles.includes("owner") || team.roles.includes("admin")))
-  .map(team => ({ label: team.name, value: team.id })));
+  .map(team => ({ label: `${team.name} (${team.slug})`, value: team.id })));
 const targetName = computed(() => targets.value.find(item => item.value === target.value)?.label);
 
 watch(open, async (value) => {

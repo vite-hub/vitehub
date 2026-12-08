@@ -146,7 +146,7 @@ describe("Agent Channel delivery journal", () => {
           },
           requestUrl: "https://example.com",
         },
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, async (_agent, context) => {
         expect(context.capabilities).toEqual({})
         return "completed"

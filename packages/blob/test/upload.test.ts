@@ -75,7 +75,7 @@ describe("handleUpload", () => {
       .rejects.toThrow("File type is invalid, must be: image")
     await expect(storage.handleUpload(new H3Event(new Request("http://localhost", { body: "plain", method: "POST" }))))
       .rejects.toThrow("Expected a multipart/form-data request body.")
-    expect(ok(await storage.list()).blobs).toEqual([])
+    expect(ok(await storage.list()).items).toEqual([])
   })
 
   it("serves an uploaded type that a browser opens as a page in a CSP sandbox", async () => {
@@ -129,7 +129,7 @@ describe("handleUpload maxFiles", () => {
       statusCode: 400,
     })
     expect(read).toEqual(["a.txt", "b.txt"])
-    expect(ok(await storage.list()).blobs).toEqual([])
+    expect(ok(await storage.list()).items).toEqual([])
   })
 
   it("counts the files of a non-ASCII formKey before it reads the extra file", async () => {
@@ -372,7 +372,7 @@ describe("fs multipart uploads", () => {
     expect((await storage.resumeMultipartUpload("a.txt", "../../etc"))[0]?.cause).toMatchObject({ message: expect.stringContaining("Unknown multipart upload") })
     expect((await storage.resumeMultipartUpload("b.txt", upload.uploadId))[0]?.cause).toMatchObject({ message: expect.stringContaining("belongs to another pathname") })
     expect((await upload.complete([{ ...part, etag: "\"changed\"" }]))[0]?.cause).toMatchObject({ message: expect.stringContaining("does not match its etag") })
-    expect(() => upload.uploadPart(0, "x")).toThrow("`partNumber` must be an integer from 1 to 10000.")
+    expect((await upload.uploadPart(0, "x"))[0]).toMatchObject({ code: "BLOB_MULTIPART_PART_NUMBER_INVALID", status: 400 })
 
     ok(await upload.abort())
     expect((await storage.resumeMultipartUpload("a.txt", upload.uploadId))[0]?.cause).toMatchObject({ message: expect.stringContaining("Unknown multipart upload") })

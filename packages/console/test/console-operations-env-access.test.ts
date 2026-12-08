@@ -61,7 +61,7 @@ async function setup() {
   }
   const app = (await createConsoleProjectStore(db as ConsoleDatabase, consoleSecret, "t-ada").create({ url: "https://app.example.com", createdBy: "u-ada" }))!
   const as = (id: string, name: string) => (operation: string, input: Record<string, unknown> = {}) =>
-    runConsoleOperation(operation, { id: app.id, ...input }, { identity: { team: "t-ada", user: consoleCallerUser({ email: `${name.toLowerCase()}@example.com`, id, name }) }, origin, surface: "mcp" })
+    runConsoleOperation(operation, { id: app.id, ...input }, { identity: { team: "t-ada", user: consoleCallerUser({ email: `${name.toLowerCase()}@example.com`, id, name }) }, request: new Request(origin), surface: "mcp" })
   return { ada: as("u-ada", "Ada"), bob: as("u-bob", "Bob") }
 }
 

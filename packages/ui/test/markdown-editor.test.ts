@@ -173,7 +173,7 @@ describe("blobUpload", () => {
     }
     vi.stubGlobal("XMLHttpRequest", FakeXhr);
   }
-  const stored = { customMetadata: {}, httpMetadata: {}, pathname: "shot.png", uploadedAt: "2026-11-05T00:00:00.000Z" };
+  const stored = { metadata: {}, pathname: "shot.png", uploadedAt: "2026-11-05T00:00:00.000Z" };
   const file = new File(["x"], "shot.png", { type: "image/png" });
 
   it("uploads to a Blob route with progress and links the served URL", async () => {

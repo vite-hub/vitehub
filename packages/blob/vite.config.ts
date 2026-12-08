@@ -57,10 +57,12 @@ export default defineConfig({
     entry: [
       "src/cli.ts",
       "src/client.ts",
+      "src/capabilities.ts",
       "src/config.ts",
       "src/durability.ts",
       "src/errors.ts",
       "src/storage.ts",
+      "src/types.ts",
       "src/drivers/azure.ts",
       "src/drivers/cloudflare.ts",
       "src/drivers/cloudflare-native.ts",

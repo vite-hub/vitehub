@@ -30,6 +30,7 @@ it("publishes virtual Schedule registry declarations", async () => {
     for (const dependency of ["nostics", "standard-context"]) {
       await cp(join(runtimePackageRoot, "node_modules", dependency), join(root, "node_modules", dependency), { dereference: true, recursive: true })
     }
+    await cp(join(packageRoot, "node_modules", "@standard-schema", "spec"), join(root, "node_modules", "@standard-schema", "spec"), { dereference: true, recursive: true })
 
     await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", root])
   }

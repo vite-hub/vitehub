@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/content.ts",
-      "code": "import { defineContent } from 'vite-hub/content'\nimport { documents } from 'vite-hub/content/collections'\nimport { cms } from 'vite-hub/cms'\nimport { z } from 'zod'\n\nexport default defineContent({\n  extends: cms,\n  collections: {\n    posts: documents({ path: 'posts/**/*.md', fields: { title: z.string(), date: z.coerce.date() } }),\n  },\n})"
+      "code": "import { defineContent } from 'vite-hub/content'\nimport { documents } from 'vite-hub/content/collections'\nimport { z } from 'zod'\n\nexport default defineContent({\n  collections: {\n    posts: documents({ path: 'posts/**/*.md', fields: { title: z.string(), date: z.coerce.date() } }),\n  },\n})"
     },
     {
       "path": "terminal",
@@ -20,7 +20,6 @@ const spec: CodeResultSpec = {
       "path": "server/content.ts",
       "lines": [
         "export default defineContent({",
-        "  extends: cms,",
         "  collections: {",
         "    posts: documents({ path: 'posts/**/*.md', fields: { title: z.string(), date: z.coerce.date() } }),",
         "  },"
@@ -67,19 +66,19 @@ const spec: CodeResultSpec = {
   "steps": [
     {
       "at": 300,
-      "line": 5,
+      "line": 4,
       "show": "edit",
       "hot": "edit"
     },
     {
       "at": 1500,
-      "line": 3,
+      "line": 2,
       "hot": "edit"
     },
     {
       "at": 2700,
       "line": [
-        6,
+        5,
         1
       ],
       "show": "pub",
@@ -87,13 +86,13 @@ const spec: CodeResultSpec = {
     },
     {
       "at": 4100,
-      "line": 7,
+      "line": 6,
       "show": "invalid-draft",
       "hot": "invalid-draft"
     },
     {
       "at": 5300,
-      "line": 8,
+      "line": 7,
       "show": "blocked",
       "hot": "blocked"
     }

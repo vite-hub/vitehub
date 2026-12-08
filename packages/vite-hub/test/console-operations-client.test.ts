@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { loadConsoleTeam, removeConsoleMember, revokeConsoleApiKey } from "../src/console/runtime/client/account.ts"
+import { createConsoleTeam, loadConsoleTeam, removeConsoleMember, revokeConsoleApiKey } from "../src/console/runtime/client/account.ts"
 import { consoleOperation } from "../src/console/runtime/client/operations.ts"
 import { memoryProjectStorage } from "../src/console/runtime/client/projects.ts"
 import { startConsoleProjects } from "../src/console/runtime/client/project-session.ts"
@@ -14,8 +14,9 @@ function answer(status: number, body: unknown): Response {
 
 function stubFetch(answers: Record<string, Response>): Call[] {
   const calls: Call[] = []
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-    const name = decodeURIComponent(url.slice("/api/operations/".length))
+  vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init: RequestInit) => {
+    const path = new URL(url, "https://console.example.com").pathname
+    const name = path.startsWith("/api/operations/") ? decodeURIComponent(path.slice("/api/operations/".length)) : path
     calls.push({ body: JSON.parse(String(init.body)), name })
     return answers[name]?.clone() ?? answer(500, {})
   }))
@@ -46,6 +47,22 @@ describe("consoleOperation", () => {
 })
 
 describe("team calls", () => {
+  it("lets the server choose each team slug and opens the team", async () => {
+    vi.stubGlobal("location", { origin: "https://console.example.com" })
+    const calls = stubFetch({
+      "teams.create": answer(200, { ok: true, value: { team: { id: "team_new" } } }),
+      "/api/auth/organization/set-active": answer(200, { id: "team_new" }),
+    })
+    await createConsoleTeam(" Personal  Notes ")
+    await createConsoleTeam("Documentation for Platform Work and Hosts")
+    expect(calls).toEqual([
+      { body: { name: "Personal Notes" }, name: "teams.create" },
+      { body: { organizationId: "team_new" }, name: "/api/auth/organization/set-active" },
+      { body: { name: "Documentation for Platform Work and Hosts" }, name: "teams.create" },
+      { body: { organizationId: "team_new" }, name: "/api/auth/organization/set-active" },
+    ])
+  })
+
   it("names the shown team and tolerates a 403 on invitations.list", async () => {
     showTeam("team_a")
     const calls = stubFetch({
@@ -55,7 +72,17 @@ describe("team calls", () => {
     const team = await loadConsoleTeam()
     expect(team.invitations).toEqual([])
     expect(team.members).toEqual([{ createdAt: "2026-01-01T00:00:00.000Z", id: "m1", role: "member", user: { email: "", id: "u1", image: null, name: "Ada" } }])
-    expect(calls.map(call => call.body)).toEqual([{ team: "team_a" }, { team: "team_a" }])
+    expect(calls.map(call => call.body)).toEqual([{ team: "team_a" }, { includeExpired: true, team: "team_a" }])
+  })
+
+  it("keeps expired pending invitations available for renewal", async () => {
+    showTeam("team_a")
+    const pending = { id: "invite1", invitee: "@invitee", expiresAt: "2020-01-01T00:00:00.000Z", link: "https://console.example.com/invite/invite1", role: "member", status: "pending" }
+    stubFetch({
+      "invitations.list": answer(200, { ok: true, value: { invitations: [pending, { ...pending, id: "invite2", status: "canceled" }] } }),
+      "members.list": answer(200, { ok: true, value: { members: [] } }),
+    })
+    expect((await loadConsoleTeam()).invitations).toEqual([{ id: pending.id, email: pending.invitee, expiresAt: pending.expiresAt, link: pending.link, role: pending.role }])
   })
 
   it("does not hide other errors of invitations.list", async () => {

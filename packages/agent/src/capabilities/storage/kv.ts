@@ -99,7 +99,8 @@ function kvTools(mode: AgentCapabilityMode, options: KVCapabilityOptions, scope:
           if (!hasExactlyOne(key, prefix)) throw agentDiagnostics.AGENT_R0224({ message: "[vitehub] kv_read requires exactly one of key or prefix." })
           if (typeof key === "string" && key.trim()) return storageValue(method<(key: string) => MaybePromise<unknown>>(store, "kv", "get")(scopedKVKey(key, scope, "kv_read key")))
           const listPrefix = scopedKVListPrefix(assertString(prefix, "kv_read prefix"), scope)
-          const { keys } = await storageValue<{ keys: string[] }>(method<(options: { prefix: string }) => MaybePromise<{ keys: string[] }>>(store, "kv", "list")({ prefix: listPrefix }))
+          const { items } = await storageValue<{ items: Array<{ key: string }> }>(method<(options: { prefix: string }) => MaybePromise<{ items: Array<{ key: string }> }>>(store, "kv", "list")({ prefix: listPrefix }))
+          const keys = items.map(item => item.key)
           return scope === undefined ? keys : keys.filter(key => inKVScope(key, scope))
         },
         icon: "i-lucide-key-round",

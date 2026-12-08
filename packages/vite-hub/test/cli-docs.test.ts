@@ -1,12 +1,14 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 import { setupCommandNames } from "@vite-hub/internal/operation-definition"
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { hubBlob } from "@vite-hub/blob/vite";
 import { hubBundle } from "@vite-hub/bundle/vite";
+import { hubDaemon } from "@vite-hub/daemon/vite";
 import { createAgentCliContributor } from "@vite-hub/agent/cli";
 import { runViteHubCli } from "@vite-hub/cli";
 import { createCmsCliContributor } from "@vite-hub/cms/vite";
@@ -35,6 +37,17 @@ import { viteHubDurabilityPlugin } from "../src/durability/vite.ts";
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const cliReference = join(repoRoot, "docs/content/docs/cli/index.md");
 const evalFixtureRoot = join(repoRoot, "packages/agent/test/fixtures");
+
+function daemonPlugin(): unknown {
+  const root = mkdtempSync(join(tmpdir(), "vitehub-cli-docs-daemon-"));
+  mkdirSync(join(root, "server/daemons"), { recursive: true });
+  writeFileSync(join(root, "server/daemons/reader.ts"), "export default { run() {} }\n");
+  const plugin = hubDaemon();
+  const config = plugin.config;
+  if (!config || typeof config !== "object" || !("handler" in config)) throw new TypeError("Expected the Daemon config hook.");
+  Reflect.apply(config.handler, {}, [{ root }, { command: "serve", mode: "development" }]);
+  return plugin;
+}
 
 function stream() {
   let value = "";
@@ -88,6 +101,7 @@ describe("CLI documentation contract", () => {
       { vitehub: { cli: database } },
       { vitehub: { cli: createContentCliContributor() } },
       { vitehub: { cli: createCmsCliContributor() } },
+      daemonPlugin(),
       hubEnv(),
       hubI18n({ locales: ["en", "es"] }),
       emailPlugin,

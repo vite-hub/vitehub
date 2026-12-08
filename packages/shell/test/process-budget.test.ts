@@ -1,7 +1,8 @@
 import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
 import { describe, expect, it, vi } from "vitest"
 
-import { createShellRuntime } from "../src/index.ts"
+import { useShell } from "../src/index.ts"
+import { unwrap } from "./unwrap.ts"
 import type { ShellDriver } from "../src/index.ts"
 
 function createSession(startImplementation?: ShellDriver["startProcess"]) {
@@ -23,7 +24,7 @@ function createSession(startImplementation?: ShellDriver["startProcess"]) {
     async exec() { return { event: "command_finished" as const, exitCode: 0, stderr: "", stdout: "" } },
     startProcess: startImplementation ?? startProcess,
   }
-  return { session: createShellRuntime({ driver }).createSession(), startProcess }
+  return { session: useShell({ driver }), startProcess }
 }
 
 describe("background process execution budgets", () => {
@@ -34,11 +35,11 @@ describe("background process execution budgets", () => {
     const budget = createExecutionBudget(limits)
     const { session, startProcess } = createSession()
     try {
-      await expect(session.startProcess("worker", { budget })).rejects.toThrow("Execution budget exhausted")
+      await expect(unwrap(session.startProcess("worker", { budget }))).rejects.toThrow("Execution budget exhausted")
       expect(startProcess).not.toHaveBeenCalled()
     }
     finally {
-      await session.dispose()
+      await session.close()
       budget.dispose()
     }
   })
@@ -53,12 +54,12 @@ describe("background process execution budgets", () => {
       driverSignal = options?.signal
       driverSignal?.addEventListener("abort", () => reject(driverSignal?.reason), { once: true })
     }))
-    const pending = session.startProcess("worker", { budget, signal: source === "budget only" ? undefined : caller.signal })
+    const pending = unwrap(session.startProcess("worker", { budget, signal: source === "budget only" ? undefined : caller.signal }))
     const reason = new Error("startup cancelled")
-    const rejected = expect(pending).rejects.toBe(reason)
+    const rejected = expect(pending).rejects.toMatchObject({ code: "SHELL_COMMAND_FAILED", cause: reason })
     try {
       expect(driverSignal?.aborted).toBe(false)
-      const disposed = session.dispose()
+      const disposed = session.close()
       if (source === "caller") caller.abort(reason)
       else budget.cancel(reason)
       expect(driverSignal?.aborted).toBe(true)
@@ -70,7 +71,7 @@ describe("background process execution budgets", () => {
     finally {
       rejectStart(reason)
       await rejected
-      await session.dispose()
+      await session.close()
       budget.dispose()
     }
   })
@@ -79,14 +80,14 @@ describe("background process execution budgets", () => {
     const budget = createExecutionBudget({ maxToolCalls: 2 })
     const { session, startProcess } = createSession()
     try {
-      await session.exec("echo ok", { budget })
-      await session.startProcess("echo café", { budget })
+      await unwrap(session.exec("echo ok", { budget }))
+      await unwrap(session.startProcess("echo café", { budget }))
       expect(budget.snapshot().usage).toMatchObject({ toolCalls: 2, inputBytes: 17 })
-      await expect(session.startProcess("worker", { budget })).rejects.toThrow("Execution budget exhausted")
+      await expect(unwrap(session.startProcess("worker", { budget }))).rejects.toThrow("Execution budget exhausted")
       expect(startProcess).toHaveBeenCalledTimes(1)
     }
     finally {
-      await session.dispose()
+      await session.close()
       budget.dispose()
     }
   })
@@ -96,11 +97,11 @@ describe("background process execution budgets", () => {
     const { session } = createSession()
     budget.recordToolCall(6)
     try {
-      await session.startProcess("worker", { budget, budgetCharged: true })
+      await unwrap(session.startProcess("worker", { budget, budgetCharged: true }))
       expect(budget.snapshot().usage).toMatchObject({ toolCalls: 1, inputBytes: 6 })
     }
     finally {
-      await session.dispose()
+      await session.close()
       budget.dispose()
     }
   })

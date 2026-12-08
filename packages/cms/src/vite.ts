@@ -4,72 +4,73 @@ import { dirname, resolve } from "node:path"
 import { resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
+import { contentStoreDefaultWorkspace, contentStoreTypeOf } from "@vite-hub/content/store"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
 
 import {
-  cmsPresetStoreSync,
   cmsRequirementError,
+  cmsStoreSync,
   cmsWorkspaceExport,
-  readCmsPresetUsageFile,
+  readCmsStoreUsageFile,
   renderCmsWorkspaceModule,
-  resolveCmsPresetPlan,
-  usesCmsPresetSync,
+  resolveCmsStorePlan,
+  usesCmsStoreSync,
 } from "./build.ts"
 import { createCmsCliContributor } from "./cli.ts"
-import { cmsStoreOf } from "./options.ts"
 
 import type { DatabaseContributionContext, DatabaseContributionFactory } from "@vite-hub/database/vite"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { WorkspaceContributionContext, WorkspaceContributionFactory } from "@vite-hub/workspace/vite"
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
-import type { CmsPresetPlan, CmsWorkspaceImports } from "./build.ts"
+import type { CmsStorePlan, CmsWorkspaceImports } from "./build.ts"
 
-export { cmsPresetModules, readCmsPresetUsage, renderCmsWorkspaceModule, resolveCmsPresetPlan } from "./build.ts"
-export type { CmsDatabaseChoices, CmsGitHubPlan, CmsPresetPlan, CmsPresetUsage, CmsWorkspaceImports } from "./build.ts"
+export { readCmsStoreUsage, renderCmsWorkspaceModule, resolveCmsStorePlan } from "./build.ts"
+export type { CmsDatabaseChoices, CmsGitHubPlan, CmsStorePlan, CmsStoreUsage, CmsWorkspaceImports } from "./build.ts"
 
 export { createCmsCliContributor } from "./cli.ts"
 
 export const CMS_VITE_PLUGIN_NAME = "@vite-hub/cms/vite"
 
-/** Generated Workspace Definition module of the `cms` preset, relative to the project root. */
+/** Generated Workspace Definition module of the default store, relative to the project root. */
 export const cmsWorkspaceModulePath = ".vitehub/content/workspace.mjs"
 
 /**
- * Whether `server/content.ts` selects the `cms` preset. `vitehub()` reads it while Vite filters plugins, so the
- * preset turns on Workspace, Database, and Blob without settings. Reads the file without running it.
+ * Whether `server/content.ts` selects the default store: `defineContent()` has `collections` and no `workspace`.
+ * `vitehub()` reads it while Vite filters plugins, so the store turns on Workspace, Database, and Blob without
+ * settings. Reads the file without running it.
  */
 export function usesCms(input: { projectRoot: string, serverDirs?: readonly string[] }): boolean {
-  return usesCmsPresetSync(input, parseAst)
+  return usesCmsStoreSync(input, parseAst)
 }
 
 /** The selected CMS store, so framework integrations enable only the services it needs. */
 export function cmsStore(input: { projectRoot: string, serverDirs?: readonly string[] }): "blob-database" | "github" | undefined {
-  return cmsPresetStoreSync(input, parseAst)
+  return cmsStoreSync(input, parseAst)
 }
 
 export interface CmsVitePluginOptions {
   /**
-   * Import paths for the generated `cms` Workspace module. Defaults to the `@vite-hub/*` packages. The `vite-hub`
+   * Import paths for the generated Workspace module of the default store. Defaults to the `@vite-hub/*` packages. The `vite-hub`
    * integration passes its own subpaths, so the module resolves from the app.
    */
   imports?: Partial<CmsWorkspaceImports>
 }
 
 export interface CmsVitePluginAPI {
-  /** The resources that the `cms` preset uses, or undefined when `server/content.ts` does not select it. */
-  resolvePlan(input: { projectRoot: string, serverDirs?: readonly string[], databaseRoot?: string, contributedDefinitions?: readonly { name: string }[] }): Promise<CmsPresetPlan | undefined>
+  /** The resources that the default store uses, or undefined when `server/content.ts` does not select it. */
+  resolvePlan(input: { projectRoot: string, serverDirs?: readonly string[], databaseRoot?: string, contributedDefinitions?: readonly { name: string }[] }): Promise<CmsStorePlan | undefined>
 }
 
 export type CmsVitePlugin = Plugin & {
   api: CmsVitePluginAPI
   /**
-   * Contributions that the Workspace and Database plugins collect, both empty without the `cms` preset. With
-   * `server/content.ts`, the `vitehub cms roles` command. With the preset, a `cms` inspector that says whether the CMS
-   * roles or the app's `authorize` decide access.
+   * Contributions that the Workspace and Database plugins collect, both empty without the default store. With
+   * `server/content.ts`, the `vitehub cms roles` command. With the store, a `cms` inspector that says whether the
+   * app's `authorize` decides access.
    */
-  vitehub: { databases: DatabaseContributionFactory, workspaces: WorkspaceContributionFactory } & ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata
+  vitehub: { databaseTablesOnly: true, databases: DatabaseContributionFactory, workspaces: WorkspaceContributionFactory } & ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata
 }
 
 type CmsPluginConfig = UserConfig & {
@@ -135,10 +136,10 @@ function blobStoreNames(plugin: Plugin | undefined): string[] | false {
 }
 
 /**
- * CMS build integration. When `server/content.ts` selects the `cms` preset, it contributes the preset's Workspace
+ * CMS build integration. When `server/content.ts` selects the default store, it contributes the store's Workspace
  * through `vitehub.workspaces`, and the Workspace history tables through `vitehub.databases`. When the app has no
  * Database Definition, the tables go to the implicit `default` Database of `@vite-hub/database`. It checks that Workspace, Database, and Blob are enabled, and restarts the
- * dev server when the selection changes. Apps without the preset are unaffected.
+ * dev server when the selection changes. Apps that set `workspace` are unaffected.
  */
 export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
   const imports: CmsWorkspaceImports = { ...defaultImports, ...options.imports }
@@ -146,11 +147,11 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
   let serverDirs: string[] | undefined
   let resolvedPlugins: readonly unknown[] | undefined
 
-  async function resolvePlan(input: { projectRoot: string, serverDirs?: readonly string[], databaseRoot?: string, contributedDefinitions?: readonly { name: string }[] }): Promise<CmsPresetPlan | undefined> {
+  async function resolvePlan(input: { projectRoot: string, serverDirs?: readonly string[], databaseRoot?: string, contributedDefinitions?: readonly { name: string }[] }): Promise<CmsStorePlan | undefined> {
     const root = resolve(input.projectRoot)
     const file = await findContentEntry({ projectRoot: root, serverDirs: input.serverDirs?.slice() })
     if (!file) return
-    const usage = await readCmsPresetUsageFile(file, root, parseAst)
+    const usage = await readCmsStoreUsageFile(file, root, parseAst)
     if (!usage) return
     const { discoverDatabaseDefinitions, resolveDefaultDatabase } = await import("@vite-hub/database/config")
     const databaseRoot = resolve(input.databaseRoot ?? root)
@@ -158,7 +159,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       ...discoverDatabaseDefinitions(databaseRoot, { serverDirs: absoluteDirs(root, input.serverDirs) }).map(definition => definition.name),
       ...(input.contributedDefinitions ?? []).map(definition => definition.name),
     ]
-    return resolveCmsPresetPlan(usage, { names, resolveDefault: resolveDefaultDatabase }, root)
+    return resolveCmsStorePlan(usage, { names, resolveDefault: resolveDefaultDatabase }, root)
   }
 
   return {
@@ -166,6 +167,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
     enforce: "post",
     api: { resolvePlan },
     vitehub: {
+      databaseTablesOnly: true,
       cli: async () => {
         if (!await findContentEntry({ projectRoot: projectRoot ?? process.cwd(), serverDirs })) return
         return createCmsCliContributor()
@@ -173,7 +175,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       inspect: async () => {
         const root = projectRoot ?? process.cwd()
         const file = await findContentEntry({ projectRoot: root, serverDirs })
-        const usage = file ? await readCmsPresetUsageFile(file, root, parseAst) : undefined
+        const usage = file ? await readCmsStoreUsageFile(file, root, parseAst) : undefined
         if (!usage) return
         return {
           definitions: [{
@@ -181,12 +183,12 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
             label: "CMS",
             list: () => [{
               fields: [
-                { label: "Store", value: cmsStoreOf(usage.options) },
-                { label: "Workspace", value: usage.options.workspace ?? "content" },
-                { label: "Access", value: usage.authorize === "unknown" ? "Indeterminate (object spread may supply authorize)" : usage.authorize ? "The app's defineContent({ authorize })" : usage.options.roles ? "CMS roles of the Better Auth admin plugin (vitehub cms roles)" : "No policy (all actions denied)" },
+                { label: "Store", value: contentStoreTypeOf(usage.options) },
+                { label: "Workspace", value: usage.options.workspace ?? contentStoreDefaultWorkspace },
+                { label: "Access", value: usage.authorize === "unknown" ? "Indeterminate (object spread may supply authorize)" : usage.authorize ? "The app's defineContent({ authorize })" : "No policy (all actions denied)" },
               ],
               file: relativeDefinitionFile(root, usage.file),
-              name: usage.options.workspace ?? "content",
+              name: usage.options.workspace ?? contentStoreDefaultWorkspace,
               source: "server-content",
             }],
           }],
@@ -197,7 +199,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
         const otherPlugins = await pluginsWithoutCms(context.plugins)
         const databaseRoot = databaseDiscoveryRoot(otherPlugins, projectRoot)
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-        const contributed = await collectDatabaseContributions(otherPlugins, { root: context.root, rootDir: databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs, plugins: otherPlugins })
+        const contributed = await collectDatabaseContributions(otherPlugins, { root: context.root, rootDir: databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs }, { skipTableFactories: true })
         const plan = await resolvePlan({ databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs, contributedDefinitions: contributed.definitions })
         const module = resolve(projectRoot, cmsWorkspaceModulePath)
         if (!plan) {
@@ -205,13 +207,12 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
           return []
         }
         await writeFileIfChanged(module, renderCmsWorkspaceModule(plan, imports))
-        return [{ definition: { export: cmsWorkspaceExport, module }, name: plan.workspace, reason: "Stores the documents of the Content cms preset." }]
+        return [{ definition: { export: cmsWorkspaceExport, module }, name: plan.workspace, reason: "Stores the documents of the Content default store." }]
       },
       async databases(context: DatabaseContributionContext) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        const otherPlugins = await pluginsWithoutCms(resolvedPlugins ?? context.plugins)
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-        const contributed = await collectDatabaseContributions(otherPlugins, { ...context, rootDir: context.rootDir ?? root, projectRoot: context.projectRoot ?? root, plugins: otherPlugins })
+        const contributed = await collectDatabaseContributions(context.plugins ?? resolvedPlugins, { ...context, rootDir: context.rootDir ?? root, projectRoot: context.projectRoot ?? root }, { skipTableFactories: true })
         const plan = await resolvePlan({ databaseRoot: context.rootDir ?? root, projectRoot: root, serverDirs: serverDirs ?? context.serverDirs?.slice(), contributedDefinitions: contributed.definitions })
         if (!plan) return []
         return [
@@ -255,7 +256,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       if (plan.store === "github" || plan.blob === undefined) return
       const stores = blobStoreNames(pluginByName(config, blobPluginName)) || []
       if (!stores.includes(plan.blob)) {
-        throw cmsRequirementError(plan.file, projectRoot, `it stores files in Blob store ${JSON.stringify(plan.blob)}, which is not configured. Blob stores: ${stores.map(name => JSON.stringify(name)).join(", ")}. Choose one with extends: [cms, { blob: ${JSON.stringify(stores[0])} }] or add the store to vitehub({ blob }).`)
+        throw cmsRequirementError(plan.file, projectRoot, `it stores files in Blob store ${JSON.stringify(plan.blob)}, which is not configured. Blob stores: ${stores.map(name => JSON.stringify(name)).join(", ")}. Choose one with store: { blob: ${JSON.stringify(stores[0])} } or add the store to vitehub({ blob }).`)
       }
     },
     configureServer(server) {

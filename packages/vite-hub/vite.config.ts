@@ -62,6 +62,7 @@ const runtimeEntries = [
   "src/_internal/runtime/internal/h3.ts",
   "src/_internal/runtime/request-policy.ts",
   "src/_internal/runtime/security.ts",
+  "src/error-report.ts",
   "src/internal/agent-invocations-libsql.ts",
   "src/internal/disabled-upstash-driver.ts",
   "src/internal/disabled-redis-driver.ts",
@@ -731,6 +732,7 @@ export default defineConfig({
           delete exports["./comments/realtime"];
           delete exports["./comments/runtime/auth"];
           delete exports["./connections/agent"];
+          delete exports["./error-report"];
           return normalizePackageExports({
             ...frameworkPackageManifest.exports,
             ...exports,

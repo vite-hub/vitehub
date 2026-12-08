@@ -1409,7 +1409,7 @@ describe("GitHub workspace store", () => {
         scheduledAt: new Date("2026-05-23T09:00:00.000Z"),
         definition: {
           cron: "0 9 * * *",
-          async handler({ waitUntil }: { waitUntil: (promise: PromiseLike<unknown>) => void }) {
+          async run({ waitUntil }: { waitUntil: (promise: PromiseLike<unknown>) => void }) {
             await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
             waitUntil(new Promise<void>(resolve => setTimeout(resolve, 10)).then(async () => {
               await createWorkspace(definition).writeFile("mirror/deferred.md", "deferred\n");
@@ -1447,7 +1447,7 @@ describe("GitHub workspace store", () => {
       base,
       load: async () => ({
         timeout: failure === "timeout" ? "250ms" : undefined,
-        handler: async () => {
+        run: async () => {
           await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
           staged();
           if (failure === "timeout") await new Promise(() => {});

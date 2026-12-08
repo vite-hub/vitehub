@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 
 import { access } from "./access.ts"
-import { withNitroReadiness } from "./row.ts"
+import { probeOneNitroWorker, withNitroReadiness } from "./row.ts"
 
 function unavailable() {
   return new Response(null, {
@@ -10,6 +10,18 @@ function unavailable() {
     headers: { refresh: "3" },
   })
 }
+
+it("replays a whole worker-local probe after a worker change, not on a stable worker", async () => {
+  const error = new Error("rate-limit answered 404")
+  const readWorker = vi.fn().mockResolvedValueOnce("first").mockResolvedValue("second")
+  const probe = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(undefined)
+  await probeOneNitroWorker(readWorker, probe)
+  expect(probe).toHaveBeenCalledTimes(2)
+
+  const stableProbe = vi.fn().mockRejectedValue(error)
+  await expect(probeOneNitroWorker(readWorker, stableProbe)).rejects.toBe(error)
+  expect(stableProbe).toHaveBeenCalledTimes(1)
+})
 
 it("retries an interrupted Nuxt dev read", async () => {
   const dispatch = vi.fn()

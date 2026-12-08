@@ -8,10 +8,10 @@ import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleM
 
 /** One Blob object as the Console Blob route returns it. */
 export interface ConsoleBlobObject {
+  cacheControl?: string
   contentType?: string
-  customMetadata: Record<string, string>
-  httpEtag?: string
-  httpMetadata: Record<string, string>
+  etag?: string
+  metadata: Record<string, string>
   pathname: string
   size?: number
   uploadedAt: string
@@ -19,10 +19,9 @@ export interface ConsoleBlobObject {
 }
 
 export interface ConsoleBlobPage {
-  blobs: ConsoleBlobObject[]
-  cursor?: string
-  folders?: string[]
-  hasMore: boolean
+  cursor: string | null
+  folders: string[]
+  items: ConsoleBlobObject[]
   limit: number
   prefix: string
   store: string
@@ -53,15 +52,16 @@ function parseBlob(value: unknown): ConsoleBlobObject {
     throw viteHubErrorDiagnostics.VITE_HUB_R0096({ message: "The Console returned an invalid Blob object." })
   }
   const object: ConsoleBlobObject = {
-    customMetadata: stringRecord(source.customMetadata),
-    httpMetadata: stringRecord(source.httpMetadata),
+    metadata: stringRecord(source.metadata),
     pathname,
     uploadedAt,
   }
   const contentType = text(source.contentType)
   if (contentType) object.contentType = contentType
-  const httpEtag = text(source.httpEtag)
-  if (httpEtag) object.httpEtag = httpEtag
+  const etag = text(source.etag)
+  if (etag) object.etag = etag
+  const cacheControl = text(source.cacheControl)
+  if (cacheControl) object.cacheControl = cacheControl
   if (Number.isFinite(source.size)) object.size = Number(source.size)
   if (source.urlAvailable === true) object.urlAvailable = true
   return object
@@ -70,21 +70,18 @@ function parseBlob(value: unknown): ConsoleBlobObject {
 /** Validates a page of the Console Blob route. */
 export function parseConsoleBlobPage(value: unknown): ConsoleBlobPage {
   const source = record(value)
-  if (!source || !Array.isArray(source.blobs) || !Array.isArray(source.stores)) {
+  if (!source || !Array.isArray(source.items) || !Array.isArray(source.stores)) {
     throw viteHubErrorDiagnostics.VITE_HUB_R0097({ message: "The Console returned an invalid Blob page." })
   }
-  const page: ConsoleBlobPage = {
-    blobs: source.blobs.map(parseBlob),
-    hasMore: source.hasMore === true,
+  return {
+    cursor: text(source.cursor) || null,
+    folders: Array.isArray(source.folders) ? source.folders.flatMap(folder => text(folder) ?? []) : [],
+    items: source.items.map(parseBlob),
     limit: Number.isInteger(source.limit) ? Number(source.limit) : 100,
     prefix: text(source.prefix) ?? "",
     store: text(source.store) ?? "default",
     stores: source.stores.flatMap(store => text(store) ?? []),
   }
-  const cursor = text(source.cursor)
-  if (cursor) page.cursor = cursor
-  if (Array.isArray(source.folders)) page.folders = source.folders.flatMap(folder => text(folder) ?? [])
-  return page
 }
 
 const extensionTypes: Record<string, string> = {
@@ -163,7 +160,7 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
     }
     if (signal) request.signal = signal
     const result = parseConsoleBlobPage(await requestConsole(base, request))
-    for (const object of result.blobs) objects.set(object.pathname, object)
+    for (const object of result.items) objects.set(object.pathname, object)
     options.onPage?.(result)
     return result
   }
@@ -178,12 +175,12 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
         folded: !search,
         prefix: `${folder ? `${folder}/` : ""}${search}`,
       }, signal)
-      const items = listing.blobs.filter(object => !object.pathname.endsWith("/")).map(consoleBlobMediaFile)
+      const items = listing.items.filter(object => !object.pathname.endsWith("/")).map(consoleBlobMediaFile)
       const result: ConsoleMediaListing = {
         access: blobAccess,
         folder,
-        folders: listing.folders ?? [],
-        hasMore: listing.hasMore,
+        folders: listing.folders,
+        hasMore: listing.cursor !== null,
         items: query.type ? items.filter(item => consoleMediaType(item.contentType) === query.type) : items,
         served: null,
         store: listing.store,
@@ -195,7 +192,7 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
       const known = objects.get(pathname)
       if (known) return consoleBlobMediaFile(known)
       const listing = await page({ folded: false, limit: 10, prefix: pathname })
-      const object = listing.blobs.find(entry => entry.pathname === pathname)
+      const object = listing.items.find(entry => entry.pathname === pathname)
       if (!object) throw new ConsoleRequestError(404, `No object ${pathname} in store ${options.store}.`)
       return consoleBlobMediaFile(object)
     },

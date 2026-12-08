@@ -165,7 +165,7 @@ describe("Agent Invocation controllers", () => {
     })
   })
 
-  it("maps Workflow-backed identity and lifecycle without promising cancellation support", async () => {
+  it("maps Workflow-backed identity and lifecycle", async () => {
     const waitUntilTasks: Array<Promise<unknown>> = []
     const parent = new AbortController()
     const removeEventListener = vi.spyOn(parent.signal, "removeEventListener")
@@ -181,10 +181,6 @@ describe("Agent Invocation controllers", () => {
 
     expect(controller.id).not.toBe("parent-run")
     await expect(controller.inspect()).resolves.toMatchObject({ outcome: "available" })
-    await expect(controller.cancel()).resolves.toMatchObject({
-      id: controller.id,
-      outcome: "unsupported",
-    })
     await Promise.all(waitUntilTasks)
     await vi.waitFor(() => expect(removeEventListener).toHaveBeenCalledOnce())
     parent.abort("too late")
@@ -193,6 +189,23 @@ describe("Agent Invocation controllers", () => {
       invocation: { id: controller.id, output: controller.id, status: "completed" },
       outcome: "available",
     })
+  })
+
+  it("cancels an inline Workflow-backed run", async () => {
+    const waitUntilTasks: Array<Promise<unknown>> = []
+    const agent = defineAgent({
+      driver: { run: ({ run }) => run?.runId },
+      runtime: agentWorkflow("cancelled-child"),
+    })
+    const controller = await startAgentInvocation(agent, runtime({
+      run: { origin: "parent", runId: "parent-run", threadId: "thread-1" },
+      runtime: "vercel",
+      waitUntil: promise => waitUntilTasks.push(Promise.resolve(promise)),
+    }), {})
+
+    await expect(controller.cancel()).resolves.toMatchObject({ id: controller.id, outcome: "accepted" })
+    await Promise.all(waitUntilTasks)
+    await expect(controller.inspect()).resolves.toMatchObject({ invocation: { id: controller.id, status: "cancelled" }, outcome: "available" })
   })
 
   it("attempts backed cancellation independently of inspection availability", async () => {

@@ -2,9 +2,9 @@
 import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onMounted, ref, shallowRef, watch, watchPostEffect } from "vue";
 
-import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
+import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamInvitation, ConsoleTeamMember } from "../client/account";
 import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember, resendConsoleInvitation, updateConsoleMemberRole } from "../client/account";
-import { canManageConsoleProjects, consoleInviteRequested, useConsoleProjects } from "../client/project-session";
+import { canManageConsoleProjects, consoleInviteRequested, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
@@ -49,9 +49,14 @@ function canChangeRole(member: ConsoleTeamMember): boolean {
 async function changeRole(member: ConsoleTeamMember, value: string | number | (string | number)[] | null | undefined): Promise<void> {
   if (value !== "owner" && value !== "admin" && value !== "member") return;
   if (value === member.role) return;
+  const changingSelf = member.user.id === account.value?.user.id;
   try {
     await updateConsoleMemberRole(member.id, value);
     toast.show({ title: `${member.user.name} now has the ${value} role` });
+    if (changingSelf) {
+      reloadConsoleAccount();
+      return;
+    }
   }
   catch (error) {
     toast.show({ title: error instanceof Error ? error.message : "Try again." });
@@ -108,7 +113,12 @@ function visibleEmail(value: string): string | undefined {
   return value.endsWith("@passkey.invalid") ? undefined : value;
 }
 
+function isExpired(value: string): boolean {
+  return new Date(value).getTime() <= Date.now();
+}
+
 function expires(value: string): string {
+  if (isExpired(value)) return "Expired";
   const hours = Math.round((new Date(value).getTime() - Date.now()) / 3_600_000);
   return `Expires ${hours < 24 ? relative.format(hours, "hour") : relative.format(Math.round(hours / 24), "day")}`;
 }
@@ -172,8 +182,13 @@ async function remove(): Promise<void> {
   }
 }
 
-async function copy(link: string): Promise<void> {
-  const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
+async function copy(invitation: ConsoleTeamInvitation): Promise<void> {
+  if (isExpired(invitation.expiresAt)) {
+    toast.show({ title: "This invite expired. Renew it to get a new link." });
+    await load();
+    return;
+  }
+  const copied = await navigator.clipboard.writeText(invitation.link).then(() => true, () => false);
   toast.show({ title: copied ? "Invite link copied" : "The browser blocked the clipboard. Allow it and try again." });
 }
 </script>
@@ -246,8 +261,8 @@ async function copy(link: string): Promise<void> {
             <span class="text-xs text-muted"><span class="capitalize">{{ invitation.role }}</span> · {{ expires(invitation.expiresAt) }}</span>
           </span>
           <div class="ms-auto flex items-center gap-3 empty:hidden max-sm:w-full max-sm:justify-end">
-            <ConsoleTooltip text="Copy link">
-              <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
+            <ConsoleTooltip v-if="!isExpired(invitation.expiresAt)" text="Copy link">
+              <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
             <ConsoleTooltip v-if="manage && (isOwner || invitation.role !== 'owner')" text="Renew and copy link">
               <Button class="vitehub-account-row-action" :aria-label="`Renew and copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="renew(invitation.id, invitation.email)"><Icon name="i-lucide-send" data-slot="leadingIcon" /></Button>

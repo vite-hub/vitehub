@@ -181,27 +181,9 @@ function abilitiesDeclarations(snippets) {
 }
 const isAppFile = snippet => !snippet.fragment && !snippet.fails
 
-const workflowStepFile = /(?:^|\/)workflows\/(.+)\/(\d+[.-]?[^/]*\.m?ts)$/
 
 export async function generatedDeclarations(pageSnippets) {
-  const workflows = new Map()
-  for (const snippet of pageSnippets) {
-    const match = workflowStepFile.exec(snippet.label ?? "")
-    if (!match || !isAppFile(snippet)) continue
-    const definition = workflows.get(match[1]) ?? { handler: snippet.file.slice(0, -match[2].length - 1), name: match[1], steps: [] }
-    definition.steps.push(snippet.file)
-    workflows.set(match[1], definition)
-  }
-  for (const snippet of pageSnippets) {
-    const index = /(?:^|\/)workflows\/(.+)\/index\.m?ts$/.exec(snippet.label ?? "")
-    const definition = index && isAppFile(snippet) ? workflows.get(index[1]) : undefined
-    if (definition) definition.handler = snippet.file
-  }
-  const declarations = [...await registryDeclarations(pageSnippets), ...await envDeclarations(pageSnippets), ...await emailTemplateDeclarations(pageSnippets)]
-  if (!workflows.size) return declarations
-  const { createWorkflowTypes } = await import(pathToFileURL(join(packagesRoot, "workflow/dist/vite.js")).href)
-  const file = join(pageSnippets[0].pageRoot, ".vitehub/workflow.d.ts")
-  return [...declarations, { code: createWorkflowTypes(file, [...workflows.values()], "@vite-hub/workflow"), file }]
+  return [...await registryDeclarations(pageSnippets), ...await envDeclarations(pageSnippets), ...await emailTemplateDeclarations(pageSnippets)]
 }
 
 function definitionName(directory, kind) {

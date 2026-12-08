@@ -5,7 +5,7 @@ import type { ConsoleAccessList } from "@vite-hub/internal/console-operations"
 import type { ConsoleNamespaceDescriptions, ConsolePresenter, ConsolePresenters } from "./call.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  access: "Manage who can open a site and who can comment on it, in the ViteHub Console: list, invite, and revoke. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
+  access: "Manage who can open a site and who can comment on it in the ViteHub Console. The phone link is not available in MCP. Needs `vitehub login`.",
 }
 
 function listText({ invites, sessions }: ConsoleAccessList): string {

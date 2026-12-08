@@ -1,3 +1,4 @@
+import { isRuntimeArrayBuffer, isRuntimeBlob, isRuntimeUint8Array } from "@vite-hub/runtime/internal/runtime-type"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -58,7 +59,19 @@ export function prepareConnectionMethod(name: string, definition: ConnectionDefi
   }
 }
 
-function buildMethodRequest(catalog: ConnectionApiCatalog, method: string, input: unknown): { body?: string, method: string, url: string } {
+/** A raw request body of a `"binary"` catalog method, and its content type. */
+export interface BinaryBody {
+  bytes: Blob | ArrayBuffer | Uint8Array
+  type: string
+}
+
+function binaryBody(method: string, value: unknown): BinaryBody {
+  if (isRuntimeBlob(value)) return { bytes: value, type: value.type || "application/octet-stream" }
+  if (isRuntimeArrayBuffer(value) || isRuntimeUint8Array(value)) return { bytes: value, type: "application/octet-stream" }
+  throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_INPUT({ method, parameter: "requestBody" })
+}
+
+function buildMethodRequest(catalog: ConnectionApiCatalog, method: string, input: unknown): { binary?: BinaryBody, body?: string, method: string, url: string } {
   const entry = catalog.methods[method]
   if (!entry) throw connectionsErrorDiagnostics.CONNECTIONS_UNKNOWN_ACTION({ action: method })
   const [httpMethod, template, acceptsBody] = entry
@@ -77,6 +90,7 @@ function buildMethodRequest(catalog: ConnectionApiCatalog, method: string, input
     if (value === undefined || value === null) continue
     for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(parameter, String(item))
   }
+  if (acceptsBody === "binary") return { binary: binaryBody(method, body), method: httpMethod, url: url.toString() }
   return {
     body: acceptsBody && body !== undefined ? JSON.stringify(body) : undefined,
     method: httpMethod,

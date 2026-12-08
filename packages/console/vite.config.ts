@@ -9,6 +9,7 @@ import { detectHost, vitehub } from "vite-hub"
 import { env } from "vite-hub/env"
 
 import { readConsoleAssets } from "./src/assets-build.ts"
+import { consoleMcpInstructions } from "./src/mcp-instructions.ts"
 
 const host = detectHost() ?? "node"
 const dataDir = resolve(process.env.VITEHUB_DATA_DIR ?? ".data")
@@ -42,7 +43,7 @@ export default defineConfig({
       console: true,
       realtime: host !== "vercel",
       publicUrl: process.env.VITEHUB_CONSOLE_PUBLIC_URL,
-      mcp: { publicRoute: "/mcp", route: "/mcp/account" },
+      mcp: { instructions: consoleMcpInstructions, publicRoute: "/mcp", route: "/mcp/account" },
       env: {
         server: {
           auth: {

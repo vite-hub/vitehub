@@ -56,7 +56,7 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
       "import { defineSchedule } from '@vite-hub/schedule'",
       "import reporter from '../agents/reporter/index'",
       "const daily = defineAgent({ extends: reporter, description: 'Daily report' })",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: async () => { const [error, result] = await runAgent(daily, { prompt: 'Write the report.' }); if (error) throw error; return result } })",
+      "export default defineSchedule({ cron: '0 9 * * *', run: async () => { const [error, result] = await runAgent(daily, { prompt: 'Write the report.' }); if (error) throw error; return result } })",
     ].join("\n"))
     const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
     const agentPackageDir = resolve(import.meta.dirname, "..").replace(/\\/g, "/") + "/"
@@ -75,7 +75,7 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
       },
     })
     const schedule = await import(/* @vite-ignore */ pathToFileURL(join(root, "dist", "daily.mjs")).href)
-    await expect(schedule.default.handler()).resolves.toMatchObject({ text: "Review the report." })
+    await expect(schedule.default.run()).resolves.toMatchObject({ text: "Review the report." })
     const retained = await retainProviderOutputSources({ artifactDir: join(root, "snapshot"), roots: [root], paths: [join(root, "server", "schedules", "daily.ts")] })
     await prepareViteHubProviderSources([plugin], retained)
     await rm(join(root, "server"), { recursive: true, force: true })
@@ -83,7 +83,7 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
     const cronEntry = join(root, "deno-cron-input.mjs")
     await writeFile(cronEntry, [
       `import daily from ${JSON.stringify(retained.resolve(join(root, "server", "schedules", "daily.ts")))}`,
-      "import { executeStaticSchedule } from '@vite-hub/schedule/runtime/static'",
+      "import { executeStaticSchedule } from '@vite-hub/schedule/internal/runtime/static'",
       "Deno.cron('daily', '0 9 * * *', async () => { await executeStaticSchedule({ cron: '0 9 * * *', definition: daily, name: 'daily', scheduledAt: new Date() }) })",
     ].join("\n"))
     const cronOutput = join(root, "dist", "deno-cron.mjs")

@@ -1,5 +1,6 @@
 import { createRateLimiter, requireRateLimit } from "@vite-hub/rate-limit"
 import { cloudflareRateLimitDriver } from "@vite-hub/rate-limit/drivers/cloudflare"
+import { durableObjectRateLimitDriver } from "@vite-hub/rate-limit/drivers/durable-object"
 import { memoryRateLimitDriver } from "@vite-hub/rate-limit/drivers/memory"
 import { hubRateLimit } from "@vite-hub/rate-limit/vite"
 
@@ -21,6 +22,10 @@ const cloudflare = createRateLimiter({
   window: "1m",
 })
 
+export function counted(env: { VITEHUB_RATE_LIMIT: Parameters<typeof durableObjectRateLimitDriver>[0]["binding"] }) {
+  return createRateLimiter({ driver: durableObjectRateLimitDriver({ binding: env.VITEHUB_RATE_LIMIT }), limit: 10, window: "1h" })
+}
+
 export async function upload(event: Parameters<typeof requireRateLimit>[0]): Promise<void> {
   await requireRateLimit(event, "image-upload", {
     limit: 5,
@@ -40,4 +45,7 @@ void defineRateLimit
 void parseRateLimitWindow
 void (undefined as unknown as RateLimitHandle)
 void runWithRateLimitRuntimeEvent
+hubRateLimit({ driver: "cloudflare-binding", namespace: "app" })
+hubRateLimit({ driver: "durable-object" })
+// @ts-expect-error the cloudflare driver is now cloudflare-binding.
 hubRateLimit({ driver: "cloudflare" })

@@ -6,7 +6,7 @@ import type { TransactionOptions } from "unstorage"
 import createDriver from "unstorage/drivers/fs-lite"
 import { lock } from "proper-lockfile"
 
-import type { KVPageOptions, ResolvedFsLiteKVStoreConfig } from "../types.ts"
+import type { KVItemDetails, KVMetadata, KVPageOptions, ResolvedFsLiteKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createKVContinuations } from "./continuations.ts"
@@ -213,7 +213,36 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   const root = resolve(options.base)
   const layout = await migrateKeys(root)
   const expiries = join(layout, "expires")
-  const expiryPath = (key: string) => join(expiries, createHash("sha256").update(key).digest("hex"))
+  const metadataFolder = join(layout, "metadata")
+  const digest = (key: string) => createHash("sha256").update(key).digest("hex")
+  const expiryPath = (key: string) => join(expiries, digest(key))
+  const metadataPath = (key: string) => join(metadataFolder, digest(key))
+
+  async function readMetadata(key: string): Promise<KVMetadata | undefined> {
+    const text = await readFile(metadataPath(key), "utf8").catch((error: unknown) => {
+      if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
+      throw error
+    })
+    if (text === undefined) return undefined
+    const value: unknown = JSON.parse(text)
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
+  }
+
+  async function writeMetadata(key: string, metadata: unknown): Promise<void> {
+    if (metadata === undefined) {
+      await rm(metadataPath(key), { force: true })
+      return
+    }
+    await mkdir(metadataFolder, { recursive: true })
+    const temporary = join(metadataFolder, `.tmp-${randomUUID()}`)
+    await writeFile(temporary, JSON.stringify(metadata))
+    await rename(temporary, metadataPath(key))
+  }
+
+  async function forget(key: string): Promise<void> {
+    await rm(expiryPath(key), { force: true })
+    await rm(metadataPath(key), { force: true })
+  }
 
   async function readExpiry(key: string): Promise<number | undefined> {
     const text = await readFile(expiryPath(key), "utf8").catch((error: unknown) => {
@@ -241,7 +270,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     const expiresAt = await readExpiry(key)
     if (expiresAt === undefined || expiresAt > Date.now()) return true
     await rm(join(root, fileName(key)), { force: true })
-    await rm(expiryPath(key), { force: true })
+    await forget(key)
     return false
   }
 
@@ -268,7 +297,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   }
   async function deleteKey(key: string): Promise<void> {
     await unlink(join(root, fileName(key)))
-    await rm(expiryPath(key), { force: true })
+    await forget(key)
   }
 
   async function* walk(): AsyncGenerator<string | undefined> {
@@ -321,15 +350,21 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     getMeta: locked(async (key, operationOptions) => await live(key) ? base.getMeta?.(fileName(key), operationOptions) ?? null : null),
     setItem: locked(async (key, value, operationOptions) => {
       await writeExpiry(key, setExpiry(operationOptions))
+      await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
       return base.setItem?.(fileName(key), value, operationOptions)
     }),
     setItemRaw: locked(async (key, value, operationOptions) => {
       await writeExpiry(key, setExpiry(operationOptions))
+      await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
       return base.setItemRaw?.(fileName(key), value, operationOptions)
     }),
     removeItem: locked(async (key, operationOptions) => {
-      await rm(expiryPath(key), { force: true })
+      await forget(key)
       await base.removeItem?.(fileName(key), operationOptions)
+    }),
+    expiryItem: locked(async (key) => {
+      if (!await hasLiveItem(key, {})) return undefined
+      return await readExpiry(key) ?? null
     }),
     clear: (prefix = "") => queueUnderFolderLock(layout, async () => {
       const entries = await readdir(root).catch((error: unknown) => {
@@ -340,7 +375,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         const key = keyOf(entry)
         if (key !== undefined && key.startsWith(prefix)) {
           await rm(join(root, entry), { force: true, recursive: true })
-          await rm(expiryPath(key), { force: true })
+          await forget(key)
         }
       }
     }, "single"),
@@ -371,12 +406,12 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       await deleteKey(key)
       return text
     }),
-    incrementItem: locked(async (key, ttl) => {
-      const expiresAt = Date.now() + ttlMilliseconds(ttl)
+    incrementItem: locked(async (key, ttl, by = 1) => {
+      const expiresAt = ttl === undefined ? undefined : Date.now() + ttlMilliseconds(ttl)
       const text = await readLiveText(key)
       const counter = text === null ? 0 : canonicalInteger.test(text) ? Number(text) : Number.NaN
-      if (!(counter >= Number.MIN_SAFE_INTEGER - 1 && counter < Number.MAX_SAFE_INTEGER)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
-      const next = counter + 1
+      const next = counter + by
+      if (!Number.isSafeInteger(next)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
       const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
       try {
         await writeFile(temporary, String(next))
@@ -420,7 +455,13 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         throw error
       })
       const keys = checked.filter(key => key.startsWith(prefix))
-      return finished ? { keys } : { keys, cursor: await continuations.retain(iterator) }
+      const details = new Map<string, KVItemDetails>()
+      for (const key of keys) {
+        const [expiresAt, metadata] = await Promise.all([readExpiry(key), readMetadata(key)])
+        if (expiresAt !== undefined || metadata !== undefined) details.set(key, { ...expiresAt === undefined ? {} : { expiresAt }, ...metadata === undefined ? {} : { metadata } })
+      }
+      const found = details.size === 0 ? { keys } : { keys, details }
+      return finished ? found : { ...found, cursor: await continuations.retain(iterator) }
     },
   }
   return driver

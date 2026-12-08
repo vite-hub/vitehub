@@ -3,12 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
 
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+
+import { durableObjectRateLimitDriver, rateLimitDurableObjectBinding } from "../src/drivers/durable-object.ts"
 import { requireRateLimit } from "../src/index.ts"
 import { rateLimitOperations } from "../src/operations.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
+import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
 const resetAt = Date.parse("2026-05-22T09:01:00.000Z")
-const cloudflareReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter."
+const cloudflareReason = "The Cloudflare Rate Limiting binding of the cloudflare-binding driver exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location, so calls can pass the limit. Remove rateLimit.driver to count in the durable-object driver, which can."
 const registry = createOperationRegistry([{ operations: rateLimitOperations }])
 
 function call(name: string, input: unknown, sections: "all" | readonly string[] = "all") {
@@ -53,12 +57,46 @@ describe("rate-limit operations", () => {
     expect(JSON.stringify(result)).not.toContain("sk-live-secret")
   })
 
+  it("reads and resets the Durable Object counter of a key that another isolate used", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse("2026-05-22T09:00:30.000Z"))
+    setRateLimitRuntimeConfig({ driver: "durable-object", namespace: "app" })
+    const env = { [rateLimitDurableObjectBinding]: memoryDurableObjects() }
+    const other = durableObjectRateLimitDriver({ binding: env[rateLimitDurableObjectBinding], namespace: "app" })
+    await other.consume({ key: "192.0.2.20", limit: 5, name: "do-login", windowMs: 60_000 })
+    await other.consume({ key: "192.0.2.20", limit: 5, name: "do-login", windowMs: 60_000 })
+
+    await runWithActiveCloudflareEnv(env, async () => {
+      const target = { key: "192.0.2.20", name: "do-login" }
+      expect(await call("rate-limit.peek", target)).toEqual({
+        ok: true,
+        value: {
+          counters: [{ limit: 5, remaining: 3, resetAt, used: 2, window: "1m", windowMs: 60_000 }],
+          ...target,
+          provider: "durable-object",
+          scope: "global",
+          status: "known",
+        },
+      })
+      expect(await call("rate-limit.reset", target)).toEqual({ ok: true, value: { ...target, provider: "durable-object", scope: "global", status: "reset" } })
+      expect(await call("rate-limit.peek", target)).toMatchObject({ ok: true, value: { counters: [], status: "known" } })
+    })
+  })
+
+  it("reports that the Durable Object counter is unavailable without its binding", async () => {
+    setRateLimitRuntimeConfig({ driver: "durable-object" })
+    expect(await call("rate-limit.peek", { key: "192.0.2.1", name: "login" })).toMatchObject({
+      ok: true,
+      value: { provider: "durable-object", reason: expect.stringContaining("VITEHUB_RATE_LIMIT"), status: "unavailable" },
+    })
+  })
+
   it("reports that the Cloudflare provider cannot read or reset counters", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     for (const operation of ["rate-limit.peek", "rate-limit.reset"]) {
       expect(await call(operation, { key: "192.0.2.1", name: "login" })).toEqual({
         ok: true,
-        value: { key: "192.0.2.1", name: "login", provider: "cloudflare", reason: cloudflareReason, status: "unsupported" },
+        value: { key: "192.0.2.1", name: "login", provider: "cloudflare-binding", reason: cloudflareReason, status: "unsupported" },
       })
     }
   })

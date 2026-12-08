@@ -95,6 +95,7 @@ export async function openRemoteSandbox(
   runtimeSession: RuntimeSession,
   options: RemoteRuntimeOptions & {
     initialize?: (session: SandboxSession, context: { signal?: AbortSignal }) => Promise<void>;
+    resume?: boolean;
     signal?: AbortSignal;
   },
   environment: Record<string, string>,
@@ -103,6 +104,7 @@ export async function openRemoteSandbox(
   const session = createSandboxSession(runtimeSession, {
     executionAuthority: options.executionAuthority,
     initialize: options.initialize,
+    resume: options.resume,
     signal: options.signal,
   });
   try {
