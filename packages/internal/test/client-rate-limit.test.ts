@@ -49,7 +49,7 @@ describe("createClientRateLimit", () => {
     const calls: unknown[] = []
     const shared: SharedRateLimit = async (_, name, options) => {
       calls.push([name, options])
-      return [undefined, calls.length <= options.limit ? { allowed: true } : { allowed: false, reason: "limited", retryAfter: 30 }]
+      return calls.length <= options.limit ? [undefined, { limit: options.limit }] : [{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined]
     }
     const limit = createClientRateLimit({ name: "comments", shared, unavailable: "Comments could not count this comment in Rate Limit" })
     const policy = { limit: 1, window: "1m" }
@@ -61,7 +61,7 @@ describe("createClientRateLimit", () => {
   it("counts in memory and logs when the shared Rate Limit does not answer", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     onTestFinished(() => error.mockRestore())
-    const shared: SharedRateLimit = async () => [undefined, { allowed: false, reason: "unavailable", cause: new Error("KV down") }]
+    const shared: SharedRateLimit = async () => [{ cause: new Error("KV down"), code: "RATE_LIMIT_UNAVAILABLE" }, undefined]
     const limit = createClientRateLimit({ name: "forms", shared, unavailable: "Forms could not count this message in Rate Limit" })
     const policy = { limit: 1, window: "1m" }
     expect((await limit(request, "k", policy)).allowed).toBe(true)

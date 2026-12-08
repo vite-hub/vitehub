@@ -109,32 +109,32 @@ describe.each(targets)("Rate Limit kv driver on $name", (target) => {
     const batch = () => Promise.all(Array.from({ length: 30 }, (_, index) => limiters[index % 3]!.consume(input)))
     const decisions = (await Promise.all([batch(), batch()])).flat()
 
-    const allowed = decisions.filter(decision => decision.allowed)
+    const allowed = decisions.flatMap(([, decision]) => decision ? [decision] : [])
     expect(allowed).toHaveLength(10)
     expect(allowed.map(decision => decision.used).sort((a, b) => a! - b!)).toEqual(Array.from({ length: 10 }, (_, index) => index + 1))
-    expect(decisions.filter(decision => !decision.allowed).every(decision => decision.reason === "limited")).toBe(true)
-    await expect(limiters[1]!.peek(input)).resolves.toMatchObject({ remaining: 0, used: 60 })
-    await expect(allowed[0]!.refund()).resolves.toEqual({ status: "refunded" })
-    await expect(limiters[1]!.consume(input)).resolves.toMatchObject({ allowed: true, remaining: 0, used: 60 })
-    await expect(limiters[2]!.consume(input)).resolves.toMatchObject({ allowed: false, reason: "limited" })
+    expect(decisions.filter(([error]) => error).every(([error]) => error?.code === "RATE_LIMIT_LIMITED")).toBe(true)
+    await expect(limiters[1]!.peek(input)).resolves.toMatchObject([undefined, { remaining: 0, used: 60 }])
+    await expect(allowed[0]!.refund()).resolves.toEqual([undefined, undefined])
+    await expect(limiters[1]!.consume(input)).resolves.toMatchObject([undefined, { remaining: 0, used: 60 }])
+    await expect(limiters[2]!.consume(input)).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
   })
 
   it("expires the stored counter so the next request starts at one", async () => {
     const now = Date.now()
     const name = `ttl-${randomUUID()}`
     const [first, second] = target.stores(2).map(storage => createRateLimiter({ driver: kvRateLimitDriver({ now: () => now, storage: counterStorage(storage) }), limit: 2, name, window: "1s" }))
-    await expect(first!.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(first!.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
 
-    await expect.poll(() => second!.peek({ key: "user" }), { timeout: 5_000 }).toMatchObject({ used: 0 })
-    await expect(second!.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect.poll(() => second!.peek({ key: "user" }), { timeout: 5_000 }).toMatchObject([undefined, { used: 0 }])
+    await expect(second!.consume({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
   })
 
   it("counts a client key that KV would reject as a key segment", async () => {
     const [storage] = target.stores(1)
     const now = Date.UTC(2026, 10, 9, 12, 0, 0)
     const limiter = createRateLimiter({ driver: kvRateLimitDriver({ now: () => now, storage: counterStorage(storage!) }), failure: "allow", limit: 1, name: `dots-${randomUUID()}`, window: "1m" })
-    await expect(limiter.consume({ key: ".." })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(limiter.consume({ key: ".." })).resolves.toMatchObject({ allowed: false, reason: "limited" })
+    await expect(limiter.consume({ key: ".." })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(limiter.consume({ key: ".." })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
   })
 
   it("keeps a 1m and a 1h counter of one name apart when their windows start together", async () => {
@@ -143,22 +143,22 @@ describe.each(targets)("Rate Limit kv driver on $name", (target) => {
     const minute = createRateLimiter({ driver: kvRateLimitDriver({ now: () => now, storage: counterStorage(storage!) }), limit: 1, window: "1m" })
     const hour = createRateLimiter({ driver: kvRateLimitDriver({ now: () => now, storage: counterStorage(storage!) }), limit: 1, window: "1h" })
     const key = randomUUID()
-    await expect(minute.consume({ key })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(hour.consume({ key })).resolves.toMatchObject({ allowed: true, used: 1 })
-    await expect(minute.peek({ key })).resolves.toMatchObject({ used: 1 })
+    await expect(minute.consume({ key })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(hour.consume({ key })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(minute.peek({ key })).resolves.toMatchObject([undefined, { used: 1 }])
     await expect(hour.reset({ key })).resolves.toEqual({ status: "reset" })
-    await expect(minute.peek({ key })).resolves.toMatchObject({ used: 1 })
-    await expect(hour.peek({ key })).resolves.toMatchObject({ used: 0 })
+    await expect(minute.peek({ key })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(hour.peek({ key })).resolves.toMatchObject([undefined, { used: 0 }])
   })
 
   it("resets the counter for every client", async () => {
     const name = `reset-${randomUUID()}`
     const now = Date.now()
     const [first, second] = target.stores(2).map(storage => createRateLimiter({ driver: kvRateLimitDriver({ now: () => now, storage: counterStorage(storage) }), limit: 1, name, window: "1m" }))
-    await expect(first!.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
-    await expect(second!.consume({ key: "user" })).resolves.toMatchObject({ allowed: false })
+    await expect(first!.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
+    await expect(second!.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
     await expect(second!.reset({ key: "user" })).resolves.toEqual({ status: "reset" })
-    await expect(first!.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    await expect(first!.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
   })
 })
 
@@ -199,7 +199,7 @@ describe("Rate Limit kv driver on the database KV driver", () => {
     for (let round = 0; round < 3; round++) {
       const clock = vi.spyOn(Date, "now").mockReturnValue(start + round * 61_000)
       try {
-        for (const client of ["a", "b", "c"]) await expect(limiter.consume({ key: client })).resolves.toMatchObject({ allowed: true, used: 1 })
+        for (const client of ["a", "b", "c"]) await expect(limiter.consume({ key: client })).resolves.toMatchObject([undefined, { used: 1 }])
       }
       finally {
         clock.mockRestore()
@@ -215,7 +215,9 @@ describe("Rate Limit kv driver when Redis is down", () => {
   it.each([["deny", false], ["allow", true]] as const)("follows failure: %s", async (failure, allowed) => {
     const storage = track(createHostedKVStorage({ store: { driver: "redis", base: "down", url: "redis://127.0.0.1:1" } }))
     const limiter = createRateLimiter({ driver: kvRateLimitDriver({ storage: counterStorage(storage) }), failure, limit: 1, window: "1m" })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed, reason: "unavailable" })
+    const [error, decision] = await limiter.consume({ key: "user" })
+    if (allowed) expect(decision).toMatchObject({ cause: expect.anything() })
+    else expect(error).toMatchObject({ code: "RATE_LIMIT_UNAVAILABLE" })
   })
 })
 
