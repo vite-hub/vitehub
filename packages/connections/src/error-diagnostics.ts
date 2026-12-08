@@ -213,8 +213,8 @@ const codes = {
     fix: ({ missing }: { missing: string }): string => {
       if (missing === "key") return "Add `VITEHUB_CONNECTIONS_KEY=<key>` to `.env` (create the key with `openssl rand -base64 32`) and restart the server. On a host, set it as a secret."
       if (missing === "invalid-key") return "Correct the invalid entry in the configured variable. Each key must encode 32 bytes as base64 or hex. Keep the keys that decrypt stored tokens, then restart the server."
-      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntime({ definitions, store })` with a custom store."
-      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntime({ definitions, store })` with a store that supports the operation."
+      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntimeConfig({ definitions, store })` with a custom store."
+      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntimeConfig({ definitions, store })` with a store that supports the operation."
     },
   },
   CONNECTIONS_NOT_FOUND: {

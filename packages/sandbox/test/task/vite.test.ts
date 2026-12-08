@@ -164,7 +164,7 @@ describe("hubSandboxTask", () => {
 
     await expect(configHook({ root: rootDir, plugins: [{ name: "nitro:main" }], nitro: { preset: "cloudflare-module" } }, { command: "build", mode: "production" })).rejects.toMatchObject({
       code: "SANDBOX_TASK_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining('`sandboxTask: { driver: "vercel" }`'),
+      fix: expect.stringContaining('`sandbox: { tasks: { driver: "vercel" } }`'),
     })
   })
 
@@ -209,7 +209,7 @@ describe("hubSandboxTask", () => {
 
     const configResult = await configHook({
       root: rootDir,
-      [VITEHUB_FEATURES]: { sandboxTask: {
+      [VITEHUB_FEATURES]: { sandbox: {
         driver: "vercel",
       } },
     }, {
@@ -239,7 +239,7 @@ describe("hubSandboxTask", () => {
     expect(providerImportAliases["vite-hub/sandbox/task"]).toBe(sandboxTaskAlias)
     expect(providerImportAliases["vitehub-sandbox-task-provider-loader"]).toBe(providerLoaderAlias)
 
-    await configHook({ root: rootDir, [VITEHUB_FEATURES]: { sandboxTask: false } }, { command: "serve", mode: "development" })
+    await configHook({ root: rootDir, [VITEHUB_FEATURES]: { sandbox: false } }, { command: "serve", mode: "development" })
     await configResolved({ root: rootDir, resolve: { alias: [] } })
     expect(providerImportAliases).not.toHaveProperty("@vite-hub/sandbox/task")
     expect(providerImportAliases).not.toHaveProperty("vite-hub/sandbox/task")
@@ -1380,7 +1380,7 @@ describe("hubSandboxTask", () => {
 
     await configHook({
       root: rootDir,
-      [VITEHUB_FEATURES]: { sandboxTask: {
+      [VITEHUB_FEATURES]: { sandbox: {
         driver: "vercel",
       } },
     }, {

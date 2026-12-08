@@ -23,6 +23,7 @@ function importedModules(program: ReturnType<typeof parseProgram>): Set<string> 
   const modules = new Set<string>()
   for (const statement of program.program.body) {
     if (statement.type !== "ImportDeclaration") continue
+    if (statement.source.value === "vite-hub") modules.add("")
     const match = /^(?:@)?vite-hub\/(.+)$/.exec(statement.source.value)
     if (!match?.[1]) continue
     const segments = match[1].split("/")
@@ -50,7 +51,7 @@ function importedFunction(path: NodePath, callee: Node, module: string, name: st
   const { imported } = binding.node
   const declaration = binding.parentPath
   return imported.type === "Identifier" && imported.name === name && declaration.isImportDeclaration()
-    && declaration.node.importKind !== "type" && [`vite-hub/${module}`, `@vite-hub/${module}`].includes(declaration.node.source.value)
+    && declaration.node.importKind !== "type" && (module ? [`vite-hub/${module}`, `@vite-hub/${module}`] : ["vite-hub"]).includes(declaration.node.source.value)
 }
 
 function optionCall(handler: NodePath, keys: readonly string[]): NodePath | undefined {
@@ -81,7 +82,7 @@ function isContextReceiver(path: NodePath, object: Node, row: Extract<RenameRow,
   const bound = member
     ? context === binding.identifier
     : context?.type === "ObjectPattern" && context.properties.some(property => property.type === "ObjectProperty" && propertyKey(property) === row.receiver && property.value === binding.identifier)
-  const call = bound ? optionCall(handler, ["handler"]) : undefined
+  const call = bound ? optionCall(handler, ["handler", "run"]) : undefined
   return call?.isCallExpression() === true && importedFunction(call, call.node.callee, row.module, row.definition)
 }
 
@@ -183,7 +184,7 @@ function handleFieldRow(path: NodePath, owner: Node | null | undefined, field: s
 
 export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
   const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
-  if (!/vite-hub\//.test(code) && !errorCodes.size) return undefined
+  if (!/vite-hub[/"']/.test(code) && !errorCodes.size) return undefined
   const program = parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
   const modules = importedModules(program)
   const present = rows.filter(row => row.kind !== "renamed-error-code" && modules.has(row.module))
@@ -318,6 +319,10 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
               followUps.push({ line: line(property), message })
               continue
             }
+          }
+          if (row.to.includes(".")) {
+            followUps.push({ line: line(property), message: `Move \`${row.from}\` to \`${row.to}\` by hand.` })
+            continue
           }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
           changed = true
