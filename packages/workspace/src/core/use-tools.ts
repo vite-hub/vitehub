@@ -1,7 +1,7 @@
 import { createWorkspaceTools } from "../ai.ts"
 import type { WorkspaceReadOperations } from "../ai.ts"
 import type { ToolSet } from "ai"
-import { createReadonlyFs, createWorkspaceFileRuntime } from "./use.ts"
+import { createReadonlyFs, createWorkspaceFileRuntime, resolveWorkspaceWriteToolOperations } from "./use.ts"
 import type { ReadonlyWorkspaceFacade, WritableWorkspaceFacade, UseWorkspaceOptions, WorkspaceFacadeToolOptions, WritableWorkspaceFacadeToolOptions, WorkspaceReadTools, WorkspaceWriteTools } from "./use.ts"
 import type { WorkspaceLookupName } from "./types.ts"
 import { createWorkspaceHandle } from "./handle.ts"
@@ -14,14 +14,7 @@ function toReadOperations(options: WorkspaceFacadeToolOptions | undefined): Work
 function toWriteOperations(options: WritableWorkspaceFacadeToolOptions | undefined) {
   return {
     ...toReadOperations(options),
-    write: {
-      appendFile: options?.appendFile !== false,
-      copyPath: options?.copyPath !== false,
-      deletePath: options?.deletePath !== false,
-      makeDir: options?.makeDir !== false,
-      movePath: options?.movePath !== false,
-      writeFile: options?.writeFile !== false,
-    },
+    write: resolveWorkspaceWriteToolOperations(options),
   }
 }
 

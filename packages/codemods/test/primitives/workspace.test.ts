@@ -10,6 +10,32 @@ import { scratchApps } from "./helpers.ts"
 const createApp = scratchApps("workspace")
 
 describe("primitives: workspace", () => {
+  it.each(["copyFile: true", "...defaults"])("does not rewrite an opt-out next to %s", (option) => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      `const tools = workspace.tools.write({ copyPath: false, ${option} })`,
+    ].join("\n")
+    const plan = planRenames("a.ts", code, renames)
+    expect(plan?.after).toBeUndefined()
+    expect(plan?.followUps).toEqual([{ line: 3, message: expect.stringContaining("Keep the tool disabled") }])
+  })
+
+  it("renames the movePath and copyPath tool opt-outs", () => {
+    const code = [
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const tools = workspace.tools.write({ writeFile: true, copyPath: false, movePath: false })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { useWorkspace } from \"vite-hub/workspace\"",
+      "const workspace = useWorkspace(\"docs\", { mode: \"write\" })",
+      "const tools = workspace.tools.write({ writeFile: true, copyFile: false, rename: false })",
+      "",
+    ].join("\n"))
+  })
+
   it("reports the removed Workspace source namespace", async () => {
     const cwd = await createApp({
       "server/workspaces/docs.ts": "import { source } from \"vite-hub/workspace\"\nexport const docs = source.github({ repo: \"acme/docs\" })\n",

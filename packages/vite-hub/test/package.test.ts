@@ -46,7 +46,7 @@ import * as frameworkWebContainer from "vite-hub/web-container";
 import * as frameworkWebContainerConnect from "vite-hub/web-container/connect";
 import * as ownerRuntimeNode from "@vite-hub/runtime/internal/node";
 import { distributionBinEntries, distributionEntriesFromManifest } from "../vite.config.ts";
-import { renamedForwarders } from "./forwarder-owners.ts";
+import { extraForwarderOwners, renamedForwarders } from "./forwarder-owners.ts";
 import { hostManagedAuthorize } from "./support/console-authorize.ts";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -95,6 +95,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/runtime/execution",
   "@vite-hub/runtime/grammar",
   "@vite-hub/blob/capabilities",
+  "@vite-hub/workspace/capabilities",
   "@vite-hub/kv/capabilities",
   "@vite-hub/kv/config",
   "@vite-hub/workflow/capabilities",
@@ -107,6 +108,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/rate-limit/capabilities",
   "@vite-hub/shell/capabilities",
   "@vite-hub/email/capabilities",
+  "@vite-hub/channels/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
@@ -356,7 +358,7 @@ describe("framework package contract", () => {
       const ownTargets = [...new Set(targets)].filter(
         (target) => !(consolidatedOwnerExports.has(target) && target.startsWith(`${ownerSpecifier}/`)),
       );
-      expect(ownTargets, subpath).toEqual([ownerSpecifier]);
+      expect(ownTargets, subpath).toEqual([...(extraForwarderOwners.get(subpath) ?? []), ownerSpecifier]);
       expect({ ...manifest.dependencies, ...manifest.peerDependencies }[ownerPackage], subpath).toBeDefined();
     }
   });
@@ -381,7 +383,7 @@ describe("framework package contract", () => {
       for (const subpath of Object.keys(Object(ownerExports))) {
         const distributionPath = distributionSubpath(packageName, subpath);
         if (manifest.exports[distributionPath] && !renamedForwarders.has(distributionPath)) continue;
-        if ([...renamedForwarders.values()].includes(ownerSpecifier(packageName, subpath))) continue;
+        if ([...renamedForwarders.values(), ...[...extraForwarderOwners.values()].flat()].includes(ownerSpecifier(packageName, subpath))) continue;
         if (ownerOnlyReason(packageName, subpath)) continue;
         unclassified.push(ownerSpecifier(packageName, subpath));
       }

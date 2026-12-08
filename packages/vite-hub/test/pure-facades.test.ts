@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 import { distributionEntriesFromManifest } from "../vite.config.ts"
-import { renamedForwarders } from "./forwarder-owners.ts"
+import { extraForwarderOwners, renamedForwarders } from "./forwarder-owners.ts"
 
 const packageRoot = new URL("../", import.meta.url)
 const manifest: { dependencies: Record<string, string>, exports: Record<string, unknown>, peerDependencies: Record<string, string> }
@@ -13,11 +13,11 @@ const ownerPackages = new Set(Object.keys({ ...manifest.dependencies, ...manifes
 const facades = Object.entries(manifest.exports).flatMap(([subpath, target]) => {
   const path = subpath.replace(/^\.\/?/, "")
   if (!path || !ownerPackages.has(`@vite-hub/${path.split("/")[0]}`)) return []
-  return distributionEntriesFromManifest(target).map(source => ({ owner: renamedForwarders.get(subpath) ?? `@vite-hub/${path}`, source, subpath: `vite-hub/${path}` }))
+  return distributionEntriesFromManifest(target).map(source => ({ owner: renamedForwarders.get(subpath) ?? `@vite-hub/${path}`, extra: extraForwarderOwners.get(subpath) ?? [], source, subpath: `vite-hub/${path}` }))
 })
 
-function facadeProblems(source: string, owner: string): string[] {
-  const allowed = new Set([`export * from "${owner}"`, `export { default } from "${owner}"`])
+function facadeProblems(source: string, owner: string, extra: readonly string[] = []): string[] {
+  const allowed = new Set([`export * from "${owner}"`, `export { default } from "${owner}"`, ...extra.map(name => `export * from "${name}"`)])
   const lines = source.split("\n").map(line => line.trim()).filter(Boolean)
   const problems = lines.filter(line => !allowed.has(line))
   if (!lines.includes(`export * from "${owner}"`)) problems.push(`missing: export * from "${owner}"`)
@@ -37,9 +37,9 @@ describe("pure vite-hub facades", () => {
     ]))
   })
 
-  for (const { owner, source, subpath } of facades) {
+  for (const { extra, owner, source, subpath } of facades) {
     it(`${subpath} only re-exports ${owner}`, () => {
-      expect(facadeProblems(readFileSync(new URL(source, packageRoot), "utf8"), owner)).toEqual([])
+      expect(facadeProblems(readFileSync(new URL(source, packageRoot), "utf8"), owner, extra)).toEqual([])
     })
   }
 

@@ -32,7 +32,7 @@ it.each(["replacement", "removal"])("updates connector storage after KV %s, incl
 
   installAgentKV(reload === "replacement" ? second.module as never : undefined)
   if (reload === "replacement") {
-    await expect(connector.send("Second", options)).resolves.toEqual({ id: "2" })
+    await expect(connector.send("Second", options)).resolves.toMatchObject({ id: "2" })
     expect(second.values.size).toBe(1)
     expect(postMessage).toHaveBeenCalledTimes(2)
   }

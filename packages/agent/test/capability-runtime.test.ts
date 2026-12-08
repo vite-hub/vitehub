@@ -1238,7 +1238,8 @@ describe("agent capability runtime", () => {
     const workspaceName = `nonconditional-browser-${crypto.randomUUID()}`
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
     const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
-    workspace.capabilities = async () => ({ conditionalWrites: false })
+    const capabilities = await workspace.capabilities()
+    workspace.capabilities = async () => ({ ...capabilities, conditionalWrites: false })
     const write = vi.spyOn(workspace.fs, "writeFile").mockRejectedValue(new Error("conditional writes unavailable"))
     const skillPath = ".agents/skills/agent-browser/SKILL.md"
 

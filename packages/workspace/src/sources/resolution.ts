@@ -1,9 +1,10 @@
 import { ownSourceOption } from "./runtime-options.ts"
 import { createWorkspaceTools } from "../ai.ts"
 import { workspaceError } from "../core/errors.ts"
+import { workspaceOperationUnsupported } from "../core/capabilities.ts"
 import { normalizeWorkspacePath, readStoredFile } from "../core/path.ts"
+import { resolveWorkspaceWriteToolOperations } from "../core/use.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
-import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
@@ -172,17 +173,6 @@ function workspaceSessionStarter<Name extends WorkspaceName>(workspace: Readonly
   return typeof (workspace as ReadonlyWorkspaceFacade<Name> & Partial<Pick<Workspace, "startSession">>).startSession === "function"
     ? workspace as ReadonlyWorkspaceFacade<Name> & Pick<Workspace, "startSession">
     : undefined
-}
-
-function writeOperations(options: WritableWorkspaceFacadeToolOptions | undefined) {
-  return {
-    appendFile: options?.appendFile !== false,
-    copyPath: options?.copyPath !== false,
-    deletePath: options?.deletePath !== false,
-    makeDir: options?.makeDir !== false,
-    movePath: options?.movePath !== false,
-    writeFile: options?.writeFile !== false,
-  }
 }
 
 function createOverlaySourceStore<Name extends WorkspaceName>(
@@ -439,9 +429,9 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     backingMetadataTarget,
   )
   const sourceView = createWorkspaceSourceView(sourceViewDefinition, overlayStore, { reuseStartupSnapshots: true })
-  function requireCompleteHistory() {
+  function requireCompleteHistory(operation: "retainedHistory" | "deleteRef" = "retainedHistory") {
     if (selectedWorkspaceScope && !selectedWorkspaceScope.all) {
-      throw workspaceErrorDiagnostics.WORKSPACE_R0069({ message: "[vitehub] Retained folder history requires access to the complete Workspace. A selected path or Source scope cannot inspect or replace its full history." })
+      throw workspaceOperationUnsupported(undefined, operation, "Retained folder history requires access to the complete Workspace. A selected path or Source scope cannot inspect or replace its full history.")
     }
     return workspace.history
   }
@@ -634,7 +624,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
 
     const writeFs: WritableWorkspaceFacade<Name>["fs"] = attachWorkspaceSourceRequestExecution({
       appendFile: async (path, content) => await appendWorkspaceFile(writeWorkspace, path, content),
-      copyPath: async (from, to, options) => {
+      copyFile: async (from, to, options) => {
         await sourceView.assertWritable(to)
         await copyWorkspacePath(writeWorkspace, from, to, options?.overwrite)
       },
@@ -647,7 +637,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
           path,
         }, async (input, grant) => await baseWrites.mkdir(grant, input.path, options))
       },
-      movePath: async (from, to, options) => {
+      rename: async (from, to, options) => {
         await sourceView.assertWritable(from)
         await sourceView.assertWritable(to)
         await copyWorkspacePath(writeWorkspace, from, to, options?.overwrite)
@@ -689,6 +679,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     writeWorkspace = attachWorkspaceSourceRequestExecution({
       name: resolvedDefinition.name,
       history: { ...workspace.history, ...history, commit: commitHistory },
+      capabilities: workspace.capabilities,
       diff: workspace.diff,
       exists: writeFs.exists,
       glob: writeFs.glob,
@@ -741,7 +732,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
         materialize: options?.materialize ?? true,
         read: options?.read,
         search: options?.search,
-        write: writeOperations(options),
+        write: resolveWorkspaceWriteToolOperations(options),
       },
       sourceRequests: options?.sourceRequests,
       timeout: options?.timeout,
@@ -765,7 +756,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       } } : {}),
       ...(baseHistory.openPullRequest ? { openPullRequest: async (options: WorkspaceOpenPullRequestOptions) => { requireCompleteHistory(); return await baseHistory.openPullRequest!(options) } } : {}),
       deleteRef: async (options: WorkspaceHistoryDeleteRefOptions) => {
-        requireCompleteHistory()
+        requireCompleteHistory("deleteRef")
         return await baseHistory.deleteRef(options)
       },
       commit: commitHistory,
@@ -776,7 +767,8 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       ...workspace,
       async capabilities() {
         const capabilities = await workspace.capabilities()
-        return { ...capabilities, retainedHistory: capabilities.retainedHistory === true && (!selectedWorkspaceScope || selectedWorkspaceScope.all) }
+        const complete = !selectedWorkspaceScope || selectedWorkspaceScope.all
+        return { ...capabilities, retainedHistory: capabilities.retainedHistory && complete, deleteRef: capabilities.deleteRef && complete, revisionStats: capabilities.revisionStats && complete }
       },
       diff: writeWorkspace.diff,
       fs: writeFs,

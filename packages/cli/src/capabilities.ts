@@ -50,6 +50,7 @@ function packageReader(primitive: string, specifier = `@vite-hub/${primitive}/ca
 export const capabilityReaders: readonly CapabilityReader[] = [
   packageReader("blob"),
   packageReader("browser"),
+  packageReader("channels"),
   packageReader("database"),
   packageReader("email"),
   packageReader("kv"),
@@ -60,4 +61,5 @@ export const capabilityReaders: readonly CapabilityReader[] = [
   packageReader("schedule"),
   packageReader("shell"),
   packageReader("workflow"),
+  packageReader("workspace"),
 ]

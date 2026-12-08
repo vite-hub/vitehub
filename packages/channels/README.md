@@ -65,7 +65,7 @@ For Channels-managed keys, a completed key answers repeats for one year, and a f
 
 The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable. If the adapter reports success but the store cannot save the receipt, `send()` returns `CHANNEL_RECEIPT_STORE_FAILED`. Do not retry it automatically.
 
-Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. The chat adapters manage their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior.
+Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. The chat adapters manage their own keys per recipient or thread, and use KV when available. `message(id, { recipient })` edits, deletes, or reacts to a message that they sent.
 
 The message type comes from the adapter's `send`. A message is non-empty text, or an object that the adapter accepts, such as a card from the chat adapters in `vite-hub/channels/adapters`. `ChannelMessage<typeof adapter>` names it.
 
@@ -140,7 +140,7 @@ export default defineChannel({
 
 `webhook()` needs `signature` and `secret`, such as `webhook({ signature: "bearer", secret: "HOOK_SECRET" })`. A string `secret` is the name of the server variable that holds the secret; a function returns the secret. The signature names follow Webhooks: `"github"`, `"stripe"`, `{ type: "hmac-sha256" }`, and `{ type: "stripe", tolerance: "5m" }`. `defineChannel()` throws `CHANNELS_C0011` when one of them is missing. Use `webhook({ secret: false })` only for a route that anyone can call.
 
-`on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `@vite-hub/agent/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `@vite-hub/agent/channels` because they need the Chat SDK. On a chat adapter, the `mention` handler answers each message that mentions the bot, or each direct message to it, without an Agent. `event.data` has the `thread` to reply to and the `text`. On `discord()`, a `mention` handler also adds the Daemon `discord-gateway/<name>`, which keeps the Discord Gateway open with `DISCORD_BOT_TOKEN`, resumes the session after a drop, and sends each mention to `useChannel(name).receive()`. With a Queue, a handler that throws runs again as a Queue retry.
+`on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `vite-hub/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `vite-hub/channels/adapters` because they need the Chat SDK. On a chat adapter, the `mention` handler answers each message that mentions the bot, or each direct message to it, without an Agent. `event.data` has the `thread` to reply to and the `text`. On `discord()`, a `mention` handler also adds the Daemon `discord-gateway/<name>`, which keeps the Discord Gateway open with `DISCORD_BOT_TOKEN`, resumes the session after a drop, and sends each mention to `useChannel(name).receive()`. With a Queue, a handler that throws runs again as a Queue retry.
 
 ## Receive events from server code
 
@@ -196,7 +196,7 @@ export default defineChannel({
 const [error, pulled] = await useChannel("bluesky").pull({ cursor });
 ```
 
-Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_INVALID_RECEIVE` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.
+Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.
 
 ## Draw a chat page for a demo
 
@@ -225,7 +225,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 Use plain JSON values for `data` in both inline and queued events. Use an ISO string instead of a `Date`, for example. `receive()` and `pull()` return `CHANNEL_INVALID_RECEIVE` for an unreadable event or data that JSON would lose or change, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
 
-`send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `CHANNEL_STORE_FAILED` means the key or lease store failed before delivery. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
+`send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input, `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `CHANNEL_STORE_FAILED` means the key or lease store failed before delivery. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
 
 Named clients share one definition load for the active registry. A failed definition load can be retried by a later `send()` call. Replacing the runtime registry invalidates that load for existing clients.
 

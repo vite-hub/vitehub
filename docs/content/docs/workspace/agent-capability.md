@@ -48,7 +48,7 @@ export default defineAgent({
 | --- | --- | --- |
 | `shell` | read, write | Runs a Bash-compatible inspection command in `/workspace`: `pwd`, `ls`, `find`, `cat`, `head`, `tail`, `wc`, `grep`, or `rg`. Pipes, redirects, and chaining work. Commands can read and write `/dev/null`, for example `2>/dev/null`; every other path outside `/workspace` is refused. For API-backed Sources, a limited `curl` reaches them through their Source Request descriptors in `.vitehub/sources/`. |
 | `materialize_sources` | read, write | Copies full Source snapshots into the Workspace before shell inspection. Takes an optional `path` prefix and `sources` list. |
-| `writeFile`, `appendFile`, `makeDir`, `copyPath`, `movePath`, `deletePath` | write | Change files in the writable Workspace. |
+| `writeFile`, `appendFile`, `makeDir`, `copyFile`, `rename`, `deletePath` | write | Change files in the writable Workspace. |
 | `workspace_exec` | write with `commands` | Runs one allowed executable. Takes `command`, optional `args`, `cwd`, `env`, and `timeout`. |
 
 Model-backed and custom-run-backed Agents get `shell`, `materialize_sources`, and the write tools. Provider-backed Agents get only `workspace_exec`, and only when `commands` is set. They already work in the copied Workspace with their own tools.

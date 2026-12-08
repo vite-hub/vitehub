@@ -110,7 +110,7 @@ Pick Channels for stored webhooks and chat. Pick Webhooks to send events, `verif
   :::
 
   :::product-feature-item{title="Send without silent retries" icon="i-lucide-send" to="/docs/channels/server-api#send-through-a-chat-adapter"}
-  `useChannel().send()` returns `[error, receipt]`. Outbound-only skips `@vite-hub/agent`. `thread`, `idempotencyKey`, and `replace` need KV.
+  `useChannel().send()` returns `[error, receipt]`. Outbound-only skips `@vite-hub/agent`. `thread` and `idempotencyKey` need KV for chat adapters.
   :::
 
   :::product-feature-item{title="Log metadata, not text" icon="i-lucide-scroll-text" to="/docs/channels/server-api#send-a-message"}

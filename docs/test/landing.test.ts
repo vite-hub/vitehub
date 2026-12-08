@@ -98,6 +98,7 @@ describe("landing page", () => {
       "workflow",
       "auth",
       "schedule",
+      "daemon",
       "workspace",
       "sandbox",
       "env",

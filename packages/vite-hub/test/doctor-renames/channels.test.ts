@@ -1,0 +1,67 @@
+import { describe, expect, it, vi } from "vitest"
+import { runRuleFixture } from "vite-doctor/testkit"
+
+import { noRemovedApis } from "../../src/doctor/rules/integrations.ts"
+import { doctorTestTimeout, lines } from "../doctor-helpers.ts"
+
+vi.setConfig({ testTimeout: doctorTestTimeout })
+
+describe("vitehub/no-removed-apis: channels", () => {
+  it("reports the adapters that left the Agent channels entry", async () => {
+    const files = {
+      "server/channels/payments.ts": lines(
+        "import { stripe, type StripeEvent } from \"@vite-hub/agent/channels\"",
+        "import { slack } from \"@vite-hub/agent/channels\"",
+        "export default [stripe, slack]",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`stripe()` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("`StripeEvent` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("vite-hub/channels/adapters")
+    expect(text).not.toContain("slack()")
+  })
+
+  it("ignores an app function that shares a name with a removed adapter export", async () => {
+    const files = {
+      "server/utils/webhook.ts": "export const webhook = () => 1",
+      "server/api/hook.ts": "export default () => webhook()",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "nuxt", files })
+    expect(JSON.stringify(result.diagnostics)).not.toContain("webhook()")
+  })
+
+  it("reports the webhook ackTimeoutMs option and a number ackTimeout", async () => {
+    const files = {
+      "server/channels/hooks.ts": lines(
+        "import { defineChannel } from \"vite-hub/channels\"",
+        "import { webhook } from \"vite-hub/channels/adapters\"",
+        "export const a = defineChannel({ adapter: webhook({ secret: \"s\", ackTimeoutMs: 2000 }) })",
+        "export const b = defineChannel({ adapter: webhook({ secret: \"s\", ackTimeout: 5000 }) })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("`webhook()` no longer reads `ackTimeoutMs`")
+    expect(text).toContain("Rename `ackTimeoutMs` to `ackTimeout`")
+    expect(text).toContain("`webhook()` no longer takes the number 5000")
+  })
+
+  it("reports a message handle result used as a value", async () => {
+    const files = {
+      "server/api/status.ts": lines(
+        "import { useChannel } from \"vite-hub/channels/server\"",
+        "export default async (id: string) => {",
+        "  const slack = useChannel(\"slack\")",
+        "  const edited = await slack.message(id, { recipient: \"slack:C1\" }).update(\"Done\")",
+        "  const [error] = await slack.message(id, { recipient: \"slack:C1\" }).delete()",
+        "  return [edited, error]",
+        "}",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("returns `[error, data]`")
+    expect(text).toContain("update()")
+    expect(text).not.toContain("delete()")
+  })
+})

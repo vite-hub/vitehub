@@ -430,8 +430,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_CONNECTOR_ADAPTER_UNSUPPORTED",
   "AGENT_CONNECTOR_RECIPIENT_INVALID",
   "AGENT_CONNECTOR_RECIPIENT_MISSING",
-  "AGENT_CONNECTOR_REPLACE_INVALID",
-  "AGENT_CONNECTOR_REPLACE_THREAD_ROOT",
   "AGENT_CONNECTOR_THREAD_KEY_MISSING",
   "AGENT_CONNECTOR_THREAD_RECIPIENT_INVALID",
   "AGENT_CONNECTOR_THREAD_UNSUPPORTED",
@@ -4233,10 +4231,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "In the Channel file, load the Agent with a lazy task target, such as `tasks: { triage: { agent: () => import('../../agents/triage') } }`, or remove the Channel from `defineAgent({ channels })`.",
     },
     AGENT_CHANNEL_MESSAGE_ID_MISSING: {
-      why: ({ label, root }: { label: string, root: boolean }) => root
-        ? `[vitehub] ${label} did not return a root message ID, so replies cannot go under it.`
-        : `[vitehub] ${label} posted this message without returning its ID, so it cannot be edited or deleted.`,
-      fix: "Make the `postMessage()` and `postChannelMessage()` methods of the Chat adapter return the `id` of the message that the provider created. Edit or delete the original message in the chat client if needed.",
+      why: ({ label }: { label: string }) => `[vitehub] ${label} did not return a root message ID, so replies cannot go under it.`,
+      fix: "Make the `postChannelMessage()` method of the Chat adapter return the `id` of the message that the provider created.",
     },
     AGENT_CHANNEL_PULL_CURSOR_INVALID: {
       why: ({ key, cursor, next, kind }: { key: string, cursor: string | number, next: string | number | undefined, kind: "back" | "gap" | "repeated" | "stuck" }) => kind === "gap"
@@ -4325,8 +4321,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Set `configKey` in `defineAgent({ options, configure, configKey })` to a camelCase name that is not an Agent option, such as `\"babysitter\"`.",
     },
     AGENT_CONNECTOR_ADAPTER_UNSUPPORTED: {
-      why: ({ label, action }: { label: string, action: "delete messages" | "open direct messages" | "post channel messages" }) => `[vitehub] The ${label} adapter cannot ${action}.`,
-      fix: "Pass a Chat adapter that has the method that the message names, or send without `replace`, a `user:` recipient, or `thread`.",
+      why: ({ label, action }: { label: string, action: "open direct messages" | "post channel messages" }) => `[vitehub] The ${label} adapter cannot ${action}.`,
+      fix: "Pass a Chat adapter that has the method that the message names, or send without a `user:` recipient or `thread`.",
     },
     AGENT_CONNECTOR_RECIPIENT_INVALID: {
       why: ({ label }: { label: "Slack" | "Teams" }) => `[vitehub] The ${label} recipient is not a ${label} thread ID.`,
@@ -4335,14 +4331,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CONNECTOR_RECIPIENT_MISSING: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} send requires a recipient.`,
       fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
-    },
-    AGENT_CONNECTOR_REPLACE_INVALID: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} replace requires the idempotency key of an earlier send and its own idempotencyKey.`,
-      fix: "Pass `idempotencyKey` to `send()` and set `replace` to the `idempotencyKey` of an earlier send, not to the same key.",
-    },
-    AGENT_CONNECTOR_REPLACE_THREAD_ROOT: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} replace cannot delete a channel thread root. Set thread.root on the first send so the temporary message is a reply.`,
-      fix: "Set `thread.root` on the first `send()` of the thread, so the message that `replace` deletes is a reply and not the root.",
     },
     AGENT_CONNECTOR_THREAD_KEY_MISSING: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} thread requires a non-empty key.`,
