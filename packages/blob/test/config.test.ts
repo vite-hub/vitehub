@@ -168,13 +168,13 @@ describe("blob config", () => {
     expect(normalizeBlobOptions({
       access: "private",
       allowOverwrite: false,
-      downloadTimeoutMs: 5_000,
+      downloadTimeout: "5s",
       driver: "vercel",
     })).toEqual({
       store: {
         access: "private",
         allowOverwrite: false,
-        downloadTimeoutMs: 5_000,
+        downloadTimeout: "5s",
         driver: "vercel",
         token: "********",
       },

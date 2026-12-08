@@ -76,7 +76,7 @@ const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> 
     options: ["bucket", "endpoint", "publicBaseUrl", "region"],
     secrets: { "credentials.accessKeyId": "AWS_ACCESS_KEY_ID", "credentials.secretAccessKey": "AWS_SECRET_ACCESS_KEY", "credentials.sessionToken": "AWS_SESSION_TOKEN" },
   },
-  "vercel": { options: ["access"], secrets: { token: "BLOB_READ_WRITE_TOKEN" } },
+  "vercel": { options: ["access", "downloadTimeout"], secrets: { token: "BLOB_READ_WRITE_TOKEN" } },
 }
 
 const RESOLVED_STORE_OPTIONS = new Set(["driver", "localFallback", "secretEnv"])
@@ -362,7 +362,7 @@ const blobDriverOptions: Record<BlobStoreConfig["driver"], readonly string[]> = 
   "minio": ["accessKeyId", "bucket", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "secretAccessKey"],
   "netlify-blobs": ["consistency", "deployScoped", "name", "siteID", "token"],
   "s3": ["bucket", "credentials", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region"],
-  "vercel": ["access", "allowOverwrite", "downloadTimeoutMs", "token"],
+  "vercel": ["access", "allowOverwrite", "downloadTimeout", "token"],
 }
 
 const inferredBlobStoreOptions: Partial<Record<BlobStoreConfig["driver"], readonly string[]>> = {
