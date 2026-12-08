@@ -915,7 +915,7 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     `import { resolveAppFetch } from ${JSON.stringify(createImportPath(file, resolveApp))}`,
     `import { clearActiveCloudflareEnv, createCloudflareRuntimeEvent, runWithActiveCloudflareEnv } from ${JSON.stringify(createImportPath(file, cloudflareEnv))}`,
     `import app from ${JSON.stringify(createImportPath(file, appEntry))}`,
-    `import { createCloudflareQueueBatchHandler } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/providers/cloudflare.ts")))}`,
+    `import { createCloudflareQueueBatchHandler } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/drivers/cloudflare.ts")))}`,
     `import { createCloudflareQueueRuntimeClient } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/runtime/cloudflare-client.ts")))}`,
     `import { runQueueJob } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/run-handler.ts")))}`,
     `import { createQueueJob } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/cloudflare-shared.ts")))}`,
