@@ -196,7 +196,7 @@ describe("Console media library", () => {
   it("runs media.crop for a crop image, and refuses a file that is not an image", async () => {
     await upload({ file: file("a.txt", "a") })
     await media("update", { crops: { phone: { aspect: "9:16" } }, pathname: "a.txt" })
-    await expect(call("media.crop", { ...await entry(file("a-phone.txt", "phone")), crop: "phone", pathname: "a.txt", section: "content" })).resolves.toMatchObject({ body: { code: "BLOB_R0035" }, status: 400 })
+    await expect(call("media.crop", { ...await entry(file("a-phone.txt", "phone")), crop: "phone", pathname: "a.txt", section: "content" })).resolves.toMatchObject({ body: { code: "BLOB_MEDIA_ARGUMENT_INVALID" }, status: 400 })
   })
 
   it("keeps media.upload open to MCP, and media.crop and media.action closed", () => {

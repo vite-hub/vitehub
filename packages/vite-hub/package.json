@@ -202,6 +202,11 @@
       "import": "./dist/blob/nuxt-image.js",
       "default": "./dist/blob/nuxt-image.js"
     },
+    "./blob/types": {
+      "types": "./dist/blob/types.d.ts",
+      "import": "./dist/blob/types.js",
+      "default": "./dist/blob/types.js"
+    },
     "./blob/vue": {
       "types": "./dist/blob/vue.d.ts",
       "import": "./dist/blob/vue.js",
