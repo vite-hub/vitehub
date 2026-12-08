@@ -1,3 +1,4 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -65,6 +66,7 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export async function contentRuntime(): Promise<ContentOperationsRuntime> {
+  // SAFETY: only installContentModule() in operations.ts writes contentModuleKey, and it writes a ContentModuleLoader.
   const load = Reflect.get(globalThis, contentModuleKey) as ContentModuleLoader | undefined
   if (!load) {
     throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app has no server/content.ts, so there is no Content to work on."), 409, "Create server/content.ts with `export default defineContent({ ... })`.")
@@ -93,7 +95,7 @@ export function guard(content: ContentOperationsRuntime, context: OperationConte
       action,
       collection,
       user: context.user,
-      ...(context.actor ? { actor: context.actor as never } : {}),
+      ...(context.actor ? { actor: { ...context.actor, meta: isPlainRecord(context.actor.meta) ? context.actor.meta : undefined } } : {}),
       ...(id === undefined ? {} : { id }),
     })
   }
