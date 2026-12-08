@@ -23,6 +23,15 @@ describe("vitehub/no-removed-apis: realtime", () => {
     expect(text).toContain("useRealtime(name).room(id).notify(body, { users })")
   })
 
+  it("reports editor helpers imported from the root", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/editor.ts": lines(
+        "import { defineRealtimeEditor, realtimeMarkdownEditor } from \"vite-hub/realtime\"",
+        "export const editor = defineRealtimeEditor(realtimeMarkdownEditor)",
+      ),
+    })).toEqual(Array(2).fill("VHUB0033"))
+  })
+
   it("reports a room result used as a value", async () => {
     expect(await codes(noRemovedApis, {
       "server/api/rooms.ts": lines(

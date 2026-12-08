@@ -1,7 +1,5 @@
 export { defineRealtime } from "./definition.ts"
 export { RealtimeDocumentConflict, isRealtimeDocumentConflict } from "./conflict.ts"
-export { createRealtimeEditorExtensions, defineRealtimeEditor, realtimeMarkdownEditor } from "./editor.ts"
-export { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 export type {
   RealtimeAuthorizeContext,
   RealtimeAuthorizeUser,

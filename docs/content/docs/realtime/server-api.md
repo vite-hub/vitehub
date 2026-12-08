@@ -11,9 +11,9 @@ icon: i-lucide-code-2
 | Import | Use |
 | --- | --- |
 | `defineRealtime` from `vite-hub/realtime` | Declare a room file in `server/realtime`. |
-| `defineRealtimeEditor`, `realtimeMarkdownEditor` from `vite-hub/realtime` | Declare an editor schema and Markdown codec, or use the built-in kit. |
+| `defineRealtimeEditor`, `realtimeMarkdownEditor` from `vite-hub/realtime/editor` | Declare an editor schema and Markdown codec, or use the built-in kit. |
 | `RealtimeDocumentConflict` from `vite-hub/realtime` | Throw from a document adapter when `ifDigest` no longer matches. |
-| `realtimeDocumentLayout`, `readRealtimeStatus` from `vite-hub/realtime` | Read a room document's `body`, `fields`, and `status` root types. |
+| `realtimeDocumentLayout`, `readRealtimeStatus` from `vite-hub/realtime/editor` | Read a room document's `body`, `fields`, and `status` root types. |
 | `useRealtimeTiptap` from `vite-hub/realtime/vue` | Connect a Vue TipTap editor, fields, presence, saves, and resets. |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join one room for [presence without an editor](#presence-without-an-editor), in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module, for a script on [another site](#from-another-site) that has no bundler. |
@@ -178,7 +178,7 @@ creates an editor view, so a codec must not depend on the DOM. All functions
 can be async.
 
 ```ts [shared/editor.ts] fragment
-import { defineRealtimeEditor } from 'vite-hub/realtime'
+import { defineRealtimeEditor } from 'vite-hub/realtime/editor'
 
 export const pagesEditor = defineRealtimeEditor({
   extensions: () => [/* the same TipTap extensions the browser uses */],

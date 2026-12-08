@@ -67,6 +67,11 @@
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js",
+      "default": "./dist/editor.js"
+    },
     "./internal/runtime/unavailable": {
       "types": "./dist/internal/runtime/unavailable.d.ts",
       "import": "./dist/internal/runtime/unavailable.js",
