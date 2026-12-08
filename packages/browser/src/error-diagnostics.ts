@@ -39,15 +39,11 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     BROWSER_DEFINITION_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass one object to `defineBrowser()`, such as `defineBrowser({ viewport: { width: 1280, height: 800 }, handler: async (input, { browser }) => { ... } })`. Put `viewport` and `userAgent` in the same object.",
+      fix: "Pass one object to `defineBrowser()`, such as `defineBrowser({ viewport: { width: 1280, height: 800 }, run: async (input, { browser }) => { ... } })`. Put `viewport` and `userAgent` in the same object.",
     },
     BROWSER_EXTENSIONS_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
       fix: "Pass `extensions: { paths: [\"./extensions/my-extension\"] }`. Each path is a folder with the `manifest.json` of an unpacked extension, absolute or relative to the working directory. `required` is a boolean.",
-    },
-    BROWSER_EXTENSIONS_UNSUPPORTED: {
-      why: ({ reason }: { reason: string }) => reason,
-      fix: "Load extensions with `localBrowser()` and a full Chromium, such as the one that `npx playwright install chromium` installs. Browser Run and remote CDP browsers cannot load them. To open the session without them, set `extensions: { paths, required: false }`, and read `session.inspect().features.extensions`.",
     },
     BROWSER_MINIFLARE_REQUIRES_REMOTE: {
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",

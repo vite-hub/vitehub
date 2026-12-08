@@ -659,7 +659,11 @@ async function saveLive(): Promise<boolean> {
 
 async function focusFirstInvalid(): Promise<void> {
   await nextTick();
-  const target = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const invalid = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const radio = "[role='radio']:not(:disabled):not([aria-disabled='true'])";
+  const target = invalid?.getAttribute("role") === "radiogroup"
+    ? invalid.querySelector<HTMLElement>(`${radio}[aria-checked='true']`) ?? invalid.querySelector<HTMLElement>(radio)
+    : invalid;
   target?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: "center", behavior: "instant" });
 }

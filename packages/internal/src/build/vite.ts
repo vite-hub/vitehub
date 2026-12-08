@@ -345,7 +345,7 @@ export const VITEHUB_DEPLOYMENT_HOST = "__vitehubDeploymentHost" as const
 export const VITEHUB_FEATURES = "__vitehubFeatures" as const
 
 /** The features whose resolved options ViteHub passes to their owner plugins through the Vite config. */
-export type ViteHubResolvedFeature = "blob" | "database" | "queue" | "rateLimit" | "sandboxTask"
+export type ViteHubResolvedFeature = "blob" | "database" | "queue" | "rateLimit" | "sandbox"
 
 /** The options that ViteHub resolved for a feature on this Vite config. The owner plugin names their type. */
 export function getResolvedFeatureOptions<T>(config: object, feature: ViteHubResolvedFeature): T | undefined {

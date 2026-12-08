@@ -17,7 +17,7 @@ describe("standalone Source definitions", () => {
       name: "direct-source",
     })
 
-    await expect(useSource(guide).read("intro.md")).resolves.toBe("# Introduction\n")
+    await expect(useSource(guide).read("intro.md")).resolves.toEqual([undefined, "# Introduction\n"])
     await expect(workspace.readFile("docs/intro.md")).resolves.toBe("# Introduction\n")
     await expect(workspace.writeFile("docs/intro.md", "changed")).rejects.toThrow("read-only")
     await expect(workspace.rm("docs/intro.md")).rejects.toThrow("read-only")

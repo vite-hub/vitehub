@@ -1,4 +1,4 @@
-import { createNetlifyQueueClient } from "../../providers/netlify.ts"
+import { createNetlifyQueueClient } from "../../drivers/netlify.ts"
 
 import type { QueueClient, QueueDriverOptions } from "../../types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
