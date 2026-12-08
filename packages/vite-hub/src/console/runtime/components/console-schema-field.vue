@@ -132,7 +132,7 @@ const list = computed({
 
 const hexColor = computed(() => consoleHexColor(model.value));
 const swatch = computed({
-  get: () => hexColor.value ?? "#" + "0".repeat(6),
+  get: () => hexColor.value ?? "",
   set: (value: string) => {
     model.value = value;
   },

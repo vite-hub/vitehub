@@ -544,7 +544,7 @@ watch(editor, (instance) => {
             </Button>
             <template #content>
               <form class="flex w-72 items-center gap-1 p-1" @submit.prevent="applyLink">
-                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
+                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="Paste a link, or /about" aria-label="Link URL" />
                 <Button aria-label="Apply link" data-variant="ghost" data-size="xs" data-square type="submit"><Icon name="i-lucide-corner-down-left" data-slot="leadingIcon" /></Button>
                 <Button v-if="editor.isActive('link')" aria-label="Remove link" data-variant="ghost" data-size="xs" data-square @click="linkHref = ''; applyLink()"><Icon name="i-lucide-link-2-off" data-slot="leadingIcon" /></Button>
               </form>

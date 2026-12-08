@@ -222,6 +222,27 @@ test("Content hydrates Rich without changing stored Markdown", { timeout: 120_00
   }
 });
 
+test("The link input names internal paths and saves one", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.locator(".tiptap").waitFor();
+    await page.locator(".tiptap p").first().click({ clickCount: 3 });
+    await page.getByRole("button", { name: "Link", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Link URL", exact: true });
+    assert.equal(await input.getAttribute("placeholder"), "Paste a link, or /about");
+    await input.fill("/about");
+    await page.getByRole("button", { name: "Apply link", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.tiptap a[href="/about"]'));
+    await page.waitForFunction(() => document.body.innerText.includes("Changed"));
+    assert.match(controls.saves.at(-1).body, /\]\(\/about\)/);
+  } finally {
+    await browser.close();
+  }
+});
+
 test(
   "Sidebar counts follow local publishing and a document restored by another tab",
   { timeout: 120_000 },
