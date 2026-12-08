@@ -220,7 +220,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 - Read mode has `head`, `list`, `refs`, `open`, `diff`, and `usage`. `commit` needs write mode.
 - `deleteRef` needs write mode and access to the complete Workspace.
-- `ws.capabilities.retainedHistory` tells you if the Store supports history. `capabilities` is a property, not a function, and you can read it before the first Workspace call. Stores without it return a `WORKSPACE_OPERATION_UNSUPPORTED` error.
+- On a writable handle, read `ws.capabilities.retainedHistory` to check if the Store supports history. If the Store is not yet known, `ws.capabilities` returns all flags as `false` with a reason. Check again after a Workspace call loads the Definition. History operations on a Store without history return a `WORKSPACE_OPERATION_UNSUPPORTED` error.
 - `history.checkpoint()` and `history.rebase()` work as before and use `main`. A checkpoint does not prove that every Store kept the file bytes.
 - History covers the Store file tree, not live Source responses or a running Session. Empty directories are not part of it.
 - The working tree follows `main`. A commit to `main` replaces staged `fs` writes. Commits to other refs leave them alone.
