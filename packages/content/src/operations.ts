@@ -7,10 +7,10 @@ import * as v from "valibot"
 
 import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
-import { contentInputErrorCodes } from "./input-errors.ts"
 import { dispatchContentRender } from "./preview.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
+import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, limit, metadata, modelSurface, notFound, optionalText, readableCollections, ref, selected, statusesOf, text, titleOf, withStatus, write } from "./operation-helpers.ts"
 
 import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
 import type {
@@ -25,9 +25,7 @@ import type {
 } from "./collections-types.ts"
 import type { ContentCheckResult } from "./check.ts"
 import type { ContentFieldIssue } from "./documents.ts"
-import type { ContentAction, ContentDocumentsRuntime } from "./index.ts"
-
-type CollectionAction = Exclude<ContentAction, "read">
+import type { ContentModuleLoader, ContentOperationsRuntime } from "./operation-helpers.ts"
 import type { ContentScheduleStatus } from "./schedules.ts"
 import type { ContentSourceHead, ContentSourceHeads } from "./source-heads.ts"
 import type { ContentSourcePreviewRoutes as ContentPreviewRoutes } from "./ref-routes.ts"
@@ -51,13 +49,9 @@ import type {
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
-type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
 
-const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
 
-const contentModuleKey = Symbol.for("vitehub.content.module")
 
-type ContentModuleLoader = () => Promise<Record<string, unknown>>
 
 /**
  * Installs the loader of the app's `server/content.ts`. The generated operations module of Content calls it, so the
@@ -87,101 +81,10 @@ async function renderPage(request: Request): Promise<Response | undefined> {
   return response
 }
 
-function isRuntime(value: unknown): value is ContentOperationsRuntime {
-  return value !== null && Object(value) === value && runtimeMembers.every(member => Reflect.get(Object(value), member) instanceof Function)
-}
 
-function withStatus<TError extends Error>(error: TError, status: number, fix?: string): TError {
-  return Object.defineProperties(error, {
-    ...(fix ? { fix: { configurable: true, enumerable: false, value: fix, writable: true } } : {}),
-    status: { configurable: true, enumerable: false, value: status, writable: true },
-  })
-}
 
-const errorStatus = new Map([
-  ["CONTENT_INVALID", 422],
-  ["CONTENT_LEASE_HELD", 409],
-  ["CONTENT_NOT_FOUND", 404],
-  ["CONTENT_R0007", 409],
-  ["CONTENT_R0009", 400],
-  ["CONTENT_R0011", 400],
-  ["CONTENT_R0013", 409],
-  ["CONTENT_R0019", 422],
-  ["CONTENT_R0020", 409],
-  ["CONTENT_R0021", 409],
-  ["CONTENT_R0022", 424],
-  ["CONTENT_R0069", 400],
-  ["WORKSPACE_CONFLICT", 409],
-])
 
-function errorCode(error: unknown): string | undefined {
-  const code: unknown = Reflect.get(Object(error), "code")
-  return String(code) === code ? code : undefined
-}
 
-async function attempt<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work()
-  }
-  catch (error) {
-    const code = errorCode(error)
-    const status = code === undefined ? undefined : errorStatus.get(code) ?? (contentInputErrorCodes.has(code) ? 400 : undefined)
-    if (status && Reflect.get(Object(error), "status") === undefined) Object.assign(Object(error), { status })
-    throw error
-  }
-}
-
-async function contentRuntime(): Promise<ContentOperationsRuntime> {
-  const load = Reflect.get(globalThis, contentModuleKey) as ContentModuleLoader | undefined
-  if (!load) {
-    throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app has no server/content.ts, so there is no Content to work on."), 409, "Create server/content.ts with `export default defineContent({ ... })`.")
-  }
-  const content = (await load()).default
-  if (!isRuntime(content)) {
-    throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "server/content.ts does not default-export a defineContent() runtime."), 409, "Write `export default defineContent({ ... })`.")
-  }
-  return content
-}
-
-function trusted(context: OperationContext): boolean {
-  return context.surface === "cli" && (context.access.mode === "local" || context.access.mode === "open") && context.development === true
-}
-
-interface Guard {
-  allow(action: CollectionAction, collection: string, id?: string): Promise<void>
-  can(action: CollectionAction, collection: string, id?: string): Promise<boolean>
-  readable(collection: string, ids: Iterable<string>): Promise<Set<string>>
-}
-
-function guard(content: ContentOperationsRuntime, context: OperationContext): Guard {
-  const can = async (action: CollectionAction, collection: string, id?: string): Promise<boolean> => {
-    if (trusted(context)) return true
-    return await content.can({
-      action,
-      collection,
-      user: context.user,
-      ...(context.actor ? { actor: context.actor as never } : {}),
-      ...(id === undefined ? {} : { id }),
-    })
-  }
-  return {
-    can,
-    async allow(action, collection, id) {
-      if (await can(action, collection, id)) return
-      throw withStatus(contentErrorDiagnostics.CONTENT_FORBIDDEN({ action: action === "read-draft" ? "read drafts of" : action === "write" ? "edit" : "publish", target: id === undefined ? "collection" : "document" }), 403,
-        content.hasPolicy ? "Ask for access, or allow the action in defineContent({ authorize })." : "Add authorize to defineContent(). Without a policy nobody can use Content outside `vite dev`.")
-    },
-    async readable(collection, ids) {
-      const list = [...new Set(ids)]
-      const allowed = await Promise.all(list.map(id => can("read-draft", collection, id)))
-      return new Set(list.filter((_id, index) => allowed[index]))
-    },
-  }
-}
-
-function modelSurface(context: OperationContext): boolean {
-  return context.surface === "agent" || context.surface === "mcp"
-}
 
 function leaseOption(lease: "override" | undefined, context: OperationContext): Pick<ContentWriteOptions, "lease"> {
   if (lease === undefined) return {}
@@ -191,79 +94,7 @@ function leaseOption(lease: "override" | undefined, context: OperationContext): 
   return { lease }
 }
 
-async function write<T>(context: OperationContext, work: () => Promise<T>): Promise<T> {
-  try {
-    return await attempt(work)
-  }
-  catch (error) {
-    if (!modelSurface(context) || errorCode(error) !== "CONTENT_LEASE_HELD") throw error
-    const details: unknown = Reflect.get(Object(error), "details")
-    const holder: unknown = Reflect.get(Object(details), "holder")
-    const user: unknown = Reflect.get(Object(holder), "user")
-    const name: unknown = Reflect.get(Object(user), "name") ?? Reflect.get(Object(user), "id")
-    const document = `${String(Reflect.get(Object(details), "collection"))}/${String(Reflect.get(Object(details), "id"))}`
-    throw withStatus(new ViteHubError("CONTENT_LEASE_HELD", `${String(name) === name ? name : "Someone"} is editing Content document ${JSON.stringify(document)}. Nothing was saved.`, { details: { ...Object(details) } }), 409, "Tell the person you work for, and try again after they finish.")
-  }
-}
-
-function metadata(context: OperationContext): Record<string, unknown> {
-  const author = Object.fromEntries(["id", "name", "email"].flatMap((key) => {
-    const value = context.user?.[key]
-    return String(value) === value && value ? [[key, value]] : []
-  }))
-  return {
-    source: context.surface,
-    ...(Object.keys(author).length ? { author } : {}),
-    ...(context.actor?.id ? { agent: { actor: context.actor.id } } : {}),
-  }
-}
-
-async function statusesOf(collection: AnyContentCollection): Promise<ContentDocumentStatus[]> {
-  if (collection.kind === "documents") return await collection.status()
-  const status = await collection.status()
-  return status ? [status] : []
-}
-
-function titleOf(collection: AnyContentCollection, data: Record<string, unknown> | undefined, id: string): string {
-  if (collection.kind === "singleton") return collection.label
-  const title = collection.titleField && data ? data[collection.titleField] : undefined
-  return String(title) === title && title.trim() ? title : id
-}
-
-function notFound(collection: string, id: string): Error {
-  return withStatus(new ViteHubError("CONTENT_NOT_FOUND", `Content document ${JSON.stringify(`${collection}/${id}`)} exists on neither draft nor published.`), 404)
-}
-
-function invalid(message: string, fix?: string): Error {
-  return withStatus(contentErrorDiagnostics.CONTENT_R0014({ message }), 400, fix)
-}
-
-function documentId(collection: AnyContentCollection, id: string | undefined, operation: string): string {
-  if (id !== undefined) return id
-  if (collection.kind === "singleton") return collection.id
-  throw invalid(`The ${operation} operation requires a document id.`, "Pass the document id after the collection.")
-}
-
-async function readableCollections(content: ContentOperationsRuntime, access: Guard): Promise<AnyContentCollection[]> {
-  const collections = content.collections()
-  const allowed = await Promise.all(collections.map(async (collection) => {
-    if (!await access.can("read-draft", collection.name)) return false
-    return collection.kind === "singleton" ? await access.can("read-draft", collection.name, collection.id) : true
-  }))
-  return collections.filter((_collection, index) => allowed[index])
-}
-
-function selected(content: ContentOperationsRuntime, name: string | undefined): AnyContentCollection[] {
-  return name === undefined ? content.collections() : [content.collection(name)]
-}
-
-const text = v.pipe(v.string(), v.minLength(1))
-const optionalText = v.optional(text)
-const ref = v.picklist(["draft", "published"])
-const digest = v.nullable(text)
-const expectation = v.object({ collection: text, digest, id: text })
 const expectations = v.pipe(v.array(expectation), v.minLength(1))
-const limit = v.pipe(v.number(), v.integer(), v.minValue(1))
 
 const pendingChange = { draft: "add", changed: "update", deleted: "delete" } as const
 
