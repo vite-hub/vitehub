@@ -393,8 +393,8 @@ export async function writeRuntimeRegistryFiles<TDefinition extends Pick<Discove
  * file, like the types of `.nuxt`, so the types stay valid when the project is checked out at another path.
  */
 export function typeModuleSpecifier(typesFile: string, file: string): string {
-  const path = relative(dirname(typesFile), file)
-  return path.startsWith(".") ? path : `./${path}`
+  const path = relative(dirname(typesFile), file).replaceAll("\\", "/")
+  return path.startsWith("../") ? path : `./${path}`
 }
 
 /**
