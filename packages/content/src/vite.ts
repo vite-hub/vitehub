@@ -355,7 +355,7 @@ function callsPublishDue(node: unknown): boolean {
 
 /**
  * The Schedule Definition that runs scheduled Content publishes: the first file that calls `publishDue()`, such as
- * `handler: () => content.publishDue()`. Discovery reads the files without running them, so the call must be in the
+ * `run: () => content.publishDue()`. Discovery reads the files without running them, so the call must be in the
  * Schedule Definition file itself. Returns undefined when no file calls it.
  */
 export async function findContentPublishRunner(schedules: readonly string[]): Promise<string | undefined> {

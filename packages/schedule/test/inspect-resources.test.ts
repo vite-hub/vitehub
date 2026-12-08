@@ -18,9 +18,9 @@ async function project() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-resources-"))
   roots.push(root)
   await mkdir(join(root, "server", "schedules"), { recursive: true })
-  await writeFile(join(root, "server", "schedules", "cleanup.ts"), "export default defineSchedule({ cron: '0 3 * * *', handler: () => {} })\n", "utf8")
-  await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
-  await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ handler: () => {} })\n", "utf8")
+  await writeFile(join(root, "server", "schedules", "cleanup.ts"), "export default defineSchedule({ cron: '0 3 * * *', run: () => {} })\n", "utf8")
+  await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
+  await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n", "utf8")
   return root
 }
 
@@ -62,7 +62,7 @@ describe("hubSchedule standalone resources", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-resources-suffix-"))
     roots.push(root)
     await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 3 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 3 * * *', run: () => {} })\n", "utf8")
     return root
   }
 

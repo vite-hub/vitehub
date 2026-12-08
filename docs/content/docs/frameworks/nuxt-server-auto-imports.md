@@ -113,7 +113,7 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | Rate Limit | `rateLimit` | None. The build reads the `requireRateLimit()` and `checkRateLimit()` calls in server files. | `checkRateLimit`, `peekRateLimit`, `requireRateLimit`, `resetRateLimit` |
 | Realtime | `realtime` | `server/realtime/` | `defineRealtime`, `isRealtimeAvailable`, `refreshRealtimeDocument` |
 | Sandbox Task | `sandboxTask` | `server/sandbox-tasks/` | `useSandboxTask` |
-| Schedule | `schedule` | `server/schedules/` | `cancelSchedule`, `getSchedule`, `listSchedules`, `startSchedule` |
+| Schedule | `schedule` | `server/schedules/` | `useSchedule` |
 | SEO | `seo: { sitemap }` | `server/sitemap.ts` | `defineSitemap` |
 | Source | Always on | `server/sources/` | `useSource` |
 | Workflow | `workflow` | `server/workflows/` | `defineWorkflow`, `useWorkflow` |
@@ -153,7 +153,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 0 * * *',
-  async handler() {
+  async run() {
     const [error] = await kv.delete('expired')
     if (error) throw error
   },

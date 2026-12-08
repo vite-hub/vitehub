@@ -76,7 +76,7 @@ function timeParts(value: string): ConsoleValuePart[] {
 }
 
 /**
- * Splits a value that owner packages send as text, such as a Schedule's `succeeded at 2026-10-15T11:00:00.000Z`, into
+ * Splits a value that owner packages send as text, such as a Schedule's `completed at 2026-10-15T11:00:00.000Z`, into
  * text, code, and timestamps. Text in backticks is code. Components show each timestamp as a relative time with the
  * exact time in a tooltip.
  */

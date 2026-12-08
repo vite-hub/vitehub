@@ -79,7 +79,7 @@ export function setupViteHubTest(options: ViteHubTestOptions = {}): ViteHubTest 
       return await deliverChannel(agent as Parameters<typeof deliverChannel>[0], channel, body, options)
     },
     async runSchedule(definition, options = {}) {
-      const { createMemoryScheduleRunStore, executeSchedule } = await import("@vite-hub/schedule/runtime")
+      const { createMemoryScheduleRunStore, executeSchedule } = await import("@vite-hub/schedule/internal/runtime")
       const name = options.name ?? "schedule"
       const runIdSuffix = `test${++scheduleRuns}`
       return await executeSchedule({
