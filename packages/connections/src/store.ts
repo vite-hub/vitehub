@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
-import { resolveActivityRetention } from "./internal/activity-retention.ts"
+import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
 
 import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
@@ -188,7 +188,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     if (db.postgres) return
     await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`)
   }
-  async function pruneActivity(limits: Required<ConnectionActivityRetention>): Promise<void> {
+  async function pruneActivity(limits: ResolvedActivityRetention): Promise<void> {
     await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
       activityIndexes = undefined
       throw error

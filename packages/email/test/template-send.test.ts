@@ -81,6 +81,21 @@ it("renders a template with its data and sends it through the dev outbox", async
   expect(message?.html).toContain("<p>Your trial is active.</p>")
 })
 
+it("does not start any deliveries after the batch deadline has expired", async () => {
+  const { email, emailOutboxRuntimeId } = await loadDevEmail()
+  const result = await email.sendBatch([
+    { ...envelope, subject: "Plain", text: "Hello" },
+    { ...envelope, template: "welcome", data: { trial: true, user: { name: "Ada" } } },
+  ], { timeout: "0ms" })
+
+  expect(result.created).toEqual([])
+  expect(result.errors).toMatchObject([
+    { index: 0, error: { code: "EMAIL_TIMEOUT" } },
+    { index: 1, error: { code: "EMAIL_TIMEOUT" } },
+  ])
+  expect(listEmailOutbox(emailOutboxRuntimeId).messages).toEqual([])
+})
+
 it("returns EMAIL_TEMPLATE_RENDER_FAILED when the data does not fit the template", async () => {
   const { email, emailOutboxRuntimeId } = await loadDevEmail()
 
@@ -152,4 +167,17 @@ it("leaves `_` files out of the templates that `send()` can name", async () => {
   await expect(email.send({ ...envelope, template: "_layout", data: { name: "Ada" } })).rejects.toMatchObject({
     code: "EMAIL_TEMPLATE_NOT_FOUND",
   })
+})
+it("keeps a missing template as an error of its item and sends the other messages of a batch", async () => {
+  const { email, emailOutboxRuntimeId } = await loadDevEmail()
+
+  const result = await email.sendBatch([
+    { ...envelope, text: "Plain" },
+    // @ts-expect-error An untyped caller can pass any name.
+    { ...envelope, template: "missing" },
+  ])
+
+  expect(result.created).toMatchObject([{ index: 0 }])
+  expect(result.errors).toMatchObject([{ index: 1, error: { code: "EMAIL_INVALID_MESSAGE" } }])
+  expect(listEmailOutbox(emailOutboxRuntimeId).messages).toHaveLength(1)
 })

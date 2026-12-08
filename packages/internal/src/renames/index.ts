@@ -1,12 +1,15 @@
+import { authRenames } from "./auth.ts"
 import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { channelsRenames } from "./channels.ts"
+import { connectionsRenames } from "./connections.ts"
 import { databaseRenames } from "./database.ts"
 import { emailRenames } from "./email.ts"
 import { envRenames } from "./env.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { rateLimitRenames } from "./rate-limit.ts"
+import { realtimeRenames } from "./realtime.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
@@ -32,15 +35,18 @@ export type {
 } from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
+  ...authRenames,
   ...blobRenames,
   ...browserRenames,
   ...channelsRenames,
+  ...connectionsRenames,
   ...databaseRenames,
   ...emailRenames,
   ...envRenames,
   ...kvRenames,
   ...queueRenames,
   ...rateLimitRenames,
+  ...realtimeRenames,
   ...sandboxRenames,
   ...sandboxTaskRenames,
   ...scheduleRenames,

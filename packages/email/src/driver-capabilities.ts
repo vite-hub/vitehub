@@ -6,7 +6,7 @@ export const customEmailCapabilities: EmailCapabilities = defineDriverCapabiliti
   idempotencyKey: true,
   metadata: true,
   multipleRecipients: true,
-  scheduledAt: true,
+  delay: true,
   tags: true,
 })
 
@@ -16,12 +16,12 @@ export const unresolvedEmailCapabilities: EmailCapabilities = defineDriverCapabi
   idempotencyKey: false,
   metadata: false,
   multipleRecipients: false,
-  scheduledAt: false,
+  delay: false,
   tags: false,
 }, {
   idempotencyKey: pending,
   metadata: pending,
   multipleRecipients: pending,
-  scheduledAt: pending,
+  delay: pending,
   tags: pending,
 })
