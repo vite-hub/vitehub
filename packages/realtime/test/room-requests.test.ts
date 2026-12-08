@@ -28,6 +28,16 @@ describe("room.request()", () => {
     expect(decodeRealtimeRequestFramePayload(bad)).toBeUndefined()
   })
 
+  it("returns RUNTIME_DURATION_INVALID in the tuple for a wrong timeout or wait", async () => {
+    createTestServer(pages)
+    const room = useRealtime("docs").room("page-1")
+    const [timeoutError, timeoutAnswer] = await room.request({}, { timeout: "-1s" })
+    expect(timeoutError?.code).toBe("RUNTIME_DURATION_INVALID")
+    expect(timeoutAnswer).toBeUndefined()
+    const [waitError] = await room.request({}, { wait: "1e3ms" as "1s" })
+    expect(waitError?.code).toBe("RUNTIME_DURATION_INVALID")
+  })
+
   it("asks the one browser in the room and resolves its answer", async () => {
     const server = createTestServer(pages)
     const page = await server.connect("page-1")

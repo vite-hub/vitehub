@@ -61,6 +61,8 @@ export function workerDurableObjects(): RealtimeDurableObjectNamespace | undefin
 /** `[error, answer]` of `room.request()`. */
 export type RealtimeRoomRequestResult = Result<unknown, RealtimeRoomRequestErrorCode>
 
+type RoomAnswerErrorCode = Exclude<RealtimeRoomRequestErrorCode, "RUNTIME_DURATION_INVALID">
+
 export interface LocalRequestOptions {
   timeout: number
   wait: number
@@ -82,13 +84,13 @@ type RoomRequestErrorParams = { count?: number, definition?: string, reason?: st
 
 const roomRequestErrorParams = new WeakMap<object, RoomRequestErrorParams>()
 
-export function roomRequestError(code: RealtimeRoomRequestErrorCode, params: RoomRequestErrorParams = {}): RealtimeRoomRequestResult {
+export function roomRequestError(code: RoomAnswerErrorCode, params: RoomRequestErrorParams = {}): RealtimeRoomRequestResult {
   const result = createRoomRequestError(code, params)
   if (result[0]) roomRequestErrorParams.set(result[0], params)
   return result
 }
 
-function createRoomRequestError(code: RealtimeRoomRequestErrorCode, params: RoomRequestErrorParams): RealtimeRoomRequestResult {
+function createRoomRequestError(code: RoomAnswerErrorCode, params: RoomRequestErrorParams): RealtimeRoomRequestResult {
   switch (code) {
     case "REALTIME_ROOM_ABORTED": return [realtimeErrorDiagnostics.REALTIME_ROOM_ABORTED(), undefined]
     case "REALTIME_ROOM_CROWDED": return [realtimeErrorDiagnostics.REALTIME_ROOM_CROWDED({ count: params.count ?? 2 }), undefined]
@@ -100,7 +102,7 @@ function createRoomRequestError(code: RealtimeRoomRequestErrorCode, params: Room
   }
 }
 
-const roomRequestErrorCodes: ReadonlySet<string> = new Set<RealtimeRoomRequestErrorCode>([
+const roomRequestErrorCodes: ReadonlySet<string> = new Set<RoomAnswerErrorCode>([
   "REALTIME_ROOM_ABORTED",
   "REALTIME_ROOM_CROWDED",
   "REALTIME_ROOM_ELSEWHERE",
@@ -110,7 +112,7 @@ const roomRequestErrorCodes: ReadonlySet<string> = new Set<RealtimeRoomRequestEr
   "REALTIME_ROOM_TIMEOUT",
 ])
 
-function isRoomRequestErrorCode(value: unknown): value is RealtimeRoomRequestErrorCode {
+function isRoomRequestErrorCode(value: unknown): value is RoomAnswerErrorCode {
   return typeof value === "string" && roomRequestErrorCodes.has(value)
 }
 

@@ -65,6 +65,7 @@ describe("room request result types", () => {
       | "REALTIME_ROOM_REFUSED"
       | "REALTIME_ROOM_REQUESTS_OFF"
       | "REALTIME_ROOM_TIMEOUT"
+      | "RUNTIME_DURATION_INVALID"
     >()
     const room = useRealtime("tabs").room("tab-1", { user: "ada" })
     expectTypeOf(room.request).returns.resolves.toEqualTypeOf<Result<unknown, RealtimeRoomRequestErrorCode>>()

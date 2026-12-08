@@ -136,6 +136,8 @@ The Realtime Definition does not take requests. Define it with `defineRealtime({
 
 The browser did not answer in `timeout`, `"30s"` by default.
 
+`room.request()` returns `RUNTIME_DURATION_INVALID` in the tuple when `timeout` or `wait` is not a duration such as `"30s"`. It does not throw.
+
 ## Room errors
 
 ### REALTIME_AWARENESS_OWNERSHIP_CONFLICT

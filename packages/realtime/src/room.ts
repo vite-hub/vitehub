@@ -1,4 +1,6 @@
 import { parseDuration } from "@vite-hub/runtime/duration"
+import { toResultError } from "@vite-hub/runtime"
+import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagnostics"
 import runtime from "#vitehub/realtime/availability"
 
 import { cloudflareCapabilities, memoryCapabilities, postgresCapabilities, redisCapabilities } from "./capabilities.ts"
@@ -79,6 +81,19 @@ function activeCapabilities(): RealtimeCapabilities {
   return memoryCapabilities
 }
 
+function readRequestTimes(request: { timeout?: Duration, wait?: Duration }): Result<{ timeout: number, wait: number }, "RUNTIME_DURATION_INVALID"> {
+  try {
+    return [undefined, {
+      timeout: request.timeout === undefined ? defaultRequestTimeout : parseDuration(request.timeout, "timeout"),
+      wait: request.wait === undefined ? defaultRequestWait : parseDuration(request.wait, "wait"),
+    }]
+  }
+  catch (error) {
+    if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return [toResultError(error), undefined]
+    throw error
+  }
+}
+
 /**
  * The server handle of the Realtime Definition `name`. `room(id)` reaches one room: send it a notice, ask its browser,
  * refresh its document, or read who is in it. The same calls work on Cloudflare, Node with Redis or Postgres, and
@@ -101,12 +116,15 @@ export function useRealtime(name: string): RealtimeHandle {
       return {
         id,
         notify: (body, notice = {}) => notifyRooms(name, id, body, notice.users ?? user),
-        request: async (body, request = {}) => await requestRooms(name, id, body, {
-          timeout: request.timeout === undefined ? defaultRequestTimeout : parseDuration(request.timeout, "timeout"),
-          wait: request.wait === undefined ? defaultRequestWait : parseDuration(request.wait, "wait"),
-          ...(request.signal ? { signal: request.signal } : {}),
-          ...(user !== undefined ? { user } : {}),
-        }),
+        request: async (body, request = {}) => {
+          const [error, times] = readRequestTimes(request)
+          if (error) return [error, undefined]
+          return await requestRooms(name, id, body, {
+            ...times,
+            ...(request.signal ? { signal: request.signal } : {}),
+            ...(user !== undefined ? { user } : {}),
+          })
+        },
         refresh: () => refreshRooms(name, id),
         people: () => readRoomPeople(name, id, user),
       }

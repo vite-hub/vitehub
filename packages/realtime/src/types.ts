@@ -343,6 +343,7 @@ export type RealtimeRoomRequestErrorCode =
   | "REALTIME_ROOM_REFUSED"
   | "REALTIME_ROOM_REQUESTS_OFF"
   | "REALTIME_ROOM_TIMEOUT"
+  | "RUNTIME_DURATION_INVALID"
 
 /**
  * Codes that `save()`, `history.checkpoint()`, and `refresh()` of `useRealtimeTiptap()` return in the `[error, data]` tuple.
