@@ -447,6 +447,44 @@ describe("agent CLI", () => {
     }
   })
 
+  it.each([
+    { name: "GitHub", header: "x-hub-signature-256", signature: "github" as const },
+    { name: "Stripe", header: "stripe-signature", signature: "stripe" as const },
+    { name: "bearer", header: "authorization", signature: "bearer" as const },
+  ])("signs $name Channel history with the current secret of a rotation list and the default header", async ({ header, signature }) => {
+    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-rotation-"))
+    const registration = { id: "events", provider: "events", secretToken: "old-secret, new-secret", signature }
+    let verified: unknown
+    try {
+      const exitCode = await runAgentChannelHistoryCli([
+        "--stage", "production",
+        "--url", "https://example.com",
+        "--output", "export",
+        "--thread", "events:123",
+      ], {
+        cwd: rootDir,
+        env: { ...devServerEnv },
+        rootDir: "/repo",
+        stderr: stream(),
+        stdout: stream(),
+      }, {
+        fetch: async (input, init) => {
+          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "events" }, status: 204 })
+          expect(new Headers(init?.headers).has(header)).toBe(true)
+          verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => "new-secret" }], new Request(String(input), init), undefined, { requireSecretHeader: true })
+          return Response.json({ messages: [], schemaVersion: 1, threadId: "events:123" })
+        },
+        loadTargets: async () => [{ agent: "support", channel: "events", mode: "webhook" as const, provider: "events", registration }],
+      })
+
+      expect(exitCode).toBe(0)
+      expect(verified).toMatchObject({ verified: true })
+    }
+    finally {
+      await rm(rootDir, { force: true, recursive: true })
+    }
+  })
+
   it("uses deployed webhook IDs when selecting Channel history registrations", async () => {
     const channel = {
       kind: "http",

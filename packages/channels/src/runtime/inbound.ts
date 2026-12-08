@@ -1,12 +1,10 @@
-import { inboundWebhookSignatureHeader, serverVariable, verifyInboundWebhook } from "@vite-hub/webhooks/verify"
+import { checkInboundWebhook, inboundWebhookHeader } from "@vite-hub/webhooks/verify"
 
 import { agentHostOptions, channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 import { loadChannelDefinition, useChannel } from "./state.ts"
 
 import type { ResultError } from "@vite-hub/runtime"
-import type { ChannelWebhookRequest, ChannelWebhookSecret, WebhookChannelAdapter } from "../types.ts"
-
-type WebhookOptions = WebhookChannelAdapter["webhook"]
+import type { ChannelWebhookRequest, WebhookChannelAdapter } from "../types.ts"
 
 function receivesWebhooks<TAdapter>(adapter: TAdapter | undefined): adapter is TAdapter & WebhookChannelAdapter {
   return typeof adapter === "object" && adapter !== null && "webhook" in adapter
@@ -14,30 +12,6 @@ function receivesWebhooks<TAdapter>(adapter: TAdapter | undefined): adapter is T
 
 function errorResponse(error: Pick<ResultError<string>, "code" | "message">, status: number): Response {
   return Response.json({ accepted: false, ok: false, error: { code: error.code, message: error.message } }, { status })
-}
-
-async function resolveSecrets(secret: ChannelWebhookSecret | false | undefined): Promise<string[] | false | undefined> {
-  if (secret === false || secret === undefined) return secret
-  const value = typeof secret === "string" ? serverVariable(secret) : typeof secret === "function" ? await secret() : secret
-  if (value === false) return false
-  const text = typeof value === "object" ? value.unseal() : value
-  const secrets = (text ?? "").split(",").map(item => item.trim()).filter(Boolean)
-  return secrets.length ? secrets : undefined
-}
-
-async function verified(webhook: WebhookOptions, secrets: string[], request: Request, rawBody: Uint8Array<ArrayBuffer>, receivedAt: number): Promise<boolean> {
-  const { signature } = webhook
-  if (signature === undefined) return false
-  const name = webhook.header ?? (typeof signature === "object" && "verify" in signature ? undefined : inboundWebhookSignatureHeader(signature))
-  const header = name === undefined ? "" : request.headers.get(name)
-  if (header === null) return false
-  let valid = false
-  for (const secret of secrets) {
-    valid = (typeof signature === "object" && "verify" in signature
-      ? await signature.verify({ header, rawBody, request: request.clone(), secret })
-      : await verifyInboundWebhook({ signature, secret, header, rawBody, receivedAt })) || valid
-  }
-  return valid
 }
 
 function parseBody(request: Request, text: string, githubForm: boolean): unknown {
@@ -67,12 +41,13 @@ export async function handleChannelWebhook(name: string, request: Request, optio
   if (request.method !== "POST") return Response.json({ accepted: false, ok: false, reason: "webhooks use POST" }, { status: 405, headers: { allow: "POST" } })
   const { webhook } = adapter
   const rawBody = new Uint8Array(await request.clone().arrayBuffer())
-  const secrets = await resolveSecrets(webhook.secret)
-  if (secrets === undefined) return errorResponse(channelErrors.CHANNEL_WEBHOOK_SECRET_UNSET({ channel: name }), 500)
-  if (secrets === false ? options.requireSignature : !await verified(webhook, secrets, request, rawBody, receivedAt)) {
-    const signature = webhook.signature
-    const header = webhook.header ?? (signature === undefined || (typeof signature === "object" && "verify" in signature) ? "signature" : inboundWebhookSignatureHeader(signature) ?? "signature")
-    return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header }), 401)
+  const check = await checkInboundWebhook([webhook], request, { context: undefined, rawBody, receivedAt })
+  if (!check.verified) {
+    if (check.reason === "secret-unset") return errorResponse(channelErrors.CHANNEL_WEBHOOK_SECRET_UNSET({ channel: name }), 500)
+    return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: check.header ?? inboundWebhookHeader(webhook) ?? "signature" }), 401)
+  }
+  if (options.requireSignature && check.unsigned) {
+    return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header: inboundWebhookHeader(webhook) ?? "signature" }), 401)
   }
   const agentOptions = agentHostOptions.filter(option => webhook[option] !== undefined)
   if (agentOptions.length) {
