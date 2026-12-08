@@ -6,6 +6,8 @@ import type {
 } from "@vite-hub/runtime"
 import type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 import type { BrowserRunErrorCode } from "./run-errors.ts"
+import type { CDPBrowserConnection } from "./internal/connections.ts"
+import type { BrowserDefinitionInputArgs } from "./registry-types.ts"
 
 export type BrowserEngine = "chromium" | "kitesurf"
 
@@ -247,6 +249,18 @@ export interface BrowserClient<TConnection = unknown> {
   readonly capabilities: BrowserCapabilities
   claim(ref: BrowserSessionRef, options: BrowserClaimOptions): BrowserSessionResult<BrowserSession<TConnection>>
   open(options?: BrowserOpenOptions): BrowserSessionResult<BrowserSession<TConnection>>
+  /**
+   * Runs a Browser Definition on this driver, outside a build, such as in a test or a script:
+   * `createBrowser({ driver: localBrowser() }).run(capture, { url })`. `browser.open()` and `browser.content()` in the
+   * Definition use this driver. `data` is the value that `run` returned. A throw in `run` or a driver failure returns
+   * `BROWSER_RUN_FAILED` with the error in `error.cause`. Only drivers that connect over CDP, such as `localBrowser()`
+   * and `cdpBrowser()`, can run a Definition.
+   */
+  run<TInput, TResult>(
+    this: BrowserClient<CDPBrowserConnection>,
+    definition: BrowserDefinition<TInput, TResult>,
+    ...args: BrowserDefinitionInputArgs<BrowserDefinition<TInput, TResult>>
+  ): Promise<Result<Awaited<TResult>, "BROWSER_RUN_FAILED">>
 }
 
 export interface BrowserPolicy {
