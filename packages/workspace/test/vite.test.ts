@@ -1532,6 +1532,21 @@ describe("hubWorkspace", () => {
     expect(pluginSource).not.toContain("from 'nitro'")
   })
 
+  it("installs the database Store in Nitro dev when the Definition exports a variable", async () => {
+    const root = await createViteRoot()
+    await writeFile(join(root, "src", "notes.workspace.ts"), [
+      `import { defineWorkspace } from "@vite-hub/workspace"`,
+      `const notes = defineWorkspace({ store: { driver: "database" } })`,
+      `export default notes`,
+    ].join("\n"))
+    const { createWorkspaceNitroConfig } = await import("../src/vite.ts")
+
+    await createWorkspaceNitroConfig({ viteRoot: root, command: "serve", hosting: "node-server" })
+
+    const pluginSource = await readFile(join(root, ".vitehub/nitro/workspace/plugin.ts"), "utf8")
+    expect(pluginSource).toContain("installHostedDatabaseWorkspaceStore()")
+  })
+
   it("activates standalone Nitro Cloudflare bindings from the provided environment", async () => {
     const root = await createViteRoot()
     const { createWorkspaceNitroConfig } = await import("../src/vite.ts")

@@ -186,8 +186,9 @@ async function readStaticWorkspaceStores(
   definitions: DiscoveredWorkspaceDefinition[],
   rootDir: string,
   overrides?: Map<string, ResolvedWorkspaceModuleOptions>,
+  dev?: { aliases?: Record<string, string> },
 ): Promise<StaticWorkspaceStores> {
-  const loader = createWorkspaceDefinitionLoader(rootDir)
+  const loader = createWorkspaceDefinitionLoader(rootDir, dev?.aliases)
   const stores = new Map<string, { driver?: string } | null>()
   for (const definition of definitions) {
     const override = overrides?.get(definition.name)
@@ -199,6 +200,11 @@ async function readStaticWorkspaceStores(
     if (store?.usage === "default") stores.set(definition.name, null)
     else if (store?.usage === "implicit") stores.set(definition.name, {})
     else if (store?.driver) stores.set(definition.name, { driver: store.driver })
+    else if (!store && dev) {
+      const loaded = await loadDiscoveredWorkspaceDefinition(loader, definition, rootDir).catch(() => undefined)
+      const configured = loaded?.store
+      if (configured && !isWorkspaceStore(configured) && configured.driver === "database") stores.set(definition.name, { driver: "database" })
+    }
   }
   return stores
 }
@@ -780,11 +786,12 @@ async function writeNitroWorkspacePlugin(
   cloudflareRuntime = false,
   definitionOverrides?: Map<string, ResolvedWorkspaceModuleOptions>,
   storeUsage?: WorkspaceDefinitionStoreUsage,
+  aliases?: Record<string, string>,
 ): Promise<void> {
   const pluginFile = resolve(root, generatedNitroWorkspacePlugin)
   const registryFile = resolve(root, generatedNitroWorkspaceRegistry)
   const runtimeConfig = runtimeWorkspaceConfig(config, options, cloudflareRuntime)
-  const stores = await readStaticWorkspaceStores(definitions, root, definitionOverrides)
+  const stores = await readStaticWorkspaceStores(definitions, root, definitionOverrides, storeUsage ? undefined : { aliases })
   await writeFileIfChanged(registryFile, createWorkspaceRegistryContents(registryFile, definitions, definitionOverrides, false, stores))
   const durabilityRegistryFile = resolve(root, generatedNitroWorkspaceDurabilityRegistry)
   await writeFileIfChanged(durabilityRegistryFile, createWorkspaceRegistryContents(durabilityRegistryFile, definitions, definitionOverrides, true))
@@ -837,7 +844,7 @@ export async function createWorkspaceNitroConfig(options: WorkspaceNitroConfigOp
   })
   const runtimeConfig = shouldConfigureRuntime(workspaceOptions, normalized) ? normalized : false
   const cloudflareRuntime = cloudflareArtifactsConfigs.length > 0 || getHostingProvider(hosting) === "cloudflare"
-  await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, workspaceOptions, definitions, cloudflareRuntime, definitionOverrides, storeUsage)
+  await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, workspaceOptions, definitions, cloudflareRuntime, definitionOverrides, storeUsage, options.aliases)
   const nitro = mergeNitroWorkspaceConfig(options.nitro, roots.projectRoot, options.command !== "build")
   if (options.command === "build") configureNitroWorkspaceAssets(nitro, roots.projectRoot)
   for (const config of cloudflareArtifactsConfigs) configureCloudflareArtifacts(nitro, config)
@@ -999,7 +1006,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
           reportViteHubHint({ ...config, command: "build", root: roots.viteRoot }, workspaceErrorDiagnostics.WORKSPACE_STORE_IN_WORKER_MEMORY())
         }
         const usesCloudflareRuntime = hasArtifacts || getHostingProvider(resolvedHosting) === "cloudflare"
-        await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, runtimeOptions, definitions, usesCloudflareRuntime, definitionOverrides, storeUsage)
+        await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, runtimeOptions, definitions, usesCloudflareRuntime, definitionOverrides, storeUsage, aliases)
         const nitro = mergeNitroWorkspaceConfig((config as ViteConfigWithWorkspaceNitro).nitro, roots.projectRoot, env?.command === "serve")
         if (env?.command === "build") configureNitroWorkspaceAssets(nitro, roots.projectRoot)
         for (const artifactConfig of artifacts) configureCloudflareArtifacts(nitro, artifactConfig)
