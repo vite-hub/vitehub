@@ -14,7 +14,7 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "../src/blob-database.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { workspaceOperations } from "../src/operations.ts"
 
 import type { OperationContext } from "@vite-hub/internal/operations"
@@ -51,7 +51,7 @@ async function retainedDefinition(root: string): Promise<{ definition: Workspace
   for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
   const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
   const definition: WorkspaceDefinition = { name: "content", store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "content" }) }
-  const { history } = useWorkspace("content", { definition, mode: "write" })
+  const { history } = useWorkspaceFacade("content", { definition, mode: "write" })
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(new Date("2026-10-15T09:00:00.000Z"))
   const initial = await history.commit({ ifHead: null, files: { "README.md": "# Content\n" }, message: "Start content" })
@@ -130,7 +130,7 @@ describe("workspace operations", { timeout: 30_000 }, () => {
 
   it("pages one ref with ref, limit, and cursor", async () => {
     const { definition, ids } = await retainedDefinition(await tempRoot())
-    const { history } = useWorkspace("content", { definition, mode: "write" })
+    const { history } = useWorkspaceFacade("content", { definition, mode: "write" })
     const second = await history.commit({ ref: "draft", ifHead: ids.draft!, changes: { delete: ["media/logo.bin"] }, message: "Remove logo" })
 
     const first = await call("history", { limit: 1, ref: "draft", workspace: "content" })

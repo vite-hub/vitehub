@@ -18,7 +18,7 @@ import { FakeSql, appendParagraph, createMemoryAdapter, createStubEditor, create
 
 const serverMocks = vi.hoisted(() => ({
   resolveWorkspaceStoreTarget: vi.fn(),
-  useWorkspaceFiles: vi.fn(),
+  openWorkspaceFiles: vi.fn(),
 }))
 
 vi.mock("@vite-hub/auth/internal/server", () => ({
@@ -27,16 +27,16 @@ vi.mock("@vite-hub/auth/internal/server", () => ({
   }),
 }))
 
-vi.mock("@vite-hub/workspace/files", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@vite-hub/workspace/files")>(),
+vi.mock("@vite-hub/workspace/internal/files", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@vite-hub/workspace/internal/files")>(),
   resolveWorkspaceStoreTarget: serverMocks.resolveWorkspaceStoreTarget,
-  useWorkspaceFiles: serverMocks.useWorkspaceFiles,
+  openWorkspaceFiles: serverMocks.openWorkspaceFiles,
 }))
 
 beforeEach(() => {
   vi.useFakeTimers()
   serverMocks.resolveWorkspaceStoreTarget.mockReset().mockResolvedValue(undefined)
-  serverMocks.useWorkspaceFiles.mockReset()
+  serverMocks.openWorkspaceFiles.mockReset()
 })
 
 afterEach(() => {
@@ -786,7 +786,7 @@ describe("history checkpoints", () => {
       content = "Remote"
       digest = "remote"
     })
-    serverMocks.useWorkspaceFiles.mockReturnValue({
+    serverMocks.openWorkspaceFiles.mockReturnValue({
       capabilities: vi.fn().mockResolvedValue({ conditionalWrites: true }),
       fs: {
         exists: vi.fn().mockResolvedValue(true),

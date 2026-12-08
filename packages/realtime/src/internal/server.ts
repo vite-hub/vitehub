@@ -1,4 +1,4 @@
-import { isWorkspaceConflict, normalizeSafeWorkspacePath } from "@vite-hub/workspace/files"
+import { isWorkspaceConflict, normalizeSafeWorkspacePath } from "@vite-hub/workspace/internal/files"
 import { HTTPError, defineEventHandler, defineWebSocketHandler } from "nitro/h3"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"

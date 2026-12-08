@@ -8,7 +8,7 @@ import { createWorkspaceTools } from "../src/ai.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspacePlugin } from "../src/core/plugins.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 
 import type { WorkspaceDefinitionInput } from "../src/core/types.ts"
@@ -40,7 +40,7 @@ async function definition(driver: "memory" | "local"): Promise<WorkspaceDefiniti
 
 async function createFs(driver: "memory" | "local") {
   registerWorkspace("copy-refused", await definition(driver))
-  return useWorkspace("copy-refused", { mode: "write" }).fs
+  return useWorkspaceFacade("copy-refused", { mode: "write" }).fs
 }
 
 describe.each(["memory", "local"] as const)("%s Workspace refused overwrite", (driver) => {
@@ -176,7 +176,7 @@ it("does not replay the destination through write policy or leave a pending writ
     rules: { "published/**": { maxBytes: 20 } },
     store: { driver: "memory" },
   }))
-  const fs = useWorkspace("copy-refused", { mode: "write" }).fs
+  const fs = useWorkspaceFacade("copy-refused", { mode: "write" }).fs
   await fs.writeFile("published/site/a.md", old)
   await fs.writeFile("published/site/archive.md", "old archive")
   const unregister = registerWorkspacePlugin("copy-refused", { id: "update-only", rules: { "published/site/archive.md": { write: "update" } } })

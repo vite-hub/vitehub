@@ -3,14 +3,15 @@ import { describe, expect, it, vi } from "vitest"
 import { useShell } from "@vite-hub/shell"
 import { createJustBashDriver } from "@vite-hub/shell/providers/just-bash"
 import { createReadonlyWorkspaceFs, createWritableWorkspaceFs } from "@vite-hub/shell/workspace"
-import { defineWorkspace, useWorkspace } from "../src/index.ts"
+import { defineWorkspace } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { registerWorkspace } from "../src/test.ts"
 
 describe("Workspace Shell root directories", () => {
   it.each(["/workspace", "/workspace/", "/"])("recognizes and preserves the virtual root at %s", async (path) => {
     const name = `shell-root-directory-${path}`
     registerWorkspace(name, defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace(name, { mode: "write" })
+    const workspace = useWorkspaceFacade(name, { mode: "write" })
     await workspace.fs.writeFile("notes.md", "saved content")
     const exists = vi.spyOn(workspace.fs, "exists")
     const mkdir = vi.spyOn(workspace.fs, "mkdir")

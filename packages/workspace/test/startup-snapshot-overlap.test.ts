@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { custom, useWorkspace } from "../src/index.ts"
+import { custom } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
@@ -18,7 +19,7 @@ it.each(["", "docs"])("reuses overlapping startup snapshots at '%s' without avai
       second: custom({ materialize: "startup", mount, getKeys: secondKeys, async getItem(key) { return { key, content: "second" } } }),
     },
   }
-  const initial = useWorkspace(definition.name, { definition })
+  const initial = useWorkspaceFacade(definition.name, { definition })
   await initial.fs.list("", { recursive: true })
   const path = mount ? `${mount}/shared.md` : "shared.md"
   const content = await initial.fs.readFile(path)
@@ -27,7 +28,7 @@ it.each(["", "docs"])("reuses overlapping startup snapshots at '%s' without avai
   firstKeys.mockRejectedValue(new Error("provider unavailable"))
   secondKeys.mockRejectedValue(new Error("provider unavailable"))
 
-  const inspection = useWorkspace(definition.name, { definition, mode: "read", refresh: false })
+  const inspection = useWorkspaceFacade(definition.name, { definition, mode: "read", refresh: false })
   for (let attempt = 0; attempt < 2; attempt++) {
     await expect(inspection.fs.list("", { recursive: true })).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ path, type: "file" }),

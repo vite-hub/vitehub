@@ -9,7 +9,8 @@ import * as v from "valibot"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
-import { isWorkspaceConflict, registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
+import { isWorkspaceConflict, registerWorkspacePlugin } from "@vite-hub/workspace"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
@@ -107,7 +108,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     const again = await notes.save("rule", { data: read.data, body: read.body }, { ifDigest: read.digest })
     expect(again.digest).toBe(first.digest)
     expect((await notes.get("rule", { ref: "draft" }))!.body).toBe(body)
-    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const head = await history.head({ ref: "draft" })
     await history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "notes/later.md": "---\n---\nIntro\n---\nMore\n" } } })
     expect((await notes.get("later", { ref: "draft" }))!.body).toBe("Intro\n---\nMore\n")
@@ -149,7 +150,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     })
     cleanup.push(() => content.dispose())
     const posts = content.collection("posts")
-    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const text = "---\ntitle: Hello\ndate: 2026-10-14\nsubtitle: From the file\n---\n\n[link](https://example.test"
     const revision = await history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/hello.md": text } } })
     await content.publish()
@@ -243,7 +244,7 @@ describe("document collections", { timeout: 30_000 }, () => {
 
   it("validates every Workspace writer through the plugin hook", async () => {
     const { posts, workspace } = await setup()
-    const facade = useWorkspace(workspace as never, { mode: "write" })
+    const facade = openWorkspaceFiles(workspace as never, { mode: "write" })
     await expect(facade.fs.writeFile("posts/agent.md" as never, "---\ntitle: 3\n---\nBody")).rejects.toMatchObject({ code: "CONTENT_INVALID" })
     await expect(facade.history.commit({ ref: "published", ifHead: null, changes: { put: { "posts/raw.md": "---\ndate: nope\n---\n" } } }))
       .rejects.toMatchObject({ code: "CONTENT_INVALID", details: { id: "raw" } })
@@ -259,7 +260,7 @@ describe("document collections", { timeout: 30_000 }, () => {
 
   it("deletes published documents only through publish()", async () => {
     const { content, posts, workspace } = await setup()
-    const facade = useWorkspace(workspace as never, { mode: "write" })
+    const facade = openWorkspaceFiles(workspace as never, { mode: "write" })
     const saved = await posts.save("hello", hello)
     await content.publish({ expect: [{ collection: "posts", id: "hello", digest: saved.digest }] })
     const published = await facade.history.head({ ref: "published" })
@@ -275,7 +276,7 @@ describe("document collections", { timeout: 30_000 }, () => {
 
   it("refuses directories and non-text writes at document paths", async () => {
     const { posts, workspace } = await setup()
-    const facade = useWorkspace(workspace as never, { mode: "write" })
+    const facade = openWorkspaceFiles(workspace as never, { mode: "write" })
     await expect(facade.fs.mkdir("posts/folder.md" as never)).rejects.toMatchObject({ code: "CONTENT_INVALID", details: { id: "folder" } })
     await facade.fs.mkdir("posts/2026" as never, { recursive: true })
     const binary = new Uint8Array([0xff, 0xfe, 0x00, 0x80])
@@ -321,7 +322,7 @@ describe("document collections", { timeout: 30_000 }, () => {
 
   it("starts an empty draft from published content on the first save", async () => {
     const { posts, workspace } = await setup()
-    const facade = useWorkspace(workspace as never, { mode: "write" })
+    const facade = openWorkspaceFiles(workspace as never, { mode: "write" })
     await facade.history.commit({ ref: "published", ifHead: null, files: { "posts/old.md": "---\ntitle: Old\ndate: 2026-01-01\n---\n", "readme.md": "Site" } })
     expect(await posts.status("old")).toMatchObject({ state: "published" })
     await posts.save("new", hello)
@@ -331,7 +332,7 @@ describe("document collections", { timeout: 30_000 }, () => {
 
   it("lets a draft seed hook save another document", async () => {
     const { posts, workspace } = await setup()
-    const { history } = useWorkspace(workspace as never, { mode: "write" })
+    const { history } = openWorkspaceFiles(workspace as never, { mode: "write" })
     await history.commit({ ref: "published", ifHead: null, files: { "posts/old.md": "---\ntitle: Old\ndate: 2026-01-01\n---\n" } })
     cleanup.push(registerWorkspacePlugin(workspace, {
       id: "save-after-seed",
@@ -565,7 +566,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     const edited = await posts.save("first", { ...hello, body: "Edited" })
     const updatedAt = (page: { items: Array<{ id: string, updatedAt: string | null }> }) => Object.fromEntries(page.items.map(item => [item.id, item.updatedAt]))
     expect(updatedAt(await posts.list({ ref: "draft" }))).toEqual({ first: edited.updatedAt, second: second.updatedAt })
-    const facade = useWorkspace(workspace as never, { mode: "write" })
+    const facade = openWorkspaceFiles(workspace as never, { mode: "write" })
     const head = await facade.history.head({ ref: "draft" })
     const foreign = await facade.history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "posts/third.md": "---\ntitle: Third\ndate: 2026-01-01\n---\n" } } })
 
@@ -886,7 +887,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     await content.collection("top").save("hello", hello)
     await content.collection("drafts").save("idea", hello)
     await content.collection("archive").save("a2026/old", hello)
-    const facade = useWorkspace(workspace, { mode: "write" })
+    const facade = openWorkspaceFiles(workspace, { mode: "write" })
     const head = await facade.history.head({ ref: "draft" })
     await facade.history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "archive/a.md": "---\ntitle: Root\ndate: 2026-10-14\n---\n" } } })
     expect((await content.collection("top").list({ ref: "draft" })).items.map(item => item.id)).toEqual(["hello"])

@@ -1,8 +1,8 @@
 import { getViteHubErrorShape } from "@vite-hub/runtime"
-import { isWorkspaceConflict, resolveWorkspaceStoreTarget, useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { isWorkspaceConflict, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { HTTPError } from "nitro/h3"
 
-import type { ReadonlyWorkspaceFiles, WorkspaceSnapshot, WritableWorkspaceFiles } from "@vite-hub/workspace/files"
+import type { ReadonlyWorkspaceFiles, WorkspaceSnapshot, WritableWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import type { RealtimeDocumentAdapter, RealtimeWorkspaceDocumentOptions } from "./types.ts"
 import { RealtimeDocumentConflict } from "./conflict.ts"
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
@@ -78,15 +78,15 @@ export function workspaceDocument(workspaceName: string, checkpointAuthor?: Real
     workspace: workspaceName,
     async load({ documentId }) {
       const current = await readRealtimeWorkspaceDocument(
-        useWorkspaceFiles(workspaceName),
-        useWorkspaceFiles(workspaceName, { mode: "write" }),
+        openWorkspaceFiles(workspaceName),
+        openWorkspaceFiles(workspaceName, { mode: "write" }),
         documentId,
       )
       return { body: current.markdown, digest: current.baselineDigest ?? null }
     },
     async save(context, document, { ifDigest }) {
       const { documentId } = context
-      const workspace = useWorkspaceFiles(workspaceName, { mode: "write" })
+      const workspace = openWorkspaceFiles(workspaceName, { mode: "write" })
       if (!(await workspace.capabilities()).conditionalWrites) {
         throw new HTTPError({ status: 501, message: "Realtime saves require a Workspace Store with conditional writes." })
       }
@@ -120,7 +120,7 @@ export function workspaceDocument(workspaceName: string, checkpointAuthor?: Real
     },
     async checkpoint({ documentId }, { digest, message, user }): Promise<WorkspaceSnapshot> {
       return await serializeWorkspace(workspaceName, async () => {
-        const workspace = useWorkspaceFiles(workspaceName, { mode: "write" })
+        const workspace = openWorkspaceFiles(workspaceName, { mode: "write" })
         const author = user && checkpointAuthor ? await checkpointAuthor(user) : undefined
         const options = {
           message: message || `docs: checkpoint ${documentId}`,

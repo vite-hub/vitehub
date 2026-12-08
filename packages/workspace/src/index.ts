@@ -10,7 +10,6 @@ export {
   mcpResources,
   url,
 } from "./sources/index.ts"
-export * as source from "./sources/index.ts"
 export type {
   FetchSourceInput,
   FetchSourceOptions,
@@ -37,6 +36,6 @@ export type { WorkspaceErrorCode } from "./core/errors.ts"
 export { isWorkspaceName } from "./core/registry.ts"
 export { registerWorkspacePlugin } from "./core/plugins.ts"
 export { useWorkspace } from "./core/use-tools.ts"
-export { useWorkspaceFiles } from "./core/use.ts"
+export type { WorkspaceHandle, WorkspaceHandleFs, WorkspaceHandleRevisionView, WorkspaceResult, WorkspaceResultError, WorkspaceResultErrorCode, WritableWorkspaceHandle, WritableWorkspaceHandleFs } from "./core/handle.ts"
 export type * from "./core/use.ts"
 export type * from "./core/types.ts"
