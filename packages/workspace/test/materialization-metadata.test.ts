@@ -11,7 +11,7 @@ import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { provideWorkspaceStoreTarget } from "../src/storage/target.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import { readWorkspaceSourceMaterializationStatus } from "../src/source-metadata.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
@@ -121,7 +121,7 @@ it.each([
       await store.setMeta!(snapshotKey, { ...snapshot, configHash })
       await rm(join(root, ".vitehub", "file-metadata"), { recursive: true, force: true })
     }
-    const facade = useWorkspace(definition.name)
+    const facade = useWorkspaceFacade(definition.name)
     const workspace = overlay ? (await createWorkspaceSourceResolutionFacade(facade, definition, {
       overlay,
       invocation: {

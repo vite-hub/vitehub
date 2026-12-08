@@ -143,11 +143,14 @@ it("loads Definitions with deferred Nitro hooks before serving and enforces thei
     await writeFile(join(projectRoot, "package.json"), JSON.stringify({ private: true, type: "module" }));
     await writeFile(join(projectRoot, "server/api/ping.get.ts"), [
       'import { getDurabilityReport } from "vite-hub/runtime/durability"',
-      'import { useWorkspaceFiles } from "@vite-hub/workspace/files"',
+      'import { useWorkspace } from "vite-hub/workspace"',
       'export default async () => {',
-      '  const workspace = useWorkspaceFiles("docs", { mode: "write" })',
-      '  await workspace.fs.writeFile("probe.txt", "ready")',
-      '  return { ...getDurabilityReport(), content: await workspace.fs.readFile("probe.txt", "utf8") }',
+      '  const workspace = useWorkspace("docs", { mode: "write" })',
+      '  const [writeError] = await workspace.fs.writeFile("probe.txt", "ready")',
+      '  if (writeError) throw writeError',
+      '  const [readError, content] = await workspace.fs.readFile("probe.txt", "utf8")',
+      '  if (readError) throw readError',
+      '  return { ...getDurabilityReport(), content }',
       '}',
     ].join("\n"));
     await writeFile(join(projectRoot, "server/databases/default.ts"), `import { defineDatabase } from "@vite-hub/database"\nconst options = { connection: { url: "file:instance.db" }, schema: {} }\nexport default defineDatabase(options)\n`);

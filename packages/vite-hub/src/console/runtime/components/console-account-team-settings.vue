@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from "vue";
 
 import { deleteConsoleTeam, leaveConsoleTeam, listConsoleTeams, renameConsoleTeam, setConsoleTeamLogo } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
+import { ConsoleRequestError } from "../client/request";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -56,10 +57,13 @@ const savingLogo = ref(false);
 onMounted(() => {
   void listConsoleTeams().then((teams) => {
     const current = teams.find(item => item.id === team.value?.id);
-    if (!current) throw new Error("The team logo did not load. Reload the page to try again.");
+    if (!current) {
+      logoLoadProblem.value = "The team logo did not load. Reload the page to try again.";
+      return;
+    }
     logo.value = savedLogo.value = current.logo ?? "";
   }).catch((error: unknown) => {
-    logoLoadProblem.value = error instanceof Error ? error.message : "The team logo did not load.";
+    logoLoadProblem.value = error instanceof ConsoleRequestError ? error.message : "The team logo did not load.";
   });
 });
 

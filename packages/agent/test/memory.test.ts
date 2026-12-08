@@ -355,14 +355,14 @@ describe("agent memory capability", () => {
     const { mkdtemp, rm } = await import("node:fs/promises")
     const { tmpdir } = await import("node:os")
     const { join } = await import("node:path")
-    const { useWorkspace } = await import("@vite-hub/workspace")
+    const { useWorkspaceFacade } = await import("@vite-hub/workspace/internal/workspace")
     const { registerWorkspace } = await import("@vite-hub/workspace/test")
     const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-memory-"))
     try {
       const name = `agent-memory-${driver}`
       registerWorkspace(name, { store: driver === "local" ? { driver, root, locks: "process" } : { driver } })
-      const workspace = useWorkspace(name, { mode: "write" })
+      const workspace = useWorkspaceFacade(name, { mode: "write" })
       const adapter = await workspaceJsonlMemoryStore().create({ workspace } as never)
       const facts = ["one", "two", "three", "four", "five"].map(fact => `Fact ${fact}.`)
 

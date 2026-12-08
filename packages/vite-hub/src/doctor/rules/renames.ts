@@ -61,13 +61,38 @@ function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, prop
   }), { range: ctx.range(property) })
 }
 
-export function checkOptions(ctx: RuleContext, module: string, call: string, args: unknown[]): void {
+export function checkOptions(ctx: RuleContext, module: string | ((module: string) => boolean), call: string, args: unknown[]): void {
   for (const row of optionRows) {
-    if (row.module !== module || row.call !== call) continue
+    if ((typeof module === "string" ? row.module !== module : !module(row.module)) || row.call !== call) continue
     const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
     const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
     if (property) reportOption(ctx, row, property)
   }
+}
+
+function isWorkspaceHandle(resolver: Resolver, node: unknown): boolean {
+  const target = unwrap(node)
+  const declaration = resolver.binding(target)?.declaration
+  const init = isNodeType(declaration, "VariableDeclarator") && isIdentifier(declaration.id) && parentOf(declaration)?.kind === "const"
+    ? declaration.init
+    : target
+  const reference = resolver.callee(init)
+  return reference?.module === "workspace" && reference.path.length === 0 && ["useWorkspace", "createWorkspace"].includes(reference.name)
+}
+
+export function workspaceOptionCall(resolver: Resolver, callee: unknown): string | undefined {
+  if (!isNodeType(callee, "MemberExpression") || callee.computed || !isIdentifier(callee.property)) return
+  if (isWorkspaceHandle(resolver, callee.object)) return `workspace.${callee.property.name}`
+  const receiver = unwrap(callee.object)
+  const declaration = resolver.binding(receiver)?.declaration
+  if (!isIdentifier(receiver) || !isNodeType(declaration, "VariableDeclarator") || parentOf(declaration)?.kind !== "const") return
+  const { id } = declaration
+  if (!isIdentifier(id) && (!isNodeType(id, "ArrayPattern") || !Array.isArray(id.elements) || !isIdentifier(id.elements[1]) || id.elements[1].name !== receiver.name)) return
+  const init = unwrap(declaration.init)
+  const call = isNodeType(init, "AwaitExpression") ? unwrap(init.argument) : undefined
+  if (!isNodeType(call, "CallExpression") || !isNodeType(call.callee, "MemberExpression") || call.callee.computed
+    || !isIdentifier(call.callee.property) || call.callee.property.name !== "startSession") return
+  if (isWorkspaceHandle(resolver, call.callee.object)) return `session.${callee.property.name}`
 }
 
 function reportDuration(ctx: RuleContext, row: NumberDuration, node: unknown, value: number): void {

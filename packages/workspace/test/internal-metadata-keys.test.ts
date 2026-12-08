@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { custom, defineWorkspace, useWorkspace, type WorkspaceDefinition, type WritableWorkspaceFacade } from "../src/index.ts"
+import { custom, defineWorkspace, type WorkspaceDefinition, type WritableWorkspaceFacade } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { sha256 } from "../src/core/path.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
@@ -105,7 +106,7 @@ describe("internal metadata keys", () => {
   it("rejects internal keys in the useWorkspace facade", async () => {
     const store = createMemoryWorkspaceStore()
     registerWorkspace("support", defineWorkspace({ store }))
-    const writable = useWorkspace("support", { mode: "write" })
+    const writable = useWorkspaceFacade("support", { mode: "write" })
 
     await expect(writable.setMeta!(sourceSyncMetaKey("docs", "support"), { forged: true })).rejects.toThrow("reserved for Workspace internals")
     await expect(store.getMeta!(sourceSyncMetaKey("docs", "support"))).resolves.toBeUndefined()
@@ -114,7 +115,7 @@ describe("internal metadata keys", () => {
   it("does not let a caller forge sync state that removes a user file", async () => {
     const store = createMemoryWorkspaceStore()
     registerWorkspace("support", defineWorkspace({ store, sources: { docs: docsSource() } }))
-    const writable = useWorkspace("support", { mode: "write" })
+    const writable = useWorkspaceFacade("support", { mode: "write" })
     await writable.sync({ sources: ["docs"] })
     await store.writeFile("docs/user.md", { path: "docs/user.md", content: "user" })
 
@@ -132,7 +133,7 @@ describe("internal metadata keys", () => {
   it("rejects internal keys in a writable Source resolution overlay and keeps Source Sync state", async () => {
     const store = createMemoryWorkspaceStore()
     registerWorkspace("support", defineWorkspace({ store }))
-    const base = useWorkspace("support", { mode: "write" })
+    const base = useWorkspaceFacade("support", { mode: "write" })
     let keys = ["guide.md", "old.md"]
     const definition: WorkspaceDefinition = {
       name: "support",
@@ -166,7 +167,7 @@ describe("internal metadata keys", () => {
   it.each([false, true])("supports wrappers with public forwarding (replaced fs: %s)", async (replaceFs) => {
     const store = createMemoryWorkspaceStore()
     registerWorkspace("support", defineWorkspace({ store }))
-    const base = useWorkspace("support", { mode: "write" })
+    const base = useWorkspaceFacade("support", { mode: "write" })
     const wrapped = Object.fromEntries(Object.entries(base)) as unknown as WritableWorkspaceFacade
     if (replaceFs) {
       wrapped.fs = { ...base.fs }

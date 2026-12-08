@@ -106,7 +106,7 @@ function i18nCacheNitroModule(nitro: {
 }
 
 function renderNitroPlugin(importBase: string, messagesFile: string, workspace: string | undefined): string {
-  const workspaceImport = importBase.replace(/i18n$/, "workspace/files")
+  const workspaceImport = importBase.replace(/i18n$/, "workspace")
   return [
     `import { definePlugin } from "nitro"`,
     `import { useRequest } from "nitro/context"`,
@@ -115,7 +115,7 @@ function renderNitroPlugin(importBase: string, messagesFile: string, workspace: 
     ...(workspace
       ? [
           `import { clientIds, sources } from ${JSON.stringify(buildMessagesModule)}`,
-          `import { useWorkspaceFiles } from ${JSON.stringify(workspaceImport)}`,
+          `import { useWorkspace } from ${JSON.stringify(workspaceImport)}`,
         ]
       : []),
     "",
@@ -128,7 +128,7 @@ function renderNitroPlugin(importBase: string, messagesFile: string, workspace: 
     "      catch { return undefined }",
     "    },",
     ...(workspace
-      ? [`    workspace: { name: ${JSON.stringify(workspace)}, open: mode => useWorkspaceFiles(${JSON.stringify(workspace)}, { mode }), clientIds, sources },`]
+      ? [`    workspace: { name: ${JSON.stringify(workspace)}, open: mode => useWorkspace(${JSON.stringify(workspace)}, { mode }), clientIds, sources },`]
       : []),
     "  })",
     "})",

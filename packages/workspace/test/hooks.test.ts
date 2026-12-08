@@ -18,7 +18,7 @@ import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "../src
 import { workspaceCheckoutFeatures } from "../src/checkout-cli.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { pushedBranches, workspaceHooksNamespace } from "../src/hooks-cli.ts"
-import { useWorkspace } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { workspaceOperations } from "../src/operations.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -65,7 +65,7 @@ async function app() {
   for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
   const store = createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace: "content" })
   registerWorkspace("content", { store })
-  const { history } = useWorkspace("content", { definition: { name: "content", store }, mode: "write" })
+  const { history } = useWorkspaceFacade("content", { definition: { name: "content", store }, mode: "write" })
   const registry = createOperationRegistry([{ operations: workspaceOperations }])
   const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(init!.body)
