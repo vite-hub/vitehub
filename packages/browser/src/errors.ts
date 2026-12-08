@@ -78,8 +78,7 @@ function isOperationUnsupported(error: unknown): error is ResultError<"BROWSER_O
 function browserSessionResultError(operation: string, error: unknown): ResultError<BrowserSessionErrorCode> {
   if (browserRunErrors.BROWSER_SESSION_FAILED.is(error) || browserRunErrors.BROWSER_SESSION_STATE.is(error) || browserRunErrors.BROWSER_SESSION_REF_INVALID.is(error)) return error
   if (isOperationUnsupported(error)) return error
-  const reason = (errorMessage(error) ?? "").replace(/^\[vitehub:browser\] /, "")
-  return browserRunErrors.BROWSER_SESSION_FAILED({ operation, reason, cause: error })
+  return browserRunErrors.BROWSER_SESSION_FAILED({ operation, cause: error })
 }
 
 export async function settleBrowserSession<TData>(operation: string, run: () => Promise<TData>): Promise<Result<TData, BrowserSessionErrorCode>> {

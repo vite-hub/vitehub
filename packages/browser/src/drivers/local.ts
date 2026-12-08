@@ -314,7 +314,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
       const optional = openOptions.extensions?.required === false
       if (paths.length && headlessShell.test(basename(executablePath))) {
         if (optional) paths.length = 0
-        else throw unsupportedOperation("BROWSER", localBrowserCapabilities, "extensions", `${JSON.stringify(executablePath)} is the Chromium headless shell, which cannot load extensions.`)
+        else throw unsupportedOperation("BROWSER", localBrowserCapabilities, "extensions", "The configured Chromium is the headless shell, which cannot load extensions. Set `executablePath` to a full Chromium.")
       }
       const extensions = paths.length
         ? [`--disable-extensions-except=${paths.join(",")}`, `--load-extension=${paths.join(",")}`]

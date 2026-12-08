@@ -79,12 +79,13 @@ describe("Browser Definitions", () => {
   it("returns BROWSER_UNAVAILABLE when the handler opens a page in a build without a provider", async () => {
     runtimeConfig.driver = undefined
     browserRegistry.page = { default: defineBrowser({ run: async (_input, { browser }) => {
-      await ok(browser.open())
+      const [openError] = await browser.open()
+      if (openError) throw openError
     } }) }
 
     const name: string = "page"
     const [error] = await useBrowser(name).run()
-    expect(error).toMatchObject({ code: "BROWSER_UNAVAILABLE" })
+    expect(error).toMatchObject({ code: "BROWSER_UNAVAILABLE", status: 503 })
   })
 
   it("returns BROWSER_RUN_FAILED when a Definition loader rejects", async () => {

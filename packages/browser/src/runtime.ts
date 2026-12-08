@@ -224,10 +224,11 @@ function isViewportSize(value: unknown): boolean {
  */
 export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
   if (!isRecord(definition)) throw invalidDefinition("`defineBrowser()` expects one object with `run`.")
+  if (Object.hasOwn(definition, "handler")) throw invalidDefinition("`handler` is now `run`. Rename it.")
   const unknownKey = Object.keys(definition).find(key => !browserDefinitionKeys.has(key))
   if (unknownKey) throw invalidDefinition(`\`defineBrowser()\` does not support the "${unknownKey}" option.`)
   if (!Object.hasOwn(definition, "run") || typeof definition.run !== "function") {
-    throw invalidDefinition(Object.hasOwn(definition, "handler") ? "`handler` is now `run`. Rename it." : "`defineBrowser()` needs a `run` function.")
+    throw invalidDefinition("`defineBrowser()` needs a `run` function.")
   }
   const { extensions, viewport, userAgent } = definition
   if (viewport !== undefined && !(isRecord(viewport) && isViewportSize(viewport.width) && isViewportSize(viewport.height))) {
@@ -287,10 +288,11 @@ async function runBrowserDefinition(name: string, input?: unknown): Promise<Resu
     return [undefined, await executeBrowserDefinition(readBrowserDefinition(name, loaded), input)]
   }
   catch (error) {
-    if (getViteHubErrorShape(error)?.code === "BROWSER_UNAVAILABLE") return unavailableResult(error)
-    if (isRuntimeDiagnostic(error) && error.code === "BROWSER_CDP_URL_REQUIRED") {
+    const setup = browserRunErrors.BROWSER_SESSION_FAILED.is(error) ? error.cause : error
+    if (getViteHubErrorShape(setup)?.code === "BROWSER_UNAVAILABLE") return unavailableResult(setup)
+    if (isRuntimeDiagnostic(setup) && setup.code === "BROWSER_CDP_URL_REQUIRED") {
       const { host, reason, fix } = missingProvider()
-      return [browserRunErrors.BROWSER_UNAVAILABLE({ ...(host ? { host } : {}), reason, fix, cause: error }), undefined]
+      return [browserRunErrors.BROWSER_UNAVAILABLE({ ...(host ? { host } : {}), reason, fix, cause: setup }), undefined]
     }
     return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause: error }), undefined]
   }

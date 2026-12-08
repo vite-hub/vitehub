@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { ok } from "./result.ts"
 
 import { isBrowserAvailable } from "../src/availability.ts"
 import { defineBrowser, executeBrowserDefinition, useBrowser } from "../src/runtime.ts"
@@ -62,7 +61,8 @@ function connectionOf(): { controller: BrowserController<CDPClient, PlaywrightBr
 }
 
 const openPage = defineBrowser({ run: async (_input, { browser }) => {
-  await ok(browser.open())
+  const [error] = await browser.open()
+  if (error) throw error
 } })
 
 describe("Browser providers per host", () => {
@@ -126,7 +126,7 @@ describe("Browser providers per host", () => {
       process.env.BROWSER_CDP_URL = `wss://${host}.browser.example/devtools`
       expect(isBrowserAvailable(), host).toBe(true)
       const { controller, seen } = connectionOf()
-      await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toThrow("attached")
+      await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toMatchObject({ code: "BROWSER_SESSION_FAILED", cause: expect.objectContaining({ message: "attached" }) })
       expect(seen, host).toEqual([{ endpoint: `wss://${host}.browser.example/devtools`, kind: "cdp" }])
     }
   })
@@ -135,7 +135,7 @@ describe("Browser providers per host", () => {
     process.env.BROWSER_EXECUTABLE_PATH = "/usr/bin/chromium"
     expect(isBrowserAvailable()).toBe(true)
     const { controller, seen } = connectionOf()
-    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toThrow("attached")
+    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toMatchObject({ code: "BROWSER_SESSION_FAILED", cause: expect.objectContaining({ message: "attached" }) })
     expect(localBrowser).toHaveBeenCalledWith({ executablePath: "/usr/bin/chromium", sandbox: true })
     expect(seen).toEqual([{ endpoint: "ws://local//usr/bin/chromium", kind: "cdp" }])
   })
@@ -144,7 +144,7 @@ describe("Browser providers per host", () => {
     process.env.BROWSER_EXECUTABLE_PATH = "/usr/bin/chromium"
     process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
     const { controller, seen } = connectionOf()
-    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toThrow("attached")
+    await expect(executeBrowserDefinition(openPage, undefined, { controller })).rejects.toMatchObject({ code: "BROWSER_SESSION_FAILED", cause: expect.objectContaining({ message: "attached" }) })
     expect(seen).toEqual([{ endpoint: "wss://browser.example/devtools", kind: "cdp" }])
     expect(localBrowser).not.toHaveBeenCalled()
   })

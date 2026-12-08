@@ -1,7 +1,7 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it, vi } from "vitest"
 import { ok, testCapabilities } from "./result.ts"
-import type { TraceEvent } from "@vite-hub/runtime"
+import { toResponse, type TraceEvent } from "@vite-hub/runtime"
 
 import {
   createBrowser,
@@ -65,6 +65,22 @@ describe("Browser Sessions", () => {
 
     expect(session.inspect().expiresAt).toEqual(new Date("2030-01-02T03:04:05.000Z"))
     await session.close()
+  })
+
+  it("keeps the driver error on the server when a session fails to open", async () => {
+    const cause = new Error("Chromium not found at /srv/private/chrome")
+    const provider: BrowserDriver = {
+      capabilities: testCapabilities(),
+      features: { liveHandoff: false },
+      isolation: "provider",
+      name: "fixture",
+      open: async () => { throw cause },
+    }
+    const [error] = await createBrowser({ driver: provider }).open()
+
+    expect(error).toMatchObject({ code: "BROWSER_SESSION_FAILED", cause })
+    expect(JSON.stringify(error)).not.toContain("/srv/private")
+    expect(await toResponse(error!).text()).not.toContain("/srv/private")
   })
 
   it("keeps provider termination separate from controller release", async () => {
