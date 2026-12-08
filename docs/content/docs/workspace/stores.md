@@ -2,7 +2,7 @@
 title: Workspace Stores
 description: The Store drivers of a Workspace, their options, and the default Store on each host.
 navigation.title: Stores
-navigation.order: 3.5
+navigation.order: 7.5
 icon: i-lucide-hard-drive
 ---
 
