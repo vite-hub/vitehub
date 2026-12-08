@@ -692,7 +692,7 @@ test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 
     assert.equal(await swatch.inputValue(), "#1e90ff");
     await accent.fill("blue");
     await page.keyboard.press("Tab");
-    assert.equal(await page.locator("#field-accent-error").innerText(), "Accent must be a hex color, such as #1e90ff.");
+    assert.equal(await page.locator("#field-accent-error").innerText(), "Accent must be a hex color with six digits after the #.");
     assert.equal(await swatch.getAttribute("data-empty"), "");
     await swatch.fill("#ff6600");
     assert.equal(await accent.inputValue(), "#ff6600");
