@@ -1,7 +1,8 @@
 import { expect, it } from "vitest"
 
 import { createEmail } from "../../src/client.ts"
-import { cloudflareCapabilities, cloudflareRawCapabilities } from "../../src/capabilities.ts"
+import { cloudflareCapabilities } from "../../src/capabilities.ts"
+import { cloudflareRawCapabilities } from "../../src/derived-capabilities.ts"
 import cloudflare from "../../src/drivers/cloudflare.ts"
 import { defineEmailConformanceSuite } from "./spec.ts"
 

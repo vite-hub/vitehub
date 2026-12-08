@@ -1,4 +1,5 @@
-import { cloudflareCapabilities, cloudflareRawCapabilities } from "../capabilities.ts";
+import { cloudflareCapabilities } from "../capabilities.ts";
+import { cloudflareRawCapabilities } from "../derived-capabilities.ts";
 import { cloudflareBuilder } from "./cloudflare-builder.ts";
 import { emailProviderError, isEmailProviderError } from "../provider.ts";
 import { encodeCloudflareMimeMessage } from "./cloudflare-mime.ts";
