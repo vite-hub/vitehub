@@ -297,7 +297,8 @@ describe("Agent invocation console", () => {
   })
 
   it.each([
-    { base: "/portal/", mount: "/portal" },
+    { base: "/portal/", mount: "" },
+    { base: "/portal/", nitro: { baseURL: "/", handlers: [], plugins: [], publicAssets: [] }, mount: "/portal" },
     { base: "/portal/", nitro: { baseURL: "/portal/", handlers: [], plugins: [], publicAssets: [] }, mount: "" },
     { base: "https://cdn.example/portal/", mount: "" },
     { base: "https://cdn.example/assets/", __vitehubAppBaseURL: "/portal/", mount: "/portal" },
@@ -336,7 +337,7 @@ describe("Agent invocation console", () => {
       if (!configHook || !configResolvedHook) throw new TypeError("Expected Console Vite hooks.")
       const configHandler = "handler" in configHook ? configHook.handler : configHook
       const configResolvedHandler = "handler" in configResolvedHook ? configResolvedHook.handler : configResolvedHook
-      const config: { base: string, nitro?: { handlers: Array<{ handler: string, route: string }>, plugins: string[], publicAssets?: Array<{ baseURL: string, dir: string }> }, root: string, vitehubCliDiscovery: true } = { base: "/early/", root, vitehubCliDiscovery: true }
+      const config: { base: string, nitro?: { baseURL?: string, handlers: Array<{ handler: string, route: string }>, plugins: string[], publicAssets?: Array<{ baseURL: string, dir: string }> }, root: string, vitehubCliDiscovery: true } = { base: "/early/", nitro: { baseURL: "/", handlers: [], plugins: [] }, root, vitehubCliDiscovery: true }
       await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
       if (!config.nitro) throw new TypeError("Expected the console Nitro configuration.")
       config.nitro.publicAssets = [{ baseURL: "/portal/_vitehub/assets", dir: "/user-owned-assets" }]
@@ -392,7 +393,7 @@ describe("Agent invocation console", () => {
         console: mode === "rpc-only" ? undefined : mode === "open" ? { auth: false } : {},
         rpcOnly: mode === "rpc-only",
       })
-      const config = { base: "/early/", root, nitro: { handlers: [...applicationHandlers] }, vitehubCliDiscovery: true }
+      const config = { base: "/early/", root, nitro: { baseURL: "/", handlers: [...applicationHandlers] }, vitehubCliDiscovery: true }
       await callPluginHook(plugin.config, {}, [config, { command: mode === "rpc-only" ? "serve" : "build", mode: "production" }])
       const resolved = { ...config, base: "/portal/" }
       await callPluginHook(plugin.configResolved, {}, [withViteLogger(resolved)])

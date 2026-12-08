@@ -312,7 +312,7 @@ const [error] = await useChannel('bluesky').send({
 
 Anyone can mention a public account. Set `replyTo: { dids }` and the adapter refuses a reply whose parent post is from another DID. `send()` then returns `CHANNEL_SEND_FAILED` with `error.cause.code` set to `BLUESKY_REPLY_NOT_ALLOWED`, before it calls the PDS. `dids` is a list or a function that reads it. An empty list refuses every reply. Without `replyTo`, replies go to anyone.
 
-`receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`.
+`receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once.
 
 ```ts [server/daemons/firehose.ts] fragment
 await useChannel('bluesky').receive(event)

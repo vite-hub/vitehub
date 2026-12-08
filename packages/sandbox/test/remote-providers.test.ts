@@ -28,7 +28,7 @@ describe("remote Sandbox providers", () => {
 
     await expect(session.close()).rejects.toThrow("provider cleanup failed");
     await expect(session.exec("probe")).rejects.toThrow("Sandbox session is closed");
-    await expect(session.files.exists("/workspace")).rejects.toThrow("Sandbox session is closed");
+    await expect(session.fs.exists("/workspace")).rejects.toThrow("Sandbox session is closed");
 
     await session.close();
     await session.close();
@@ -357,7 +357,7 @@ describe("remote Sandbox providers", () => {
       : createVercelRuntime({ create: async () => instance });
     const session = await (await resolveSandbox({ runtime }, {})).open();
     try {
-      await expect(session.files.list("/workspace")).resolves.toEqual([
+      await expect(session.fs.list("/workspace")).resolves.toEqual([
         { path: "/workspace/nested", size: undefined, type: "directory" },
         { path: "/workspace/with\ttab", size: 7, type: "file" },
       ]);
@@ -650,7 +650,7 @@ describe("remote Sandbox providers", () => {
       return { success: true };
     };
 
-    const result = session.files.writeFile("/workspace/output", new TextEncoder().encode("data"));
+    const result = session.fs.writeFile("/workspace/output", new TextEncoder().encode("data"));
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(result).resolves.toBeUndefined();
     expect(writes).toBe(2);
@@ -671,7 +671,7 @@ describe("remote Sandbox providers", () => {
       throw hostError("Network connection lost.", flags);
     };
 
-    const result = session.files.writeFile("/workspace/output", new TextEncoder().encode("data"));
+    const result = session.fs.writeFile("/workspace/output", new TextEncoder().encode("data"));
     const rejection = expect(result).rejects.toThrow("writeFile failed: Network connection lost.");
     await vi.runAllTimersAsync();
     await rejection;
@@ -690,8 +690,8 @@ describe("remote Sandbox providers", () => {
 
     const result = operation === "exec"
       ? session.exec("probe")
-      : session.files.writeFile("/workspace/output", new TextEncoder().encode("data"));
-    const rejection = expect(result).rejects.toMatchObject({ cause: failure, data: { retryable: false } });
+      : session.fs.writeFile("/workspace/output", new TextEncoder().encode("data"));
+    const rejection = expect(result).rejects.toMatchObject({ cause: failure, retryable: false });
     await vi.runAllTimersAsync();
     await rejection;
     expect(request).toHaveBeenCalledTimes(1);
@@ -709,8 +709,8 @@ describe("remote Sandbox providers", () => {
     stub.exec = request;
 
     const result = query === "exists"
-      ? expect(session.files.exists("/workspace/output")).resolves.toBe(true)
-      : expect(session.files.list("/workspace")).resolves.toEqual([{ path: "/workspace/output", size: 4, type: "file" }]);
+      ? expect(session.fs.exists("/workspace/output")).resolves.toBe(true)
+      : expect(session.fs.list("/workspace")).resolves.toEqual([{ path: "/workspace/output", size: 4, type: "file" }]);
     await Promise.all([result, vi.advanceTimersByTimeAsync(1_000)]);
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[0]![0]).toMatch(query === "exists" ? /^test -e / : /^find /);
@@ -747,7 +747,7 @@ describe("remote Sandbox providers", () => {
     const session = await sandbox.open();
 
     const result = session.exec("probe");
-    const rejection = expect(result).rejects.toMatchObject({ cause: lost, data: { retryable: true } });
+    const rejection = expect(result).rejects.toMatchObject({ cause: lost, retryable: true });
     await vi.runAllTimersAsync();
     await rejection;
     expect(calls).toBe(1);
@@ -818,7 +818,7 @@ describe("remote Sandbox providers", () => {
     await vi.waitFor(() => expect(stub.cancelExec).toHaveBeenCalledWith(execIds[0]));
     expect(execIds[0]).toEqual(expect.any(String));
     expect(destroy).not.toHaveBeenCalled();
-    await expect(session.files.exists("/workspace")).resolves.toBe(false);
+    await expect(session.fs.exists("/workspace")).resolves.toBe(false);
     await session.close();
     expect(destroy).toHaveBeenCalledOnce();
   });
@@ -838,11 +838,11 @@ describe("remote Sandbox providers", () => {
     const controller = new AbortController();
     const reason = new Error("cancel read");
 
-    const result = session.files.readFile("/workspace/output", { signal: controller.signal });
+    const result = session.fs.readFile("/workspace/output", { signal: controller.signal });
     controller.abort(reason);
 
     await expect(result).rejects.toBe(reason);
-    await expect(session.files.readFile("/workspace/output")).resolves.toEqual(new TextEncoder().encode("still open"));
+    await expect(session.fs.readFile("/workspace/output")).resolves.toEqual(new TextEncoder().encode("still open"));
     expect(destroy).not.toHaveBeenCalled();
     await session.close();
   });
@@ -1037,17 +1037,17 @@ describe("remote Sandbox providers", () => {
     const sandbox = await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {});
     const session = await sandbox.open();
 
-    await expect(session.files.exists("/workspace/missing.txt")).resolves.toBe(false);
-    await expect(session.files.readFile("/workspace/missing.txt")).resolves.toBeNull();
+    await expect(session.fs.exists("/workspace/missing.txt")).resolves.toBe(false);
+    await expect(session.fs.readFile("/workspace/missing.txt")).resolves.toBeNull();
 
     const deniedAccess = Object.assign(new Error("permission denied"), { code: "EACCES" });
     accessFailure = deniedAccess;
-    await expect(session.files.exists("/workspace/private.txt")).rejects.toBe(deniedAccess);
+    await expect(session.fs.exists("/workspace/private.txt")).rejects.toBe(deniedAccess);
 
     const deniedRead = Object.assign(new Error("read denied"), { code: "EACCES" });
     readFailure = deniedRead;
     const accessCalls = access.mock.calls.length;
-    await expect(session.files.readFile("/workspace/private.txt")).rejects.toBe(deniedRead);
+    await expect(session.fs.readFile("/workspace/private.txt")).rejects.toBe(deniedRead);
     expect(access).toHaveBeenCalledTimes(accessCalls);
     await session.close();
   });
@@ -1068,8 +1068,8 @@ describe("remote Sandbox providers", () => {
     const sandbox = await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {});
     const session = await sandbox.open();
 
-    await expect(session.files.exists("/workspace/missing.txt")).resolves.toBe(false);
-    await expect(session.files.readFile("/workspace/missing.txt")).resolves.toBeNull();
+    await expect(session.fs.exists("/workspace/missing.txt")).resolves.toBe(false);
+    await expect(session.fs.readFile("/workspace/missing.txt")).resolves.toBeNull();
     await session.close();
   });
 });
