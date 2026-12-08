@@ -94,7 +94,7 @@ function textInputType(format: unknown) {
 }
 
 /** The input attributes of a text field: a `uri`, `url` or `email` format gets its own input type, keyboard and autofill. */
-export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "format">) {
+export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "format">): { autocomplete?: string, inputmode?: string, type: string } {
   const type = textInputType(field.format)
   return type === "text" ? { type } : { autocomplete: type, inputmode: type, type }
 }
