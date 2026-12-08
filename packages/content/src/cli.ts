@@ -538,7 +538,7 @@ function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext)
   const width = Math.max(0, ...result.fields.map(field => field.name.length))
   const typeWidth = Math.max(0, ...result.fields.map(field => field.type.length))
   const lines = result.fields.map((field) => {
-    const notes = [field.required ? "required" : "optional", ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
+    const notes = [field.required ? "required" : "optional", ...(field.references ? [`references ${field.references}`] : []), ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
     return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
   })
   lines.push(

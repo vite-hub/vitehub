@@ -123,6 +123,7 @@ describe("reference()", { timeout: 30_000 }, () => {
     expect(JSON.parse((await run("status", "posts", "ghosted", "--json")).stdout).warnings).toEqual([{ collection: "posts", id: "ghosted", field: "author", target: { collection: "authors", id: "ghost" } }])
     expect(JSON.parse((await run("status", "authors", "--json")).stdout).warnings).toBeUndefined()
 
+    expect((await run("schema", "posts")).stdout).toContain("author   string    required, references authors\nrelated  string[]  optional, references posts\n")
     expect(JSON.parse((await run("get", "authors", "ada", "--json")).stdout)).toMatchObject({ usedIn: [{ collection: "posts", id: "hello", field: "author" }] })
     expect(JSON.parse((await run("get", "posts", "ghosted", "--json")).stdout)).toMatchObject({ references: [{ field: "author", collection: "authors", id: "ghost", missing: true }], usedIn: [] })
 

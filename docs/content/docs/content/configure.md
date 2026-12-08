@@ -213,12 +213,42 @@ The [Console editor](/docs/content/console#translations) switches between locale
 
 `fields` is a record, not one object schema, so each field can come from a different library. Zod 4 and Valibot object schemas reject other libraries' validators, such as `image()`. A record accepts any [Standard Schema](https://standardschema.dev) as written.
 
-`vite-hub/content` exports every field helper: `image()` and `file()` for a [Blob reference](/docs/blob/server-api#blob-reference-schemas) (also exported by `vite-hub/blob`), `seo()`, and `optional()`. The Workspace `file()` mount loader from `vite-hub/workspace` is a different helper. To use both, rename one import, such as `import { file as fileField } from 'vite-hub/content'`.
+`vite-hub/content` exports every field helper: `image()` and `file()` for a [Blob reference](/docs/blob/server-api#blob-reference-schemas) (also exported by `vite-hub/blob`), `seo()`, `reference()`, and `optional()`. The Workspace `file()` mount loader from `vite-hub/workspace` is a different helper. To use both, rename one import, such as `import { file as fileField } from 'vite-hub/content'`.
 
 - **Typed data.** `data` has each field's output type, so `date` is a `Date`. `save()` takes the input type.
 - **Optional fields.** A field is optional when its validator accepts a missing value, as with `.optional()` or `.default()`. Wrap a validator without `.optional()` in `optional()` from `vite-hub/content`.
 - **Stored values.** Saved frontmatter is YAML. Values go through a JSON round trip before validation, so a `Date` is stored as an ISO string. Use validators that accept the stored form, such as `z.coerce.date()`, not `z.date()`. Nested objects and lists are YAML blocks, one value per line, so a diff shows what changed.
 - **Other keys.** Frontmatter keys without a field stay in the file and are left out of `data`.
+
+#### References
+
+`reference('authors')` stores the id of a document of the `authors` collection, as a plain string. `reference('posts', { many: true })` stores a list of ids. Zod and Valibot arrays reject other libraries' validators, so use `{ many: true }`, not `z.array(reference('posts'))`.
+
+```ts [server/content.ts]
+import { defineContent, optional, reference } from 'vite-hub/content'
+import { documents } from 'vite-hub/content/collections'
+import { z } from 'zod'
+
+export default defineContent({
+  workspace: 'site',
+  collections: {
+    authors: documents({ path: 'authors/*.json', fields: { name: z.string() } }),
+    posts: documents({
+      path: 'posts/**/*.md',
+      fields: {
+        title: z.string(),
+        author: reference('authors'),
+        related: optional(reference('posts', { many: true })),
+      },
+    }),
+  },
+})
+```
+
+- **Plain ids.** `get()` and `list()` return the id, such as `author: 'ada'`. Content does not load the referenced document. Read it with `content.collection('authors').get(post.data.author)`.
+- **Unknown collections.** A collection name that is not in `collections` fails when `defineContent()` runs, with `CONTENT_REFERENCE_COLLECTION_UNKNOWN`.
+- **Missing targets.** A reference to a document that does not exist is not a field issue. The draft saves and publishes. `vitehub content status` lists it as a warning, and [`content.missingReferences()`](/docs/content/server-api#references) returns it.
+- **JSON Schema.** The field is `{ type: 'string', 'x-vitehub-document': { collection: 'authors' } }`, or an array with that `items` schema, so the Console and Agents know the target collection.
 
 ### Singletons and data files
 

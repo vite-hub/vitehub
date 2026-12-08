@@ -25,6 +25,11 @@ export interface ContentReferencesOptions {
   ref?: ContentRef
 }
 
+export interface ContentMissingReferencesOptions<TCollection extends string = string> extends ContentReferencesOptions {
+  /** Check the documents of this collection only. Defaults to every collection. */
+  collection?: TCollection
+}
+
 /** One document that a document names in a `reference()` field. */
 export interface ContentReference {
   /** The `reference()` field that names the target. */

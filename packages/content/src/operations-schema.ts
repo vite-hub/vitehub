@@ -3,6 +3,7 @@ import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import { attempt, contentRuntime, guard, text } from "./operation-helpers.ts"
+import { contentReferenceFields } from "./reference.ts"
 
 import type { ContentDevSchemaField, ContentDevSchemaResult } from "./results.ts"
 
@@ -17,10 +18,13 @@ function typeOf(schema: unknown): string {
 function fieldsOf(schema: Record<string, unknown>): ContentDevSchemaField[] {
   const properties = isPlainRecord(schema.properties) ? schema.properties : {}
   const required = Array.isArray(schema.required) ? schema.required : []
+  const references = new Map(contentReferenceFields(schema).map(({ field, collection }) => [field, collection]))
   return Object.entries(properties).map(([name, property]) => {
     const field: ContentDevSchemaField = { name, required: required.includes(name), type: typeOf(property) }
     if (isPlainRecord(property) && property.default !== undefined) field.default = property.default
     if (isPlainRecord(property) && typeof property.description === "string") field.description = property.description
+    const target = references.get(name)
+    if (target !== undefined) field.references = target
     return field
   })
 }

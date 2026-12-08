@@ -89,7 +89,7 @@ import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } fro
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
 import type { ContentCollectionsOptions } from "./collections-runtime.ts"
-import type { ContentMissingReference, ContentReference, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
+import type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
 import type { ContentSessions } from "./sessions.ts"
 export { contentSource } from "./content-source.ts"
 export { contentCheckLimits, contentCheckRules } from "./check.ts"
@@ -144,7 +144,7 @@ export type {
 export { optional } from "./documents.ts"
 export { contentSeoLengths, seo } from "./seo.ts"
 export { reference } from "./reference.ts"
-export type { ContentMissingReference, ContentReference, ContentReferenceField, ContentReferenceHint, ContentReferenceOptions, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
+export type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferenceField, ContentReferenceHint, ContentReferenceOptions, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
 export { file, image } from "@vite-hub/blob"
 export type { BlobReference, BlobReferenceOptions } from "@vite-hub/blob/types"
 export type { ContentSeo, ContentSeoField, ContentSeoHint, ContentSeoOptions } from "./seo.ts"
@@ -433,7 +433,7 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   /** The documents whose `reference()` fields name one document. It lists every document of each collection that references this collection. */
   usedIn(collection: CollectionName<TCollections>, id: string, options?: ContentReferencesOptions): Promise<ContentReferrer[]>
   /** Every `reference()` value whose target does not exist, in one collection or in all. A missing target is a warning, not a field issue. */
-  missingReferences(options?: ContentReferencesOptions & { collection?: CollectionName<TCollections> }): Promise<ContentMissingReference[]>
+  missingReferences(options?: ContentMissingReferencesOptions<CollectionName<TCollections>>): Promise<ContentMissingReference[]>
   /**
    * Presence and edit leases: who has a document open, and which session may edit it. Kept in the Database of the
    * Workspace history, which needs `contentSessionsSchema` from `vite-hub/content/database`.
@@ -927,8 +927,8 @@ export function defineContent<
   heads.onMove(warmDates)
   const configuredSite = seo?.site === undefined ? undefined : siteOrigin(seo.site)
   const siteFor = (sitemapOptions: ContentSitemapOptions = {}) => sitemapOptions.site === undefined ? configuredSite : siteOrigin(sitemapOptions.site)
-  // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
   const documentCollections = () => [...requireDocuments().collections.values()]
+  // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
   const documentsApi = {
     preview,
     seo,
@@ -1016,7 +1016,7 @@ export function defineContent<
     collection: (name: string): unknown => requireDocuments().collection(name),
     references: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentReferences(documentCollections(), requireDocuments().collection(collection), id, referenceOptions?.ref),
     usedIn: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentUsedIn(documentCollections(), requireDocuments().collection(collection).name, id, referenceOptions?.ref),
-    missingReferences: (referenceOptions: ContentReferencesOptions & { collection?: string } = {}) => contentMissingReferences(documentCollections(), referenceOptions.ref, referenceOptions.collection === undefined ? undefined : [requireDocuments().collection(referenceOptions.collection)]),
+    missingReferences: (referenceOptions: ContentMissingReferencesOptions = {}) => contentMissingReferences(documentCollections(), referenceOptions.ref, referenceOptions.collection === undefined ? undefined : [requireDocuments().collection(referenceOptions.collection)]),
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
     resolve: (path: string, resolveOptions?: ContentResolveOptions) => requireDocuments().resolve(path, resolveOptions),
     supportsScheduling: () => requireDocuments().supportsScheduling(),

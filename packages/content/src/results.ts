@@ -44,6 +44,8 @@ export interface ContentDevSchemaField {
   required: boolean
   default?: unknown
   description?: string
+  /** The collection that a `reference()` field names. */
+  references?: string
 }
 
 export interface ContentDevSchemaResult {

@@ -1,6 +1,6 @@
 ---
 title: Content CLI
-description: List, read, infer fields, import, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues, edit leases, and pinned digests.
+description: List, read, infer, import, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues and pinned digests.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square
@@ -78,7 +78,7 @@ posts  documents  markdown
   Title field: title
 ```
 
-`--json` prints `{ name, label, kind, format, path, paths, titleField?, url?, locales?, fields, schema }`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
+A [reference](/docs/content/configure#references) field ends with `references <collection>`. `--json` prints `{ name, label, kind, format, path, paths, titleField?, url?, locales?, fields, schema }`, and a reference field has `references`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
 
 ## List and show
 
@@ -97,7 +97,7 @@ posts/broken has 1 field issue on draft:
   title: Too small: expected string to have >=1 characters
 ```
 
-`--json` prints `{ collection, id, path, ref, text, digest, issues?, status }`. Pass the `digest` to `edit --if-digest`.
+`--json` prints `{ collection, id, path, ref, text, digest, issues?, status, references?, usedIn? }`. Pass the `digest` to `edit --if-digest`. `references` lists the documents that this document [references](/docs/content/configure#references), each with `missing`. `usedIn` lists the documents that reference this one. Both read the same ref as `get`.
 
 ## Edit
 
@@ -175,6 +175,12 @@ deleted    posts/old
 
 Each line is a [`status()` state](/docs/content/server-api#status), `collection/id`, the draft's field issue count, and its schedule. `--json` prints `{ "documents": [{ "collection", "id", "state", "draft", "published", "issues"?, "schedule"? }] }`, where `draft` and `published` are the digests on each ref, or `null`. A document on neither ref fails with `CONTENT_NOT_FOUND`.
 
+A [reference](/docs/content/configure#references) to a document that does not exist on the draft is a warning, not a field issue. `status` prints one line for each, and `--json` adds `warnings: [{ collection, id, field, target: { collection, id } }]`:
+
+```txt [Output]
+warning  posts/hello  author: authors/grace does not exist on draft
+```
+
 ## Diff
 
 ```txt [Output]
@@ -224,7 +230,7 @@ Published 2 documents in revision 3f1c…:
   update  posts/2026/launch
 ```
 
-Without `--collection`, `publish` publishes every collection and singleton. `--id` picks documents of `--collection` and is repeatable. The command lists each change with the first 12 characters of its draft digest (`deleted` for a deletion), asks you to confirm, then calls [`content.publish({ expect })`](/docs/content/server-api#publish-what-was-reviewed) with those digests. Without an interactive terminal, it fails with `CONTENT_PUBLISH_UNCONFIRMED` unless you pass `--yes`. `--dry-run` only lists changes. `--json` prints `{ "dryRun", "revision", "documents" }`. In a dry run, each document has its full draft `digest` and `issues` count.
+Without `--collection`, `publish` publishes every collection and singleton. `--id` picks documents of `--collection` and is repeatable. The command lists each change with the first 12 characters of its draft digest (`deleted` for a deletion), asks you to confirm, then calls [`content.publish({ expect })`](/docs/content/server-api#publish-what-was-reviewed) with those digests. Without an interactive terminal, it fails with `CONTENT_PUBLISH_UNCONFIRMED` unless you pass `--yes`. `--dry-run` only lists changes. `--json` prints `{ "dryRun", "revision", "documents" }`. In a dry run, each document has its full draft `digest` and `issues` count. When a deleted document is still [referenced](/docs/content/configure#references) on the draft, the line ends with `(still used by posts/hello)`, and `--json` adds `usedIn` to the document.
 
 `publish` publishes exactly the drafts it listed, also with `--yes`. If a draft changes in between, nothing is published and the command exits with status 1:
 
