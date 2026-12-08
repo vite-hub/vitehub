@@ -34,6 +34,23 @@ it("finds a deleted path and distinguishes it from a path with no history", asyn
   ]))
 })
 
+it("returns a Date from lastChanged on a shared cache hit", async () => {
+  const values = new Map<string, string>()
+  registerWorkspaceKV({
+    get: async <T>(key: string) => [undefined, values.has(key) ? JSON.parse(values.get(key)!) as T : null] as const,
+    set: async <T>(key: string, value: T) => {
+      values.set(key, JSON.stringify(value))
+      return [undefined, undefined] as const
+    },
+  })
+  const id = fake.commit("main", { "guide.md": "Guide\n" }, { author: { date: "2026-10-20T08:00:00.000Z", name: "Ada" } })
+  const expected = new Map([["guide.md", { id, createdAt: new Date("2026-10-20T08:00:00.000Z") }]])
+  expect(await (await history().open(id)).lastChanged?.(["guide.md"])).toEqual(expected)
+  fake.requests.length = 0
+  expect(await (await history().open(id)).lastChanged?.(["guide.md"])).toEqual(expected)
+  expect(shapes().filter(shape => shape.includes("/graphql"))).toEqual([])
+})
+
 function shapes(): string[] {
   return fake.requests.map(request => `${request.method} ${request.path.replace(/^\/repos\/onmax\/repo/, "").replace(/[0-9a-f]{40}/g, ":sha")}`)
 }

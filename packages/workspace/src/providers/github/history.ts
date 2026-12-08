@@ -549,7 +549,8 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     const cacheKey = await githubKVKey(options.repository, `first-parent-last-changed:${sha}`)
     let known = lastChanges.get(sha)
     if (!known) {
-      known = new Map(Object.entries(await readWorkspaceKV<Record<string, WorkspaceLastChange | null>>(cacheKey) ?? {}))
+      const stored = await readWorkspaceKV<Record<string, { id: string, createdAt: string | Date } | null>>(cacheKey) ?? {}
+      known = new Map(Object.entries(stored).map(([path, change]) => [path, change && { id: change.id, createdAt: new Date(change.createdAt) }]))
       lastChanges.set(sha, known)
     }
     const missing = [...new Set(gitPaths)].filter(path => !known.has(path))
@@ -599,7 +600,7 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
         }
       })
     }
-    if (changed) await writeWorkspaceKV(cacheKey, Object.fromEntries(known))
+    if (changed) await writeWorkspaceKV(cacheKey, Object.fromEntries([...known].map(([path, change]) => [path, change && { id: change.id, createdAt: change.createdAt.toISOString() }])))
     return known
   }
 
