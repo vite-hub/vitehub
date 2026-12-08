@@ -21,7 +21,7 @@ export interface ConsoleMediaUploadEntry {
 
 export interface ConsoleMediaUploads {
   /** Queue files for `folder`. Resolves with the results in order once each file settles; failed files are left out. */
-  add(files: readonly File[], folder: string): Promise<ConsoleMediaUploadResult[]>
+  add(files: readonly File[], folder: string, callbacks?: { onProgress?: (progress: number) => void, onFailure?: (message: string) => void }): Promise<ConsoleMediaUploadResult[]>
   /** Done and failed entries leave the queue. */
   clear(): void
   dismiss(id: number): void
@@ -62,18 +62,31 @@ export function useConsoleMediaUploads(client: () => ConsoleMediaClient, onUploa
     waiting.shift()?.()
   }
 
-  async function run(entry: ConsoleMediaUploadEntry): Promise<ConsoleMediaUploadResult | undefined> {
+  async function run(entry: ConsoleMediaUploadEntry, onProgress?: (progress: number) => void, onFailure?: (message: string) => void): Promise<ConsoleMediaUploadResult | undefined> {
     await slot()
     patch(entry.id, { error: undefined, progress: 0, state: "uploading" })
     try {
-      const result = await client().upload(entry.file, { confirmReplace: pathname => confirmReplacement(pathname), folder: entry.folder, onProgress: progress => patch(entry.id, { progress }) })
+      let result: ConsoleMediaUploadResult
+      try {
+        result = await client().upload(entry.file, {
+          confirmReplace: pathname => confirmReplacement(pathname),
+          folder: entry.folder,
+          onProgress: (progress) => {
+            patch(entry.id, { progress })
+            onProgress?.(progress)
+          },
+        })
+      }
+      catch (error) {
+        const message = consoleErrorMessage(error, "The upload failed.")
+        patch(entry.id, { error: message, state: "failed" })
+        onFailure?.(message)
+        return undefined
+      }
       patch(entry.id, { progress: 1, result, state: "done" })
+      onProgress?.(1)
       onUploaded?.(result)
       return result
-    }
-    catch (error) {
-      patch(entry.id, { error: consoleErrorMessage(error, "The upload failed."), state: "failed" })
-      return undefined
     }
     finally {
       release()
@@ -81,10 +94,14 @@ export function useConsoleMediaUploads(client: () => ConsoleMediaClient, onUploa
   }
 
   return {
-    async add(files, folder) {
+    async add(files, folder, { onProgress, onFailure } = {}) {
       const added = files.map((file): ConsoleMediaUploadEntry => ({ file, folder, id: ++nextId, progress: 0, state: "queued" }))
       entries.value = [...entries.value.filter(entry => entry.state !== "done"), ...added]
-      const results = await Promise.all(added.map(run))
+      const progress = added.map(() => 0)
+      const results = await Promise.all(added.map((entry, index) => run(entry, onProgress && ((value) => {
+        progress[index] = value
+        onProgress(progress.reduce((sum, current) => sum + current, 0) / progress.length)
+      }), onFailure)))
       return results.filter(result => result !== undefined)
     },
     clear() {

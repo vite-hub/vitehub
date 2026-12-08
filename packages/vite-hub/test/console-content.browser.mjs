@@ -604,7 +604,7 @@ test("A media field uploads a dropped or pasted file and refuses a file of the w
           transfer.items.add(new File(["x"], filename, { type: contentType }));
           const init = { bubbles: true, cancelable: true };
           const event = kind === "paste" ? new ClipboardEvent("paste", { ...init, clipboardData: transfer }) : new DragEvent(kind, { ...init, dataTransfer: transfer });
-          element.dispatchEvent(event);
+          (kind === "paste" ? element.ownerDocument.body : element).dispatchEvent(event);
         },
         [type, name, mime],
       );
@@ -620,7 +620,7 @@ test("A media field uploads a dropped or pasted file and refuses a file of the w
     await page.waitForTimeout(800);
     assert.deepEqual(uploads, ["cover.png"]);
     await page.getByRole("button", { name: "Remove cover" }).click({ force: true });
-    await field.waitFor();
+    await field.getByRole("button", { name: "Choose, drop or paste an image…" }).focus();
     await send("paste", "pasted.png", "image/png");
     await page.getByText("pasted.png", { exact: true }).waitFor();
     assert.deepEqual(uploads, ["cover.png", "pasted.png"]);

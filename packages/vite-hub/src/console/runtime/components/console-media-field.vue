@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
 import { Progress } from "@vite-hub/ui";
-import { computed, ref, shallowRef, watch } from "vue";
+import { useEventListener } from "@vueuse/core";
+import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 import { useConsoleMediaPicker } from "../client/media";
 import { consoleFocalCropPosition, consoleMediaAccepts } from "../client/media-library";
@@ -67,6 +68,13 @@ const dragging = ref(false);
 const progress = ref(0);
 const uploading = ref("");
 const refusal = ref("");
+const field = useTemplateRef<HTMLElement>("field");
+let removed = false;
+
+function remove(): void {
+  removed = true;
+  model.value = undefined;
+}
 
 function apply(items: ConsoleMediaItem[]): void {
   const picked = items[0]?.reference;
@@ -93,15 +101,20 @@ async function upload(files: readonly File[]): Promise<void> {
   const file = files[0];
   if (!picker || props.disabled || choosing.value || !file) return;
   if (!consoleMediaAccepts(accepted.value, file.type)) {
-    refusal.value = props.kind === "image" ? `${file.name} is not an image. Drop a PNG, JPG, GIF, WebP or SVG file.` : `${file.name} is not a file type this field accepts.`;
+    refusal.value = props.accept?.length
+      ? `${file.name} is not a file type this field accepts. Choose a file of type ${props.accept.join(", ")}.`
+      : `${file.name} is not an image. Choose an image file.`;
     return;
   }
+  const previous = model.value;
+  removed = false;
   refusal.value = "";
   progress.value = 0;
   uploading.value = file.name;
   choosing.value = true;
   try {
-    apply(await picker.pick({ accept: accepted.value, files: [file], kind: props.kind, multiple: false, onProgress: value => (progress.value = value), store: props.store }));
+    const items = await picker.pick({ accept: accepted.value, files: [file], kind: props.kind, multiple: false, onProgress: value => (progress.value = value), store: props.store });
+    if (!removed && model.value === previous) apply(items);
   }
   finally {
     choosing.value = false;
@@ -131,11 +144,15 @@ function drop(event: DragEvent): void {
 }
 
 function paste(event: ClipboardEvent): void {
+  const focused = field.value?.ownerDocument.activeElement;
+  if (!focused || focused.id !== props.inputId || !field.value?.contains(focused) || props.disabled || choosing.value || event.defaultPrevented) return;
   const files = Array.from(event.clipboardData?.files ?? []);
-  if (!files.length || props.disabled) return;
+  if (!files.length) return;
   event.preventDefault();
   void upload(files);
 }
+
+useEventListener(() => field.value?.ownerDocument, "paste", paste, { capture: true });
 
 async function saveAlt(): Promise<void> {
   const text = alt.value.trim();
@@ -164,13 +181,13 @@ const meta = computed(() => {
   </div>
   <div
     v-else
+    ref="field"
     class="vitehub-media-field relative grid gap-1"
     :data-dragging="dragging || undefined"
     @dragenter="dragOver"
     @dragover="dragOver"
     @dragleave="dragLeave"
     @drop="drop"
-    @paste="paste"
   >
     <Button
       v-if="!reference"
@@ -198,7 +215,7 @@ const meta = computed(() => {
         </span>
         <span v-if="!disabled" class="flex shrink-0 gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
           <Button :id="inputId" data-variant="ghost" data-size="xs" :disabled="choosing" :aria-busy="choosing || undefined" @click="choose"><Icon v-if="choosing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Replace</span></Button>
-          <Button :aria-label="`Remove ${label.toLowerCase()}`" data-variant="ghost" data-size="xs" data-square @click="model = undefined"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
+          <Button :aria-label="`Remove ${label.toLowerCase()}`" data-variant="ghost" data-size="xs" data-square @click="remove"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
         </span>
       </div>
       <ConsoleInput

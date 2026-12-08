@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import type { Element, Window } from "happy-dom"
-import { createApp, defineComponent, h, ref } from "vue"
+import type { Element, HTMLButtonElement, Window } from "happy-dom"
+import { createApp, defineComponent, h, nextTick, ref } from "vue"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { provideConsoleMediaPicker } from "../src/console/runtime/client/media"
@@ -11,15 +11,15 @@ import type { ConsoleMediaPicker } from "../src/console/runtime/client/media"
 let cleanup: (() => void) | undefined
 afterEach(() => { cleanup?.() })
 
-function mountField(kind: "file" | "image", pick: ConsoleMediaPicker["pick"]) {
-  const model = ref<unknown>()
+function mountField(kind: "file" | "image", pick: ConsoleMediaPicker["pick"], options: { accept?: string[], value?: unknown } = {}) {
+  const model = ref(options.value)
   const { document } = globalThis as unknown as Pick<Window, "document">
   const host = document.createElement("div")
   document.body.append(host)
   const app = createApp(defineComponent({
     setup() {
       provideConsoleMediaPicker({ pick })
-      return () => h(ConsoleMediaField, { inputId: "cover", kind, label: "Cover", modelValue: model.value, "onUpdate:modelValue": (value: unknown) => { model.value = value } })
+      return () => h(ConsoleMediaField, { accept: options.accept, inputId: "cover", kind, label: "Cover", modelValue: model.value, "onUpdate:modelValue": (value: unknown) => { model.value = value } })
     },
   }))
   app.mount(host as never)
@@ -54,11 +54,33 @@ it("uploads a dropped image and sets the reference", async () => {
   expect(pick.mock.calls[0]![0]).toMatchObject({ files: [expect.objectContaining({ name: "cover.png" })], kind: "image", multiple: false })
 })
 
-it("uploads a pasted image", async () => {
+it("routes a paste targeted outside the field to the focused media button", async () => {
   const pick = vi.fn<ConsoleMediaPicker["pick"]>(async () => [stored])
   const { host, model } = mountField("image", pick)
-  fire(host.firstElementChild, "paste", { clipboardData: transfer([png()]) })
+  const outside = host.ownerDocument.createElement("textarea")
+  host.append(outside)
+  await nextTick()
+  const clipboardData = transfer([png()])
+  outside.focus()
+  expect(fire(outside, "paste", { clipboardData }).defaultPrevented).toBe(false)
+  expect(pick).not.toHaveBeenCalled()
+  host.querySelector<HTMLButtonElement>("#cover")!.focus()
+  expect(fire(outside, "paste", { clipboardData: transfer([], ["text/plain"]) }).defaultPrevented).toBe(false)
+  expect(fire(outside, "paste", { clipboardData }).defaultPrevented).toBe(true)
   await vi.waitFor(() => expect(model.value).toMatchObject({ pathname: "images/cover.png" }))
+})
+
+it("keeps the field empty when a replacement finishes after removal", async () => {
+  const replacement = Promise.withResolvers<Awaited<ReturnType<ConsoleMediaPicker["pick"]>>>()
+  const pick = vi.fn<ConsoleMediaPicker["pick"]>(() => replacement.promise)
+  const { host, model } = mountField("image", pick, { value: { pathname: "images/previous.png" } })
+  fire(host.firstElementChild, "drop", { dataTransfer: transfer([png()]) })
+  await vi.waitFor(() => expect(host.querySelector("[role=progressbar]")).not.toBeNull())
+  fire(host.querySelector('[aria-label="Remove cover"]'), "click", {})
+  expect(model.value).toBeUndefined()
+  replacement.resolve([stored])
+  await vi.waitFor(() => expect(host.querySelector("[role=progressbar]")).toBeNull())
+  expect(model.value).toBeUndefined()
 })
 
 it("refuses a file that is not an image with a sentence", async () => {
@@ -75,6 +97,14 @@ it("accepts any file on a file field", async () => {
   const { host, model } = mountField("file", pick)
   fire(host.firstElementChild, "drop", { dataTransfer: transfer([new File(["x"], "notes.pdf", { type: "application/pdf" })]) })
   await vi.waitFor(() => expect(model.value).toEqual({ pathname: "docs/notes.pdf" }))
+})
+
+it("lists configured types when it refuses an image", async () => {
+  const pick = vi.fn<ConsoleMediaPicker["pick"]>(async () => [stored])
+  const { host } = mountField("image", pick, { accept: ["image/png"] })
+  fire(host.firstElementChild, "drop", { dataTransfer: transfer([new File(["x"], "cover.jpg", { type: "image/jpeg" })]) })
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')?.textContent).toBe("cover.jpg is not a file type this field accepts. Choose a file of type image/png."))
+  expect(pick).not.toHaveBeenCalled()
 })
 
 it("shows the upload progress while the picker uploads", async () => {

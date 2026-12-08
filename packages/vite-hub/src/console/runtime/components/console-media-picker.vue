@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef } from "vue";
 
 import { consoleErrorMessage } from "../client/documents";
 import { consoleMediaAccepts, consoleFolderName, rememberedConsoleMediaFolder } from "../client/media-library";
@@ -78,13 +78,12 @@ async function uploadNow(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]>
   const target = rememberedConsoleMediaFolder(props.section);
   const label = files.length === 1 ? files[0]!.name : `${files.length} files`;
   const pending = toast.show({ duration: 60_000, title: `Uploading ${label}…` });
-  const stop = next.onProgress ? watch(() => uploads.entries.value, entries => next.onProgress?.(entries.reduce((sum, entry) => sum + entry.progress, 0) / entries.length), { deep: true }) : undefined;
-  const results = await uploads.add(files, target);
-  stop?.();
-  toast.remove(pending.id);
-  const failed = uploads.entries.value.filter(entry => entry.state === "failed");
-  if (failed.length) toast.error(`Couldn't upload ${failed.length === 1 ? failed[0]!.file.name : `${failed.length} files`}. ${failed[0]!.error ?? ""}`.trim());
-  uploads.clear();
+  const failed: string[] = [];
+  const results = await uploads.add(files, target, { onProgress: next.onProgress, onFailure: message => failed.push(message) }).finally(() => {
+    toast.remove(pending.id);
+    uploads.clear();
+  });
+  if (failed.length) toast.error(`Couldn't upload ${label}. ${failed[0]}`);
   if (results.length) toast.show({ title: `${results.length === 1 ? results[0]!.file.name : `${results.length} files`} uploaded to ${consoleFolderName(target)}` });
   return results.map(result => item(result.file));
 }
@@ -107,10 +106,10 @@ function servedStore(): Promise<string | undefined> {
 
 let latestPick = 0;
 async function pick(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]> {
-  const call = ++latestPick;
+  const call = next.files.length ? undefined : ++latestPick;
   if (next.store) {
     const served = await servedStore();
-    if (call !== latestPick) return [];
+    if (call !== undefined && call !== latestPick) return [];
     if (!served) return [];
     if (next.store !== served) {
       toast.error("This field uses a different Media store.");
