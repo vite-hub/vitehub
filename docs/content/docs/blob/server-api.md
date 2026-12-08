@@ -294,7 +294,7 @@ export default defineEventHandler(async () => {
 
 Every driver reads a range. The `cloudflare`, `s3`, `minio`, `gcs`, and `azure` drivers read only the bytes in the range. `fs`, `vercel`, and `netlify-blobs` read the file and cut it. A range past the end gives an empty body.
 
-`blob.url(pathname)` returns `[error, url]`. The URL is the public address of the file at the provider, and it is `null` when the store has no public address, such as `fs` or a private Vercel store. Use [`sign()`](/docs/blob/signed-requests) for a private file.
+`blob.url(pathname)` returns `[error, url]`. The URL is the public address of the file at the provider, and a store without one, such as `fs`, an R2 binding, or a private Vercel store, returns the URL of the [`blob.serve`](/docs/blob/configure) route when it serves that store: absolute with `serve.publicBaseUrl`, otherwise the route path. It is `null` when the store is not served. Use [`sign()`](/docs/blob/signed-requests) for a private file.
 
 ## Capabilities
 
