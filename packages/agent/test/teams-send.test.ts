@@ -19,7 +19,7 @@ const kvModule = vi.hoisted(() => ({
   },
 }))
 
-vi.mock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), importOptionalKV: async () => kvModule }))
+import { installChannelKV } from "@vite-hub/channels/server/internal"
 
 function encode(thread: TeamsThread): string {
   return `teams:${Buffer.from(thread.conversationId).toString("base64url")}:${Buffer.from(thread.serviceUrl).toString("base64url")}`
@@ -48,6 +48,7 @@ const channel = encode({ conversationId: "19:general@thread.tacv2", serviceUrl: 
 
 beforeEach(() => {
   store.clear()
+  installChannelKV(kvModule as never)
 })
 
 async function setup() {
@@ -194,25 +195,5 @@ describe("teams() send", () => {
     await expect(connector.send("x", { recipient: reply, thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
     await expect(connector.send("x", { recipient: "user:1", thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
     await expect(connector.send("x", { recipient: "" } as never)).rejects.toThrow("requires a recipient")
-  })
-
-  it("builds the adapter from Server Env when options are omitted", async () => {
-    vi.resetModules()
-    const createTeamsAdapter = vi.fn(() => createAdapter())
-    vi.doMock("@chat-adapter/teams", () => ({ createTeamsAdapter }))
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv: () => ({ teams: { appId: "app-id", appPassword: "secret", appTenantId: "tenant" } }) }))
-    try {
-      const { teams } = await import("../src/channels.ts")
-      const teamsConnector = teams({ adapter: { userName: "Bot" } })
-      await teamsConnector.send("a", { recipient: channel })
-      await teamsConnector.send("b", { recipient: channel })
-      expect(createTeamsAdapter).toHaveBeenCalledOnce()
-      expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "app-id", appPassword: "secret", appTenantId: "tenant", userName: "Bot" })
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/teams")
-      vi.doUnmock("#vitehub/env/server")
-      vi.resetModules()
-    }
   })
 })

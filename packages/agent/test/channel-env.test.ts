@@ -1283,6 +1283,7 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     vi.doUnmock("#vitehub/env/server")
     vi.doUnmock("@chat-adapter/telegram")
     vi.doUnmock("@chat-adapter/discord")
+    vi.doUnmock("@vite-hub/channels/server/internal")
     vi.resetModules()
   })
 
@@ -1425,109 +1426,30 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     expect(loadServerEnv).toHaveBeenCalledOnce()
   })
 
-  it.each(["channel", "send"])("skips unavailable Server Env for explicit Discord %s credentials", async (mode) => {
+  it("passes discord() adapter options and the context to the Channels builder", async () => {
     vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => { throw new Error("unused provider module failed") })
-    const createDiscordAdapter = vi.fn(() => ({ name: "discord", postMessage: async () => ({ id: "sent" }) }))
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    const { discord } = await import("../src/channels.ts")
-    const adapter = { applicationId: "app-id", botToken: "bot-token", publicKey: "public-key" }
-    if (mode === "send") {
-      await expect(discord({ adapter }).send("Hello", { recipient: "discord:channel" })).resolves.toMatchObject({ id: "sent" })
-    } else {
-      const channel = discord({ adapter })
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      await channel.adapter({} as never)
-    }
-    expect(createDiscordAdapter).toHaveBeenCalledWith(adapter)
-  })
-
-  it.each(["channel", "send"])("reads only omitted Discord %s credentials", async (mode) => {
-    vi.resetModules()
-    const group = {
-      get applicationId() { throw new Error("unused application ID provider failed") },
-      botToken: "env-token",
-      get publicKey() { throw new Error("unused public key provider failed") },
-    }
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv: () => ({ discord: group }) }))
-    const createDiscordAdapter = vi.fn(() => ({ name: "discord", postMessage: async () => ({ id: "sent" }) }))
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
+    const createDiscordAdapterFromEnv = vi.fn(async () => ({ name: "discord" }))
+    vi.doMock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), createDiscordAdapterFromEnv }))
     const { discord } = await import("../src/channels.ts")
     const adapter = { applicationId: "app-id", publicKey: "public-key" }
-    if (mode === "send") {
-      await expect(discord({ adapter }).send("Hello", { recipient: "discord:channel" })).resolves.toMatchObject({ id: "sent" })
-    } else {
-      const channel = discord({ adapter })
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      await channel.adapter({} as never)
-    }
-    expect(createDiscordAdapter).toHaveBeenCalledWith({ ...adapter, botToken: "env-token" })
-  })
-
-  it("skips unavailable Server Env for explicit Telegram send credentials", async () => {
-    vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => { throw new Error("unused provider module failed") })
-    const createTelegramAdapter = vi.fn(() => ({ name: "telegram", postMessage: async () => ({ id: "sent" }) }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-    const { telegram } = await import("../src/channels.ts")
-    const adapter = { apiBaseUrl: "https://api.telegram.org", botToken: "bot-token" }
-    await expect(telegram(adapter).send("Hello", { recipient: "telegram:chat" })).resolves.toMatchObject({ id: "sent" })
-    expect(createTelegramAdapter).toHaveBeenCalledWith(adapter)
-  })
-
-  it("fills Discord adapter credentials from Server Env", async () => {
-    vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => ({
-      useServerEnv: () => ({ discord: { applicationId: "app-id", botToken: { unseal: () => "bot-token" }, publicKey: "public-key" } }),
-    }))
-    const createDiscordAdapter = vi.fn(() => ({ name: "discord" }))
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    const { discord } = await import("../src/channels.ts")
-    const channel = discord({ adapter: true })
+    const context = { cloudflare: { env: {} } }
+    const channel = discord({ adapter })
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-    await expect(channel.adapter({} as never)).resolves.toMatchObject({ name: "discord" })
-    expect(createDiscordAdapter).toHaveBeenCalledWith({ applicationId: "app-id", botToken: "bot-token", publicKey: "public-key" })
-  })
-
-  it("builds the Teams adapter from Server Env when teams() has no adapter", async () => {
-    vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => ({
-      useServerEnv: () => ({ teams: { appId: "app-id", appPassword: { unseal: () => "app-password" }, appTenantId: "tenant-id" } }),
-    }))
-    const createTeamsAdapter = vi.fn(() => ({ name: "teams" }))
-    vi.doMock("@chat-adapter/teams", () => ({ createTeamsAdapter }))
-    const { teams } = await import("../src/channels.ts")
-    const channel = teams({ adapter: { userName: "support" } })
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-    await expect(channel.adapter({} as never)).resolves.toMatchObject({ name: "teams" })
-    expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "app-id", appPassword: "app-password", appTenantId: "tenant-id", userName: "support" })
+    await expect(channel.adapter(context as never)).resolves.toEqual({ name: "discord" })
+    expect(createDiscordAdapterFromEnv).toHaveBeenCalledWith(adapter, context)
   })
 
   it("resolves a runtime Teams appId before building the adapter", async () => {
     vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv: () => ({ teams: {} }) }))
-    const createTeamsAdapter = vi.fn(() => ({ name: "teams" }))
-    vi.doMock("@chat-adapter/teams", () => ({ createTeamsAdapter }))
+    const createTeamsAdapterFromEnv = vi.fn(async () => ({ name: "teams" }))
+    vi.doMock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), createTeamsAdapterFromEnv }))
     const { teams } = await import("../src/channels.ts")
     const channel = teams({ adapter: { appId: () => "resolved-app-id" } })
 
     if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
     await expect(channel.adapter({} as never)).resolves.toMatchObject({ name: "teams" })
-    expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "resolved-app-id" })
-  })
-
-  it("reads Teams host bindings without hubEnv()", async () => {
-    vi.resetModules()
-    const createTeamsAdapter = vi.fn(() => ({ name: "teams" }))
-    vi.doMock("@chat-adapter/teams", () => ({ createTeamsAdapter }))
-    const { teams } = await import("../src/channels.ts")
-    const channel = teams()
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-    await channel.adapter({ cloudflare: { env: { TEAMS_APP_ID: "app-id", TEAMS_APP_PASSWORD: "app-password", TEAMS_APP_TENANT_ID: "tenant-id", TEAMS_API_URL: "https://smba.example" } } } as never)
-    expect(createTeamsAdapter).toHaveBeenCalledWith({ apiUrl: "https://smba.example", appId: "app-id", appPassword: "app-password", appTenantId: "tenant-id" })
+    expect(createTeamsAdapterFromEnv).toHaveBeenCalledWith({ appId: "resolved-app-id" }, {})
   })
 })
 

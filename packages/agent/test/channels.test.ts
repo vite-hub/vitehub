@@ -1134,38 +1134,6 @@ describe("agent channels", () => {
       .toThrow("workspace mount must stay inside the Workspace")
   })
 
-  it("creates Discord adapters from provider defaults", async () => {
-    vi.resetModules()
-    const createDiscordAdapter = vi.fn(() => ({ name: "discord" }))
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    try {
-      const { discord } = await import("../src/channels.ts")
-      const channel = discord({
-        adapter: {
-          applicationId: "app-id",
-          botToken: { unseal: () => "bot-token" },
-          mentionRoleIds: ["role-1"],
-          publicKey: { unseal: () => "public-key" },
-          userName: "support",
-        },
-      })
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      await expect(channel.adapter({} as never)).resolves.toEqual({ name: "discord" })
-      expect(createDiscordAdapter).toHaveBeenCalledWith({
-        applicationId: "app-id",
-        botToken: "bot-token",
-        mentionRoleIds: ["role-1"],
-        publicKey: "public-key",
-        userName: "support",
-      })
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/discord")
-      vi.resetModules()
-    }
-  })
-
   it("creates Telegram adapters and webhook verification from Telegram options", async () => {
     vi.resetModules()
     const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
@@ -1243,23 +1211,6 @@ describe("agent channels", () => {
     }
   })
 
-  it("prefers explicit Teams adapter options over Server Env", async () => {
-    vi.resetModules()
-    const createTeamsAdapter = vi.fn(() => ({ name: "teams" }))
-    vi.doMock("@chat-adapter/teams", () => ({ createTeamsAdapter }))
-    try {
-      const { teams } = await import("../src/channels.ts")
-      const channel = teams({ adapter: { appId: "option-app", appPassword: { unseal: () => "option-password" }, appType: "SingleTenant" } })
-      if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-      await channel.adapter({ cloudflare: { env: { TEAMS_APP_ID: "env-app", TEAMS_APP_TENANT_ID: "env-tenant" } } } as never)
-      expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "option-app", appPassword: "option-password", appTenantId: "env-tenant", appType: "SingleTenant" })
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/teams")
-      vi.resetModules()
-    }
-  })
-
   it("keeps a Teams adapter factory as given", async () => {
     const { teams } = await import("../src/channels.ts")
     const factory = () => ({ name: "teams" }) as never
@@ -1277,83 +1228,6 @@ describe("agent channels", () => {
       webhookSecret: "provider-secret",
       webhooks: { secret: () => "route-secret" },
     })).toThrow("accepts webhookSecret or webhooks, not both")
-  })
-
-  it("marks Discord adapters for long-content splitting without passing ViteHub options through", async () => {
-    vi.resetModules()
-    const adapter = { name: "discord" }
-    const createDiscordAdapter = vi.fn(() => adapter)
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    try {
-      const { discord } = await import("../src/channels.ts")
-      const channel = discord({
-        adapter: {
-          botToken: "bot-token",
-          longContent: { mode: "split" },
-        },
-      })
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      const resolved = await channel.adapter({} as never)
-      expect(resolved).toBe(adapter)
-      expect(createDiscordAdapter).toHaveBeenCalledWith({ botToken: "bot-token" })
-      expect(Reflect.get(resolved, Symbol.for("vitehub.discord.longContent.mode"))).toBe("split")
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/discord")
-      vi.resetModules()
-    }
-  })
-
-  it("adds Discord thread title support when a bot token is available", async () => {
-    vi.resetModules()
-    const adapter = { name: "discord" }
-    const createDiscordAdapter = vi.fn(() => adapter)
-    const fetch = vi.fn(async () => new Response("{}", { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    try {
-      const { discord } = await import("../src/channels.ts")
-      const channel = discord({
-        adapter: {
-          apiUrl: "https://discord.test/api",
-          applicationId: "app-id",
-          botToken: { unseal: () => "bot-token" },
-          publicKey: "public-key",
-        },
-      })
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      const resolved = await channel.adapter({} as never) as { setThreadTitle?: (threadId: string, title: string) => Promise<void> }
-      expect(resolved).toBe(adapter)
-      expect(typeof resolved.setThreadTitle === "function").toBe(true)
-
-      await resolved.setThreadTitle?.("discord:guild:channel:thread-1", "  New   Thread   Title  ")
-      const longTitle = `ERROR: ${"x".repeat(120)}`
-      await resolved.setThreadTitle?.("discord:guild:channel:thread-1", longTitle)
-
-      expect(fetch).toHaveBeenNthCalledWith(1, "https://discord.test/api/channels/thread-1", {
-        body: JSON.stringify({ name: "New Thread Title" }),
-        headers: {
-          Authorization: "Bot bot-token",
-          "Content-Type": "application/json",
-        },
-        method: "PATCH",
-      })
-      expect(fetch).toHaveBeenNthCalledWith(2, "https://discord.test/api/channels/thread-1", {
-        body: JSON.stringify({ name: longTitle.slice(0, 100) }),
-        headers: {
-          Authorization: "Bot bot-token",
-          "Content-Type": "application/json",
-        },
-        method: "PATCH",
-      })
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.doUnmock("@chat-adapter/discord")
-      vi.resetModules()
-    }
   })
 
   it("publishes explicit Workspace artifacts", async () => {
