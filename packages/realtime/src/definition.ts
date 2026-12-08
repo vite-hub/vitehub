@@ -1,14 +1,14 @@
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
-import type { RealtimeDefinition } from "./types.ts"
+import type { RealtimeDefinition, RealtimeSchema } from "./types.ts"
 
 /**
  * Checks a definition when the server loads it. A definition must say who can use its rooms: `authorize: true`,
  * `authorize()`, or `access: "public"`. `history.checkpoint` needs a document that can record history: a Workspace
  * document, or an adapter with `checkpoint()`.
  */
-export function defineRealtime(definition: Extract<RealtimeDefinition, { identify: NonNullable<RealtimeDefinition["identify"]> }>): RealtimeDefinition
-export function defineRealtime(definition: Extract<RealtimeDefinition, { identify?: undefined }>): RealtimeDefinition
-export function defineRealtime(definition: RealtimeDefinition): RealtimeDefinition
+export function defineRealtime<TSchema extends RealtimeSchema = RealtimeSchema>(definition: Extract<RealtimeDefinition, { identify: NonNullable<RealtimeDefinition["identify"]> }> & { schema?: TSchema }): RealtimeDefinition & { schema?: TSchema }
+export function defineRealtime<TSchema extends RealtimeSchema = RealtimeSchema>(definition: Extract<RealtimeDefinition, { identify?: undefined }> & { schema?: TSchema }): RealtimeDefinition & { schema?: TSchema }
+export function defineRealtime<TSchema extends RealtimeSchema = RealtimeSchema>(definition: RealtimeDefinition & { schema?: TSchema }): RealtimeDefinition & { schema?: TSchema }
 export function defineRealtime(definition: RealtimeDefinition): RealtimeDefinition {
   assertRealtimeAccess(definition)
   assertRealtimeCheckpoint(definition)

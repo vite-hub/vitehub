@@ -55,7 +55,7 @@ describe("Connections store on D1", () => {
 
   it("prunes activity with one D1 DELETE", async () => {
     const db = drizzle(await worker.getD1Database("DB"))
-    const retained = createDatabaseConnectionStore({ activityRetention: { maxAgeMs: 60_000, maxRecords: 2 }, db, encryptionKeys: [new Uint8Array(32).fill(3)] })
+    const retained = createDatabaseConnectionStore({ activityRetention: { maxAge: "1m", maxRecords: 2 }, db, encryptionKeys: [new Uint8Array(32).fill(3)] })
     const other = createDatabaseEnvStore({ db, encryptionKeys: [new Uint8Array(32).fill(3)], namespace: "default" })
     const event = (id: string, age = 0) => ({ action: "use" as const, actor: { id: "agent", kind: "agent" as const }, id, key: "connection/gmail", operationId: id, outcome: "succeeded" as const, timestamp: new Date(Date.now() - age).toISOString() })
     await other.access.append(event("other-old", 120_000))
@@ -69,7 +69,7 @@ describe("Connections store on D1", () => {
   it("prunes old activity past a malformed payload on D1", async () => {
     const db = drizzle(await worker.getD1Database("DB"))
     await db.run(sql`DELETE FROM vitehub_env_activity`)
-    const retained = createDatabaseConnectionStore({ activityRetention: { maxAgeMs: 60_000, maxRecords: 10 }, db, encryptionKeys: [new Uint8Array(32).fill(3)] })
+    const retained = createDatabaseConnectionStore({ activityRetention: { maxAge: "1m", maxRecords: 10 }, db, encryptionKeys: [new Uint8Array(32).fill(3)] })
     const event = (id: string, age = 0) => ({ action: "use" as const, actor: { id: "agent", kind: "agent" as const }, id, key: "connection/gmail", operationId: id, outcome: "succeeded" as const, timestamp: new Date(Date.now() - age).toISOString() })
     await store.access.append(event("old", 120_000))
     await store.access.append(event("broken"))

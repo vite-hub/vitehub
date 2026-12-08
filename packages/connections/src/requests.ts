@@ -1,3 +1,5 @@
+import { parseDuration } from "@vite-hub/runtime"
+
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import type { ConnectionRequestPolicy } from "./types.ts"
 
@@ -78,7 +80,8 @@ export function createRequestScheduler() {
     const key = requests.bucket ?? name
     let bucket = buckets.get(key)
     if (!bucket) buckets.set(key, bucket = { nextAt: 0, pausedUntil: 0 })
-    const intervalMs = !requests.rate ? 0 : "intervalMs" in requests.rate ? requests.rate.intervalMs : requests.rate.perMs / requests.rate.limit
+    const rate = requests.rate
+    const intervalMs = !rate ? 0 : "interval" in rate ? parseDuration(rate.interval, "requests.rate.interval") : parseDuration(rate.per, "requests.rate.per") / rate.limit
     if (bucket.intervalMs === undefined) bucket.intervalMs = intervalMs
     else if (Math.abs(bucket.intervalMs - intervalMs) > Number.EPSILON * Math.max(1, Math.abs(bucket.intervalMs), Math.abs(intervalMs)) * 8) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ bucket: key, problem: "request-bucket" })
@@ -87,12 +90,12 @@ export function createRequestScheduler() {
     return {
       attempts: retry ? retry.attempts ?? DEFAULT_ATTEMPTS : 1,
       bucket,
-      delayMs: retry?.delayMs ?? DEFAULT_DELAY_MS,
+      delayMs: retry?.delay === undefined ? DEFAULT_DELAY_MS : parseDuration(retry.delay, "requests.retry.delay"),
       intervalMs: bucket.intervalMs,
       methods: (retry?.methods ?? DEFAULT_METHODS).map(method => method.toUpperCase()),
-      minPauseMs: retry?.on429?.minDelayMs ?? 0,
+      minPauseMs: retry?.on429?.minDelay === undefined ? 0 : parseDuration(retry.on429.minDelay, "requests.retry.on429.minDelay"),
       retry: retry !== undefined,
-      timeoutMs: requests.timeoutMs,
+      timeoutMs: requests.timeout === undefined ? undefined : parseDuration(requests.timeout, "requests.timeout"),
     }
   }
 

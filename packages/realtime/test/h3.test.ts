@@ -1,7 +1,7 @@
 import { H3Event } from "h3"
 import { describe, expect, it, vi } from "vitest"
 
-import { createRealtimeHandler } from "../src/server.ts"
+import { createRealtimeHandler } from "../src/internal/server.ts"
 import { createMemoryAdapter, createStubEditor, registryOf } from "./harness.ts"
 
 function handler() {
