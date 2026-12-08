@@ -118,7 +118,7 @@ The editing menu in the header switches between **Collaborative** and **Local on
 
 ## The body round-trips
 
-The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
+The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. A save writes only the frontmatter lines of the fields that changed. Comments, quotes, and key order of the other lines stay. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
 
 If a body uses Markdown the rich editor would drop, such as a footnote definition the base parser drops, Rich mode is read-only for it and says so. Edit it in Source. Components round-trip through the shared Comark UI schema without a collection declaration.
 

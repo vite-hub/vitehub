@@ -24,6 +24,7 @@ import {
   warnUntypedFields,
 } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { editMarkdownFile, keepStoredValues } from "./frontmatter.ts"
 import { contentKV } from "./kv.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { isContentSeoField } from "./seo.ts"
@@ -1852,8 +1853,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           if (derivedFrom) frontmatter.derivedFrom = derivedFrom
         }
       }
+      const previous = format === "markdown" ? await storedText(path) : undefined
+      await keepStoredValues(definition.fields, previous, frontmatter)
       const validated = await validateFields(definition.fields, frontmatter)
-      const text = renderDocumentFile(inFieldOrder(frontmatter), body, format)
+      const text = format === "markdown"
+        ? editMarkdownFile(previous, inFieldOrder(frontmatter), body)
+        : renderDocumentFile(inFieldOrder(frontmatter), body, format)
       const stored = parseDocumentFile(text, format)
       if ("issues" in stored) throw contentInvalid(name, id, path, stored.issues)
       const derivedFrom = derivedFromOf(stored.frontmatter)
@@ -1863,6 +1868,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         : { text, digest: await sha256(text), data: validated.data, body: stored.body, ...lineage }
       // SAFETY: A put always returns the stored document.
       return (await commitDocument(id, path, change, writeOptions, "save", locale))!
+    }
+
+    /** The stored draft text of `path` that a save edits, so the lines it does not change keep their bytes. */
+    async function storedText(path: string): Promise<string | undefined> {
+      const opened = (await refState("draft")).opened
+      return opened?.files.has(path) ? await readText(opened, path) : undefined
     }
 
     /**

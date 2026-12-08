@@ -114,6 +114,31 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect((await notes.get("later", { ref: "draft" }))!.body).toBe("Intro\n---\nMore\n")
   })
 
+  it("keeps the untouched frontmatter lines of a hand-written file on save", async () => {
+    const { posts, workspace } = await setup()
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    const text = "---\n# Written by hand\ndate: 2026-10-14\ntitle: 'Hello'\ntags: [vue, \"nuxt\"]\n---\n\nFirst post.\n"
+    await history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/hello.md": text } } })
+    const data = { date: "2026-10-14", title: "Hello world", tags: ["vue", "nuxt"] }
+    const saved = await posts.save("hello", { data, body: "First post.\n" })
+    expect((await posts.raw("hello", { ref: "draft" }))!.text).toBe(text.replace("title: 'Hello'", "title: 'Hello world'"))
+    expect((await posts.save("hello", { data, body: "First post.\n" })).digest).toBe(saved.digest)
+    const read = (await posts.get("hello", { ref: "draft" }))!
+    expect(read.data.date).toBeInstanceOf(Date)
+    await posts.save("hello", { data: { ...read.data, summary: "Short", tags: [] }, body: read.body }, { ifDigest: read.digest })
+    expect((await posts.raw("hello", { ref: "draft" }))!.text).toBe("---\n# Written by hand\ndate: 2026-10-14\ntitle: 'Hello world'\ntags: []\nsummary: Short\n---\n\nFirst post.\n")
+  })
+
+  it("keeps the canonical render of a data file on save", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { authors: documents({ path: "authors/*.yaml", fields: { name: z.string(), role: optional(v.string()) } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    await history.commit({ ref: "draft", ifHead: null, changes: { put: { "authors/ada.yaml": "# Written by hand\nrole: 'Founder'\nname: Ada\n" } } })
+    await content.collection("authors").save("ada", { data: { name: "Ada Lovelace", role: "Founder" } })
+    expect((await content.collection("authors").raw("ada", { ref: "draft" }))!.text).toBe("name: Ada Lovelace\nrole: Founder\n")
+  })
+
   it("renders a body that starts with --- with only the author's thematic break", async () => {
     const workspace = await historyWorkspace()
     const content = defineContent({ workspace, collections: { notes: documents({ path: "notes/*.md", fields: { summary: optional(v.string()) } }) }, logger: false })
