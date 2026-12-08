@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest"
 import type { RealtimePresenceDefinition } from "../src/types.ts"
 import { decodeRealtimeRequestFramePayload, encodeRealtimeRequestFrame, messageRealtimeRequest } from "../src/protocol.ts"
 import { useRealtime } from "../src/server.ts"
-import { FakeSql, createTestServer, settle } from "./harness.ts"
+import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
+import { cloudflareCapabilities } from "../src/capabilities.ts"
+import { FakeSql, createTestServer, sendAwareness, settle } from "./harness.ts"
 import type { TestClient } from "./harness.ts"
 
 const pages: RealtimePresenceDefinition = { access: "public", document: false, requests: true }
@@ -147,6 +149,18 @@ describe("room.request()", () => {
     const request = page.requests.at(-1)!
     restored.crossws!.message(page.peer, { uint8Array: () => encodeRealtimeRequestFrame({ kind: "answer", id: request.id, ok: true, body: "after hibernation" }) })
     await expect(pending).resolves.toEqual([undefined, "after hibernation"])
+  })
+
+  it("lists no person for a socket that outlived hibernation until the browser reconnects", async () => {
+    const before = createTestServer(pages)
+    const page = await before.connect("page-1")
+    await settle()
+    const woken = createTestServer(pages)
+    const restored = await woken.handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page-1")) as Response
+    sendAwareness({ ...page, response: restored }, { user: { id: "ada", name: "Ada", color: "#0af" } })
+    await settle()
+    await expect(useRealtime("docs").room("page-1").people()).resolves.toEqual([undefined, []])
+    expect(inspectCapabilities(cloudflareCapabilities)?.reasons.people).toContain("until the browser reconnects")
   })
 
   it("ignores an answer that no request waits for", async () => {

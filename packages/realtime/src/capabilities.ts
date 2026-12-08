@@ -29,7 +29,7 @@ export const cloudflareCapabilities: RealtimeCapabilities = defineDriverCapabili
   crossInstanceNotices: "One Durable Object holds every room, so each Worker reaches the same browsers.",
   crossInstanceRequests: "One Durable Object holds every room, so each Worker reaches the same browsers.",
   noticeReplay: noReplay,
-  people: "The Durable Object reads the people from the awareness of the open room. After it wakes from hibernation, a person shows again at the next awareness update of the browser.",
+  people: "The Durable Object reads the people from the awareness of the open room. After it wakes from hibernation, `people()` lists no one for the sockets that stayed open, until the browser reconnects.",
 })
 
 export const memoryCapabilities: RealtimeCapabilities = defineDriverCapabilities("memory", {
