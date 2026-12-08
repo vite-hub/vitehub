@@ -120,6 +120,9 @@ function webhookJson(options: VerifyWebhookOptions, headers: Headers, text: stri
 export function verifyWebhook<TBody>(event: RequestEvent, options: VerifyWebhookSchemaOptions<TBody>): Promise<Result<TBody, WebhookErrorCode>>
 export function verifyWebhook(event: RequestEvent, options: VerifyWebhookOptions): Promise<Result<unknown, WebhookErrorCode>>
 export async function verifyWebhook(event: RequestEvent, options: VerifyWebhookOptions & { schema?: StandardSchemaV1 }): Promise<Result<unknown, WebhookErrorCode>> {
+  const legacyTolerance: unknown = Reflect.get(options, "toleranceSeconds")
+  // SAFETY: parseDuration() rejects the legacy number at runtime and suggests the matching `tolerance` string.
+  if (options.provider === "stripe" && legacyTolerance !== undefined) parseDuration(legacyTolerance as Duration, "tolerance", undefined, "s")
   const toleranceSeconds = options.provider === "stripe" && options.tolerance !== undefined ? parseDuration(options.tolerance, "tolerance", undefined, "s") / 1000 : undefined
   const source = standardSource(event)
   const name = options.secret
