@@ -142,6 +142,8 @@ export type {
 export { optional } from "./documents.ts"
 export { color } from "./color.ts"
 export type { ContentColorField } from "./color.ts"
+export { markdown } from "./markdown-field.ts"
+export type { ContentMarkdownField } from "./markdown-field.ts"
 export { contentSeoLengths, seo } from "./seo.ts"
 export { file, image } from "@vite-hub/blob"
 export type { BlobReference, BlobReferenceOptions } from "@vite-hub/blob/types"

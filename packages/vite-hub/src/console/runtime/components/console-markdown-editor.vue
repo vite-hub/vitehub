@@ -47,10 +47,11 @@ import type { ConsoleMenuItem } from "./console-overlay";
 
 const props = defineProps<{
   active?: boolean;
-  collection: string;
+  collection?: string;
   components?: readonly ConsoleDocumentComponent[];
   disabled?: boolean;
   documentId?: string;
+  field?: boolean;
   label?: string;
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
 }>();
@@ -478,7 +479,7 @@ watch(editor, (instance) => {
 </script>
 
 <template>
-  <section class="vitehub-markdown-editor relative" :aria-label="label ?? 'Body'">
+  <section class="vitehub-markdown-editor relative" :class="field ? 'vitehub-markdown-editor--field' : ''" :aria-label="label ?? 'Body'">
     <ConsoleLoading v-if="hydrating" label="Loading editor…" />
     <p v-if="lossy" class="mb-4 flex items-start gap-2 rounded-md bg-elevated/60 px-3 py-2 text-[13px] text-muted" role="status">
       <Icon name="i-lucide-lock" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -610,6 +611,16 @@ watch(editor, (instance) => {
   outline: none;
   padding-bottom: 30vh;
 }
+
+.vitehub-markdown-editor--field .vitehub-markdown-editor__content {
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  min-height: 4.5rem;
+  padding: 0.375rem 0.625rem;
+}
+
+.vitehub-markdown-editor--field .vitehub-markdown-editor__content:hover,
+.vitehub-markdown-editor--field .vitehub-markdown-editor__content:focus { background: var(--ui-bg-elevated); }
 
 .vitehub-markdown-editor__content > * + * { margin-top: 0.625rem; }
 .vitehub-markdown-editor__content > :first-child { margin-top: 0; }

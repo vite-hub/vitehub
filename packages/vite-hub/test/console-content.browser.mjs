@@ -703,3 +703,71 @@ test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 
     await browser.close();
   }
 });
+
+test("A Markdown field on a JSON singleton saves the formatted text and reloads it unchanged", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const settings = {
+    name: "settings",
+    label: "Settings",
+    kind: "singleton",
+    document: "settings",
+    format: "json",
+    path: "content/settings.json",
+    titleField: "title",
+    access: { read: true, write: true, publish: true },
+    schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", minLength: 1 },
+        hours: { type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true },
+      },
+      required: ["title"],
+    },
+  };
+  collections.push(settings);
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    controls.documents.push({
+      id: "settings",
+      collection: "settings",
+      path: "content/settings.json",
+      data: { title: "Cafe" },
+      body: "",
+      digest: "digest-settings",
+      revision: "revision-1",
+      state: "published",
+      updatedAt: "2026-10-28T10:00:00.000Z",
+    });
+    await page.goto(`${origin}/_vitehub/content/settings`);
+    const hours = page.getByRole("textbox", { name: "Hours", exact: true });
+    await hours.waitFor();
+    const row = await page.locator("[data-vitehub-field='field-hours']").evaluate((element) => ({
+      label: element.querySelector("label").getBoundingClientRect(),
+      editor: element.querySelector(".vitehub-markdown-editor").getBoundingClientRect(),
+      form: element.parentElement.getBoundingClientRect(),
+    }));
+    assert.ok(row.editor.top >= row.label.bottom, "the label sits above the editor");
+    assert.ok(row.editor.width >= row.form.width - 1, `the editor takes the full row: ${row.editor.width}px of ${row.form.width}px`);
+
+    await hours.click();
+    await page.keyboard.type("Open daily");
+    await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Control+B");
+    await page.keyboard.press("End");
+    const saved = (await savedData(controls, (data) => data.hours?.includes("**"))).hours;
+    assert.equal(saved, "**Open daily**\n");
+    assert.equal(controls.documents.at(-1).data.hours, saved);
+    const count = controls.saves.length;
+
+    await page.reload();
+    await hours.waitFor();
+    await page.locator("[data-vitehub-field='field-hours'] strong").waitFor();
+    assert.equal(await hours.innerText(), "Open daily");
+    await page.waitForTimeout(1500);
+    assert.equal(controls.saves.length, count, "opening the field does not rewrite the stored Markdown");
+  } finally {
+    collections.splice(collections.indexOf(settings), 1);
+    await browser.close();
+  }
+});

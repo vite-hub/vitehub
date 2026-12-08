@@ -25,6 +25,7 @@ export type ConsoleSchemaFieldKind =
   | "integer"
   | "json"
   | "list"
+  | "markdown"
   | "number"
   | "object"
   | "string"
@@ -118,6 +119,7 @@ export function consoleHexColor(value: unknown): string | undefined {
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (record(schema["x-vitehub-blob"])) return "blob"
   if (schema["x-vitehub-color"] === true) return "color"
+  if (schema["x-vitehub-markdown"] === true) return "markdown"
   if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(value => String(value) === value || Number.isFinite(value))) return "enum"
   const types = schemaTypes(schema).filter(type => type !== "null")
   const type = types.length === 1 ? types[0] : undefined
@@ -184,7 +186,7 @@ export function consoleSchemaItemValue(item: ConsoleSchemaField): unknown {
   if (item.kind === "boolean") return false
   if (item.kind === "enum") return item.enum?.[0]
   if (item.kind === "number" || item.kind === "integer") return item.minimum ?? 0
-  if (item.kind === "string" || item.kind === "text" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
+  if (item.kind === "string" || item.kind === "text" || item.kind === "markdown" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
   return undefined
 }
 

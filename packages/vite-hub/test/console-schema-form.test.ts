@@ -266,6 +266,22 @@ describe("Console schema form model", () => {
       .toBe("Accent must be a hex color, such as #1e90ff.")
   })
 
+  it("shows a markdown() field as a full-width Markdown editor", () => {
+    const [hours, notes] = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        hours: { type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true },
+        notes: { anyOf: [{ type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true }, { type: "null" }] },
+      },
+      required: ["hours"],
+    })
+    expect([hours?.kind, notes?.kind]).toEqual(["markdown", "markdown"])
+    expect(consoleFieldValueIssue(hours!, "**Open** daily\n")).toBeUndefined()
+    expect(consoleFieldValueIssue(hours!, "")).toBe("Hours is required.")
+    expect(consoleFieldValueIssue(notes!, "")).toBeUndefined()
+    expect(consoleSchemaItemValue(hours!)).toBe("")
+  })
+
   it("keeps acronyms in field labels", () => {
     expect(["seoTitle", "ogImage", "url", "id", "faq_items", "apiKey", "cta-label", "imageUrl", "video"].map(consoleFieldLabel))
       .toEqual(["SEO title", "OG image", "URL", "ID", "FAQ items", "API key", "CTA label", "Image URL", "Video"])
