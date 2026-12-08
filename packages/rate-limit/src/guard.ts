@@ -19,8 +19,8 @@ import { operationCapabilities, rateLimitUnavailable, rateLimitUnsupported } fro
 import { isObject } from "@vite-hub/internal/object"
 
 const guardOptionKeys = {
-  checkRateLimit: new Set([...rateLimitPolicyKeys, "key"]),
-  requireRateLimit: new Set([...rateLimitPolicyKeys, "code", "key", "message"]),
+  checkRateLimit: new Set([...rateLimitPolicyKeys, "cost", "key"]),
+  requireRateLimit: new Set([...rateLimitPolicyKeys, "code", "cost", "key", "message"]),
 }
 
 function isCloudflareBinding(value: unknown): value is CloudflareRateLimitBinding {
@@ -173,7 +173,7 @@ async function consumeRateLimit(
     ? getCloudflareRateLimiter(call.scope, call.counter, call.id, call.policy)
     : [undefined, getRuntimeRateLimiter(call.counter, call.id, declaredRateLimitPolicy(call.policy))] as const
   if (error) return { setup: error }
-  const result = await limiter.consume({ key: call.key })
+  const result = await limiter.consume({ cost: options.cost, key: call.key })
   const [refused, decision] = result
   if (refused || decision.cause !== undefined) {
     const retryAfter = refused?.code === "RATE_LIMIT_LIMITED" ? refused.data.retryAfter : undefined

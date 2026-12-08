@@ -6,6 +6,7 @@ export { checkRateLimit, requireRateLimit } from "./guard.ts"
 export type {
   CheckRateLimitOptions,
   CreateRateLimiterOptions,
+  RateLimitAlgorithm,
   RateLimitConsumeInput,
   RateLimitCounter,
   RateLimitCounts,
