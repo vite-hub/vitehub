@@ -61,7 +61,7 @@ Each field is a row built from its JSON Schema:
 | `array` of any other shape, such as objects or dates | A list with one row per item. An object item shows its `label`, `title`, or `name` and opens to its fields. Rows move up, move down, or are removed. **Add item** adds one. |
 | `object` with `properties` | A one-line summary of the filled fields, such as **Label** Book a demo **To** /demo, that expands to the nested fields. |
 | `object` with `src` and `alt` strings | An image. The summary shows a thumbnail and alt text, and the expanded fields a preview. The Console loads `src` from its own origin, so images on another origin show an icon. |
-| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name with **Replace** and **Remove**, which open the [media picker](#pick-media-for-documents). An image also shows its alt text, which edits the alt text stored with the file. Without Blob, the pathname shows read-only. |
+| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name with **Replace** and **Remove**, which open the [media picker](#pick-media-for-documents). An image also shows its alt text, which edits the alt text stored with the file. Drop or paste a file on the field to upload it to the last folder you opened in the library. An `image()` field refuses a file that is not an image. Without Blob, the pathname shows read-only. |
 | Anything else | A JSON text area. |
 
 A field without a Standard JSON Schema, such as a Valibot validator, has the schema `{}` and gets the JSON text area. So does a list of objects without `properties`. Empty optional fields are removed before the save, also in list items, so an empty input never saves `""` over a missing value.

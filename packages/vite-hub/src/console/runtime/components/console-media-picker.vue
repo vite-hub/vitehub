@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 
 import { consoleErrorMessage } from "../client/documents";
 import { consoleMediaAccepts, consoleFolderName, rememberedConsoleMediaFolder } from "../client/media-library";
@@ -78,7 +78,9 @@ async function uploadNow(next: ConsoleMediaRequest): Promise<ConsoleMediaItem[]>
   const target = rememberedConsoleMediaFolder(props.section);
   const label = files.length === 1 ? files[0]!.name : `${files.length} files`;
   const pending = toast.show({ duration: 60_000, title: `Uploading ${label}…` });
+  const stop = next.onProgress ? watch(() => uploads.entries.value, entries => next.onProgress?.(entries.reduce((sum, entry) => sum + entry.progress, 0) / entries.length), { deep: true }) : undefined;
   const results = await uploads.add(files, target);
+  stop?.();
   toast.remove(pending.id);
   const failed = uploads.entries.value.filter(entry => entry.state === "failed");
   if (failed.length) toast.error(`Couldn't upload ${failed.length === 1 ? failed[0]!.file.name : `${failed.length} files`}. ${failed[0]!.error ?? ""}`.trim());
