@@ -7,7 +7,7 @@ import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecuti
 import { forwardWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { forwardWorkspaceStoreTarget } from "../storage/target.ts"
 
-import type { ReadFileOptions, ReadFileResult, WorkspaceAssetPath, WorkspaceLookupName, WorkspaceName } from "./types.ts"
+import type { ReadFileOptions, ReadFileResult, WorkspaceAssetPath, WorkspaceLookupName, WorkspaceName, WorkspaceRevisionView } from "./types.ts"
 import type {
   ReadonlyWorkspaceFacade,
   ReadonlyWorkspaceFiles,
@@ -44,11 +44,18 @@ export type WorkspaceHandleFs<Name extends WorkspaceLookupName = WorkspaceName> 
 export type WritableWorkspaceHandleFs<Name extends WorkspaceLookupName = WorkspaceName> =
   Omit<ResultMethods<WritableWorkspaceFs<Name>>, "readFile"> & ReadFileResultMethod<WorkspaceAssetPath<Name> | (string & {})>
 
+/** A revision that `history.open(id)` of `useWorkspace()` returns. Each async method returns `[error, data]`. */
+export type WorkspaceHandleRevisionView = Omit<ResultMethods<WorkspaceRevisionView>, "readFile"> & ReadFileResultMethod<string>
+
+type ResultHistory<THistory> = Omit<ResultMethods<THistory>, "open"> & {
+  open(id: string): Promise<WorkspaceResult<WorkspaceHandleRevisionView>>
+}
+
 /** The read-only handle that `useWorkspace(name)` returns. Each async method returns `[error, data]`. `tools` builds Agent tools. */
 export type WorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
   ResultMethods<Omit<ReadonlyWorkspaceFiles<Name>, "fs" | "history">> & {
     fs: WorkspaceHandleFs<Name>
-    history: ResultMethods<ReadonlyWorkspaceFiles<Name>["history"]>
+    history: ResultHistory<ReadonlyWorkspaceFiles<Name>["history"]>
     tools: WorkspaceReadToolSet
   }
 
@@ -56,7 +63,7 @@ export type WorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
 export type WritableWorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
   ResultMethods<Omit<WritableWorkspaceFiles<Name>, "fs" | "history">> & {
     fs: WritableWorkspaceHandleFs<Name>
-    history: ResultMethods<WorkspaceHistory>
+    history: ResultHistory<WorkspaceHistory>
     tools: WorkspaceWriteToolSet
   }
 
@@ -108,12 +115,37 @@ function resultMethods<T extends object>(source: T): ResultMethods<T> {
   return target as ResultMethods<T>
 }
 
+function revisionResult(view: WorkspaceRevisionView): WorkspaceHandleRevisionView {
+  const run = <TArgs extends unknown[], TData>(method: (...args: TArgs) => Promise<TData>) =>
+    async (...args: TArgs) => await workspaceResult(async () => await Reflect.apply(method, view, args))
+  return {
+    revision: view.revision,
+    list: run(view.list),
+    stat: run(view.stat),
+    // SAFETY: `readFile` returns the result type that its options select, as the view method does.
+    readFile: run(view.readFile) as WorkspaceHandleRevisionView["readFile"],
+    ...(view.preload ? { preload: run(view.preload) } : {}),
+    ...(view.lastChanged ? { lastChanged: run(view.lastChanged) } : {}),
+  }
+}
+
+function historyResult<THistory extends { open(id: string): Promise<WorkspaceRevisionView> }>(history: THistory): ResultHistory<THistory> {
+  const methods = resultMethods(history)
+  return {
+    ...methods,
+    open: async (id: string) => {
+      const [error, view] = await workspaceResult(async () => await history.open(id))
+      return error ? [error, undefined] : [undefined, revisionResult(view)]
+    },
+  }
+}
+
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: WritableWorkspaceFacade<Name>): WritableWorkspaceHandle<Name>
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: ReadonlyWorkspaceFacade<Name>): WorkspaceHandle<Name>
 export function createWorkspaceHandle(facade: ReadonlyWorkspaceFacade | WritableWorkspaceFacade): WorkspaceHandle | WritableWorkspaceHandle {
   const { fs, history, tools, ...methods } = facade
   // SAFETY: `resultMethods` maps the facade members one to one, so the handle has the shape of the facade with results.
-  const handle = { ...resultMethods(methods), fs: resultMethods(fs), history: resultMethods(history), tools } as WorkspaceHandle | WritableWorkspaceHandle
+  const handle = { ...resultMethods(methods), fs: resultMethods(fs), history: historyResult(history), tools } as WorkspaceHandle | WritableWorkspaceHandle
   attachWorkspaceSourceRequestExecution(handle.fs, getWorkspaceSourceRequestExecution(fs))
   forwardWorkspaceMetadataTarget(fs, handle.fs)
   forwardWorkspaceStoreTarget(fs, handle.fs)
