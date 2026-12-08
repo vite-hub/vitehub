@@ -25,7 +25,7 @@ type Nodemailer = typeof import("nodemailer")
 const unsupportedFields = [
   ["tags", "tags"],
   ["metadata", "metadata"],
-  ["scheduledAt", "scheduled delivery"],
+  ["delay", "delayed delivery"],
   ["idempotencyKey", "idempotency keys"],
 ] as const
 
