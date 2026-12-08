@@ -47,7 +47,7 @@ const statusLabels: Partial<Record<ConsoleProjectStatus, { text: string, tone: "
 const letterOf = (name: string) => name.trim().charAt(0).toUpperCase() || "T";
 const teamIdentity = computed<ConsoleAppIdentity>(() => {
   const name = team.value?.name ?? "Team";
-  return { name, host: "", letter: letterOf(name) };
+  return { name, host: "", letter: letterOf(name), ...(team.value?.logo ? { icons: [team.value.logo] } : {}) };
 });
 const roleLabel = computed(() => role.value ? `${role.value.charAt(0).toUpperCase()}${role.value.slice(1)}` : undefined);
 const tileView = computed(() => props.app
@@ -218,7 +218,7 @@ const label = computed(() => props.app
               :aria-current="item.id === account?.teamId ? 'true' : undefined"
               @click="switchTeam(item.id)"
             >
-              <ConsoleAppLogo :app="{ name: item.name, host: '', letter: letterOf(item.name) }" class="vitehub-switcher__team-logo" />
+              <ConsoleAppLogo :app="{ name: item.name, host: '', letter: letterOf(item.name), ...(item.logo ? { icons: [item.logo] } : {}) }" class="vitehub-switcher__team-logo" />
               <span class="vitehub-switcher__rail-text">
                 <span class="vitehub-switcher__rail-name">{{ item.name }}</span>
                 <span v-if="item.owner" class="vitehub-switcher__rail-detail">{{ item.owner }}</span>
