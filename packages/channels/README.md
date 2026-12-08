@@ -123,7 +123,7 @@ The integration writes Channel registry types to `.vitehub/types/channels.d.ts` 
 
 ## Receive webhooks
 
-`webhook()` and `stripe()` are adapters for HTTP senders. They are plain data: `@vite-hub/agent` serves their webhooks on its Agent webhook route, which checks the signature, stores the delivery, drops repeats by delivery ID, and retries the target. The Vite plugin fails the build when a Channel imports `webhook()` or `stripe()` and the Agent Vite plugin is off.
+`webhook()` and `stripe()` are adapters for HTTP senders. Channels serves their webhooks at `/_vitehub/channels/<name>` and at the adapter `path`: `handleChannelWebhook(name, request)` from `@vite-hub/channels/server` checks the signature through `@vite-hub/webhooks/verify`, and `receive()` drops repeats by delivery ID and retries the target on the Queue. When the Agent Vite plugin is on, the Agent webhook route serves them instead.
 
 ```ts
 // server/channels/stripe.ts
@@ -190,7 +190,7 @@ export default defineChannel({
 
 `replyTo: { dids }` refuses a reply to a post of any other DID, before it calls the PDS. `send()` returns `CHANNEL_SEND_FAILED` with `error.cause.code` `BLUESKY_REPLY_NOT_ALLOWED`. Anyone can mention a public account, so set it when the Channel answers mentions.
 
-`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
+`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once. `pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
 
 ```ts fragment
 const [error, pulled] = await useChannel("bluesky").pull({ cursor });

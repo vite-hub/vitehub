@@ -174,12 +174,12 @@ describe("vitehub/destructure-result-tuples", () => {
   it("reports Browser and Sandbox Task results used as values", async () => {
     expect(await codes(destructureResultTuples, {
       "server/api/render.post.ts": [
-        'import { runBrowser, runBrowserContent } from "vite-hub/browser"',
+        'import { useBrowser } from "vite-hub/browser"',
         'import { useSandboxTask } from "vite-hub/sandbox/task"',
         "export default async () => {",
-        '  const html = await runBrowserContent("https://example.com")',
+        '  const html = await useBrowser().content("https://example.com")',
         '  const notes = await useSandboxTask("release-notes").run({})',
-        '  return { html, notes, page: await runBrowser("page-html", { url: "https://example.com" }) }',
+        '  return { html, notes, page: await useBrowser("page-html").run({ url: "https://example.com" }) }',
         "}",
       ].join("\n"),
     })).toEqual(["VHUB0003", "VHUB0003", "VHUB0003"])

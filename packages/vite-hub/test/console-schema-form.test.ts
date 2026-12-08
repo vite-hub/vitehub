@@ -122,7 +122,7 @@ describe("Console schema form model", () => {
     ])
     expect(fields.productMenu?.fields?.[0]).toMatchObject({ kind: "list", item: { kind: "object" } })
     expect(fields.rows).toMatchObject({ kind: "list", item: { kind: "string-list" } })
-    expect(fields.menus).toMatchObject({ kind: "enum-list", enum: ["product", "company"] })
+    expect(fields.menus).toMatchObject({ kind: "list", item: { kind: "enum", enum: ["product", "company"] } })
     expect(fields.menus?.item).toBeUndefined()
   })
 
@@ -184,13 +184,15 @@ describe("Console schema form model", () => {
     const fields = describeConsoleSchemaFields({
       type: "object",
       properties: {
-        website: { type: "string", format: "uri" },
-        link: { type: ["string", "null"], format: "url" },
-        email: { type: "string", format: "email" },
+        website: { type: "string", format: "uri", maxLength: 2048 },
+        link: { type: ["string", "null"], format: "url", maxLength: 2048 },
+        email: { type: "string", format: "email", maxLength: 254 },
         title: { type: "string" },
+        description: { type: "string", maxLength: 201 },
       },
     })
-    expect(fields.map(consoleTextInputAttributes)).toEqual([
+    expect(fields.map(field => field.kind)).toEqual(["string", "string", "string", "string", "text"])
+    expect(fields.filter(field => field.kind === "string").map(consoleTextInputAttributes)).toEqual([
       { autocomplete: "url", inputmode: "url", type: "url" },
       { autocomplete: "url", inputmode: "url", type: "url" },
       { autocomplete: "email", inputmode: "email", type: "email" },
@@ -226,9 +228,9 @@ describe("Console schema form model", () => {
     const fields = Object.fromEntries(describeConsoleSchemaFields({
       type: "object",
       properties: {
-        channels: { type: "array", items: { type: "string", enum: ["email", "sms", "push"] } },
+        channels: { type: "array", uniqueItems: true, items: { type: "string", enum: ["email", "sms", "push"] } },
         topics: { type: "array", items: { type: "string", enum: many }, uniqueItems: true },
-        sizes: { type: "array", items: { type: "integer", enum: [1, 2, 3, 4, 5] } },
+        sizes: { type: "array", uniqueItems: true, items: { type: "integer", enum: [1, 2, 3, 4, 5] } },
       },
       required: ["channels"],
     }).map(field => [field.name, field]))
@@ -238,7 +240,7 @@ describe("Console schema form model", () => {
       ["enum-list", 5, "checkboxes"],
     ])
     expect(consoleEnumListValue(fields.channels!, ["push", "email"])).toEqual(["email", "push"])
-    expect(consoleEnumListValue(fields.topics!, ["topic-20", "old", "topic-2", "topic-11"])).toEqual(["topic-2", "topic-11", "topic-20", "old"])
+    expect(consoleEnumListValue(fields.topics!, ["topic-20", "old", "topic-2", "topic-11"])).toEqual(["topic-2", "topic-11", "topic-20"])
     expect(consoleEnumListValue(fields.sizes!, [5, 1])).toEqual([1, 5])
     expect(consoleEnumListValue(fields.channels!, undefined)).toEqual([])
     expect(consoleFieldValueIssue(fields.channels!, [])).toBe("Channels is required.")

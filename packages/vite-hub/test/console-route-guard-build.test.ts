@@ -38,8 +38,14 @@ describe("App route files on the Console route", () => {
     await expect(build({ [`server/routes/_vitehub/${file}`]: appRoute })).rejects.toThrow('Cannot mount the ViteHub Console handler at "/_vitehub/rpc" because the app route')
   })
 
-  it("builds an app route at /_vitehub/rpc when the Console mounts below the Vite base", { timeout: 240_000 }, async () => {
-    await expect(build({ "server/routes/_vitehub/rpc.post.ts": appRoute }, "/portal/")).resolves.toBeUndefined()
-    await expect(build({ "server/routes/portal/_vitehub/rpc.post.ts": appRoute }, "/portal/")).rejects.toThrow('Cannot mount the ViteHub Console handler at "/portal/_vitehub/rpc"')
+  it("refuses the app route that Nitro serves at the Console route below the Vite base", { timeout: 240_000 }, async () => {
+    await expect(build({ "server/routes/_vitehub/rpc.post.ts": appRoute }, "/portal/")).rejects.toThrow('Cannot mount the ViteHub Console handler at "/_vitehub/rpc"')
+    await expect(build({ "server/routes/portal/_vitehub/rpc.post.ts": appRoute }, "/portal/")).resolves.toBeUndefined()
+  })
+
+  it("only refuses the app route that conflicts after Nitro resolves its base", { timeout: 240_000 }, async () => {
+    const config = { "nitro.config.ts": 'export default { baseURL: "/" }\n' }
+    await expect(build({ ...config, "server/routes/portal/_vitehub/rpc.post.ts": appRoute }, "/portal/")).rejects.toThrow('Cannot mount the ViteHub Console handler at "/portal/_vitehub/rpc"')
+    await expect(build({ ...config, "server/routes/_vitehub/rpc.post.ts": appRoute }, "/portal/")).resolves.toBeUndefined()
   })
 })

@@ -77,11 +77,11 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL) or a Postgres Default Database", value: "true" } } },
     vercel: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL or KV_URL) or Postgres", value: "true" } } },
   },
-  sandboxTask: {
-    netlify: { options: { sandboxTask: { comment: "Run remotely with Vercel credentials", value: "{ driver: 'vercel' }" } } },
-    node: { options: { sandboxTask: { comment: "Each run starts a Docker container", value: "true" } } },
-    cloudflare: { options: { sandboxTask: { comment: "Each run starts a Cloudflare Sandbox", value: "true" } } },
-    vercel: { options: { sandboxTask: { comment: "Each run starts a Vercel Sandbox", value: "true" } } },
+  sandbox: {
+    netlify: { options: { sandbox: { comment: "Run remotely with Vercel credentials", value: "{ tasks: { driver: 'vercel' } }" } } },
+    node: { options: { sandbox: { comment: "Each run starts a Docker container", value: "{ tasks: true }" } } },
+    cloudflare: { options: { sandbox: { comment: "Each run starts a Cloudflare Sandbox", value: "{ tasks: true }" } } },
+    vercel: { options: { sandbox: { comment: "Each run starts a Vercel Sandbox", value: "{ tasks: true }" } } },
   },
   schedule: {
     cloudflare: { options: { schedule: { comment: "Cron Triggers start each schedule", value: "true" } }, remove: ["kv"] },

@@ -16,8 +16,8 @@ import type { UserConfig } from "vite"
 describe("mounted page tools", () => {
   it.each([
     { base: "/", mount: "" },
-    { base: "/portal/", mount: "/portal" },
-    { base: "/portal/team/", mount: "/portal/team" },
+    { base: "/portal/", nitro: { baseURL: "/", handlers: [], publicAssets: [] }, mount: "/portal" },
+    { base: "/portal/team/", nitro: { baseURL: "/", handlers: [], publicAssets: [] }, mount: "/portal/team" },
     { base: "https://cdn.example/portal/", mount: "" },
     { base: "/_nuxt/", __vitehubAppBaseURL: "/portal/", mount: "/portal" },
   ])("loads the injected and SPA loader and executes its session request: %j", async ({ mount, ...bases }) => {

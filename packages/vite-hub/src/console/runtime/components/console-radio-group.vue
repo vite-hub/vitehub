@@ -44,7 +44,9 @@ function choose(value: string | null): void {
   <div v-if="variant === 'segmented'" class="ui-sdk" data-console="radio-segmented" :data-invalid="invalid || undefined">
     <SegmentedControl v-bind="$attrs" :value="model ?? null" :disabled="disabled || undefined" @value-change="choose">
       <SegmentedControlIndicator />
-      <SegmentedControlItem v-for="item in options" :key="item.value" :value="item.value" :disabled="item.disabled || undefined">{{ item.label }}</SegmentedControlItem>
+      <SegmentedControlItem v-for="item in options" :key="item.value" :value="item.value" :disabled="item.disabled || undefined">
+        <span>{{ item.label }}</span>
+      </SegmentedControlItem>
     </SegmentedControl>
   </div>
   <RadioGroup
