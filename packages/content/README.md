@@ -112,11 +112,11 @@ await content.sources.unpin("docs")
 
 ### Check documents
 
-`content.check()` checks the documents of the Sources with no built HTML and no network. A `github()` Source is checked at `sha`, or at the latest commit of its branch, and its head does not move.
+`content.check()` checks the documents of the Sources with no built HTML and no network. A `github()` Source is checked at `sha`, or at the latest commit of its branch, and its head does not move. Without `source`, it also validates each document of each collection on `ref` (default `published`) against its `fields`, and warns about `reference()` values with no target. When the app has no `github()` Source, `sha` names the commit of the collections on the GitHub store, so a CI step can check a content pull request before it merges.
 
 ```ts fragment
 const result = await content.check({ source: "docs", sha })
-// { ok: false, errors: 1, warnings: 2, sources: [{ source: "docs", sha, pages: 357 }], findings: [{ source, path: "guide.md", url: "/guide", line: 12, rule: "link", code: "CONTENT_R0062", severity: "error", message }] }
+// { ok: false, errors: 1, warnings: 2, sources: [{ source: "docs", sha, pages: 357 }], collections: [], findings: [{ source, path: "guide.md", url: "/guide", line: 12, rule: "link", code: "CONTENT_R0062", severity: "error", message }] }
 ```
 
 | Rule | Code | Severity | Finds |
@@ -130,6 +130,8 @@ const result = await content.check({ source: "docs", sha })
 | `description` | `CONTENT_R0066` | warning | No description, or one outside 70 to 160 characters. |
 | `duplicate` | `CONTENT_R0067` | warning | Pages with the same title or description. |
 | `heading-order` | `CONTENT_R0068` | warning | A heading that skips a level. The page title counts as the `h1`. |
+| `fields` | `CONTENT_DOCUMENT_FIELDS_INVALID` | error | A collection document that does not match the `fields` of its collection. |
+| `reference` | `CONTENT_REFERENCE_MISSING` | warning | A `reference()` value whose target document does not exist. |
 
 The search rules and limits are those of the `@vite-hub/docs` `seoAudit`, and they skip pages with `seo.noindex`, `seo.index: false`, or a canonical URL to another page. A page is a Markdown document; its URL comes from the `url` of the Source, else its path. Links resolve in memory against the checked commits and pages from other configured Sources. A head change or a check of one Source uses the published heads of the other Sources, or their branch commits when no head exists. The checked Source never uses pages from its previous head. Links to other origins are not checked. `defineContent({ check })` sets the options:
 

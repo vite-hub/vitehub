@@ -148,7 +148,7 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Move the head of a github() Source to the latest commit of its branch when every document parses and `content check` finds no error. Exits 1 when the head is held back.", name: "advance", options: [], positionals: ["source?"] },
   { description: "Serve one full commit SHA of a github() Source until unpin, for example to roll back. The commit must parse and pass the check.", name: "pin", options: [], positionals: ["sha", "source?"] },
   { description: "Remove the pin of a github() Source and move its head to the latest valid commit of its branch.", name: "unpin", options: [], positionals: ["source?"] },
-  { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
+  { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. Without a Source name it also checks each document of each collection on --ref (default published) against its fields, and warns about references with no target. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["ref", "sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
   { description: "Read the frontmatter of existing files and print the documents() call that describes them, with each field's type and whether it is optional. --json also lists the files that disagree on a type. It writes no file and needs no running app.", name: "infer", options: [], positionals: ["pattern"] },
   { description: "Save each Markdown, JSON, or YAML file of a folder as a draft of a collection. The id is the file path below the folder, without the extension. A file with field issues is still saved. A file that the draft already holds is skipped. Exits 1 when a write fails.", name: "import", options: ["dry-run", "publish", "message", "override-lease"], positionals: ["collection", "dir"] },
 ]
@@ -201,11 +201,11 @@ const optionHelp: Record<ContentCliOption, string> = {
   "post": "  --post               Create or update the comment on GitHub with VITEHUB_GITHUB_TOKEN instead of printing it.",
   "pr": "  --pr <number>        The pull request of the github() Source that previews read.",
   "publish": "  --publish            Publish the imported drafts in one revision after the import.",
-  "ref": "  --ref <ref>          `draft` (default) or `published`. For revisions, `draft` lists saves and `published` publishes.",
+  "ref": "  --ref <ref>          `draft` or `published`. Defaults to `draft`, and to `published` for check. For revisions, `draft` lists saves and `published` publishes.",
   "revision": "  --revision <id>      The revision to restore from, as `vitehub content revisions` lists it.",
   "schema": "  --schema <file>      With --dir: a JSON Schema file that the frontmatter must match.",
   "search": "  --search <text>      Only documents whose search fields contain the text.",
-  "sha": "  --sha <sha>          Check this full commit SHA of a github() Source. Defaults to the latest commit of its branch.",
+  "sha": "  --sha <sha>          Check this full commit SHA of a github() Source, or of the collections on the GitHub store when the app has no github() Source.",
   "site": "  --site <url>         Public origin of the URLs. Defaults to defineContent({ seo: { site } }).",
   "status": "  --status <status>    Only pending, overdue, or failed schedules.",
   "title-template": "  --title-template <p> With --dir: the <title> pattern of the site, such as \"%s · ViteHub\", for the title length rule.",
@@ -381,6 +381,8 @@ function parseArgs(command: ContentCliCommand, args: readonly string[], env: Nod
       throw usageError("--page-url, --schema, --site, --ignore, and --title-template need --dir. A running app reads them from defineContent({ check }).")
     }
     if (parsed.dir !== undefined && parsed.sha !== undefined) throw usageError("--sha checks a commit of a github() Source in the running app, and --dir checks a folder. Pass one.")
+    if (parsed.dir !== undefined && parsed.ref !== undefined) throw usageError("--ref checks the collections of the running app, and --dir checks a folder. Pass one.")
+    if (parsed.sha !== undefined && parsed.ref !== undefined) throw usageError("--sha checks one commit, and --ref checks the head of a ref. Pass one.")
   }
   return parsed
 }
@@ -571,10 +573,13 @@ function writeCheck(result: ContentCheckResult, parsed: Pick<ParsedContentArgs, 
   }
   const several = result.sources.length > 1
   for (const finding of result.findings) {
-    const at = `${several ? `${finding.source}/` : ""}${finding.line === null ? finding.path : `${finding.path}:${finding.line}`}`
+    const at = `${several && finding.collection === undefined ? `${finding.source}/` : ""}${finding.line === null ? finding.path : `${finding.path}:${finding.line}`}`
     context.stdout.write(`${at}  ${finding.severity}  ${finding.code}  ${finding.message}\n`)
   }
-  const sources = result.sources.map(({ source, sha, pages }) => `${plural(pages, "page")} in ${source}${sha ? ` at ${sha}` : ""}`).join(", ")
+  const sources = [
+    ...result.sources.map(({ source, sha, pages }) => `${plural(pages, "page")} in ${source}${sha ? ` at ${sha}` : ""}`),
+    ...result.collections.map(({ collection, ref, revision, documents }) => `${plural(documents, "document")} in ${collection} ${ref ? `on ${ref}` : `at ${revision}`}`),
+  ].join(", ")
   const summary = `${sources || "No Sources"}: ${plural(result.errors, "error")}, ${plural(result.warnings, "warning")}.`
   if (result.findings.length) context.stdout.write("\n")
   ;(result.ok ? context.stdout : context.stderr).write(`${summary}\n`)
@@ -1160,7 +1165,7 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     case "previews":
       return await runPreviewComment(parsed, context, call)
     case "check": {
-      const { failure, result } = await call("check", { ...(parsed.source === undefined ? {} : { source: parsed.source }), ...(parsed.sha === undefined ? {} : { sha: parsed.sha }) })
+      const { failure, result } = await call("check", { ...(parsed.source === undefined ? {} : { source: parsed.source }), ...(parsed.sha === undefined ? {} : { sha: parsed.sha }), ...(parsed.ref === undefined ? {} : { ref: parsed.ref }) })
       if (failure) return writeFailure(parsed, context, failure)
       return writeCheck(result, parsed, context)
     }

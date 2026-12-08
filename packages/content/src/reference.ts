@@ -55,6 +55,9 @@ export interface ContentMissingReference extends ContentReferrer {
   target: { collection: string, id: string }
 }
 
+/** A ref head, or one history revision such as a commit SHA on the GitHub store. */
+export type ContentReferenceRead = ContentRef | { revision: string }
+
 export interface ReferenceField {
   field: string
   collection: string
@@ -136,18 +139,18 @@ function fieldValue(document: ContentDocumentSummary, field: string): unknown {
   return new Map(Object.entries(document.data)).get(field)
 }
 
-async function documentsOf(collection: AnyContentCollection, ref: ContentRef | undefined, filter?: Record<string, string>): Promise<ContentDocumentSummary[]> {
+async function documentsOf(collection: AnyContentCollection, read: ContentReferenceRead | undefined, filter?: Record<string, string>): Promise<ContentDocumentSummary[]> {
   const items: ContentDocumentSummary[] = []
   let cursor: string | undefined
   do {
-    const page = await collection.list({ limit: 1000, ...ref ? { ref } : {}, ...filter ? { filter } : {}, ...cursor ? { cursor } : {} })
+    const page = await collection.list({ limit: 1000, ...typeof read === "object" ? read : read ? { ref: read } : {}, ...filter ? { filter } : {}, ...cursor ? { cursor } : {} })
     items.push(...page.items)
     cursor = page.nextCursor ?? undefined
   } while (cursor)
   return items
 }
 
-async function existingIds(collections: readonly AnyContentCollection[], targets: ReadonlyArray<{ collection: string }>, ref: ContentRef | undefined): Promise<Map<string, Set<string>>> {
+async function existingIds(collections: readonly AnyContentCollection[], targets: ReadonlyArray<{ collection: string }>, ref: ContentReferenceRead | undefined): Promise<Map<string, Set<string>>> {
   const names = new Set(targets.map(target => target.collection))
   const found = new Map<string, Set<string>>()
   await Promise.all(collections.filter(collection => names.has(collection.name)).map(async (collection) => {
@@ -180,7 +183,7 @@ export async function contentUsedIn(collections: readonly AnyContentCollection[]
 }
 
 /** Every `reference()` value whose target does not exist, in the documents of `only` or of every collection. */
-export async function contentMissingReferences(collections: readonly AnyContentCollection[], ref?: ContentRef, only: readonly AnyContentCollection[] | undefined = collections): Promise<ContentMissingReference[]> {
+export async function contentMissingReferences(collections: readonly AnyContentCollection[], ref?: ContentReferenceRead, only: readonly AnyContentCollection[] | undefined = collections): Promise<ContentMissingReference[]> {
   const named = (await Promise.all((only ?? collections).map(async (collection) => {
     const fields = contentReferenceFields(collection.schema)
     if (!fields.length) return []

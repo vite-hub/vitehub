@@ -6,15 +6,20 @@ import { createOperationRegistry, runOperation } from "@vite-hub/internal/operat
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { z } from "zod"
+
+import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { runContentCli } from "../src/cli.ts"
+import { documents, reference } from "../src/collections.ts"
 import { contentSource, defineContent, registerContentKV } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
 
 import type { ContentCheckResult, ContentSourceOptions } from "../src/index.ts"
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
+import { historyWorkspace } from "./history-workspace.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 let fake: FakeGitHub
@@ -377,5 +382,112 @@ describe("vitehub content check --dir", () => {
     const result = await cli(root, ["--dir", "posts", "--schema", "schema.json", "--json"])
     expect(result.code).toBe(1)
     expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: "CONTENT_R0069", message: "Could not read the JSON Schema schema.json: the file does not hold a JSON Schema object." } })
+  })
+})
+
+describe("content check on collections", { timeout: 30_000 }, () => {
+  const strict = { title: z.string().min(5) }
+
+  function running(content: unknown) {
+    const registry = createOperationRegistry([{ operations: contentOperations }])
+    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    return vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const { input, operation } = operationRpcRequest(init?.body)
+      return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null }))
+    })
+  }
+
+  async function published(titles: Record<string, string>) {
+    const workspace = await historyWorkspace(cleanup)
+    const before = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
+    for (const [id, title] of Object.entries(titles)) await before.collection("posts").save(id, { data: { title } })
+    await before.publish()
+    before.dispose()
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: strict }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    return content
+  }
+
+  it("fails on a published document that does not match its fields", async () => {
+    const content = await published({ hello: "Hello world", old: "Old" })
+    const result = await content.check()
+    expect(result).toMatchObject({ ok: false, errors: 1, warnings: 0, sources: [], collections: [{ collection: "posts", ref: "published", documents: 2 }] })
+    expect(result.findings).toEqual([{
+      source: "posts",
+      collection: "posts",
+      path: "posts/old.md",
+      url: null,
+      line: 2,
+      rule: "fields",
+      code: "CONTENT_DOCUMENT_FIELDS_INVALID",
+      severity: "error",
+      message: expect.stringMatching(/^title: .+/),
+    }])
+
+    const shown = await cli("/app", [], running(content))
+    expect(shown.code).toBe(1)
+    expect(shown.stdout).toMatch(/^posts\/old\.md:2 {2}error {2}CONTENT_DOCUMENT_FIELDS_INVALID {2}title: /)
+    expect(shown.stderr).toBe("2 documents in posts on published: 1 error, 0 warnings.\n")
+  })
+
+  it("checks drafts only with --ref draft", async () => {
+    const content = await published({ hello: "Hello world" })
+    await content.collection("posts").save("short", { data: { title: "x" } })
+    const app = running(content)
+
+    expect(await content.check()).toMatchObject({ ok: true, errors: 0 })
+    const clean = await cli("/app", [], app)
+    expect(clean).toMatchObject({ code: 0, stdout: "1 document in posts on published: 0 errors, 0 warnings.\n", stderr: "" })
+
+    const draft = await content.check({ ref: "draft" })
+    expect(draft).toMatchObject({ ok: false, errors: 1, collections: [{ collection: "posts", ref: "draft", documents: 2 }] })
+    const shown = await cli("/app", ["--ref", "draft"], app)
+    expect(shown.code).toBe(1)
+    expect(shown.stdout).toContain("posts/short.md:2  error  CONTENT_DOCUMENT_FIELDS_INVALID  title: ")
+    expect(shown.stderr).toBe("2 documents in posts on draft: 1 error, 0 warnings.\n")
+    expect(await cli("/app", ["--ref", "draft", "--sha", "a".repeat(40)], app)).toMatchObject({ code: 1, stderr: expect.stringContaining("Pass one") })
+  })
+
+  it("prints a reference with no target as a warning", async () => {
+    const workspace = await historyWorkspace(cleanup)
+    const content = defineContent({
+      workspace,
+      collections: {
+        authors: documents({ path: "authors/*.json", fields: { name: z.string() } }),
+        posts: documents({ path: "posts/*.md", fields: { title: z.string(), author: reference("authors") } }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    await content.collection("authors").save("ada", { data: { name: "Ada" } })
+    await content.collection("posts").save("hello", { data: { title: "Hello", author: "ada" } })
+    await content.collection("posts").save("ghosted", { data: { title: "Ghosted", author: "ghost" } })
+    await content.publish()
+
+    const result = await content.check()
+    expect(result).toMatchObject({ ok: true, errors: 0, warnings: 1 })
+    expect(result.findings).toEqual([expect.objectContaining({ collection: "posts", path: "posts/ghosted.md", line: 3, rule: "reference", code: "CONTENT_REFERENCE_MISSING", severity: "warning" })])
+    const shown = await cli("/app", [], running(content))
+    expect(shown.code).toBe(0)
+    expect(shown.stdout).toContain("posts/ghosted.md:3  warning  CONTENT_REFERENCE_MISSING  author: ")
+    expect(shown.stdout).toContain("\"ghost\"")
+  })
+
+  it("checks a commit of the GitHub store with --sha before it merges", async () => {
+    fake.commit("main", { "posts/hello.md": "---\ntitle: Hello world\n---\nBody\n" })
+    fake.branch("content-pr", "main")
+    const sha = fake.commit("content-pr", { "posts/bad.md": "---\ntitle: x\n---\nBody\n" })
+    const workspace = `check-github-${process.pid}`
+    registerWorkspace(workspace, { store: { driver: "github", repo: "acme/docs", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } }, rules: { "**": { write: false } } })
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: strict }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const app = running(content)
+
+    expect(await cli("/app", [], app)).toMatchObject({ code: 0 })
+    const shown = await cli("/app", ["--sha", sha], app)
+    expect(shown.code).toBe(1)
+    expect(shown.stdout).toContain("posts/bad.md:2  error  CONTENT_DOCUMENT_FIELDS_INVALID  title: ")
+    expect(shown.stderr).toBe(`2 documents in posts at ${sha}: 1 error, 0 warnings.\n`)
   })
 })
