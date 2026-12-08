@@ -22,8 +22,8 @@ export const renames: readonly RenameRow[] = [
   ...sandboxTaskRenames,
   ...shellRenames,
   ...databaseRenames,
-  ...browserRenames,
   ...scheduleRenames,
+  ...browserRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

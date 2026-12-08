@@ -113,7 +113,12 @@ async function readQuickActionBytes(
     )
   }
   finally {
-    if (!timeoutError) reader.releaseLock()
+    try {
+      if (!timeoutError) reader.releaseLock()
+    }
+    catch {
+      // Releasing the reader must not replace the response error.
+    }
   }
 }
 
