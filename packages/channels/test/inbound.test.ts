@@ -64,6 +64,22 @@ describe("handleChannelWebhook()", () => {
     expect(paid).toHaveBeenCalledOnce()
   })
 
+  it("gives each custom verification attempt a readable request during rotation", async () => {
+    vi.stubEnv("WEBHOOK_SECRET", "old, current")
+    const handler = vi.fn<ChannelHandler>()
+    const verify = vi.fn(async ({ request, secret }: { request: Request, secret: string }) => {
+      return await request.text() === "{}" && secret === "current"
+    })
+    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ secret: "WEBHOOK_SECRET", signature: { verify } }), on: { webhook: handler } })) })
+    const request = new Request("https://app.test/_vitehub/channels/builds", { method: "POST", body: "{}" })
+
+    const response = await handleChannelWebhook("builds", request, { requireSignature: true })
+
+    expect(response.status).toBe(200)
+    expect(verify).toHaveBeenCalledTimes(2)
+    expect(handler).toHaveBeenCalledOnce()
+  })
+
   it("answers 500 when the secret variable is unset", async () => {
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", "")
     useStripeChannel(vi.fn<ChannelHandler>())
@@ -72,6 +88,17 @@ describe("handleChannelWebhook()", () => {
 
     expect(response.status).toBe(500)
     await expect(response.json()).resolves.toMatchObject({ error: { code: "CHANNEL_WEBHOOK_SECRET_UNSET" } })
+  })
+
+  it.each([{ stateScope: "previous" }, { durableState: true }, { ackTimeout: false }] as const)("rejects Agent-only options at runtime: %o", async (options) => {
+    const handler = vi.fn<ChannelHandler>()
+    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ secret: false, ...options }), on: { webhook: handler } })) })
+
+    const response = await handleChannelWebhook("builds", new Request("https://app.test/", { method: "POST", body: "{}" }))
+
+    expect(response.status).toBe(500)
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "CHANNELS_WEBHOOK_NEEDS_AGENT", message: expect.stringContaining(Object.keys(options)[0]!) } })
+    expect(handler).not.toHaveBeenCalled()
   })
 
   it("answers 503 when the handler throws, so the provider sends the delivery again", async () => {
