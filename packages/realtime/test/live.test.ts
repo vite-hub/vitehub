@@ -1,3 +1,4 @@
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { DatabaseSync } from "node:sqlite"
 import type { SQLInputValue } from "node:sqlite"
 
@@ -12,9 +13,15 @@ import { defineRealtimeEditor } from "../src/editor.ts"
 import { createRealtimeYDoc, readRealtimeYDoc } from "../src/document.ts"
 import { readRealtimeStatus } from "../src/layout.ts"
 import { defineRealtime } from "../src/definition.ts"
-import { createRealtimeHandler, refreshRealtimeDocument } from "../src/server.ts"
+import { createRealtimeHandler, useRealtime } from "../src/server.ts"
 import { realtimeRoomKey, resolveRealtimeDefinition } from "../src/internal/server.ts"
 import { FakeSql, appendParagraph, createMemoryAdapter, createStubEditor, createTestServer, nativeSqlCarrier, paragraphs, registryOf, sendAwareness, settle } from "./harness.ts"
+
+async function reseeded(definition: string, id: string): Promise<boolean | string> {
+  const [error, data] = await useRealtime(definition).room(id).refresh()
+  return error ? error.code : data.reseeded
+}
+
 
 const serverMocks = vi.hoisted(() => ({
   resolveWorkspaceStoreTarget: vi.fn(),
@@ -1099,10 +1106,10 @@ describe("adapter seams for live documents", () => {
     const client = await server.connect("page")
     await settle()
 
-    await expect(refreshRealtimeDocument("docs", "missing")).resolves.toBe(false)
-    await expect(refreshRealtimeDocument("docs", "page")).resolves.toBe(false)
+    await expect(reseeded("docs", "missing")).resolves.toBe(false)
+    await expect(reseeded("docs", "page")).resolves.toBe(false)
     memory.write("page", "Agent")
-    await expect(refreshRealtimeDocument("docs", "page")).resolves.toBe(true)
+    await expect(reseeded("docs", "page")).resolves.toBe(true)
     expect(client.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
 
     const fresh = await server.connect("page")
@@ -1111,7 +1118,7 @@ describe("adapter seams for live documents", () => {
     await pace()
     appendParagraph(fresh.doc, "Unsaved")
     memory.write("page", "Agent again")
-    await expect(refreshRealtimeDocument("docs", "page")).resolves.toBe(false)
+    await expect(reseeded("docs", "page")).resolves.toBe(false)
     expect(fresh.closed).toBeUndefined()
     await vi.advanceTimersByTimeAsync(2_000)
     await settle()
@@ -1122,7 +1129,7 @@ describe("adapter seams for live documents", () => {
   it("asks the Durable Object of a document to refresh, and strips the internal header from client requests", async () => {
     const fetch = vi.fn(async (_request: Request) => Response.json({ reseeded: true }))
     const idFromName = vi.fn((name: string) => ({ name }))
-    await expect(refreshRealtimeDocument("content", "posts/2026/hello", { durableObjects: { get: () => ({ fetch }), idFromName } })).resolves.toBe(true)
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: { get: () => ({ fetch }), idFromName } }, () => reseeded("content", "posts/2026/hello"))).resolves.toBe(true)
     expect(idFromName).toHaveBeenCalledWith("server")
     const sent = fetch.mock.calls[0]![0]
     expect(sent.method).toBe("POST")
@@ -1142,7 +1149,7 @@ describe("adapter seams for live documents", () => {
     const scope = globalThis as { __env__?: Record<string, unknown> }
     scope.__env__ = { $DurableObject: { get: () => ({ fetch }), idFromName: (name: string) => ({ name }) } }
     try {
-      await expect(refreshRealtimeDocument("content", "posts/hello")).resolves.toBe(true)
+      await expect(reseeded("content", "posts/hello")).resolves.toBe(true)
       expect(new URL(fetch.mock.calls[0]![0].url).pathname).toBe("/_vitehub/realtime/content/posts/hello")
     }
     finally {
@@ -1159,7 +1166,7 @@ describe("adapter seams for live documents", () => {
     memory.write("page", "Agent")
     const loads = memory.adapter.load.mock.calls.length
     const fetch = vi.fn(async (_request: Request) => Response.json({ reseeded: true }))
-    await expect(refreshRealtimeDocument("docs", "page", { durableObjects: { get: () => ({ fetch }), idFromName: (name: string) => ({ name }) } })).resolves.toBe(true)
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: { get: () => ({ fetch }), idFromName: (name: string) => ({ name }) } }, () => reseeded("docs", "page"))).resolves.toBe(true)
     expect(fetch).toHaveBeenCalledOnce()
     expect(memory.adapter.load.mock.calls.length).toBe(loads)
     expect(client.controls.some(control => control.type === "reset")).toBe(false)
@@ -1172,7 +1179,7 @@ describe("adapter seams for live documents", () => {
       idFromName(name: string) { return { name } }
       get [Symbol.toStringTag]() { return "DurableObjectNamespace" }
     }
-    await expect(refreshRealtimeDocument("docs", "page", { durableObjects: new DurableObjectNamespace() })).resolves.toBe(true)
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: new DurableObjectNamespace() }, () => reseeded("docs", "page"))).resolves.toBe(true)
     expect(fetch).toHaveBeenCalledOnce()
 
     const forward = vi.fn(async (_request: Request) => new Response("forwarded"))

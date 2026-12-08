@@ -55,7 +55,7 @@ describe("hubRealtime", () => {
     const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
     await hook({ root, nitro: { preset: "node" } }, { command: "build" })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true, driver: \"memory\" }\n")
   })
 
   it("filters the resolveId and load hooks to the availability module", async () => {
@@ -141,7 +141,7 @@ describe("hubRealtime", () => {
     })
     const plugins = (config.nitro as { plugins?: string[] }).plugins ?? []
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe('export default { available: true, noticeBase: "/wiki" }\n')
+    expect(hookHandler(plugin.load)(id)).toBe('import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject, noticeBase: "/wiki" }\n')
     const durable = plugins.find(file => file.endsWith("durable-object.mjs"))
     expect(durable).toBeDefined()
     const { readFile } = await import("node:fs/promises")
@@ -303,7 +303,7 @@ describe("hubRealtime", () => {
     expect(await readFile(busPlugin, "utf8")).toContain("closeRealtimeBuses()")
     expect(config.nitro).toMatchObject({ plugins: [busPlugin], features: { websocket: true }, handlers: [expect.objectContaining({ lazy: false })] })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toContain("resolveRealtimeNodeDriver(")
   })
 
   it.each([
@@ -328,7 +328,7 @@ describe("hubRealtime", () => {
     expect(await readFile(join(root, ".vitehub/nitro/realtime/bus.mjs"), "utf8")).toContain(`logRealtimeNodeDriver(${JSON.stringify(expected)}, { namespace: ${namespace}, shared: true })`)
     expect(config.nitro).toMatchObject({ features: { websocket: true }, handlers: [expect.objectContaining({ lazy: false })] })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toContain("resolveRealtimeNodeDriver(")
   })
 
   it.each(["file", "inline"])("shares rooms when Nitro resolves Vercel from %s config", async (source) => {
@@ -532,7 +532,7 @@ describe("hubRealtime", () => {
     const bus = command === "build" && !("driver" in options) && driver === "memory" ? [join(root, ".vitehub/nitro/realtime/bus.mjs")] : []
     expect(config.nitro).toMatchObject({ plugins: [...durable, ...bus, join(root, ".vitehub/nitro/realtime/content-live.mjs")] })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toContain("export default { available: true, driver")
   })
 
   it.each(["netlify", "deno-deploy"])("leaves contributions out without an error on %s", async (preset) => {

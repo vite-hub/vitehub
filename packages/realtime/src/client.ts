@@ -74,13 +74,13 @@ export interface RealtimeRoom {
   /** Runs for each change hint from another browser. Needs `changes: true`. Returns a function that removes it. */
   onChange(listener: (change: RealtimeWorkspaceChange) => void): () => void
   /**
-   * Answers the server's `requestRealtimeRoom()` calls to this room with what `handler` returns, as JSON. A thrown
+   * Answers the server's `useRealtime(name).room(id).request()` calls to this room with what `handler` returns, as JSON. A thrown
    * error, or an answer over 1 MiB, reaches the caller as `REALTIME_ROOM_REFUSED`. One handler at a time: a new one
    * replaces the last. Needs a Definition with `requests: true`. Returns a function that removes it.
    */
   onRequest(handler: RealtimeRequestHandler): () => void
   /**
-   * Runs for each `notifyRealtimeRoom()` call to this room, with the body the server sent. Use it to load data again
+   * Runs for each `useRealtime(name).room(id).notify()` call to this room, with the body the server sent. Use it to load data again
    * that the server changed. Returns a function that removes it.
    */
   onNotice(listener: (body: unknown) => void): () => void

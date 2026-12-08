@@ -303,7 +303,10 @@ export type RealtimeResetReason = "source-changed" | "stale"
 
 export type RealtimeRegistry = Record<string, () => Promise<{ default: RealtimeDefinition }>>
 
-/** The codes that `requestRealtimeRoom()` returns in `[error, undefined]`. */
+/** The codes that `room.notify()`, `room.refresh()`, and `room.people()` return in `[error, undefined]`. */
+export type RealtimeRoomErrorCode = "REALTIME_ROOM_UNREACHABLE" | "REALTIME_UNAVAILABLE"
+
+/** The codes that `room.request()` returns in `[error, undefined]`. */
 export type RealtimeRoomRequestErrorCode =
   | "REALTIME_ROOM_ABORTED"
   | "REALTIME_ROOM_CROWDED"
@@ -346,5 +349,5 @@ export type RealtimeRequestResult<TData> =
  * and how to enable Realtime.
  */
 export type RealtimeAvailability =
-  | { available: true }
+  | { available: true, driver?: "cloudflare" | "memory" | "postgres" | "redis", durableObjects?: () => unknown }
   | { available: false, host?: string, reason: string, fix: string }

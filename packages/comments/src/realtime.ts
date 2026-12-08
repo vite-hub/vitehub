@@ -54,8 +54,8 @@ export function commentsRealtime(
 
 export { commentsChangeNotice }
 
-/** Tells the browsers on the page of a thread that it changed, so they load their threads again. It never throws. */
+/** Tells the browsers on the page of a thread that it changed, so they load their threads again. It never throws, and a failed notice changes nothing. */
 export async function notifyCommentsChange(thread: Pick<CommentThread, "subject">): Promise<void> {
   const realtime = await import("@vite-hub/realtime/server").catch(() => undefined)
-  await realtime?.notifyRealtimeRoom(commentsNoticeDefinition, commentNoticeRoom(thread.subject), commentsChangeNotice)
+  await realtime?.useRealtime(commentsNoticeDefinition).room(commentNoticeRoom(thread.subject)).notify(commentsChangeNotice)
 }

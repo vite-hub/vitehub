@@ -1,3 +1,4 @@
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import * as Y from "yjs"
@@ -6,11 +7,17 @@ import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 
 import { logRealtime } from "../src/log.ts"
 import { encodeWorkspaceChange } from "../src/protocol.ts"
-import { createRealtimeHandler, refreshRealtimeDocument } from "../src/server.ts"
+import { createRealtimeHandler, useRealtime } from "../src/server.ts"
 import { appendParagraph, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, FakeSql, settle } from "./harness.ts"
 
 import type { RealtimeHandlerOptions } from "../src/server.ts"
 import type { RealtimeAuthorizeContext, RealtimeDefinition } from "../src/types.ts"
+
+async function reseeded(definition: string, id: string): Promise<boolean | string> {
+  const [error, data] = await useRealtime(definition).room(id).refresh()
+  return error ? error.code : data.reseeded
+}
+
 
 afterEach(() => {
   setEvlogBridge(undefined)
@@ -255,8 +262,8 @@ describe("Realtime log events: one per failure, and none lost", () => {
       .mockResolvedValueOnce(Response.json({ reseeded: false }))
     const durableObjects = { idFromName: () => ({}), get: () => ({ fetch }) }
 
-    await expect(refreshRealtimeDocument("docs", "page", { durableObjects })).resolves.toBe(false)
-    await expect(refreshRealtimeDocument("docs", "page", { durableObjects })).resolves.toBe(false)
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => reseeded("docs", "page"))).resolves.toBe("REALTIME_ROOM_UNREACHABLE")
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => reseeded("docs", "page"))).resolves.toBe(false)
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(evlog.events.map(event => event.fields.realtime)).toEqual([
       { definition: "docs", room: expect.stringMatching(/^#[0-9a-f]{8}$/), failed: "refresh", status: 500 },
@@ -268,7 +275,7 @@ describe("Realtime log events: one per failure, and none lost", () => {
     const fetch = vi.fn(async (request: Request) => { throw new Error(`Could not fetch ${request.url}`) })
     const durableObjects = { idFromName: () => ({}), get: () => ({ fetch }) }
 
-    await expect(refreshRealtimeDocument("docs", "private-room-refresh", { durableObjects })).resolves.toBe(false)
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => reseeded("docs", "private-room-refresh"))).resolves.toBe("REALTIME_ROOM_UNREACHABLE")
     expect(consoleWarn).toHaveBeenCalledExactlyOnceWith("[vitehub] Realtime could not refresh an open room.", {
       definition: "docs", room: expect.stringMatching(/^#[0-9a-f]{8}$/), failed: "refresh",
     })
@@ -286,7 +293,7 @@ describe("Realtime log events: one per failure, and none lost", () => {
     hooks.open(client)
     await settle()
     publish.mockClear().mockRejectedValue(new Error("Bus unavailable"))
-    await expect(refreshRealtimeDocument("docs", token)).resolves.toBe(false)
+    await expect(reseeded("docs", token)).resolves.toBe(false)
     const failures = evlog.events.filter(event => (event.fields.realtime as { failed: string }).failed === "bus-publish")
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ type: "refresh" }))
     expect(failures).not.toHaveLength(0)

@@ -207,6 +207,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
   let inspectionDriver: RealtimeInspectionDriver = options.driver ?? "auto"
   let inspectionContributed: DiscoveredRealtimeDefinition[] = []
   let hasRoomDriver = false
+  let availableDriver: RealtimeContributionContext["driver"] | undefined
   let noticeBase = ""
   const databaseImport = options.databaseImport ?? "@vite-hub/database/runtime/registry"
   let databasePlugin: DatabaseVitePlugin | undefined
@@ -287,6 +288,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
             : driver !== "auto" ? (node ? "memory" : undefined)
               : !build || nodeDriver ? "memory" : undefined
       hasRoomDriver = Boolean(available)
+      availableDriver = available
       const contribution = available && options.contribute
         ? await options.contribute({ driver: available, directory, projectRoot: root, serverDirs })
         : undefined
@@ -377,7 +379,21 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       filter: { id: /^\0#vitehub\/realtime\/availability$/ },
       handler(id) {
         if (id === resolvedRealtimeAvailabilityId) {
-          return hasRoomDriver ? `export default { available: true${noticeBase ? `, noticeBase: ${JSON.stringify(noticeBase)}` : ""} }\n` : `export default ${JSON.stringify(unavailable)}\n`
+          if (!hasRoomDriver) return `export default ${JSON.stringify(unavailable)}\n`
+          const base = noticeBase ? `, noticeBase: ${JSON.stringify(noticeBase)}` : ""
+          if (availableDriver === "cloudflare") {
+            return `import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject${base} }\n`
+          }
+          if (handlerFiles?.nodeDriver) {
+            const choice = `{ database: ${handlerFiles.postgres}, shared: ${handlerFiles.shared} }`
+            return [
+              `import { resolveRealtimeNodeDriver } from ${JSON.stringify(`${importBase}/bus`)}`,
+              `const driver = (() => { try { return resolveRealtimeNodeDriver(${JSON.stringify(handlerFiles.nodeDriver)}, ${choice}).driver } catch { return "memory" } })()`,
+              `export default { available: true, driver${base} }`,
+              "",
+            ].join("\n")
+          }
+          return `export default { available: true, driver: "memory"${base} }\n`
         }
       },
     },

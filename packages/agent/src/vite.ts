@@ -3940,7 +3940,7 @@ export type { AgentHostRoute } from './host-routes-vite.ts'
 
 /**
  * The Realtime Definition of page rooms, for `hubRealtime({ contribute })`: a presence room per page, which takes
- * requests, so the `page()` Capability can ask the page through `requestRealtimeRoom()`. vite-hub adds it when the app
+ * requests, so the `page()` Capability can ask the page through `useRealtime(name).room(id).request()`. vite-hub adds it when the app
  * has Agents and Realtime.
  */
 export async function contributeAgentPageRealtime(context: { directory: string }): Promise<{ definitions: Array<{ handler: string, name: string }> }> {

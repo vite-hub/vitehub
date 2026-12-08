@@ -106,7 +106,7 @@ The server answered with an error that names no Realtime code, or the network re
 
 ## Room request errors
 
-`requestRealtimeRoom()` returns them as `[error, undefined]`. It never throws.
+`room.request()` returns them as `[error, undefined]`. It never throws.
 
 ### REALTIME_ROOM_ABORTED
 
@@ -134,7 +134,15 @@ The Realtime Definition does not take requests. Define it with `defineRealtime({
 
 ### REALTIME_ROOM_TIMEOUT
 
-The browser did not answer in `timeout` milliseconds, 30 seconds by default.
+The browser did not answer in `timeout`, `"30s"` by default.
+
+### REALTIME_ROOM_UNREACHABLE
+
+`notify()`, `refresh()`, or `people()` could not reach the Durable Object that holds the rooms. `error.data.status` has the HTTP status when there is one.
+
+### REALTIME_UNAVAILABLE
+
+This build has no Realtime room driver, so no room can open. Call `isRealtimeAvailable()` to turn off features that need rooms.
 
 ## Room errors
 
