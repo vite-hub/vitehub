@@ -5,13 +5,14 @@ import type { Result } from "@vite-hub/runtime"
 import {
   createBrowser,
   defineBrowser,
-  type BrowserRunResult,
   type BrowserSessionRef,
+  runBrowser,
   runBrowserContent,
+  useBrowser,
 } from "../src/index.ts"
 import { playwright, type PlaywrightClient } from "../src/controllers/playwright.ts"
-import { cloudflareBrowser } from "../src/providers/cloudflare.ts"
-import { localBrowser } from "../src/providers/local.ts"
+import { cloudflareBrowser } from "../src/drivers/cloudflare.ts"
+import { localBrowser } from "../src/drivers/local.ts"
 import { hubBrowser } from "../src/vite.ts"
 
 describe("published Browser types", () => {
@@ -28,21 +29,35 @@ describe("published Browser types", () => {
   it("types provider-neutral Browser Definition actions", () => {
     defineBrowser({ handler: async (input: { url: string }, { browser }) => {
       expectTypeOf(browser.content(input.url)).resolves.toEqualTypeOf<string>()
-      expectTypeOf(browser.run("screenshot", input)).resolves.toEqualTypeOf<Response>()
+      // @ts-expect-error `browser.run()` was removed. Use `useBrowser()`.
+      void browser.run("screenshot", input)
       expectTypeOf(browser.open()).resolves.toEqualTypeOf<import("../src/types.ts").BrowserPageSession>()
       return input.url
     } })
   })
 
   it("types Browser actions", () => {
-    expectTypeOf(runBrowserContent("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED">>()
-    expectTypeOf(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED">>()
+    expectTypeOf(runBrowserContent("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
     // @ts-expect-error The formats are "html" and "markdown".
     void runBrowserContent("https://example.com", { format: "pdf" })
+    const browser = useBrowser()
+    expectTypeOf(browser.screenshot("https://example.com")).resolves.toEqualTypeOf<Result<Uint8Array<ArrayBuffer>, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.pdf({ url: "https://example.com" })).resolves.toEqualTypeOf<Result<Uint8Array<ArrayBuffer>, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.links("https://example.com")).resolves.toEqualTypeOf<Result<string[], "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.markdown("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.json("https://example.com")).resolves.toEqualTypeOf<Result<unknown, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
   })
 
-  it("types Browser Definition responses", () => {
-    expectTypeOf<BrowserRunResult>().toEqualTypeOf<Response>()
+  it("returns binary data that a Response accepts", async () => {
+    const [, png] = await useBrowser().screenshot("https://example.com")
+    const [, pdf] = await useBrowser().pdf("https://example.com")
+    if (png && pdf) expectTypeOf([new Response(png), new Response(pdf)]).toEqualTypeOf<Response[]>()
+  })
+
+  it("types runBrowser errors", () => {
+    const name: string = "page"
+    expectTypeOf(runBrowser(name)).resolves.toEqualTypeOf<Result<unknown, "BROWSER_DEFINITION_NOT_FOUND" | "BROWSER_RUN_FAILED" | "BROWSER_UNAVAILABLE">>()
   })
 
   it("returns opaque refs and a Vite plugin", async () => {

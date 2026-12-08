@@ -141,7 +141,6 @@ it("skips the Content route for defineContent({ route: false, ... })", async () 
   const generated = await generatedRoutes({
     "server/content.ts": [
       "import { defineContent, documents, image, optional, type DocumentComponent } from 'vite-hub/content'",
-      "import cms from 'vite-hub/cms'",
       "import { guideFields, guidePath } from '../shared/guide'",
       "import { isEditor } from './utils/editors'",
       "",
@@ -150,7 +149,6 @@ it("skips the Content route for defineContent({ route: false, ... })", async () 
       "",
       "export default defineContent({",
       "  route: false,",
-      "  extends: cms,",
       "  collections: {",
       "    en: documents({ path: 'content/en/**/*.md', fields, components, label: 'English', url: ({ id }) => guidePath(id) }),",
       "    es: documents({ path: 'content/es/**/*.md', fields, components, label: 'Español', url: ({ id }) => `/es${guidePath(id)}` }),",
@@ -190,11 +188,11 @@ it.each([true, false])("sends the pages of a push to the prewarm Queue when the 
       expect(queues).toEqual([])
       return
     }
-    expect(webhook).toContain("defineContentGitHubWebhookHandler(content, { prewarm: job => dynamicQueue.send(\"vitehub-content-prewarm\", job) })")
-    expect(webhook).toContain("import { dynamicQueue } from \"vite-hub/queue\"")
+    expect(webhook).toContain("defineContentGitHubWebhookHandler(content, { prewarm: job => useQueue(\"vitehub-content-prewarm\").send(job) })")
+    expect(webhook).toContain("import { useQueue } from \"vite-hub/queue\"")
     const module = join(projectRoot, ".vitehub/content/prewarm-queue.mjs")
     expect(queues).toEqual([{ name: "vitehub-content-prewarm", definition: { module }, reason: expect.stringContaining("GitHub push") }])
-    expect(await readFile(module, "utf8")).toContain("export default defineQueue({ handler: job => prewarmContentPage(content, job.payload) })")
+    expect(await readFile(module, "utf8")).toContain("export default defineQueue({ run: job => prewarmContentPage(content, job.payload) })")
   }
   finally {
     await rm(projectRoot, { recursive: true, force: true })

@@ -16,6 +16,7 @@ vi.mock("@vite-hub/netlify-blobs-runtime", () => ({
   getStore: () => netlify,
 }))
 
+import { AbortMultipartUploadCommand, CreateMultipartUploadCommand, S3Client } from "@aws-sdk/client-s3"
 import { BlobError, BlobPreconditionFailedError } from "@vercel/blob"
 
 import { blobDocument } from "../../realtime/src/blob-document.ts"
@@ -53,15 +54,15 @@ describe("put() with a condition on fs", () => {
   it("writes with the current ETag and returns BLOB_CONFLICT with an old one", async () => {
     const storage = await fsStorage()
     const [, first] = await storage.put("notes.md", "one")
-    const [, second] = await storage.put("notes.md", "two", { ifMatch: first!.httpEtag })
-    expect(second?.httpEtag).not.toBe(first?.httpEtag)
+    const [, second] = await storage.put("notes.md", "two", { ifMatch: first!.etag })
+    expect(second?.etag).not.toBe(first?.etag)
 
-    const [conflict, object] = await storage.put("notes.md", "three", { ifMatch: first!.httpEtag })
+    const [conflict, object] = await storage.put("notes.md", "three", { ifMatch: first!.etag })
     expect(object).toBeUndefined()
     expect(conflict).toMatchObject({ code: "BLOB_CONFLICT", why: expect.stringContaining("ifMatch") })
     expect(await text(storage, "notes.md")).toBe("two")
 
-    const [missing] = await storage.put("gone.md", "x", { ifMatch: first!.httpEtag })
+    const [missing] = await storage.put("gone.md", "x", { ifMatch: first!.etag })
     expect(missing?.code).toBe("BLOB_CONFLICT")
     expect((await storage.head("gone.md"))[1]).toBeNull()
   })
@@ -78,7 +79,7 @@ describe("put() with a condition on fs", () => {
   it("lets one of two writes with the same ETag win", async () => {
     const storage = await fsStorage()
     const [, object] = await storage.put("counter.txt", "0")
-    const results = await Promise.all(["a", "b", "c"].map(body => storage.put("counter.txt", body, { ifMatch: object!.httpEtag })))
+    const results = await Promise.all(["a", "b", "c"].map(body => storage.put("counter.txt", body, { ifMatch: object!.etag })))
     expect(results.filter(([error]) => !error)).toHaveLength(1)
     expect(results.filter(([error]) => error?.code === "BLOB_CONFLICT")).toHaveLength(2)
   })
@@ -101,7 +102,7 @@ describe("put() with a condition on fs", () => {
         controller.close()
       },
     }, { highWaterMark: 0 })
-    const writing = storage.put("target.txt", stream, { ifMatch: original!.httpEtag })
+    const writing = storage.put("target.txt", stream, { ifMatch: original!.etag })
     await pulling
     let completed = false
     const changing = (mutation === "copy"
@@ -140,7 +141,7 @@ describe("put() with a condition on fs", () => {
 })
 
 describe("put() condition checks", () => {
-  it("throws BLOB_PUT_CONDITION_UNSUPPORTED for a driver without putIf", async () => {
+  it("returns BLOB_OPERATION_UNSUPPORTED for a driver without putIf", async () => {
     const driver: BlobDriverAdapter<object> = {
       name: "custom",
       options: {},
@@ -148,11 +149,11 @@ describe("put() condition checks", () => {
       get: async () => null,
       getArrayBuffer: async () => null,
       head: async () => null,
-      list: async () => ({ blobs: [], hasMore: false }),
+      list: async () => ({ cursor: null, folders: [], items: [] }),
       put: vi.fn(),
     }
     const custom = createBlobStorage(driver, "default", { images: false })
-    await expect(custom.put("a.txt", "a", { overwrite: false })).rejects.toMatchObject({ code: "BLOB_PUT_CONDITION_UNSUPPORTED", message: expect.stringContaining("\"custom\"") })
+    expect((await custom.put("a.txt", "a", { overwrite: false }))[0]).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "custom", operation: "createOnly" } })
     expect(driver.put).not.toHaveBeenCalled()
   })
 
@@ -171,7 +172,7 @@ describe("put() with a condition on Cloudflare R2", () => {
     vi.stubGlobal("BUCKET", { put })
     const storage = createBlobStorage(createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" }), "default", { images: false })
 
-    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ httpEtag: "\"new\"" })
+    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ etag: "\"new\"" })
     expect(put).toHaveBeenLastCalledWith("a.txt", "a", expect.objectContaining({ onlyIf: { etagMatches: "current" } }))
 
     const [conflict] = await storage.put("a.txt", "a", { ifMatch: "\"old\"" })
@@ -203,6 +204,25 @@ describe("put() with a condition through the runtime blob export on Cloudflare",
   })
 })
 
+it("creates and resumes multipart uploads through the runtime R2 HTTP adapter", async () => {
+  const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async () => ({ UploadId: "http-upload" }))
+  setBlobRuntimeConfig({ store: { accessKeyId: "test-key", accountId: "test-account", binding: "BLOB", bucketName: "assets", driver: "cloudflare", remote: true, secretAccessKey: "test-secret" } })
+  try {
+    expect(blob.capabilities.multipart).toBe(true)
+    const [createError, upload] = await blob.createMultipartUpload("a.txt")
+    expect(createError).toBeUndefined()
+    expect(upload?.uploadId).toBe("http-upload")
+    const [resumeError, resumed] = await blob.resumeMultipartUpload("a.txt", "http-upload")
+    expect(resumeError).toBeUndefined()
+    expect(await resumed?.abort()).toEqual([undefined, undefined])
+    expect(send.mock.calls.map(([command]) => command.constructor)).toEqual([CreateMultipartUploadCommand, AbortMultipartUploadCommand])
+  }
+  finally {
+    send.mockRestore()
+    setBlobRuntimeConfig(undefined)
+  }
+})
+
 describe("put() with a condition through files-sdk", () => {
   function filesStorage(conditional: { create: boolean, replace: boolean }) {
     const upload = vi.fn(async (key: string, _body: unknown, options: { condition?: { type: string, etag?: string } }) => {
@@ -223,7 +243,7 @@ describe("put() with a condition through files-sdk", () => {
   it("passes the condition with a bare ETag and maps Conflict to BLOB_CONFLICT", async () => {
     const { storage, upload } = filesStorage({ create: true, replace: true })
     const [, object] = await storage.put("a.txt", new Blob(["a"]).stream(), { ifMatch: "\"current\"" })
-    expect(object).toMatchObject({ httpEtag: "next" })
+    expect(object).toMatchObject({ etag: "next" })
     expect(upload).toHaveBeenLastCalledWith("a.txt", expect.any(ArrayBuffer), expect.objectContaining({ condition: { etag: "current", type: "replace" } }))
 
     const [conflict] = await storage.put("a.txt", "a", { ifMatch: "old" })
@@ -239,9 +259,9 @@ describe("put() with a condition through files-sdk", () => {
     expect((await storage.put("a.txt", "a", { ifMatch: "current" }))[0]?.code).toBe("BLOB_OPERATION_FAILED")
   })
 
-  it("throws BLOB_PUT_CONDITION_UNSUPPORTED when the adapter cannot check the condition", async () => {
+  it("returns BLOB_OPERATION_UNSUPPORTED when the adapter cannot check the condition", async () => {
     const { storage, upload } = filesStorage({ create: false, replace: false })
-    await expect(storage.put("a.txt", "a", { overwrite: false })).rejects.toMatchObject({ code: "BLOB_PUT_CONDITION_UNSUPPORTED" })
+    expect((await storage.put("a.txt", "a", { overwrite: false }))[0]).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "createOnly" } })
     expect(upload).not.toHaveBeenCalled()
   })
 })
@@ -250,7 +270,7 @@ describe("put() with a condition on Netlify Blobs", () => {
   it("sends onlyIfMatch and onlyIfNew, and returns BLOB_CONFLICT for an unmodified entry", async () => {
     const storage = createBlobStorage(createNetlifyDriver({ driver: "netlify-blobs", name: "store", siteID: "site", token: "token" }), "default", { images: false })
     netlify.set.mockResolvedValueOnce({ etag: "\"next\"", modified: true })
-    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ httpEtag: "\"next\"" })
+    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ etag: "\"next\"" })
     expect(netlify.set).toHaveBeenLastCalledWith("a.txt", "a", expect.objectContaining({ onlyIfMatch: "\"current\"" }))
 
     netlify.set.mockResolvedValueOnce({ modified: false })
@@ -267,7 +287,7 @@ describe("put() with a condition on Vercel Blob", () => {
     const storage = createBlobStorage(createVercelDriver({ access: "private", allowOverwrite: false, driver: "vercel", token: "token" }), "default", { images: false })
     vercel.put.mockResolvedValueOnce(object)
     const [, written] = await storage.put("a.txt", "a", { ifMatch: "\"current\"" })
-    expect(written satisfies BlobObject | undefined).toMatchObject({ httpEtag: "\"next\"" })
+    expect(written satisfies BlobObject | undefined).toMatchObject({ etag: "\"next\"" })
     expect(vercel.put).toHaveBeenLastCalledWith("a.txt", "a", expect.objectContaining({ allowOverwrite: true, ifMatch: "\"current\"" }))
 
     vercel.put.mockRejectedValueOnce(new BlobPreconditionFailedError())

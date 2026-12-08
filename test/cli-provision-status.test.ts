@@ -101,7 +101,7 @@ describe("Vercel Blob provision status", () => {
 
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1))
     const diagnostic = stderr.write.mock.calls.map(([chunk]) => String(chunk)).join("")
-    expect(diagnostic).toContain("BLOB_R0020")
+    expect(diagnostic).toContain("BLOB_VERCEL_STORE_ENVIRONMENTS_MISSING")
     expect(diagnostic).toContain("without all required environments")
     expect(diagnostic).not.toContain("secret-token")
     expect(stdout.write).not.toHaveBeenCalled()

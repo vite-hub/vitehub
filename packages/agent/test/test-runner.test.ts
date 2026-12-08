@@ -13,7 +13,7 @@ const workflowMock = vi.hoisted(() => {
 })
 
 vi.mock("@vite-hub/workflow", () => ({
-  createWorkflow: workflowMock.create,
+  useWorkflow: workflowMock.create,
 }))
 
 vi.mock("@vite-hub/workflow/runtime/state", () => ({

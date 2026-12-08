@@ -70,8 +70,9 @@ async function setup() {
     await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: [id!, "t-ada", user!, role!, now] })
   }
   const app = (await createConsoleProjectStore(db as ConsoleDatabase, consoleSecret, "t-ada").create({ url: "https://app.example.com", createdBy: "u-ada" }))!
+  const request = new Request(`${origin}/api/operations`)
   const as = (id: string, name: string) => (operation: string, input: Record<string, unknown> = {}, surface: "cli" | "console" | "mcp" = "mcp") =>
-    runConsoleOperation(operation, { id: app.id, ...input }, { identity: { team: "t-ada", user: consoleCallerUser({ email: `${name.toLowerCase()}@example.com`, id, name }) }, origin, surface })
+    runConsoleOperation(operation, { id: app.id, ...input }, { identity: { team: "t-ada", user: consoleCallerUser({ email: `${name.toLowerCase()}@example.com`, id, name }) }, request, surface })
   return { ada: as("u-ada", "Ada"), bob: as("u-bob", "Bob") }
 }
 

@@ -206,8 +206,8 @@ describe("hourly check without a webhook", () => {
     const atHead = new Promise<void>((resolve) => { reached = resolve })
     paused = new Promise<void>((resolve) => { resume = resolve })
     registerContentKV({
-      async get<T>(key: string) {
-        const result = await kv.get<T>(key)
+      async get(key: string) {
+        const result = await kv.get(key)
         const gate = key === "content:head:docs" ? paused : undefined
         if (gate) {
           paused = undefined
@@ -429,7 +429,7 @@ describe("prewarm after a push", () => {
     expect(job).toMatchObject({ sha: second, key: "guide.md" })
 
     registerContentKV({
-      get: <T>(key: string) => key === "content:head:docs" ? Promise.resolve([null, stale[1] as T] as const) : kv.get<T>(key),
+      get: (key: string) => key === "content:head:docs" ? Promise.resolve([null, stale[1]] as const) : kv.get(key),
       set: (key, value) => kv.set(key, value),
     })
     await expect(prewarmContentPage(consumer, job!)).rejects.toMatchObject({ code: "CONTENT_PREWARM_HEAD_NOT_VISIBLE" })

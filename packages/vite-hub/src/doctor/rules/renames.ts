@@ -1,0 +1,269 @@
+import { durationText, renames } from "@vite-hub/internal/renames"
+import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
+import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
+
+import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, parentOf, propertyName, unwrap } from "../ast.ts"
+import type { Resolver } from "../ast.ts"
+import { diagnostics } from "../diagnostics.ts"
+
+function rowsOf<K extends RenameRow["kind"]>(kind: K): Extract<RenameRow, { kind: K }>[] {
+  return renames.filter((row): row is Extract<RenameRow, { kind: K }> => row.kind === kind)
+}
+
+const removedExports = rowsOf("removed-export")
+const optionRows = [...rowsOf("removed-option"), ...rowsOf("renamed-option")]
+const durationRows = rowsOf("number-duration")
+const resultFieldRows = rowsOf("renamed-result-field")
+const errorCodeRows = new Map(rowsOf("renamed-error-code").map(row => [row.from, row]))
+const methodRows = rowsOf("renamed-method")
+const removedMethodRows = rowsOf("removed-method")
+const contextFieldRows = rowsOf("context-field")
+
+function importedName(specifier: unknown): string | undefined {
+  return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
+}
+
+function reportRemovedExport(ctx: RuleContext, row: RemovedExport, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${/^[A-Z]/.test(row.name) ? row.name : `${row.name}()`}\` no longer exists in \`vite-hub/${row.module}\`.`,
+    fix: row.fix,
+  }), { range: ctx.range(node) })
+}
+
+export function checkRemovedImports(ctx: RuleContext, module: string, specifiers: unknown[]): void {
+  for (const specifier of specifiers) {
+    const name = importedName(specifier)
+    const row = removedExports.find(entry => entry.module === module && entry.name === name)
+    if (row) reportRemovedExport(ctx, row, specifier)
+  }
+}
+
+export function checkRemovedCall(ctx: RuleContext, r: Resolver, node: unknown): boolean {
+  const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+  if (!isIdentifier(callee) || r.binding(callee)) return false
+  const row = removedExports.find(entry => entry.name === callee.name)
+  if (!row) return false
+  reportRemovedExport(ctx, row, node)
+  return true
+}
+
+function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, property: unknown): void {
+  if (row.kind === "renamed-option") {
+    ctx.report(diagnostics.VHUB0033({
+      why: `\`${row.call}()\` no longer reads \`${row.from}\`. ViteHub ignores it.`,
+      fix: `Rename \`${row.from}\` to \`${row.to}\`.`,
+    }), { range: ctx.range(property) })
+    return
+  }
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${row.call}()\` no longer reads \`${row.name}\`. ViteHub ignores it.`,
+    fix: row.fix,
+  }), { range: ctx.range(property) })
+}
+
+export function checkOptions(ctx: RuleContext, module: string, call: string, args: unknown[]): void {
+  for (const row of optionRows) {
+    if (row.module !== module || row.call !== call) continue
+    const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
+    const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
+    if (property) reportOption(ctx, row, property)
+  }
+}
+
+function reportDuration(ctx: RuleContext, row: NumberDuration, node: unknown, value: number): void {
+  const text = durationText(value, row.unit)
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${row.call}()\` no longer takes the number ${value}. A duration is a string such as \`"30s"\`.`,
+    fix: `Write \`${row.wrap ? `{ ${row.wrap}: "${text}" }` : `"${text}"`}\` instead of \`${value}\`. The old unit was ${row.unit === "ms" ? "milliseconds" : "seconds"}.`,
+  }), { range: ctx.range(node) })
+}
+
+function optionCall(resolver: Resolver, handler: unknown, keys: readonly string[]): { module: string, name: string } | undefined {
+  const property = parentOf(handler)
+  if (property?.type !== "Property" || !keys.includes(propertyName(property) ?? "") || property.value !== handler) return undefined
+  const options = parentOf(property)
+  const call = parentOf(options)
+  if (!isNodeType(options, "ObjectExpression") || callArguments(call)[0] !== options) return undefined
+  const entry = resolver.callee(call)
+  return entry && entry.path.length === 0 ? entry : undefined
+}
+
+function isWorkflowStep(resolver: Resolver, receiver: unknown): boolean {
+  const binding = resolver.binding(receiver)
+  const handler = binding?.declaration
+  if (!handler || !Array.isArray(handler.params)) return false
+  const parameter = handler.params[1]
+  if (!isIdentifier(parameter) || resolver.binding(parameter) !== binding) return false
+  const entry = optionCall(resolver, handler, ["run"])
+  return entry?.module === "workflow" && entry.name === "defineWorkflow"
+}
+
+function contextRows(resolver: Resolver, handler: unknown): ContextField[] {
+  return contextFieldRows.filter((row) => {
+    const keys = [row.option, ...optionRows.flatMap(entry => entry.kind === "renamed-option" && entry.module === row.module && entry.call === row.call && entry.to === row.option ? [entry.from] : [])]
+    const entry = optionCall(resolver, handler, keys)
+    return entry?.module === row.module && entry.name === row.call
+  })
+}
+
+function reportContextField(ctx: RuleContext, row: ContextField, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `The context of \`${row.call}({ ${row.option} })\` in \`vite-hub/${row.module}\` no longer has \`${row.from}\`.`,
+    fix: row.fix,
+  }), { range: ctx.range(node) })
+}
+
+export function contextFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
+  return {
+    MemberExpression(node) {
+      if (!isNodeType(node, "MemberExpression") || node.computed === true || !isIdentifier(node.object) || !isIdentifier(node.property)) return
+      const binding = r.binding(node.object)
+      const handler = binding?.declaration
+      const parameter = Array.isArray(handler?.params) ? handler.params[0] : undefined
+      if (!isIdentifier(parameter) || r.binding(parameter) !== binding) return
+      const property = node.property.name
+      const row = contextRows(r, handler).find(entry => entry.from === property)
+      if (row) reportContextField(ctx, row, node.property)
+    },
+    Property(node) {
+      const pattern = parentOf(node)
+      const handler = parentOf(pattern)
+      if (!isNodeType(pattern, "ObjectPattern") || !Array.isArray(handler?.params) || handler.params[0] !== pattern) return
+      const row = contextRows(r, handler).find(entry => entry.from === propertyName(node))
+      if (row && isNode(node)) reportContextField(ctx, row, node.key)
+    },
+  }
+}
+
+function checkImportedFunctionDuration(ctx: RuleContext, resolver: Resolver, node: unknown): void {
+  const entry = resolver.callee(node)
+  if (!entry || entry.path.length > 0) return
+  for (const row of durationRows) {
+    if (row.module !== entry.module || row.call !== entry.name) continue
+    const argument = callArguments(node)[row.argument]
+    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
+    if (value !== undefined) reportDuration(ctx, row, argument, value)
+  }
+}
+
+export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, imports: (module: string) => boolean, node: unknown): void {
+  const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+  if (isIdentifier(callee)) return checkImportedFunctionDuration(ctx, resolver, node)
+  if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !isIdentifier(callee.object)) return
+  for (const row of durationRows) {
+    const receiver = row.module === "workflow" && row.call.startsWith("step.")
+      ? isWorkflowStep(resolver, callee.object) && "step"
+      : imports(row.module) && callee.object.name
+    if (!receiver || row.call !== `${receiver}.${callee.property.name}`) continue
+    const argument = callArguments(node)[row.argument]
+    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
+    if (value !== undefined) reportDuration(ctx, row, argument, value)
+  }
+}
+
+export function checkErrorCode(ctx: RuleContext, node: unknown): void {
+  if (!isNodeType(node, "Literal") || typeof node.value !== "string") return
+  const row = errorCodeRows.get(node.value)
+  if (!row) return
+  const codes = row.to.map(code => `\`${code}\``).join(", ")
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`vite-hub/${row.module}\` no longer returns or throws \`${row.from}\`.`,
+    fix: row.to.length === 1 ? `Compare with ${codes}.` : `Compare with the code for this case: ${codes}.`,
+  }), { range: ctx.range(node) })
+}
+
+function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
+  const awaited = unwrap(init)
+  const call = unwrap(isNodeType(awaited, "AwaitExpression") ? awaited.argument : awaited)
+  if (!isNodeType(call, "CallExpression")) return []
+  const callee = unwrap(call.callee)
+  if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property)) return []
+  const method = callee.property.name
+  const entry = isNodeType(unwrap(callee.object), "CallExpression") ? r.callee(callee.object) : r.reference(callee.object)
+  if (!entry || entry.path.length > 0) return []
+  return resultFieldRows.filter(row => row.module === entry.module && row.use === entry.name && row.calls.includes(method))
+}
+
+export function resultFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
+  return {
+    MemberExpression(node) {
+      if (!isNodeType(node, "MemberExpression") || node.computed === true || !isIdentifier(node.object) || !isIdentifier(node.property)) return
+      const binding = r.binding(node.object)
+      const declaration = binding?.declaration
+      if (!isNodeType(declaration, "VariableDeclarator") || !isNodeType(declaration.id, "ArrayPattern") || !Array.isArray(declaration.id.elements)) return
+      const result = declaration.id.elements[1]
+      if (!isIdentifier(result) || r.binding(result) !== binding) return
+      const property = node.property.name
+      const row = resultRowOf(r, declaration.init).find(entry => entry.from === property)
+      if (!row) return
+      ctx.report(diagnostics.VHUB0033({
+        why: `The result of \`${row.use}()\` (${row.calls.map(call => `\`${call}()\``).join(", ")}) no longer has \`${row.from}\`.`,
+        fix: `Read \`${row.to}\` instead of \`${row.from}\`.`,
+      }), { range: ctx.range(node.property) })
+    },
+  }
+}
+
+function reportMethod(ctx: RuleContext, row: RenamedMethod, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${row.receiver}.${row.from}()\` of \`vite-hub/${row.module}\` is now \`${row.receiver}.${row.to}()\`. ViteHub no longer calls \`${row.from}\`.`,
+    fix: `Rename \`${row.receiver}.${row.from}\` to \`${row.receiver}.${row.to}\`.`,
+  }), { range: ctx.range(node) })
+}
+
+function memberName(node: unknown): string | undefined {
+  return isNodeType(node, "MemberExpression") && node.computed !== true && isIdentifier(node.property) ? node.property.name : undefined
+}
+
+function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${row.receiver}.${row.name}()\` no longer exists in \`vite-hub/${row.module}\`.`,
+    fix: row.fix,
+  }), { range: ctx.range(node) })
+}
+
+function isDefinitionHandler(r: Resolver, handler: unknown, row: RemovedMethod): boolean {
+  const property = parentOf(handler)
+  if (!isNodeType(property, "Property") || propertyName(property) !== "handler" || property.value !== handler) return false
+  const options = parentOf(property)
+  const call = parentOf(options)
+  if (!isNodeType(options, "ObjectExpression") || !isNodeType(call, "CallExpression") || !Array.isArray(call.arguments) || call.arguments[0] !== options) return false
+  const entry = r.callee(call)
+  return entry?.module === row.module && entry.name === row.definition && entry.path.length === 0
+}
+
+function isContextReceiver(r: Resolver, row: RemovedMethod, object: unknown): boolean {
+  const member = isNodeType(object, "MemberExpression") && memberName(object) === row.receiver ? unwrap(object.object) : undefined
+  const identifier = member ?? object
+  if (!isIdentifier(identifier)) return false
+  const handler = r.binding(identifier)?.declaration
+  const context = isNode(handler) && Array.isArray(handler.params) ? handler.params[1] : undefined
+  const bound = member
+    ? isIdentifier(context, identifier.name)
+    : isNodeType(context, "ObjectPattern") && Array.isArray(context.properties)
+      && context.properties.some(property => propertyName(property) === row.receiver && isNode(property) && isIdentifier(property.value, identifier.name))
+  return bound && isDefinitionHandler(r, handler, row)
+}
+
+export function renamedMethodVisitors(ctx: RuleContext, r: Resolver, imports: (module: string) => boolean): ScriptVisitor {
+  const rows = methodRows.filter(row => imports(row.module))
+  const removed = removedMethodRows.filter(row => imports(row.module))
+  return {
+    CallExpression(node) {
+      const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+      if (!isNodeType(callee, "MemberExpression")) return
+      const method = memberName(callee)
+      const row = rows.find(entry => entry.receiver === memberName(unwrap(callee.object)) && entry.from === method)
+      if (row) reportMethod(ctx, row, callee.property)
+      const gone = removed.find(entry => entry.name === method && isContextReceiver(r, entry, unwrap(callee.object)))
+      if (gone) reportRemovedMethod(ctx, gone, callee.property)
+    },
+    Property(node) {
+      const object = parentOf(node)
+      const owner = parentOf(object)
+      if (!isNodeType(object, "ObjectExpression") || owner?.type !== "Property" || propertyName(owner) === undefined) return
+      const row = rows.find(entry => entry.receiver === propertyName(owner) && entry.from === propertyName(node))
+      if (row && isNode(node)) reportMethod(ctx, row, node.key)
+    },
+  }
+}

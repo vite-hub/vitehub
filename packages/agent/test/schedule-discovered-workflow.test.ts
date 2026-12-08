@@ -40,10 +40,10 @@ it.each([
       "import { defineSchedule } from '@vite-hub/schedule'",
       "import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from '@vite-hub/workflow/runtime/state'",
       "import reporter from '../agents/reporter/index'",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: async () => {",
+      "export default defineSchedule({ cron: '0 9 * * *', run: async () => {",
       "  const calls = []",
       "  setWorkflowRuntimeConfig({ driver: 'cloudflare' })",
-      "  setWorkflowRuntimeRegistry({ reporter: async () => ({ handler: () => { throw new Error('The discovered Workflow must dispatch to the provider') } }) })",
+      "  setWorkflowRuntimeRegistry({ reporter: async () => ({ run: () => { throw new Error('The discovered Workflow must dispatch to the provider') } }) })",
       "  try {",
       "    const result = await startAgentInvocation(reporter, { runtime: 'cloudflare', memo: (_key, create) => create(), waitUntil: () => {}, cloudflare: { env: {",
       "      WORKFLOW_7265706F72746572: { createBatch: async (batch) => { calls.push(...batch); return batch.map(({ id }) => ({ id })) } },",
@@ -60,7 +60,7 @@ it.each([
     await bundleEsmEntry(retained.resolve(schedule), output, { format: "esm", packages: "external", platform: "node", rootDir: root })
     await rm(join(root, "server"), { recursive: true })
     const built = await import(/* @vite-ignore */ pathToFileURL(output).href)
-    await expect(built.default.handler()).resolves.toMatchObject({
+    await expect(built.default.run()).resolves.toMatchObject({
       result: { id: expect.any(String) },
       calls: [{ id: expect.any(String), params: { agentIdentity: { name: "reporter", workspace: "reporter" }, input: { prompt: "Write the report." } } }],
     })

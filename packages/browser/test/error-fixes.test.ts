@@ -20,9 +20,10 @@ it("names the binding option when the Browser binding is not a Cloudflare bindin
   }))
 })
 
-it("names the engine option when the Browser engine is unknown", () => {
-  expect(() => hubBrowser({ engine: "webkit" as "chromium" })).toThrow(expect.objectContaining({
+it("says how to pick Chromium when a config still sets the removed engine option", () => {
+  // @ts-expect-error
+  expect(() => hubBrowser({ engine: "chromium" })).toThrow(expect.objectContaining({
     code: "BROWSER_B0002",
-    fix: expect.stringContaining("`browser: { engine }`"),
+    fix: expect.stringContaining("`open({ require: [\"liveHandoff\"] })`"),
   }))
 })

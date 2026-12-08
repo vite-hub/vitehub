@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
+import { parseDuration, type Duration } from '@vite-hub/runtime/duration'
 import { relativeDefinitionFile } from '@vite-hub/internal/inspect'
 
 import { defaultCloudflareSandboxBinding, defaultCloudflareSandboxClassName, type CloudflareSandboxEntrypointOptions } from './cloudflare'
@@ -48,7 +49,13 @@ async function describeTimeout(definition: DiscoveredSandboxTaskDefinition) {
   const timeout = await declaredTimeout(definition)
   if (timeout === undefined)
     return `${formatTimeout(DEFAULT_SANDBOX_TASK_TIMEOUT_MS)} (default)`
-  return typeof timeout === 'number' ? formatTimeout(timeout) : `invalid: ${JSON.stringify(timeout)}`
+  try {
+    // SAFETY: A bad value is shown as invalid by the catch below.
+    return formatTimeout(parseDuration(timeout as Duration, 'timeout'))
+  }
+  catch {
+    return `invalid: ${JSON.stringify(timeout)}`
+  }
 }
 
 /** Lists Sandbox Task Definitions and package entries, with the run timeout of each, as serializable inspection summaries. */

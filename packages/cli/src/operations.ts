@@ -9,6 +9,7 @@ import { callOperation, collectOperationContributions, createOperationRegistry, 
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
+import { skipRoutingUrls } from "./routing-args.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
@@ -138,7 +139,7 @@ function helpOf(operation: AnyOperation, flags: readonly Flag[], transport: Oper
     "  --json         Print JSON.",
     ...(operation.kind === "destructive" ? ["  --yes          Run without asking. This operation changes or removes data."] : []),
     ...transport.flags.flatMap(flag => flag.help),
-    "  --timeout <ms> Wait this long for the answer. Default 30000.",
+    `  --timeout <ms> Wait this long for the answer. ${transport === appTransport && operationCliOptions(operation)?.longRunning ? "No default CLI deadline; transport and host limits still apply." : "Default 30000."}`,
     "  -h, --help     Show this help.",
     "",
   )
@@ -442,9 +443,10 @@ const appTransport: OperationTransport = {
     const { command, namespace } = operationCliPath(operation)
     return {
       async run(confirmed) {
-        const signal = AbortSignal.timeout(call.timeout ?? 30_000)
+        const skipDeadline = call.timeout === undefined && operationCliOptions(operation)?.longRunning === true
+        const signal = skipDeadline ? new AbortController().signal : AbortSignal.timeout(call.timeout ?? 30_000)
         const url = call.flags.url
-        const proxy = url ? await throughConsole(url, context, signal) : undefined
+        const proxy = url ? await throughConsole(url, context, skipDeadline ? AbortSignal.timeout(30_000) : signal) : undefined
         const rpcTarget = {
           ...(proxy ? { authorization: proxy.authorization } : {}),
           confirmed,
@@ -452,6 +454,7 @@ const appTransport: OperationTransport = {
           ...(context.fetch ? { fetch: context.fetch } : {}),
           ...(resolved.roots ? { roots: resolved.roots } : {}),
           signal,
+          ...(proxy?.team ? { team: proxy.team } : {}),
           url: proxy?.target ?? target,
         }
         let result = await callOperation(rpcTarget, operation.name, call.input)
@@ -543,7 +546,8 @@ function groupOf(namespace: string, name: string, commands: readonly ViteHubCliF
     description: `${commands.map(command => command.name).join(", ")}.`,
     name,
     async run(args, context) {
-      const [commandName, ...rest] = args
+      const commandIndex = skipRoutingUrls(args)
+      const commandName = args[commandIndex]
       if (commandName === "-h" || commandName === "--help") {
         context.stdout.write(help())
         return 0
@@ -553,7 +557,7 @@ function groupOf(namespace: string, name: string, commands: readonly ViteHubCliF
         context.stderr.write(`${commandName ? `Unknown ViteHub CLI command: ${namespace} ${name} ${commandName}\n` : ""}${help()}`)
         return 1
       }
-      return await command.run(rest, context) ?? 0
+      return await command.run([...args.slice(0, commandIndex), ...args.slice(commandIndex + 1)], context) ?? 0
     },
     usage,
   }

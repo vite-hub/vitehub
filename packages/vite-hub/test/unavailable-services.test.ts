@@ -9,13 +9,13 @@ import { startBuiltServer } from "./content-preview-fixture.ts"
 import { createProject } from "./support/content-cms.ts"
 
 const route = [
-  "import { isBrowserAvailable, runBrowserAction } from 'vite-hub/browser'",
+  "import { isBrowserAvailable, runBrowser } from 'vite-hub/browser'",
   "import { isRealtimeAvailable, refreshRealtimeDocument } from 'vite-hub/realtime/server'",
   "",
   "export default async () => {",
-  "  const response = await runBrowserAction('content', { html: '<p>hi</p>' })",
+  "  const [error] = await runBrowser('page')",
   "  return {",
-  "    browser: { available: isBrowserAvailable(), status: response.status, error: (await response.json()).error },",
+  "    browser: { available: isBrowserAvailable(), status: error?.status, error: { code: error?.code, data: error?.data, why: error?.why } },",
   "    realtime: { available: isRealtimeAvailable(), refreshed: await refreshRealtimeDocument('docs', 'a.md') },",
   "  }",
   "}",
@@ -52,7 +52,7 @@ async function callServices(root: string) {
     return await (await server.fetch("/services")).json()
   }
   finally {
-    server.close()
+    await server.close()
   }
 }
 
@@ -75,14 +75,14 @@ describe("services that a build does not enable", () => {
         available: false,
         error: {
           code: "BROWSER_UNAVAILABLE",
-          details: {
+          data: {
             fix: "Set `browser: true` in vitehub().",
             host: "node",
             reason: "vitehub() does not enable Browser.",
           },
-          message: "[vitehub:browser] Browser is not available on the node host. vitehub() does not enable Browser. Set `browser: true` in vitehub().",
+          why: "Browser is not available on the node host. vitehub() does not enable Browser.",
         },
-        status: 500,
+        status: 503,
       },
       realtime: { available: false, refreshed: false },
     })

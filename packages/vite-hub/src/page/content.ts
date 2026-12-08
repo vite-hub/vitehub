@@ -7,7 +7,7 @@ import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl
 import type { ViteHubPageToolContext, ViteHubPageToolModule } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { ContentDraftSession, ContentPageView } from "./content-view.ts"
 
-type ContextOfAnyLoaderVersion = Omit<ViteHubPageToolContext, "notice"> & Partial<Pick<ViteHubPageToolContext, "notice">>
+type ContextOfAnyLoaderVersion = Omit<ViteHubPageToolContext, "notice" | "actions"> & Partial<Pick<ViteHubPageToolContext, "notice" | "actions">>
 
 const switchStyles = `${viteHubPillButtonStyles}
 i{flex:none;width:6px;height:6px;margin-right:2px;border-radius:50%}
@@ -19,6 +19,7 @@ const labels: Record<ContentPageView, { text: string, title: string }> = {
 }
 
 const draftNotice = "This page shows a draft"
+const draftPath = "M12.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v9.5M14 2v4a2 2 0 0 0 2 2h4M13.38 15.63a1 1 0 1 0-3-3l-5.02 5a2 2 0 0 0-.5.86l-.84 2.87a.5.5 0 0 0 .62.62l2.87-.84a2 2 0 0 0 .86-.5z"
 
 const checkInterval = 3000
 const scrollKey = `${contentDraftSessionKey}-scroll`
@@ -133,7 +134,7 @@ function showMissingMarks(tab: HTMLElement): void {
   shadow.append(style, "This page has no content marks. Bind contentField() on the elements that show the document. ", link)
 }
 
-function start({ bar, createTab, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
+function start({ actions, bar, createTab, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
   const { base, consoleOrigin } = consoleScriptSource(scriptUrl)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
@@ -152,6 +153,18 @@ function start({ bar, createTab, linked, notice }: ContextOfAnyLoaderVersion, sc
     watchDraft(session, draft)
   }
   if (view === "draft") notice?.(draftNotice)
+  if (actions) {
+    actions([{
+      id: "draft",
+      label: labels.draft.text,
+      icon: draftPath,
+      title: labels.draft.title,
+      named: true,
+      pressed: view === "draft",
+      press: () => location.assign(view === "draft" ? contentPublishedUrl(location.href) : draft),
+    }])
+    return
+  }
   const shadow = bar.attachShadow({ mode: "open" })
   const style = document.createElement("style")
   style.textContent = switchStyles

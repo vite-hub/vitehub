@@ -1,12 +1,12 @@
-import { defineEventHandler } from "nitro/h3"
+import { defineEventHandler } from "vite-hub/server"
 import { email } from "vite-hub/email"
 import { inspectServerEnv, useServerEnv } from "vite-hub/env"
 import { checkForge } from "vite-hub/forge"
 import { resolvePublicUrl } from "vite-hub/runtime"
-import { checkSandboxTask } from "vite-hub/sandbox/task"
+import { useSandboxTask } from "vite-hub/sandbox/task"
 
 export default defineEventHandler(async (event) => {
-  const [{ entries }, [forgeError, forge], [sandboxError, sandbox]] = await Promise.all([inspectServerEnv(event), checkForge(), checkSandboxTask("review")])
+  const [{ entries }, [forgeError, forge], [sandboxError, sandbox]] = await Promise.all([inspectServerEnv(event), checkForge(), useSandboxTask("review").check()])
   return {
     dev: import.meta.dev,
     keys: entries.flatMap(entry => entry.description && entry.names?.length

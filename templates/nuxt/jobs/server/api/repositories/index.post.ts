@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, readValidatedBody } from "nitro/h3"
+import { defineEventHandler, HTTPError, readValidatedBody } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 
 import { repositories } from "../../databases/default"

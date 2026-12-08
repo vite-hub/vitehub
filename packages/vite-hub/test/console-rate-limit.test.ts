@@ -35,8 +35,12 @@ describe("Console Rate Limit counters", () => {
     expect(peek).toEqual({ counters: [{ limit: 5, remaining: 3, resetAt: 1_780_000_000_000, used: 2, window: "1m" }], key: "192.0.2.1", name: "login", provider: "memory", scope: "process", status: "known" })
   })
 
+  it("keeps the global scope of a kv counter", () => {
+    expect(parseConsoleRateLimitPeek({ ...known, provider: "kv", scope: "global" })).toMatchObject({ provider: "kv", scope: "global", status: "known" })
+  })
+
   it("keeps the reason when no counter can be read", async () => {
-    answer = { key: "k", name: "login", provider: "cloudflare", reason: "The binding cannot be read.", status: "unsupported" }
+    answer = { key: "k", name: "login", provider: "cloudflare-binding", reason: "The binding cannot be read.", status: "unsupported" }
     expect(await peekConsoleRateLimit("/_vitehub/api/rate-limit", "login", "k")).toMatchObject({ counters: [], reason: "The binding cannot be read.", status: "unsupported" })
   })
 

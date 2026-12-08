@@ -52,6 +52,7 @@ The command runs only the named codemod. Run it with `--help` to list the codemo
 | `nuxt-content` | Nuxt Content collections in `content.config.ts` to ViteHub Content Sources through `vite-hub/nuxt` |
 | `owner-plugins` | Owner Vite plugins, such as `hubKV()` from `@vite-hub/kv/vite`, in `vite.config.ts` to the matching `vitehub()` option, such as `vitehub({ kv })` |
 | `nuxt-server-imports` | ViteHub server helpers, such as `kv` and `useAuth`, that Nuxt server files use as auto-imports, to explicit imports from `vite-hub/*`. The full migration runs it last. |
+| `vite-hub-server` | Imports from `h3` or `nitro/h3`, to `vite-hub/server`, in apps that depend on `vite-hub` |
 
 ## `nuxthub`
 
@@ -210,11 +211,11 @@ The diff below starts with an explicit H3 import from `nitro/h3`. The codemod do
 ```diff [server/api/welcome.post.ts]
  import { defineEventHandler, readBody } from "vite-hub/server"
 +import { kv } from "vite-hub/kv"
-+import { sendQueue } from "vite-hub/queue"
++import { useQueue } from "vite-hub/queue"
 
  export default defineEventHandler(async (event) => {
    const { email } = await readBody<{ email: string }>(event)
-   const [error] = await sendQueue("welcome", { email })
+   const [error] = await useQueue("welcome").send({ email })
 ```
 
 - It reads the server directory (`serverDir`) of the app and of each local layer, and the helper list of `vite-hub/nuxt`.
@@ -224,6 +225,21 @@ The diff below starts with an explicit H3 import from `nitro/h3`. The codemod do
 - The report names the files that still use Nitro and H3 helpers, such as `defineEventHandler`, without an import. The Nuxt 5 build error lists their import paths.
 
 The full migration runs it last, so it imports the names that the other codemods write, such as `useAuth` from `nuxt-better-auth`.
+
+## `vite-hub-server`
+
+`vite-hub/server` exports Nitro 3's H3 API, so an app does not need a separate `h3` dependency. The codemod moves static imports and re-exports from `nitro/h3` to `vite-hub/server`. It also moves bare `h3` imports and re-exports when the app declares an H3 2-only dependency range. Otherwise, it lists the affected files for manual migration: check their APIs against Nitro 3's H3 before switching. The codemod preserves specifiers and quotes, and it does not change dynamic `import()` calls:
+
+```sh
+npx @vite-hub/codemods vite-hub-server [dir] [--dry-run]
+```
+
+```diff [server/api/health.get.ts]
+-import { defineEventHandler } from "nitro/h3"
++import { defineEventHandler } from "vite-hub/server"
+```
+
+The codemod only rewrites files in the selected package, not in nested packages. Install a version of `vite-hub` that exports `vite-hub/server` before running it. If that path does not resolve, the codemod leaves your imports unchanged. It does not edit `package.json`. Remove `h3` only when no other code needs it.
 
 ## Check real apps
 

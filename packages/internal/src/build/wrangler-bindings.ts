@@ -54,7 +54,7 @@ export const wranglerEntrySpecs: readonly WranglerEntrySpec[] = [
   { path: ["durable_objects", "bindings"], identity: "name", resource: ["class_name", "script_name", "environment"] },
   { path: ["migrations"], identity: "tag", resource: ["new_classes", "new_sqlite_classes", "renamed_classes", "deleted_classes", "transferred_classes"] },
   { path: ["queues", "producers"], identity: "binding", resource: ["queue"] },
-  { path: ["queues", "consumers"], identity: "queue", resource: ["max_concurrency", "max_retries"] },
+  { path: ["queues", "consumers"], identity: "queue", resource: ["dead_letter_queue", "max_batch_timeout", "max_concurrency", "max_retries", "retry_delay"] },
   { path: ["workflows"], identity: "binding", resource: ["name", "class_name", "script_name", "jurisdiction"], exclusive: [["script_name", "jurisdiction"]] },
   { path: ["services"], identity: "binding", resource: ["service", "entrypoint", "environment"] },
   { path: ["send_email"], identity: "name", resource: ["destination_address", "allowed_destination_addresses", "allowed_sender_addresses"], exclusive: [["destination_address", "allowed_destination_addresses"]] },

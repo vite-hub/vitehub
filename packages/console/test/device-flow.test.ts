@@ -11,6 +11,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { hashConsoleApiKey, verifyConsoleApiKey } from "../src/api-keys.ts"
+import { renderDevicePage } from "../src/device-page.ts"
 import { consoleCliDeviceFlow, consoleDeviceDisabledPaths } from "../src/device.ts"
 import { consoleSchema } from "../src/projects.ts"
 
@@ -66,7 +67,12 @@ function clock() {
 }
 
 describe("CLI device flow", () => {
-  it("approves a code and gives the CLI an API key for the chosen team, once", async () => {
+  it("shows the scope of the key before approval", async () => {
+    const html = await renderDevicePage().text()
+    expect(html).toMatch(/Default team[\s\S]*acts as you in every team that you are in[\s\S]*id="buttons"/u)
+  })
+
+  it("approves a code and gives the CLI one account-wide key with the chosen default team", async () => {
     const { client, db, person, call, start, poll } = await setup()
     const ada = await person("Ada")
     const advance = clock()

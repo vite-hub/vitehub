@@ -436,9 +436,9 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     do {
       const [error, page] = await blob.list({ prefix: `${workspace}/sha256/`, cursor, limit: 1000 })
       if (error) throw error
-      remaining.push(...page.blobs.map(object => object.pathname))
-      cursor = page.hasMore ? page.cursor : undefined
-      if (page.hasMore && (!cursor || cursors.has(cursor))) throw workspaceError("[vitehub] History cleanup received an invalid Blob cursor.")
+      remaining.push(...page.items.map(object => object.pathname))
+      cursor = page.cursor ?? undefined
+      if (cursor && cursors.has(cursor)) throw workspaceError("[vitehub] History cleanup received an invalid Blob cursor.")
       if (cursor) cursors.add(cursor)
     } while (cursor)
     for (let offset = 0; offset < remaining.length; offset += 1000) {

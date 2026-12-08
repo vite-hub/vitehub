@@ -14,6 +14,8 @@ import type { DataLossStatement } from "../internal/migration-sql.ts"
 import type { PostgresLedgerEntry } from "../internal/postgres-ledger.ts"
 import type { D1HttpClient } from "./d1-http.ts"
 
+export { readMigrationStatus } from "./migration-status.ts"
+
 /** A Drizzle Kit migration, read at build time so the server output does not need the migrations folder. */
 export interface StartMigration {
   dataLoss: DataLossStatement[]
@@ -79,7 +81,7 @@ interface StartMigrationPlan {
 
 const createMigrationsTable = `CREATE TABLE IF NOT EXISTS "${migrationsTable}" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`
 
-function isD1HttpClient(value: unknown): value is D1HttpClient {
+export function isD1HttpClient(value: unknown): value is D1HttpClient {
   return typeof value === "object" && value !== null && Reflect.get(value, "protocol") === "d1-http" && typeof Reflect.get(value, "query") === "function"
 }
 
@@ -137,6 +139,11 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
     written.add(tag)
   }
   return { applied, hashes, upgrade }
+}
+
+export async function readLibsqlApplied(database: StartMigrationDatabase): Promise<Set<string> | undefined> {
+  const client: unknown = Reflect.get(Object(database.db), "$client")
+  if (isLibsqlClient(client)) return (await readLedger(client, [database])).applied
 }
 
 type PendingEntry = { migration: StartMigration, name: string }
@@ -233,14 +240,7 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
   }
   const d1Plans = await Promise.all(d1.map(({ client, database }) => planD1(client, database, options)))
   const sqlitePlans = await planSqlite(sqlite, options)
-  const postgres = databases.filter(database => database.dialect === "postgresql").map((database): PostgresTarget => {
-    const value: unknown = Reflect.get(Object(database.db), "$client")
-    if (isPostgresClient(value)) return { client: value, database }
-    if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
-    if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
-    if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
-    throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, a Drizzle Postgres Pool, or PGlite." })
-  })
+  const postgres = databases.filter(database => database.dialect === "postgresql").map(postgresTarget)
   await migratePostgres(postgres, {
     ...options,
     beforeApply: async () => {
@@ -250,6 +250,15 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
     },
     log,
   })
+}
+
+export function postgresTarget(database: StartMigrationDatabase): PostgresTarget {
+  const value: unknown = Reflect.get(Object(database.db), "$client")
+  if (isPostgresClient(value)) return { client: value, database }
+  if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
+  if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
+  if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
+  throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, a Drizzle Postgres Pool, or PGlite." })
 }
 
 type D1StartFile = StartD1Migrations["files"][number]
@@ -387,19 +396,35 @@ function isLocalClient(client: unknown) {
   return (isLibsqlClient(client) && client.protocol === "file") || (!isPostgresClient(client) && !isNodePostgresPool(client) && isPgliteClient(client))
 }
 
+function isPostgresServerClient(client: unknown) {
+  return isPostgresClient(client) || isNodePostgresPool(client)
+}
+
+export interface LocalMigrationOptions {
+  log?: (message: string) => void
+  /** Also migrate Postgres servers. Without it, only a SQLite file or PGlite migrates. */
+  postgresServers?: boolean
+}
+
 /**
  * Applies the pending migrations of `names` when the development server starts. It migrates only the databases on this
- * machine, a SQLite file or PGlite, and skips D1 over HTTP, remote libSQL, and Postgres servers. It copies no backup.
- * A failure, such as a migration that loses data, is logged, and the development server keeps running.
+ * machine, a SQLite file or PGlite, and skips D1 over HTTP and remote libSQL. It skips Postgres servers too, unless
+ * `postgresServers` is set, which an explicit `migrateOnStart` does. It copies no backup and refuses to migrate a
+ * Postgres server when a backup is requested. A failure is logged, and the development server keeps running.
  */
-export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], log: (message: string) => void = message => console.warn(message)): Promise<void> {
+export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], { log = message => console.warn(message), postgresServers = false }: LocalMigrationOptions = {}): Promise<void> {
   const warn = (problem: string, fix?: string) => log(`[vitehub] The development server did not apply the pending migrations: ${problem}\n${fix ?? "Run `vitehub database migrate` to apply them."}`)
   const warnError = (error: unknown) => {
+    if (databaseErrorDiagnostics.DATABASE_MIGRATION_BACKUP_UNSUPPORTED.is(error)) {
+      warn(`${error.code}: ${error.message}`, error.fix)
+      return
+    }
     const fix: unknown = Reflect.get(Object(error), "fix")
     warn(error instanceof Error ? error.message : String(error), typeof fix === "string" ? fix : undefined)
   }
   try {
-    const { allowDataLoss, databases, unsupported } = await context.load()
+    const { allowDataLoss, backup, databases, unsupported } = await context.load()
+    let includesPostgresServer = false
     const local = names.filter((name) => {
       if (!Object.hasOwn(context.databases, name) || !Object.hasOwn(databases, name)) return false
       const database = databases[name]!
@@ -408,14 +433,20 @@ export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsCon
         return false
       }
       try {
-        return isLocalClient(Reflect.get(Object(context.databases[name]!.db), "$client"))
+        const entry: { db: unknown } = Reflect.get(context.databases, name)
+        const client = Reflect.get(Object(entry.db), "$client")
+        if (postgresServers && isPostgresServerClient(client)) {
+          includesPostgresServer = true
+          return true
+        }
+        return isLocalClient(client)
       }
       catch (error) {
         warnError(error)
         return false
       }
     })
-    if (local.length) await ensureDatabaseMigrations({ databases: context.databases, load: async () => ({ allowDataLoss, databases, unsupported }) }, local)
+    if (local.length) await ensureDatabaseMigrations({ databases: context.databases, load: async () => ({ allowDataLoss, backup: includesPostgresServer ? backup : undefined, databases, unsupported }) }, local)
   }
   catch (error) {
     warnError(error)
@@ -823,6 +854,17 @@ export async function reconcilePostgresHistory(sql: PostgresMigrationSql, databa
   return match
 }
 
+export async function postgresLedgerHasNames(sql: PostgresMigrationSql, schema?: string): Promise<boolean> {
+  const columns = await sql.unsafe(`select column_name from information_schema.columns where table_schema = ${sqlString(schema ?? defaultLedgerSchema)} and table_name = '__drizzle_migrations'`)
+  return Array.from(columns).some(row => row.column_name === "name")
+}
+
+export async function readPostgresLedgerRows(sql: PostgresMigrationSql, schema: string | undefined, named: boolean): Promise<LedgerRow[]> {
+  const ledger = postgresLedgerTable(schema)
+  const rows = await sql.unsafe(named ? `select id, hash, created_at, name from ${ledger}` : `SELECT id, hash, created_at FROM ${ledger} ORDER BY id ASC`)
+  return Array.from(rows, row => toLedgerRow(row))
+}
+
 interface AdoptedEntry {
   name: string
   tag: string
@@ -843,9 +885,8 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
   const { createSchema } = group[0]!
   const state = await findPostgresLedger(sql, { createSchema, database: databases[0]!.name, schema })
   if (state === "found") {
-    const columns = Array.from(await sql.unsafe(`select column_name from information_schema.columns where table_schema = ${sqlString(schema ?? defaultLedgerSchema)} and table_name = '__drizzle_migrations'`)).map(row => row.column_name)
-    if (!columns.includes("name")) {
-      const rows = Array.from(await sql.unsafe(`SELECT id, hash, created_at FROM ${ledger} ORDER BY id ASC`)).map(row => toLedgerRow(row))
+    if (!await postgresLedgerHasNames(sql, schema)) {
+      const rows = await readPostgresLedgerRows(sql, schema, false)
       const match = matchLedger(rows, migrations)
       const { backfill, unmatched } = match
       const problem = ledgerUpgradeProblem(match)
@@ -862,7 +903,7 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
     }
   }
   const rows = state === "found"
-    ? Array.from(await sql.unsafe(`select id, hash, created_at, name from ${ledger}`)).map(row => toLedgerRow(row))
+    ? await readPostgresLedgerRows(sql, schema, true)
     : []
   const match = matchLedger(rows, migrations)
   const history = await reconcilePostgresHistory(sql, databases.map(({ name, migrations }) => ({ name, tags: migrations.map(migration => migration.name) })), match.applied, schema)

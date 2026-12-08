@@ -15,7 +15,7 @@ Install this owner package alongside `vite-hub`, turn it on with `vitehub({ conn
 pnpm add vite-hub @vite-hub/connections drizzle-orm@1.0.0-rc.6
 ```
 
-The package requires Node.js 24.15 or newer. Vite is an optional peer and is needed only for Connection Definition discovery. The default store needs `drizzle-orm` and a SQLite Drizzle database.
+The package requires Node.js 24.15 or newer. Vite is an optional peer and is needed only for Connection Definition discovery. The default store needs `drizzle-orm` and a SQLite or Postgres Drizzle database.
 
 ## Define a Connection
 
@@ -169,7 +169,7 @@ Rejected or superseded OAuth callbacks do not revoke their issued token at the p
 
 The default store serializes authorization-code exchange and persistence, token refresh, and provider revocation through one durable per-Connection mutation lease shared by all runtimes. Callback exchange waits until grant-wide revocation has finished. Waiting refresh callers read the replacement token instead of sending the same rotating grant again. Provider requests have a 30-second abort signal and a 60-second lease.
 
-An expired unresolved lease blocks every token revision. A replacement token cannot prove that an earlier provider request has stopped. Confirm the provider outcome before repairing the lease in the application's store, then connect again. The default SQLite store exposes lease metadata in `vitehub_connection_refresh_leases`, with `name`, `owner`, `revision`, and `expires_at` columns. Inspect those columns without reading secrets. After confirming that the former operation can no longer affect the provider grant, remove only the matching `name` and `owner` row. Do not delete a lease solely because it expired. A request that settles normally releases its own lease.
+An expired unresolved lease blocks every token revision. A replacement token cannot prove that an earlier provider request has stopped. Confirm the provider outcome before repairing the lease in the application's store, then connect again. The default store exposes lease metadata in `vitehub_connection_refresh_leases`, with `name`, `owner`, `revision`, and `expires_at` columns. Inspect those columns without reading secrets. After confirming that the former operation can no longer affect the provider grant, remove only the matching `name` and `owner` row. Do not delete a lease solely because it expired. A request that settles normally releases its own lease.
 
 Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The name remains for compatibility, but the lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
 
@@ -187,7 +187,7 @@ These are the options of `connections`:
 | --- | --- | --- |
 | `activityRetention` | `{ maxAgeMs: 1209600000, maxRecords: 10000 }` | How long the database keeps activity, one event per provider request: 14 days and 10,000 events. Each limit is a positive integer. `false` keeps all activity. |
 | `actor` | none | Module whose default export is the access policy of the management API, in development and production. |
-| `database` | `false` | Module that exports the SQLite Drizzle database as `db`. |
+| `database` | `false` | Module that exports the SQLite or Postgres Drizzle database as `db`. |
 | `management` | `false` | Mount the management API in production. Production requires an actor module, from `actor` or `management: { actor }`. |
 | `projectRoot` | Vite root | Project root for discovery. |
 
@@ -242,6 +242,62 @@ An approved write that was sent to the provider can have an uncertain outcome af
 A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, keeps the stored credential and Connection state unchanged, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.
 
 After confirmed provider revocation, local recovery reads the current token revision. A persisted revoked marker restores `revoked` state. If the original token remains, recovery marks it `reauth_required` and retains its mutation fence. A newer replacement token is not changed.
+
+## Bluesky app passwords
+
+`bluesky({ handle, service? })` from `@vite-hub/connections/bluesky` signs in to an AT Protocol PDS with a handle and an app password. `service` is the PDS origin and defaults to `https://bsky.social`. `handle` is a string or a function, for example `() => useServerEnv().bluesky.handle`.
+
+```ts
+import { defineConnection } from "@vite-hub/connections"
+import { bluesky } from "@vite-hub/connections/bluesky"
+
+export default defineConnection({
+  provider: bluesky({ handle: "alice.bsky.social" }),
+  access: { "schedule:mentions": { read: true, write: ["atproto.repo.createRecord", "atproto.repo.uploadBlob"] } },
+})
+```
+
+Set the app password like an API key. Create it in the Bluesky settings, never use the account password:
+
+```sh
+printf %s "$BLUESKY_APP_PASSWORD" | vitehub connections set-key bluesky
+```
+
+`set-key` calls `com.atproto.server.createSession` on `service`. The session must belong to `handle`. Another handle fails with `CONNECTIONS_KEY_REJECTED`, which names both handles, and ViteHub stores nothing. A wrong password also fails with `CONNECTIONS_KEY_REJECTED`.
+
+ViteHub seals the app password, the access JWT, and the refresh JWT. Before the access token expires, or when the PDS answers `400 ExpiredToken`, it calls `com.atproto.server.refreshSession` under the durable mutation lease, so concurrent callers cause one refresh. When the refresh token is rejected, it signs in again with the stored app password. A rejected app password or a different DID sets the Connection to `reauth_required`.
+
+The app password and the JWTs go only to `service`. Calls to another origin fail with `CONNECTIONS_ORIGIN_NOT_ALLOWED`. A redirect that leaves `service` drops the `authorization` header, and a redirect from `createSession` or `refreshSession` fails.
+
+The typed catalog has the XRPC methods that a social Agent needs:
+
+| Action id | XRPC method |
+| --- | --- |
+| `atproto.repo.createRecord`, `atproto.repo.deleteRecord` | `com.atproto.repo.*`. Post and reply with `collection: "app.bsky.feed.post"`. |
+| `atproto.repo.uploadBlob` | `com.atproto.repo.uploadBlob`. The body is a `Blob`, `ArrayBuffer`, or `Uint8Array`. A `Blob` sends its own content type. |
+| `atproto.identity.resolveHandle` | `com.atproto.identity.resolveHandle` |
+| `bsky.feed.getPosts` | `app.bsky.feed.getPosts` |
+| `bsky.notification.listNotifications`, `bsky.notification.updateSeen` | `app.bsky.notification.*` |
+
+```ts fragment
+const { atproto, bsky } = useConnection("bluesky", { actor: "schedule:mentions" })
+const [error, page] = await bsky.notification.listNotifications({ reasons: ["mention"] })
+if (error) throw error
+for (const mention of page.notifications) {
+  const post = { cid: mention.cid, uri: mention.uri }
+  await atproto.repo.createRecord({
+    requestBody: {
+      collection: "app.bsky.feed.post",
+      record: { $type: "app.bsky.feed.post", createdAt: new Date().toISOString(), reply: { parent: post, root: post }, text: "Thanks!" },
+      repo: "did:plc:example",
+    },
+  })
+}
+```
+
+`repo` is the DID that `inspect()` shows. The example treats each mention as the thread root. For a mention inside a thread, take `root` from the `reply.root` of the mention record.
+
+`uploadBlob` cannot wait for an approval, because an approval stores the call as JSON. An actor that needs approval for it gets `CONNECTIONS_DENIED`. `inspect()` shows the DID, the handle, and `credential: "app-password"`. It never shows the password or the tokens. `revoke` calls `com.atproto.server.deleteSession` and deletes the stored credential. Revoke the app password in the Bluesky settings too.
 
 ## ChatGPT plan grants
 

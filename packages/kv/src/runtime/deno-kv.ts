@@ -16,6 +16,7 @@ interface DenoKVEntry<T = unknown> {
 interface DenoKVAtomicOperation {
   check: (...checks: Array<{ key: DenoKVKey; versionstamp: string | null }>) => DenoKVAtomicOperation
   commit: () => Promise<{ ok: boolean }>
+  delete: (key: DenoKVKey) => DenoKVAtomicOperation
   set: (key: DenoKVKey, value: unknown, options?: { expireIn: number }) => DenoKVAtomicOperation
 }
 
@@ -189,6 +190,24 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
     },
     async removeItem(key) {
       await (await open()).delete(toDenoKey(key))
+    },
+    async deleteIfEqualsItem(key, expected) {
+      const kv = await open()
+      const denoKey = toDenoKey(key)
+      while (true) {
+        const entry = await kv.get(denoKey)
+        if (entry.versionstamp === null || entry.value !== expected) return false
+        if ((await kv.atomic().check(entry).delete(denoKey).commit()).ok) return true
+      }
+    },
+    async getAndDeleteItem(key) {
+      const kv = await open()
+      const denoKey = toDenoKey(key)
+      while (true) {
+        const entry = await kv.get<string>(denoKey)
+        if (entry.versionstamp === null) return null
+        if ((await kv.atomic().check(entry).delete(denoKey).commit()).ok) return entry.value
+      }
     },
     async setIfAbsentItem(key, value, ttl) {
       const denoKey = toDenoKey(key)

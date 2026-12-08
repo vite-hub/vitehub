@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { createWorld, setWorld } from "workflow/runtime"
 
 import { generateWorkflowProviderOutputs } from "../src/internal/vite-build.ts"
+import { vercelNativeRegistryKey } from "../src/runtime/delay.ts"
 import { hubWorkflow } from "../src/vite.ts"
 
 import type { Plugin as EsbuildPlugin } from "esbuild"
@@ -74,16 +75,16 @@ async function runVercelFlow(root: string, use: (server: VercelFlowServer, inspe
   const entry = join(root, "server-entry.mjs")
   await writeFile(entry, [
     `import startup from ${JSON.stringify(startupPlugin)}`,
-    `import { getWorkflowRun, startWorkflow } from ${JSON.stringify(join(packageDir, "dist/index.js"))}`,
+    `import { useWorkflow } from ${JSON.stringify(join(packageDir, "dist/index.js"))}`,
     "",
     "export async function start(name, payload) {",
     "  startup()",
-    "  const [error, run] = await startWorkflow(name, payload)",
+    "  const [error, run] = await useWorkflow(name).start(payload)",
     "  if (error) throw error",
     "  return run",
     "}",
     "export async function inspect(id) {",
-    "  const [error, run] = await getWorkflowRun('welcome', id)",
+    "  const [error, run] = await useWorkflow('welcome').get(id)",
     "  if (error) throw error",
     "  return run",
     "}",
@@ -141,12 +142,11 @@ it("runs a Vercel DevKit Workflow without replacing Nitro's server function", { 
     "server/workflows/welcome.ts": [
       "import { defineWorkflow } from '@vite-hub/workflow'",
       "",
-      "export default defineWorkflow<string>({ handler: async ({ id, payload }) => payload === 'response'",
+      "export default defineWorkflow<string>({ run: async ({ id, payload }) => payload === 'response'",
       "  ? new Response(id, { status: 201, headers: { 'x-workflow': 'welcome' } })",
       "  : { id, date: new Date(0), missing: undefined } })",
       "",
     ].join("\n"),
-    "server/workflows/inline.ts": "import { createWorkflow } from '@vite-hub/workflow'\nexport default createWorkflow('inline', async () => 'inline')\n",
   })
   await runVercelFlow(root, async (server, inspectCompleted) => {
     const outputRoot = join(root, ".vercel", "output")
@@ -159,12 +159,11 @@ it("runs a Vercel DevKit Workflow without replacing Nitro's server function", { 
       ],
       version: 3,
     })
-    await expect(server.start("inline")).rejects.toMatchObject({ code: "WORKFLOW_VERCEL_DISCOVERED_NOT_NATIVE" })
     const run = await server.start("welcome", "json")
     expect(run).toMatchObject({ id: expect.stringMatching(/^wrun_/), metadata: { workflow: "welcome" }, status: "queued" })
     expect(run.metadata).not.toHaveProperty("mode")
     expect(Reflect.get(globalThis, "__vitehubWaitUntil")).toHaveLength(0)
-    await expect(inspectCompleted(run.id)).resolves.toStrictEqual({ id: run.id, date: "1970-01-01T00:00:00.000Z" })
+    await expect(inspectCompleted(run.id)).resolves.toStrictEqual({ id: run.id, date: new Date(0), missing: undefined })
     const responseRun = await server.start("welcome", "response")
     const response = await inspectCompleted(responseRun.id) as Response
     expect(response).toBeInstanceOf(Response)
@@ -186,7 +185,7 @@ it("runs a step that imports a vite-hub entry whose package another module loads
       "import { readGitHub } from 'vite-hub/forge'",
       "import { loadForge } from '../utils/forge'",
       "",
-      "export default defineWorkflow<string>({ handler: async ({ payload }) => payload === 'lazy' ? (await loadForge()).readGitHub() : readGitHub() })",
+      "export default defineWorkflow<string>({ run: async ({ payload }, step) => await step.do('read', async () => payload === 'lazy' ? (await loadForge()).readGitHub() : readGitHub()) })",
       "",
     ].join("\n"),
   })
@@ -196,40 +195,29 @@ it("runs a step that imports a vite-hub entry whose package another module loads
   })
 })
 
-it.each(["vite", "nitro"])("gives a native entry in %s the ID of the native Workflow build", async (pipeline) => {
-  const definition = [
-    "import { defineWorkflow } from '@vite-hub/workflow'",
-    "",
-    "async function durableOnboard() {",
-    "  \"use workflow\"",
-    "  return { ok: true }",
-    "}",
-    "",
-    "export default defineWorkflow({ handler: async () => ({ ok: true }), native: durableOnboard })",
-    "",
-  ].join("\n")
-  const root = await createApp({ "server/workflows/onboard.ts": definition })
-  const { plugin, startupPlugin } = await configureNitroVercelBuild(root)
+it("gives the registry the Workflow DevKit ID of each generated entry", async () => {
+  const root = await createApp({
+    "server/workflows/onboard.ts": [
+      "import { defineWorkflow } from '@vite-hub/workflow'",
+      "",
+      "export default defineWorkflow({ run: async (_event, step) => await step.do('onboard', () => ({ ok: true })) })",
+      "",
+    ].join("\n"),
+  })
+  const { startupPlugin } = await configureNitroVercelBuild(root)
 
-  const startup = await readFile(startupPlugin, "utf8")
-  expect(startup).toContain("setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)")
-  const transform = plugin.transform
-  if (!transform || typeof transform === "function") throw new TypeError("Expected the hubWorkflow transform hook to be an object hook.")
-  const context = pipeline === "vite" ? { environment: { config: { consumer: "server" } } } : {}
-  const transformed = await transform.handler.call(context as never, definition, join(root, "server/workflows/onboard.ts"), { moduleType: "ts", ssr: pipeline === "nitro" })
-  expect(transformed).toMatchObject({ code: expect.stringContaining("workflow//./server/workflows/onboard//durableOnboard") })
+  await expect(readFile(startupPlugin, "utf8")).resolves.toContain("setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)")
+  const { default: registry } = await import(pathToFileURL(join(root, ".vitehub", "workflow", "registry.mjs")).href) as { default: object }
+  expect(Reflect.get(registry, Symbol.for(vercelNativeRegistryKey))).toEqual({
+    onboard: expect.stringMatching(/^workflow\/\/\.\/\.vitehub\/workflow\/vercel-native\/[0-9a-f]+\/\/\w+Native$/),
+  })
 })
 
-it("gives Nitro the Workflow DevKit webhook route of a native entry, because Nitro writes the Vercel config last", async () => {
+it("gives Nitro the Workflow DevKit webhook route of a Workflow, because Nitro writes the Vercel config last", async () => {
   const native = [
     "import { defineWorkflow } from '@vite-hub/workflow'",
     "",
-    "async function durableOnboard() {",
-    "  \"use workflow\"",
-    "  return { ok: true }",
-    "}",
-    "",
-    "export default defineWorkflow({ handler: async () => ({ ok: true }), native: durableOnboard })",
+    "export default defineWorkflow({ run: async (_event, step) => await step.do('onboard', () => ({ ok: true })) })",
     "",
   ].join("\n")
   const { nitroOptions } = await configureNitroVercelBuild(await createApp({ "server/workflows/onboard.ts": native }))

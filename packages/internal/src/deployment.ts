@@ -20,8 +20,8 @@ type UnsupportedDeploymentServicePolicy = {
 export interface DeploymentServices {
   blob: SupportedDeploymentServicePolicy<"cloudflare" | "fs" | "netlify-blobs" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
   browser: SupportedDeploymentServicePolicy<"cdp" | "cloudflare" | "local", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
-  queue: SupportedDeploymentServicePolicy<"cloudflare" | "local" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
-  rateLimit: SupportedDeploymentServicePolicy<"cloudflare" | "kv" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
+  queue: SupportedDeploymentServicePolicy<"cloudflare" | "local" | "netlify" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
+  rateLimit: SupportedDeploymentServicePolicy<"durable-object" | "kv" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
   realtime: SupportedDeploymentServicePolicy<"cloudflare" | "node", "native"> | UnsupportedDeploymentServicePolicy
   sandbox: SupportedDeploymentServicePolicy<"cloudflare" | "container" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
 }
@@ -54,7 +54,7 @@ const plans = {
       blob: { driver: "cloudflare", guarantee: "native", supported: true },
       browser: { driver: "cloudflare", guarantee: "native", supported: true },
       queue: { driver: "cloudflare", guarantee: "native", supported: true },
-      rateLimit: { driver: "cloudflare", guarantee: "native", supported: true },
+      rateLimit: { driver: "durable-object", guarantee: "native", supported: true },
       realtime: { driver: "cloudflare", guarantee: "native", supported: true },
       sandbox: { driver: "cloudflare", guarantee: "native", supported: true },
     },
@@ -85,9 +85,7 @@ const plans = {
     services: {
       blob: { driver: "netlify-blobs", guarantee: "native", supported: true },
       browser: unsupported("Netlify has no built-in Browser Provider."),
-      queue: unsupported(
-        "Netlify has no built-in Queue Provider with ViteHub's delivery contract.",
-      ),
+      queue: { driver: "netlify", guarantee: "native", supported: true },
       rateLimit: unsupported("Netlify has no built-in distributed Rate Limit driver."),
       realtime: unsupported("Netlify has no shared room authority for Realtime."),
       sandbox: unsupported("Netlify has no built-in isolated Sandbox Provider."),

@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url'
 
-import type { AgentSandboxTaskConfig } from '../module-types'
+import type { SandboxTaskConfig } from '../module-types'
 import type { ResolvedTaskSandbox } from './provider-loader'
 import type { SandboxTaskDefinitionBundle, SandboxTaskDefinitionOptions } from '../module-types'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
@@ -17,8 +17,8 @@ type GeneratedSandboxTaskRuntimeRegistryEntry = {
 }
 type GeneratedSandboxTaskRuntimeRegistry = Record<string, GeneratedSandboxTaskRuntimeRegistryEntry>
 
-let sandboxTaskConfig: false | AgentSandboxTaskConfig | undefined
-let sandboxTaskLocalProvider: ((config: false | AgentSandboxTaskConfig | undefined) => Promise<ResolvedTaskSandbox>) | undefined
+let sandboxTaskConfig: false | SandboxTaskConfig | undefined
+let sandboxTaskLocalProvider: ((config: false | SandboxTaskConfig | undefined) => Promise<ResolvedTaskSandbox>) | undefined
 let sandboxTaskRegistry: SandboxTaskRuntimeRegistry | undefined
 const generatedRegistries = new Map<string, GeneratedSandboxTaskRuntimeRegistry>()
 const generatedRegistryOwnership = new WeakMap<SandboxTaskRuntimeRegistry, { registry: GeneratedSandboxTaskRuntimeRegistry, scope: string }>()
@@ -82,7 +82,7 @@ export function getSandboxTaskRuntimeRegistry() {
   return sandboxTaskRegistry
 }
 
-export function setSandboxTaskRuntimeConfig(config: false | AgentSandboxTaskConfig | undefined) {
+export function setSandboxTaskRuntimeConfig(config: false | SandboxTaskConfig | undefined) {
   sandboxTaskConfig = config
 }
 
@@ -91,7 +91,7 @@ export function getSandboxTaskRuntimeLocalProvider() {
   return sandboxTaskLocalProvider
 }
 
-export function setSandboxTaskRuntimeLocalProvider(provider: ((config: false | AgentSandboxTaskConfig | undefined) => Promise<ResolvedTaskSandbox>) | undefined) {
+export function setSandboxTaskRuntimeLocalProvider(provider: ((config: false | SandboxTaskConfig | undefined) => Promise<ResolvedTaskSandbox>) | undefined) {
   sandboxTaskLocalProvider = provider
 }
 

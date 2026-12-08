@@ -7,11 +7,11 @@ import { scheduleOperations } from "../src/operations.ts"
 import { executeStaticSchedule } from "../src/runtime/execute.ts"
 import { summarizeScheduleRun } from "../src/runtime/operations.ts"
 import { registerProcessScheduleDefinitions, resetScheduleRuntime, setHostScheduleInventory, setProcessScheduleRuntimeInstallation, setScheduleRunStore, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
-import { createMemoryStartedScheduleStore, installStartedSchedules } from "../src/runtime/started.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
+import { installInlineStartedSchedules } from "./started-runtime.ts"
 
 import type { OperationAccess } from "@vite-hub/internal/operations"
-import type { ScheduleHandler } from "../src/types.ts"
+import type { ScheduleRunFunction } from "../src/types.ts"
 
 const now = new Date("2026-05-23T08:15:00.000Z")
 const registry = createOperationRegistry([{ operations: scheduleOperations }])
@@ -26,8 +26,8 @@ function scheduleListFormatter(): (output: unknown) => string {
   return cli.format as (output: unknown) => string
 }
 
-async function runDigest(scheduledAt: Date, handler: ScheduleHandler = () => {}): Promise<void> {
-  await executeStaticSchedule({ cron: "0 9 * * *", definition: { cron: "0 9 * * *", handler }, name: "digest", scheduledAt }).catch(() => {})
+async function runDigest(scheduledAt: Date, handler: ScheduleRunFunction = () => {}): Promise<void> {
+  await executeStaticSchedule({ cron: "0 9 * * *", definition: { cron: "0 9 * * *", run: handler }, name: "digest", scheduledAt }).catch(() => {})
 }
 
 function installRegistry(value: Record<string, () => Promise<unknown>>): void {
@@ -42,7 +42,7 @@ afterEach(() => {
 
 describe("schedule operations", () => {
   it("reports a failed Process Runtime install from schedule.start as unavailable", async () => {
-    installStartedSchedules({ registry: { reminder: async () => defineSchedule({ handler: () => {} }) }, store: createMemoryStartedScheduleStore() })
+    installInlineStartedSchedules({ reminder: async () => defineSchedule({ run: () => {} }) })
     setProcessScheduleRuntimeInstallation(Promise.reject(new Error("runtime did not install")))
 
     expect(await call("start", { name: "reminder", cron: "0 9 * * *" })).toMatchObject({ code: "SCHEDULE_RUNTIME_INSTALL_FAILED", ok: false, status: 503 })
@@ -57,6 +57,10 @@ describe("schedule operations", () => {
       ["schedule.start", "write", "schedules", { command: "start", namespace: "schedule" }],
       ["schedule.cancel", "destructive", "schedules", { command: "cancel", namespace: "schedule" }],
     ])
+  })
+
+  it("skips the default CLI deadline only for `vitehub schedule run`", () => {
+    expect(scheduleOperations.filter(operation => operation.cli && operation.cli.longRunning).map(operation => operation.name)).toEqual(["schedule.run"])
   })
 
   it("lets only run and start reach app code", () => {
@@ -82,7 +86,7 @@ describe("schedule operations", () => {
 
   it("list the runs of every Schedule, newest first, when no id is passed", async () => {
     await runDigest(new Date("2026-05-21T09:00:00.000Z"))
-    await executeStaticSchedule({ cron: "0 10 * * *", definition: { cron: "0 10 * * *", handler: () => {} }, name: "cleanup", scheduledAt: new Date("2026-05-22T10:00:00.000Z") })
+    await executeStaticSchedule({ cron: "0 10 * * *", definition: { cron: "0 10 * * *", run: () => {} }, name: "cleanup", scheduledAt: new Date("2026-05-22T10:00:00.000Z") })
 
     expect(await call("runs", {})).toMatchObject({
       ok: true,
@@ -127,7 +131,7 @@ describe("schedule operations", () => {
       response: { body: { data: "", encoding: "base64", mediaType: "text/plain" }, headers: [], status: 401, statusText: "Authorization: Bearer response-secret" },
       scheduleId: "digest",
       scheduledAt: now,
-      status: "succeeded",
+      status: "completed",
       target: "digest",
     })
     expect(summary.response?.statusText).toBe("Authorization: [redacted]")
@@ -139,7 +143,7 @@ describe("schedule operations", () => {
     if (!runs.ok) throw new Error("Expected runs.")
     const runId = (runs.value as { runs: Array<{ id: string }> }).runs[0]!.id
 
-    expect(await call("attempts", { id: runId })).toMatchObject({ ok: true, value: { attempts: [{ runId, status: "succeeded" }], run: { id: runId } } })
+    expect(await call("attempts", { id: runId })).toMatchObject({ ok: true, value: { attempts: [{ runId, status: "completed" }], run: { id: runId } } })
     expect(await call("attempts", { id: "srun_missing" })).toMatchObject({ code: "SCHEDULE_RUN_NOT_FOUND", fix: expect.any(String), ok: false, status: 404 })
   })
 
@@ -161,15 +165,15 @@ describe("schedule operations", () => {
   it("run a Static Schedule Definition from the installed registry and record the run", async () => {
     const effect = vi.fn()
     installRegistry({
-      fail: async () => defineSchedule({ cron: "0 9 * * *", handler: () => { throw new Error("Bearer abc.def.ghi rejected") } }),
-      locked: async () => defineSchedule({ cron: "0 9 * * *", manual: false, handler: effect }),
-      sync: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler: effect }) }),
+      fail: async () => defineSchedule({ cron: "0 9 * * *", run: () => { throw new Error("Bearer abc.def.ghi rejected") } }),
+      locked: async () => defineSchedule({ cron: "0 9 * * *", manual: false, run: effect }),
+      sync: async () => ({ default: defineSchedule({ cron: "0 9 * * *", run: effect }) }),
     })
 
     const succeeded = await call("run", { name: "sync" })
-    expect(succeeded).toMatchObject({ ok: true, value: { run: { completedAt: expect.any(String), id: expect.stringMatching(/^srun_manual_sync_/), scheduleId: "sync", startedAt: expect.any(String), status: "succeeded" } } })
+    expect(succeeded).toMatchObject({ ok: true, value: { run: { completedAt: expect.any(String), id: expect.stringMatching(/^srun_manual_sync_/), scheduleId: "sync", startedAt: expect.any(String), status: "completed" } } })
     expect(effect).toHaveBeenCalledTimes(1)
-    expect(await call("runs", { id: "sync" })).toMatchObject({ ok: true, value: { runs: [{ status: "succeeded" }] } })
+    expect(await call("runs", { id: "sync" })).toMatchObject({ ok: true, value: { runs: [{ status: "completed" }] } })
 
     const failed = await call("run", { name: "fail" })
     expect(failed).toMatchObject({ ok: true, value: { run: { error: { message: "Bearer [redacted] rejected" }, status: "failed" } } })
@@ -182,17 +186,17 @@ describe("schedule operations", () => {
 
   it("run a manual Schedule as if it fired at a given time and record that time", async () => {
     const seen: Date[] = []
-    installRegistry({ close: async () => defineSchedule({ cron: "59 23 * * *", manual: true, handler: ({ scheduledAt }) => { seen.push(scheduledAt) } }) })
+    installRegistry({ close: async () => defineSchedule({ cron: "59 23 * * *", manual: true, run: ({ scheduledAt }) => { seen.push(scheduledAt) } }) })
 
     const result = await call("run", { at: "2026-01-31T23:59:00+01:00", name: "close" })
-    expect(result).toMatchObject({ ok: true, value: { run: { scheduledAt: "2026-01-31T22:59:00.000Z", status: "succeeded" } } })
+    expect(result).toMatchObject({ ok: true, value: { run: { scheduledAt: "2026-01-31T22:59:00.000Z", status: "completed" } } })
     expect(seen.map(date => date.toISOString())).toEqual(["2026-01-31T22:59:00.000Z"])
     expect(await call("runs", { id: "close" })).toMatchObject({ ok: true, value: { runs: [{ id: expect.stringMatching(/^srun_manual_close_2026-01-31T22:59:00\.000Z_/), scheduledAt: "2026-01-31T22:59:00.000Z" }] } })
   })
 
   it.each(["2026-02-30T00:00:00Z", "2026-01-31T23:59:00", "2026-01-31", "tomorrow", "2026-01-31T24:00:00Z", ""])("reject the run time %j with a named error and run nothing", async (at) => {
     const effect = vi.fn()
-    installRegistry({ close: async () => defineSchedule({ cron: "59 23 * * *", manual: true, handler: effect }) })
+    installRegistry({ close: async () => defineSchedule({ cron: "59 23 * * *", manual: true, run: effect }) })
 
     expect(await call("run", { at, name: "close" })).toMatchObject({ code: "SCHEDULE_INVALID_SCHEDULED_AT", fix: expect.stringContaining("2026-01-31T23:59:00Z"), ok: false, status: 400 })
     expect(effect).not.toHaveBeenCalled()
@@ -210,7 +214,7 @@ describe("schedule operations", () => {
 
   it("let a read-only grant read runs but not run a Schedule", async () => {
     const effect = vi.fn()
-    installRegistry({ sync: async () => defineSchedule({ cron: "0 9 * * *", manual: true, handler: effect }) })
+    installRegistry({ sync: async () => defineSchedule({ cron: "0 9 * * *", manual: true, run: effect }) })
     const readOnly: OperationAccess = { mode: "cloudflare-access", sections: ["schedules:read"] }
 
     expect(await call("runs", { id: "sync" }, readOnly)).toMatchObject({ ok: true })
@@ -231,7 +235,6 @@ describe("schedule operations", () => {
     registerProcessScheduleDefinitions(new Map([
       ["digest", { cron: "0 9 * * 1-5", timeZone: "Europe/Copenhagen" }],
       ["pr-upkeep", { cron: "*/15 * * * *" }],
-      ["vitehub/started-schedules", { cron: "* * * * *" }],
     ]))
     const format = scheduleListFormatter()
 
@@ -258,7 +261,7 @@ describe("schedule operations", () => {
   it("only loads the requested Schedule when the host has no static timing for it", async () => {
     const unrelated = vi.fn(() => { throw new Error("do not load this Schedule") })
     setHostScheduleInventory({
-      registry: { digest: async () => defineSchedule({ cron: "0 9 * * *", handler: () => {} }), report: unrelated },
+      registry: { digest: async () => defineSchedule({ cron: "0 9 * * *", run: () => {} }), report: unrelated },
       timings: {},
     })
     expect(await call("list", { name: "digest" })).toEqual({
@@ -269,7 +272,8 @@ describe("schedule operations", () => {
   })
 
   it("start, list, and cancel the Schedules that code starts", async () => {
-    installStartedSchedules({ registry: { reminder: async () => defineSchedule({ handler: () => {} }) }, store: createMemoryStartedScheduleStore() })
+    vi.useFakeTimers({ now: new Date("2026-11-07T00:00:00Z"), toFake: ["Date"] })
+    installInlineStartedSchedules({ reminder: async () => defineSchedule({ run: () => {} }) })
 
     const started = await call("start", { at: "2026-11-08T09:00:00Z", name: "reminder", payload: { text: "hi" } })
     expect(started).toMatchObject({ ok: true, value: { schedule: { at: "2026-11-08T09:00:00.000Z", name: "reminder", payload: { text: "hi" } } } })

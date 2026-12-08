@@ -22,6 +22,7 @@ const pagesAllowingH3Imports: Record<string, string> = {
 }
 
 const singleFramework: Record<string, string> = {
+  "reference/config-file.md vitehub.config.ts": "The same standalone config file is loaded by Nuxt and Vite.",
   "development/testing.md vite.config.ts": "Vitest reads a Vite plugin config, including when the app uses Nuxt.",
   "frameworks-hosts/node-self-hosted.md vite.config.ts": "The systemd unit is checked for vitehub() in vite.config.ts builds only, not for the Nuxt module yet.",
   "blob/media.md nuxt.config.ts": "The Nuxt Image section is about @nuxt/image, which is a Nuxt module.",
@@ -30,8 +31,8 @@ const singleFramework: Record<string, string> = {
   "docs-site/get-started.md nuxt.config.ts": "@vite-hub/docs is a Nuxt module.",
   "docs-site/index.md nuxt.config.ts": "@vite-hub/docs is a Nuxt module.",
   "docs-site/nuxt-app.md nuxt.config.ts": "The tutorial adds the docs Nuxt module to an existing Nuxt app.",
-  "frameworks-hosts/nuxt-server-auto-imports.md nuxt.config.ts": "The page is about the Nuxt module's server auto-imports.",
-  "frameworks-hosts/nuxt.md nuxt.config.ts": "The page is about the Nuxt module.",
+  "frameworks/nuxt-server-auto-imports.md nuxt.config.ts": "The page is about the Nuxt module's server auto-imports.",
+  "frameworks/nuxt.md nuxt.config.ts": "The page is about the Nuxt module.",
   "compare/nuxthub.md nuxt.config.ts": "The page migrates a NuxtHub app, which is a Nuxt app.",
   "codemods/nuxt-modules.md nuxt.config.ts": "The codemods migrate Nuxt modules, so they rewrite nuxt.config.ts only.",
   "codemods/index.md vite.config.ts": "The owner-plugins codemod rewrites the plugins array of vite.config.ts only.",

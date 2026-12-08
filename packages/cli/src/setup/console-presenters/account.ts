@@ -24,4 +24,8 @@ export const presenters: ConsolePresenters = {
         + (accountWide ? `It acts on every team that you are in. This call acts on team ${team.name}, ${teamChosen ? "the team that you chose" : "the default team of the key"}. Pass --team <id|slug> to act on another.\n` : ""),
     )
   },
+  "account.update": async (call) => {
+    const result = await callConsole(call, "account.update")
+    return write(call, result, `Your name is now ${result.user.name}.\n`)
+  },
 }

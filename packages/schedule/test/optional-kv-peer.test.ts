@@ -128,13 +128,13 @@ it("keeps KV optional for packed Schedule consumers", { timeout: 150_000 }, asyn
         join(withoutKV, "src/server.mjs"),
         `
         import { defineSchedule } from "@vite-hub/schedule"
-        import { createMemoryScheduleRunStore, executeStaticSchedule, setScheduleRunStore } from "@vite-hub/schedule/runtime"
+        import { createMemoryScheduleRunStore, executeStaticSchedule, setScheduleRunStore } from "@vite-hub/schedule/internal/runtime"
 
         const store = createMemoryScheduleRunStore()
         setScheduleRunStore(store)
-        const definition = defineSchedule({ cron: "* * * * *", handler: () => "static-proof" })
+        const definition = defineSchedule({ cron: "* * * * *", run: () => "static-proof" })
         const result = await executeStaticSchedule({ name: "static-proof", cron: definition.cron, definition })
-        if (result.status !== "succeeded") throw new Error("Built static schedule failed")
+        if (result.status !== "completed") throw new Error("Built static schedule failed")
         if ((await store.getRun(result.id))?.id !== result.id) throw new Error("Built memory store failed")
       `,
         "utf8",
@@ -162,7 +162,7 @@ it("keeps KV optional for packed Schedule consumers", { timeout: 150_000 }, asyn
     await mkdir(join(withoutKV, "server/routes"), { recursive: true })
     await writeFile(join(withoutKV, "server/routes/proof.ts"), `
       import { defineSchedule } from "@vite-hub/schedule"
-      const definition = defineSchedule({ cron: "* * * * *", handler: () => "static-proof" })
+      const definition = defineSchedule({ cron: "* * * * *", run: () => "static-proof" })
       export default () => definition.cron
     `, "utf8")
     await run(process.execPath, ["--input-type=module", "--eval", `
@@ -192,7 +192,7 @@ it("keeps KV optional for packed Schedule consumers", { timeout: 150_000 }, asyn
       import {
         createKVScheduleRunStore,
         createMemoryScheduleRunStore,
-      } from "@vite-hub/schedule/runtime"
+      } from "@vite-hub/schedule/internal/runtime"
 
       const scheduledAt = new Date("2026-01-01T00:00:00.000Z")
       const record = {
@@ -201,7 +201,7 @@ it("keeps KV optional for packed Schedule consumers", { timeout: 150_000 }, asyn
         id: "memory-proof",
         scheduleId: "proof",
         scheduledAt,
-        status: "pending",
+        status: "queued",
         target: "proof",
         updatedAt: scheduledAt,
       }
@@ -240,8 +240,8 @@ it("keeps KV optional for packed Schedule consumers", { timeout: 150_000 }, asyn
         "--input-type=module",
         "--eval",
         `
-      import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
-      import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
+      import { createKVScheduleRunStore } from "@vite-hub/schedule/internal/runtime"
+      import { scheduleKVStorage } from "@vite-hub/schedule/internal/runtime/kv"
 
       const store = createKVScheduleRunStore({ kvStore: scheduleKVStorage, prefix: "consumer-proof" })
       const scheduledAt = new Date("2026-01-01T00:00:00.000Z")
@@ -251,7 +251,7 @@ it("keeps KV optional for packed Schedule consumers", { timeout: 150_000 }, asyn
         id: "default-kv-proof",
         scheduleId: "proof",
         scheduledAt,
-        status: "pending",
+        status: "queued",
         target: "proof",
         updatedAt: scheduledAt,
       }

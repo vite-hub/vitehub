@@ -80,7 +80,7 @@ describe("storage capabilities", () => {
     const store = {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => "value"),
-      list: vi.fn(async () => ({ keys: ["app:1"] })),
+      list: vi.fn(async () => ({ items: ["app:1"].map(key => ({ key })) })),
       set: vi.fn(async () => undefined),
     }
 
@@ -108,7 +108,7 @@ describe("storage capabilities", () => {
     const store = {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => "value"),
-      list: vi.fn(async () => ({ keys: ["support:1", "support-private:1", "secret"] })),
+      list: vi.fn(async () => ({ items: ["support:1", "support-private:1", "secret"].map(key => ({ key })) })),
       set: vi.fn(async () => undefined),
     }
     const tools = await resolveTools([kv({ mode: "write", prefix: "support:" })], { kv: store })
@@ -144,9 +144,8 @@ describe("storage capabilities", () => {
       get: vi.fn(async () => new Blob(["body"])),
       head: vi.fn(async () => ({ pathname: "reports/a.txt" })),
       list: vi.fn(async () => ({
-        blobs: [{ pathname: "reports/a.txt" }, { pathname: "reports-private/a.txt" }, { pathname: "secret.txt" }],
+        items: [{ pathname: "reports/a.txt" }, { pathname: "reports-private/a.txt" }, { pathname: "secret.txt" }],
         folders: ["reports/2026/", "private/"],
-        hasMore: false,
       })),
       put: vi.fn(async () => ({ pathname: "reports/a.txt" })),
     }
@@ -172,9 +171,8 @@ describe("storage capabilities", () => {
     expect(store.delete).not.toHaveBeenCalled()
 
     await expect(tools.blob_read!.execute?.({ operation: "list" })).resolves.toEqual({
-      blobs: [{ pathname: "reports/a.txt" }],
+      items: [{ pathname: "reports/a.txt" }],
       folders: ["reports/2026/"],
-      hasMore: false,
     })
     expect(store.list).toHaveBeenLastCalledWith({ cursor: undefined, folded: undefined, limit: 25, prefix: "reports/" })
     await tools.blob_read!.execute?.({ operation: "list", prefix: "reports" })
@@ -191,7 +189,7 @@ describe("storage capabilities", () => {
   it("selects configured KV and Blob stores from capability options", async () => {
     const { blob, kv } = await import("../src/capabilities.ts")
     const kvStore = { get: vi.fn(async () => "selected"), list: vi.fn() }
-    const blobStore = { get: vi.fn(), head: vi.fn(), list: vi.fn(async () => ({ blobs: [] })) }
+    const blobStore = { get: vi.fn(), head: vi.fn(), list: vi.fn(async () => ({ items: [] })) }
     const kvRoot = { store: vi.fn(() => kvStore) }
     const blobRoot = { store: vi.fn(() => blobStore) }
 
@@ -217,7 +215,7 @@ describe("storage capabilities", () => {
     const blobStore = {
       get: vi.fn(async () => [undefined, new Blob(["body"])] as const),
       head: vi.fn(async () => [failure, undefined] as const),
-      list: vi.fn(async () => [undefined, { blobs: [] }] as const),
+      list: vi.fn(async () => [undefined, { items: [] }] as const),
     }
 
     const kvTools = await resolveTools([kv({ mode: "write" })], { kv: kvStore })
@@ -226,7 +224,7 @@ describe("storage capabilities", () => {
     await expect(kvTools.kv_edit!.execute?.({ key: "tuple", operation: "put", value: true })).resolves.toBeUndefined()
 
     const blobTools = await resolveTools([blob()], { blob: blobStore })
-    await expect(blobTools.blob_read!.execute?.({ operation: "list", prefix: "images/" })).resolves.toEqual({ blobs: [] })
+    await expect(blobTools.blob_read!.execute?.({ operation: "list", prefix: "images/" })).resolves.toEqual({ items: [] })
     await expect(blobTools.blob_read!.execute?.({ operation: "head", pathname: "images/a.png" })).rejects.toBe(failure)
   })
 
@@ -242,7 +240,7 @@ describe("storage capabilities", () => {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => new Blob(["body"])),
       head: vi.fn(async () => ({ pathname: "images/a.png" })),
-      list: vi.fn(async () => ({ blobs: [], hasMore: false })),
+      list: vi.fn(async () => ({ items: [] })),
       put: vi.fn(async () => ({ pathname: "images/a.png" })),
     }
 
@@ -378,7 +376,7 @@ describe("storage capabilities", () => {
 
   it("falls back to the installed Blob primitive at tool execution time", async () => {
     const store = {
-      list: vi.fn(async () => ({ blobs: [], hasMore: false })),
+      list: vi.fn(async () => ({ items: [] })),
     }
     vi.doMock("@vite-hub/blob", () => ({ blob: store }))
     try {

@@ -22,6 +22,7 @@ Set up your app in [Installation](/docs/getting-started/installation), save and 
 | Request budgets spent before expensive server work starts | [Rate Limit](/docs/rate-limit) |
 | Outbound transactional messages with provider-neutral delivery | [Email](/docs/email) |
 | Named outbound destinations, such as Telegram or Teams, behind selected connectors | [Channels](/docs/channels) |
+| Long-running work, such as a stream reader, that one server runs at a time with saved state | [Daemon](/docs/daemon) |
 | Outbound app events to outside URLs with HMAC signatures, retries, and debouncing on [supported hosts](/docs/webhooks/hosts) | [Webhooks](/docs/webhooks) |
 | Contact, feedback, or problem-report forms with a spam guard, validation, an inbox, and email | [Forms](/docs/forms) |
 | Pinned team comments on live pages, with replies, resolution, and in-place Content text edits | [Comments](/docs/comments) |

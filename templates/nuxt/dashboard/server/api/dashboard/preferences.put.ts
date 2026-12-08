@@ -1,4 +1,4 @@
-import { defineEventHandler, readValidatedBody } from "nitro/h3"
+import { defineEventHandler, readValidatedBody } from "vite-hub/server"
 import { requireAuth } from "vite-hub/auth/server"
 import { kv } from "vite-hub/kv"
 import { PreferencesSchema } from "../../../shared/preferences"

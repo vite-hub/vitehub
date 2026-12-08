@@ -99,7 +99,7 @@ export interface SourceGenerationOptions {
    * `vitehub-content-prewarm` Queue. Without it, the webhook prewarms them itself.
    */
   queue?: boolean
-  /** The import of `defineQueue` and `dynamicQueue`, such as `vite-hub/queue`. */
+  /** The import of `defineQueue` and `useQueue`, such as `vite-hub/queue`. */
   queueImport?: string
 }
 
@@ -112,7 +112,7 @@ export interface SourceVitePluginOptions {
   importBase?: string
   /** The app has ViteHub Queue, so Content prewarms the pages of a GitHub push through it. */
   queue?: boolean
-  /** The import of `defineQueue` and `dynamicQueue`. Defaults to `@vite-hub/queue`. */
+  /** The import of `defineQueue` and `useQueue`. Defaults to `@vite-hub/queue`. */
   queueImport?: string
 }
 
@@ -731,10 +731,10 @@ async function writeContentArtifact(
     await writeFileIfChanged(githubWebhook, options.queue
       ? [
           `import { defineContentGitHubWebhookHandler } from ${importBase}`,
-          `import { dynamicQueue } from ${queueImport}`,
+          `import { useQueue } from ${queueImport}`,
           `import content from ${contentModule}`,
           "",
-          `export default defineContentGitHubWebhookHandler(content, { prewarm: job => dynamicQueue.send(${JSON.stringify(contentPrewarmQueue)}, job) })`,
+          `export default defineContentGitHubWebhookHandler(content, { prewarm: job => useQueue(${JSON.stringify(contentPrewarmQueue)}).send(job) })`,
           "",
         ].join("\n")
       : [
@@ -1055,7 +1055,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
           `import { prewarmContentPage } from ${JSON.stringify(options.contentImportBase ?? "@vite-hub/content")}`,
           `import content from ${JSON.stringify(toRuntimeModuleSpecifier(file))}`,
           "",
-          "export default defineQueue({ handler: job => prewarmContentPage(content, job.payload) })",
+          "export default defineQueue({ run: job => prewarmContentPage(content, job.payload) })",
           "",
         ].join("\n"))
         return [{ name: contentPrewarmQueue, definition: { module }, reason: "Prewarms the pages that a GitHub push changed, for the `github()` Sources of `server/content.ts`." }]

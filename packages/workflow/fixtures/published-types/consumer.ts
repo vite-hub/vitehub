@@ -5,7 +5,7 @@ import type { WorkflowErrorCode, WorkflowErrorDetails } from "@vite-hub/workflow
 const code = "WORKFLOW_DEFINITION_NOT_FOUND" satisfies WorkflowErrorCode
 const details = {
   operation: "start",
-  provider: "vercel",
+  driver: "vercel",
   status: 503,
 } satisfies WorkflowErrorDetails<"WORKFLOW_PROVIDER_OPERATION_FAILED">
 
@@ -16,6 +16,6 @@ new ViteHubError<"WORKFLOW_PROVIDER_OPERATION_FAILED", typeof details>(
   { details },
 )
 
-// @ts-expect-error Workflow provider names use the closed ViteHub vocabulary.
-const invalidDetails: WorkflowErrorDetails<"WORKFLOW_PROVIDER_OPERATION_FAILED"> = { operation: "start", provider: "custom" }
+// @ts-expect-error Workflow driver names use the closed ViteHub vocabulary.
+const invalidDetails: WorkflowErrorDetails<"WORKFLOW_PROVIDER_OPERATION_FAILED"> = { operation: "start", driver: "custom" }
 void invalidDetails

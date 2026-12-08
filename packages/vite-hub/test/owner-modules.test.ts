@@ -11,18 +11,50 @@ import { assertFeaturePackages } from "../src/internal/optional-owners.ts"
 vi.mock("../src/internal/optional-owners.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../src/internal/optional-owners.ts")>(),
   assertFeaturePackages: vi.fn(),
+  importOptionalOwner: vi.fn(),
 }))
 
 beforeEach(() => vi.mocked(assertFeaturePackages).mockClear())
 
-it.each(["cts", "cjs"])("checks Content and all implicit CMS owners through a relative re-export in content.%s", async (extension) => {
+it.each(["cts", "cjs"])("checks Content and all default store owners through a relative re-export in content.%s", async (extension) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-optional-cms-"))
   try {
     await mkdir(join(root, "server"))
-    await writeFile(join(root, `server/content.${extension}`), 'export { default } from "./definition"\n')
-    await writeFile(join(root, "server/definition.ts"), 'import { cms } from "vite-hub/cms"\nexport default { extends: cms }\n')
+    await writeFile(join(root, `server/content.${extension}`), 'export { entry as default } from "./bridge"\n')
+    await writeFile(join(root, "server/bridge.ts"), 'export { definition as entry } from "./definition"\n')
+    await writeFile(join(root, "server/definition.ts"), 'import { defineContent as content } from "vite-hub/content"\nexport const definition = content({ collections: {}, workspace: undefined } satisfies object)\n')
     await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
     expect(assertFeaturePackages).toHaveBeenLastCalledWith(["content", "cms", "database", "workspace"], {}, false)
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each([
+  ["collections with their own workspace", "defineContent({ collections: {}, workspace: \"site\" })"],
+  ["a spread followed by an explicit Workspace", "defineContent({ ...shared, workspace: 'site' })"],
+  ["no collections", "defineContent({})"],
+])("checks only Content for %s", async (_name, call) => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-optional-store-"))
+  try {
+    await mkdir(join(root, "server"))
+    await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nconst shared = {}\ndefineContent({ collections: {} })\nexport default ${call}\n`)
+    await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
+    expect(assertFeaturePackages).toHaveBeenLastCalledWith(["content"], {}, false)
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("reports an ambiguous Content store without the CMS owner", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-optional-store-"))
+  try {
+    await mkdir(join(root, "server"))
+    await writeFile(join(root, "server/content.ts"), 'import { defineContent } from "vite-hub/content"\nconst shared = {}\nexport default defineContent({ collections: {}, ...shared })\n')
+    await expect(resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build"))
+      .rejects.toMatchObject({ code: "VITE_HUB_CONTENT_STORE_AMBIGUOUS" })
   }
   finally {
     await rm(root, { recursive: true, force: true })

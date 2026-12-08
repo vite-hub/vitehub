@@ -4550,7 +4550,7 @@
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/vite-hub/src/internal/cms-preset-features.ts",
+      "file": "packages/vite-hub/src/internal/cms-store-features.ts",
       "fingerprint": "3e52cb211bd3b2933587bc70c6c79afd9e71e4d686bf46cbb1420f4090fd8fa3"
     },
     {
@@ -5375,13 +5375,13 @@
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/internal/provider-box.ts",
-      "fingerprint": "d4bcd512ef97e6e3defd8a91f30bc5200f8001eef6d09e2ed3407d4056f59b68"
+      "file": "packages/agent/src/internal/provider-sandbox.ts",
+      "fingerprint": "180937c23e051b043c33f6af605e440338cb307788c98ef099aed661b0fcc08a"
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/internal/provider-box.ts",
-      "fingerprint": "dc23facc6c27dc6f96d8e737d2fbe73476c780b83d21acaa1fb3c7742f0cb0a5"
+      "file": "packages/agent/src/internal/provider-sandbox.ts",
+      "fingerprint": "2a863f2dd9808a9978632c2df3cbf52e9348ccdcdc973ac47389f7ddd67f4efe"
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
@@ -7865,8 +7865,8 @@
     },
     {
       "ruleId": "typescript/evidence/no-chained-type-assertions",
-      "file": "packages/browser/src/providers/cloudflare.ts",
-      "fingerprint": "8508affdad40d520aa7c4d400800d89ef3c7ee9622d3cab4283da3651b9e61fc"
+      "file": "packages/browser/src/drivers/cloudflare.ts",
+      "fingerprint": "e49f6c4ec8e4395082e16121c9525a98d08fba0f46326f57d2ca8cfe8ecade9c"
     },
     {
       "ruleId": "typescript/evidence/no-chained-type-assertions",
@@ -8295,13 +8295,13 @@
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
-      "file": "packages/browser/src/providers/cdp.ts",
-      "fingerprint": "950a5882efe34da77e00706c1eb7a3955c310bde419a0a700e8da7301c09b908"
+      "file": "packages/browser/src/drivers/cdp.ts",
+      "fingerprint": "a5cec120901652a582c8228bfc156b64ceb72cea01843acaeea4f5a39fdad816"
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
-      "file": "packages/browser/src/providers/cdp.ts",
-      "fingerprint": "d9c70eeac45b6ac82123675cb6e67824801fde5897dfd6400f6cfe53747f0ce8"
+      "file": "packages/browser/src/drivers/cdp.ts",
+      "fingerprint": "c2e6709b0daab9fd33d097fb40982b7b099b6a28a16481c4d1bf312f014a33a7"
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
@@ -13845,8 +13845,8 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/browser/src/providers/cloudflare.ts",
-      "fingerprint": "a8c7778f65ba54eae172b561df82deb34e5e2b27f9a5974487ec775bb4d47269"
+      "file": "packages/browser/src/drivers/cloudflare.ts",
+      "fingerprint": "74b919e2b3d3f30ab4b811d61b750619fd2c45612e2065e12d43c3064a4b7005"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -15870,12 +15870,12 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/kv/src/config.ts",
+      "file": "packages/kv/src/store-options.ts",
       "fingerprint": "29f6b0200cbdc332face1808a122c4e3e8af6f1b8c0c28782479b6ba0fb2b6a3"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/kv/src/config.ts",
+      "file": "packages/kv/src/store-options.ts",
       "fingerprint": "4ae2d0bfcf90fd6d354934f8394e6c129908fe62aa21c41401b64fe68fea4de3"
     },
     {
@@ -16502,21 +16502,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/sandbox/src/cloudflare.ts",
       "fingerprint": "5b0e28701f9c5261f36d44a55a2844368ce4973e65961167eea63a645c801000"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "1e2054bd44bf9407bdd2394bdaff96c3fb9df412975f4eeb688bc760c2b381d7"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "757cd6871a14584a47aa22d00c350627ba5b0051e50f00481c851afa8799abd9"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "bdf2afb3a1319f5db071db95ebfdd85ef756b654c33599aa3abd6310614bc57c"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",

@@ -1,12 +1,14 @@
-import type { CloudflareSandboxOptions } from '../../../index.ts'
+import type { CloudflareSandboxOptions } from '../../../cloudflare.ts'
+import { cloudflareTaskCapabilities } from '../../capabilities.ts'
 import { checkCloudflareSandbox } from '../../../cloudflare.ts'
 import { resolveCloudflareSandbox } from '../../../internal/cloudflare.ts'
+import { parseDuration } from '@vite-hub/runtime/duration'
 import { getActiveCloudflareEnv } from '@vite-hub/internal/runtime/cloudflare-env'
-import type { CloudflareSandboxTaskDefinitionDriverOptions, SandboxTaskDefinitionOptions } from '../../module-types'
+import type { CloudflareSandboxTaskDefinitionDriverOptions, ResolvedSandboxTaskOptions } from '../../module-types'
 import { sandboxTaskErrorDiagnostics } from "../../error-diagnostics.ts"
 
 type SandboxTaskOptions = {
-  local: SandboxTaskDefinitionOptions
+  local: ResolvedSandboxTaskOptions
   provider: CloudflareSandboxTaskDefinitionDriverOptions
 }
 
@@ -25,6 +27,7 @@ export async function resolveCloudflareTaskSandbox(options: SandboxTaskOptions) 
   }
 
   return {
+    capabilities: cloudflareTaskCapabilities,
     check: async (signal?: AbortSignal) => await checkCloudflareSandbox(namespace as CloudflareSandboxOptions['namespace'], {
       sandboxId: options.provider.sandboxId,
       normalizeId: options.provider.normalizeId,
@@ -38,7 +41,7 @@ export async function resolveCloudflareTaskSandbox(options: SandboxTaskOptions) 
         networkPolicy: options.provider.networkPolicy,
         sandboxId: options.provider.sandboxId,
         cloudflare: {
-          sleepAfter: options.provider.sleepAfter ?? '5m',
+          sleepAfter: `${parseDuration(options.provider.sleepAfter ?? '5m', 'sleepAfter', undefined, 's')}ms`,
           keepAlive: options.provider.keepAlive,
           normalizeId: options.provider.normalizeId,
         },
