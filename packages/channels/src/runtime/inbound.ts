@@ -65,7 +65,7 @@ export async function handleChannelWebhook(name: string, request: Request): Prom
   if (!receivesWebhooks(adapter)) return errorResponse(channelErrors.CHANNEL_DEFINITION_FAILED({ channel: name }), 404)
   if (request.method !== "POST") return Response.json({ accepted: false, ok: false, reason: "webhooks use POST" }, { status: 405, headers: { allow: "POST" } })
   const { webhook } = adapter
-  const rawBody = new Uint8Array(await request.arrayBuffer())
+  const rawBody = new Uint8Array(await request.clone().arrayBuffer())
   const secrets = await resolveSecrets(webhook.secret)
   if (secrets === undefined) return errorResponse(channelErrors.CHANNEL_WEBHOOK_SECRET_UNSET({ channel: name }), 500)
   if (secrets !== false && !await verified(webhook, secrets, request, rawBody, receivedAt)) {

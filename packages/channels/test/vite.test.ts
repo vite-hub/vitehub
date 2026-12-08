@@ -83,10 +83,10 @@ describe("hubChannels", () => {
   })
 
   it.each([
-    ["server/channels/payments.ts", "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: stripe({ path: '/stripe' }) })"],
-    ["src/payments.channel.ts", "import { defineChannel } from 'vite-hub/channels'\nimport * as adapters from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: adapters.stripe({ path: '/stripe' }) })"],
-    ["server/channels/payments.ts", "import * as channels from '@vite-hub/channels'\nimport * as adapters from '@vite-hub/channels/adapters'\nexport default channels.defineChannel({ adapter: adapters.webhook({ secret: false, path: '/stripe' }) })"],
-  ])("serves the webhook routes of %s without the Agent plugin", async (path, source) => {
+    ["server/channels/payments.ts", "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: stripe({ path: '/stripe' }) })", { vitehubOwnAccess: true }],
+    ["src/payments.channel.ts", "import { defineChannel } from 'vite-hub/channels'\nimport * as adapters from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: adapters.stripe({ path: '/stripe' }) })", { vitehubOwnAccess: true }],
+    ["server/channels/payments.ts", "import * as channels from '@vite-hub/channels'\nimport * as adapters from '@vite-hub/channels/adapters'\nexport default channels.defineChannel({ adapter: adapters.webhook({ secret: false, path: '/stripe' }) })", undefined],
+  ])("serves the webhook routes of %s without the Agent plugin", async (path, source, meta) => {
     const root = await createTempProject()
     await mkdir(dirname(join(root, path)), { recursive: true })
     await writeFile(join(root, path), source)
@@ -98,9 +98,22 @@ describe("hubChannels", () => {
 
     const served = await handlers([])
     expect(served.map(handler => handler.route)).toEqual(["/_vitehub/channels/payments", "/stripe"])
-    expect(served[0]!.meta).toEqual({ vitehubOwnAccess: true })
+    expect(served[0]!.meta).toEqual(meta)
     await expect(readFile(served[0]!.handler, "utf8")).resolves.toContain('handleChannelWebhook("payments", event.req)')
     await expect(handlers([{ name: "@vite-hub/agent/vite" }])).resolves.toEqual([])
+  })
+
+  it.each([
+    [["server/channels/a.ts", "server/channels/b.ts"], "export default defineChannel({ adapter: stripe({ path: '/stripe' }) })", "CHANNELS_ROUTE_TAKEN"],
+    [["server/channels/a.ts"], "export default defineChannel({ adapter: stripe({ durableState: true }) })", "CHANNELS_WEBHOOK_NEEDS_AGENT"],
+  ])("rejects webhook Channels that the standalone host cannot serve: %s", async (paths, body, code) => {
+    const root = await createTempProject()
+    for (const path of paths) {
+      await mkdir(dirname(join(root, path)), { recursive: true })
+      await writeFile(join(root, path), `import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\n${body}`)
+    }
+    const config = { configFile: false as const, logLevel: "silent" as const, nitro: {}, plugins: [hubChannels()], root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true }
+    await expect(resolveConfig(config, "build")).rejects.toMatchObject({ code })
   })
 
   it("allows an outbound-only namespace import without the Agent plugin", async () => {

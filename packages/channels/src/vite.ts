@@ -1,12 +1,13 @@
 import { resolve } from "node:path"
 
 import { createNoExternalAddition, hasNitroConfigContext, hasViteConfigPlugin, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { sanitizeDefinitionFilename, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 
 import { discoverChannelDefinitions } from "./discovery.ts"
+import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 import { discoverInboundChannels } from "./inbound-routes.ts"
 export { discoverChannelDefinitions, isOutboundChannelSource } from "./discovery.ts"
 export { channelWebhookRoute, discoverInboundChannels } from "./inbound-routes.ts"
@@ -127,10 +128,17 @@ async function configureNitroChannels(
   const alias = nitro.alias && typeof nitro.alias === "object" ? nitro.alias as Record<string, unknown> : {}
   const kit = createNitroServerKit(nitro)
   const webhookChannels = agentChannels ? [] : discoverInboundChannels(projectRoot, serverDirs).filter(channel => channel.webhook)
+  const owners = new Map<string, string>()
   for (const channel of webhookChannels) {
-    const handler = resolve(generatedDir, `webhook-${channel.name.replace(/[^\w-]/g, "_")}.mjs`)
+    if (channel.agentOptions.length) throw channelsErrorDiagnostics.CHANNELS_WEBHOOK_NEEDS_AGENT({ channel: channel.name, options: channel.agentOptions.map(option => `\`${option}\``).join(" and ") })
+    const handler = resolve(generatedDir, `webhook-${sanitizeDefinitionFilename(channel.name)}.mjs`)
     await writeFileIfChanged(handler, renderChannelWebhookHandler(channel.name, serverImport))
-    for (const route of channel.paths) kit.addHandler({ handler, lazy: true, meta: { ...ownAccessRouteMeta }, route })
+    for (const route of channel.paths) {
+      const owner = owners.get(route)
+      if (owner !== undefined && owner !== channel.name) throw channelsErrorDiagnostics.CHANNELS_ROUTE_TAKEN({ route, first: owner, second: channel.name })
+      owners.set(route, channel.name)
+      kit.addHandler({ handler, lazy: true, meta: channel.checksSignature ? { ...ownAccessRouteMeta } : undefined, route })
+    }
   }
   return {
     ...kit.config,

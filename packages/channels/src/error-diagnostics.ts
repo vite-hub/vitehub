@@ -141,9 +141,17 @@ export const channelsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass a nonempty Channel name to `useChannel()`, such as `useChannel(\"alerts\")`.",
     },
+    CHANNELS_ROUTE_TAKEN: {
+      why: ({ route, first, second }: { route: string, first: string, second: string }) => `The Channels "${first}" and "${second}" both declare the webhook route ${route}.`,
+      fix: "Give each Channel its own `path` and `aliases`.",
+    },
     CHANNELS_ROUTE_UNREADABLE: {
       ...dynamicError,
       fix: "Write `path` and `aliases` of the adapter as string literals, or `const` values in the same module that hold string literals. ViteHub reads them from the source without running the module.",
+    },
+    CHANNELS_WEBHOOK_NEEDS_AGENT: {
+      why: ({ channel, options }: { channel: string, options: string }) => `The webhook of Channel "${channel}" sets ${options}, which only the Agent host honors.`,
+      fix: "Install `@vite-hub/agent` so that Agent hosts the route, or remove the option from the adapter.",
     },
   },
 })

@@ -238,9 +238,12 @@ export interface WebhookAdapterBaseOptions<TData = unknown> {
    * State when a Channel moves.
    */
   stateScope?: string
-  /** Rejects requests with 503 unless the Agent State is durable. */
+  /** Rejects requests with 503 unless the Agent State is durable. Needs `@vite-hub/agent`, or the build fails. */
   durableState?: boolean
-  /** How long the route can take to answer, such as `"10s"`. Defaults to `"5s"`. `false` waits for admission. */
+  /**
+   * How long the route can take to answer, such as `"10s"`. Defaults to `"5s"`. `false` waits for admission. Needs
+   * `@vite-hub/agent`, or the build fails.
+   */
   ackTimeout?: Duration | false
 }
 

@@ -10,6 +10,10 @@ import type { Expression, Node } from "@vite-hub/internal/build/scan-module"
 
 /** A Channel module in `server/channels`, with the webhook routes that ViteHub reads from its source. */
 export interface InboundChannel {
+  /** The options of the adapter that only the Agent host honors, such as `durableState` and `ackTimeout`. */
+  agentOptions: string[]
+  /** Whether every request to the routes must pass a signature check: the adapter sets no `secret` or a literal one. */
+  checksSignature: boolean
   /**
    * Whether the Channel needs the Discord Gateway: its adapter is `discord()` and `on` has a `mention` handler. ViteHub
    * generates a Daemon that keeps the Gateway open for it.
@@ -43,7 +47,11 @@ function routeError(file: string, message: string): Error {
   return channelsErrorDiagnostics.CHANNELS_ROUTE_UNREADABLE({ message: `[vitehub] Channel ${file}: ${message}` })
 }
 
-function readChannelRoutes(file: string, name: string): { gateway: boolean, inbound: boolean, paths: string[], webhook: boolean } | undefined {
+type ChannelRoutes = Omit<InboundChannel, "handler" | "name">
+
+const agentHostOptions = ["ackTimeout", "durableState"]
+
+function readChannelRoutes(file: string, name: string): ChannelRoutes | undefined {
   const module = scanSourceFile(file)
   if (module.errors.length) throw routeError(file, `cannot parse the module: ${module.errors[0]!.message}`)
 
@@ -159,7 +167,10 @@ function readChannelRoutes(file: string, name: string): { gateway: boolean, inbo
       const { aliases, path } = readPaths(registration, webhookAdapter ? "the adapter " : "webhooks.")
       paths.push(...(path === undefined ? [] : [path]), ...aliases)
     }
-    return { gateway, inbound: webhookAdapter || chatHandlers, paths: [...new Set(paths)], webhook: webhookAdapter }
+    const secret = webhookAdapter ? property(adapterOptions, "secret") : undefined
+    const checksSignature = webhookAdapter && (secret === undefined || staticString(secret) !== undefined)
+    const agentOptions = webhookAdapter ? agentHostOptions.filter(option => property(adapterOptions, option) !== undefined) : []
+    return { agentOptions, checksSignature, gateway, inbound: webhookAdapter || chatHandlers, paths: [...new Set(paths)], webhook: webhookAdapter }
   }
 }
 
@@ -174,6 +185,6 @@ export function discoverInboundChannels(rootDir: string, serverDirs: string[] = 
   return modules.flatMap((module) => {
     const read = readChannelRoutes(module.handler, module.name)
     if (!read && !registryNames.has(module.name)) return []
-    return [{ gateway: read?.gateway ?? false, handler: module.handler, inbound: read?.inbound ?? false, name: module.name, paths: read?.paths ?? [], webhook: read?.webhook ?? false }]
+    return [{ agentOptions: read?.agentOptions ?? [], checksSignature: read?.checksSignature ?? false, gateway: read?.gateway ?? false, handler: module.handler, inbound: read?.inbound ?? false, name: module.name, paths: read?.paths ?? [], webhook: read?.webhook ?? false }]
   })
 }
