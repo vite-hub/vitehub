@@ -93,6 +93,7 @@ function describeImplicitDefault(needs: readonly (ResolvedDatabaseContribution |
  */
 export async function inspectDatabaseDefinitions(options: DatabaseInspectionOptions): Promise<ViteHubDefinitionSummary[]> {
   const contributions = await collectDatabaseContributions(options.plugins, {
+    databaseOptions: options.options,
     projectRoot: options.projectRoot,
     root: options.viteRoot ?? options.rootDir,
     rootDir: options.rootDir,

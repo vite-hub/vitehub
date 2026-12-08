@@ -1,8 +1,8 @@
+import { randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { afterAll, describe, expect, it } from "vitest"
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
-import { getTableName } from "drizzle-orm"
 import { drizzle as drizzleSqlite } from "drizzle-orm/node-sqlite"
 import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
@@ -17,8 +17,10 @@ import type { AuthResolvedDefinitionOptions } from "../src/types.ts"
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const origin = "http://localhost:3000"
 const secret = "auth-storage-matrix-secret-1234567890123456"
-const clients: postgres.Sql[] = []
-afterAll(async () => { await Promise.all(clients.splice(0).map(client => client.end())) })
+const cleanup: Array<() => Promise<void>> = []
+afterAll(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose()
+})
 
 async function sqliteStorage(): Promise<Pick<AuthResolvedDefinitionOptions, "database" | "events">> {
   const client = new DatabaseSync(":memory:")
@@ -32,10 +34,13 @@ async function sqliteStorage(): Promise<Pick<AuthResolvedDefinitionOptions, "dat
 }
 
 async function postgresStorage(): Promise<Pick<AuthResolvedDefinitionOptions, "database" | "events">> {
-  const client = postgres(url!, { max: 4, onnotice: () => {} })
-  clients.push(client)
-  const tables = Object.values(authPostgresSchema).map(table => `"${getTableName(table)}"`)
-  await client.unsafe(`DROP TABLE IF EXISTS ${[...tables, "vitehub_auth_events"].join(", ")} CASCADE`)
+  const schema = `auth_storage_${randomUUID().replaceAll("-", "")}`
+  const admin = postgres(url!, { max: 1, onnotice: () => {} })
+  cleanup.push(() => admin.end())
+  await admin`CREATE SCHEMA ${admin(schema)}`
+  cleanup.push(async () => { await admin`DROP SCHEMA ${admin(schema)} CASCADE` })
+  const client = postgres(url!, { max: 4, connection: { search_path: schema } })
+  cleanup.push(() => client.end())
   for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...authPostgresSchema }))) await client.unsafe(statement)
   const db = drizzlePostgres({ client })
   return { database: drizzleAdapter(db, { provider: "pg", schema: authPostgresSchema }), events: { store: createDatabaseAuthEventStore({ db }) } }

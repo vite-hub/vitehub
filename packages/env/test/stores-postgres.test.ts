@@ -1,17 +1,20 @@
+import { randomUUID } from "node:crypto"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDatabaseEnvStore, listDatabaseEnvNamespaces } from "../src/database.ts"
 import { seal, unseal } from "../src/index.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
+const schema = `env_stores_${randomUUID().replaceAll("-", "")}`
+const admin = url ? postgres(url, { max: 1, onnotice: () => {} }) : undefined
 const tables = ["vitehub_env_seal_uses", "vitehub_env_secrets", "vitehub_env_activity", "vitehub_env_grants"]
 const clients: ReturnType<typeof postgres>[] = []
 
 function connect() {
-  const client = postgres(url!, { max: 2, onnotice: () => {} })
+  const client = postgres(url!, { max: 2, connection: { search_path: schema }, onnotice: () => {} })
   clients.push(client)
   return drizzle({ client })
 }
@@ -19,10 +22,20 @@ function connect() {
 const db = url ? connect() : undefined
 
 afterAll(async () => {
-  await Promise.all(clients.map(client => client.end()))
+  try {
+    await Promise.all(clients.map(client => client.end()))
+    if (admin) await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+  }
+  finally {
+    await admin?.end()
+  }
 })
 
 describe.skipIf(!url)("Env stores on Postgres", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    await admin!`CREATE SCHEMA ${admin!(schema)}`
+  })
+
   beforeEach(async () => {
     vi.stubEnv("VITEHUB_SECRET", "seal-test-root-secret-at-least-32-characters")
     for (const table of tables) await db!.execute(sql.raw(`DROP TABLE IF EXISTS ${table}`))

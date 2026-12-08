@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -5,7 +6,7 @@ import { sql } from "drizzle-orm"
 import { getTableConfig } from "drizzle-orm/pg-core"
 import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
@@ -18,7 +19,9 @@ import { contentSessionsSchema } from "../src/database-postgres.ts"
 import { contentSessionTimeouts, defineContent } from "../src/index.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
-const client = url ? postgres(url, { max: 4, onnotice: () => {} }) : undefined
+const schema = `content_sessions_${randomUUID().replaceAll("-", "")}`
+const admin = url ? postgres(url, { max: 1, onnotice: () => {} }) : undefined
+const client = url ? postgres(url, { max: 4, connection: { search_path: schema }, onnotice: () => {} }) : undefined
 const database = client ? drizzle({ client }) : undefined
 const cleanup: Array<() => Promise<void> | void> = []
 let workspaces = 0
@@ -35,7 +38,13 @@ afterEach(async () => {
 })
 
 afterAll(async () => {
-  await client?.end()
+  try {
+    await client?.end()
+    if (admin) await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+  }
+  finally {
+    await admin?.end()
+  }
 })
 
 async function setup() {
@@ -65,6 +74,10 @@ const tabA = "tab-ana-0001"
 const tabB = "tab-ben-0001"
 
 describe.skipIf(!url)("Content sessions on Postgres", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    await admin!`CREATE SCHEMA ${admin!(schema)}`
+  })
+
   beforeEach(async () => {
     await database!.execute(sql`DROP TABLE IF EXISTS vitehub_content_sessions`)
     await database!.execute(sql.raw(createTable))
@@ -72,7 +85,7 @@ describe.skipIf(!url)("Content sessions on Postgres", { timeout: 60_000 }, () =>
 
   it("ships the table that the migration creates", async () => {
     const config = getTableConfig(contentSessionsSchema.contentSessions)
-    const rows = await client!<Array<{ column_name: string }>>`select column_name from information_schema.columns where table_name = 'vitehub_content_sessions'`
+    const rows = await client!<Array<{ column_name: string }>>`select column_name from information_schema.columns where table_schema = current_schema() and table_name = 'vitehub_content_sessions'`
     expect(config.columns.map(column => column.name).sort()).toEqual(rows.map(row => row.column_name).sort())
   })
 

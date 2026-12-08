@@ -8,7 +8,7 @@ import { parseAst } from "vite"
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
@@ -476,5 +476,16 @@ describe("the GitHub store", () => {
     const configResolved = plugin.configResolved as (config: ResolvedConfig) => Promise<void>
     await expect(configResolved({ root, plugins: [{ name: "@vite-hub/workspace/vite" }, { name: "@vite-hub/database/vite" }] } as unknown as ResolvedConfig)).resolves.toBeUndefined()
     await expect(configResolved({ root, plugins: [{ name: "@vite-hub/database/vite" }] } as unknown as ResolvedConfig)).rejects.toThrow("it needs workspace enabled")
+  })
+
+  it("contributes only the Postgres sessions schema when the GitHub store selects a Postgres Database", async () => {
+    const root = await temporaryRoot()
+    await writeProjectFile(root, "server/content.ts", githubSource("type: 'github', repo: 'onmax/docs', database: 'editor'"))
+    await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: {} })\n")
+    await writeProjectFile(root, "server/databases/editor.ts", "export default defineDatabase({ dialect: 'postgresql', schema: {} })\n")
+
+    expect(await hubCms().vitehub.databases({ projectRoot: root, root, rootDir: root })).toMatchObject([
+      { database: "editor", definition: { export: "contentSessionsSchema", module: "@vite-hub/content/database/postgres" }, name: "content-sessions" },
+    ])
   })
 })
