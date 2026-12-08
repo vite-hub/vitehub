@@ -235,7 +235,7 @@ export interface WebhookAdapterBaseOptions<TData = unknown> {
   id?: (payload: TData, request: ChannelWebhookRequest) => string | undefined
   /**
    * The State and queue scope of the webhook. Set it to an old scope to keep queued deliveries, cursors, and Channel
-   * State when a Channel moves.
+   * State when a Channel moves. Needs `@vite-hub/agent`.
    */
   stateScope?: string
   /** Rejects requests with 503 unless the Agent State is durable. Needs `@vite-hub/agent`, or the build fails. */

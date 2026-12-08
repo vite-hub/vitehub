@@ -4,7 +4,7 @@ import { argumentExpression, objectProperties, scanSourceFile, staticString, unw
 import { discoverServerChannelModules, mergeDefinitions } from "@vite-hub/internal/definition-catalog"
 
 import { discoverChannelDefinitions } from "./discovery.ts"
-import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
+import { agentHostOptions, channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { Expression, Node } from "@vite-hub/internal/build/scan-module"
 
@@ -48,8 +48,6 @@ function routeError(file: string, message: string): Error {
 }
 
 type ChannelRoutes = Omit<InboundChannel, "handler" | "name">
-
-const agentHostOptions = ["ackTimeout", "durableState"]
 
 function readChannelRoutes(file: string, name: string): ChannelRoutes | undefined {
   const module = scanSourceFile(file)

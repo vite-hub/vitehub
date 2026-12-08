@@ -1,6 +1,6 @@
 import { inboundWebhookSignatureHeader, serverVariable, verifyInboundWebhook } from "@vite-hub/webhooks/verify"
 
-import { channelErrors } from "../error-diagnostics.ts"
+import { agentHostOptions, channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 import { loadChannelDefinition, useChannel } from "./state.ts"
 
 import type { ResultError } from "@vite-hub/runtime"
@@ -12,7 +12,7 @@ function receivesWebhooks<TAdapter>(adapter: TAdapter | undefined): adapter is T
   return typeof adapter === "object" && adapter !== null && "webhook" in adapter
 }
 
-function errorResponse(error: ResultError<string>, status: number): Response {
+function errorResponse(error: Pick<ResultError<string>, "code" | "message">, status: number): Response {
   return Response.json({ accepted: false, ok: false, error: { code: error.code, message: error.message } }, { status })
 }
 
@@ -73,6 +73,10 @@ export async function handleChannelWebhook(name: string, request: Request, optio
     const signature = webhook.signature
     const header = webhook.header ?? (signature === undefined || (typeof signature === "object" && "verify" in signature) ? "signature" : inboundWebhookSignatureHeader(signature) ?? "signature")
     return errorResponse(channelErrors.CHANNEL_WEBHOOK_UNVERIFIED({ channel: name, header }), 401)
+  }
+  const agentOptions = agentHostOptions.filter(option => webhook[option] !== undefined)
+  if (agentOptions.length) {
+    return errorResponse(channelsErrorDiagnostics.CHANNELS_WEBHOOK_NEEDS_AGENT({ channel: name, options: agentOptions.map(option => `\`${option}\``).join(" and ") }), 500)
   }
   const text = new TextDecoder().decode(rawBody)
   let payload: unknown

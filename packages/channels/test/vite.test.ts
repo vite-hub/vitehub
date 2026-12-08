@@ -108,6 +108,7 @@ describe("hubChannels", () => {
   it.each([
     [["server/channels/a.ts", "server/channels/b.ts"], "export default defineChannel({ adapter: stripe({ path: '/stripe' }) })", "CHANNELS_ROUTE_TAKEN"],
     [["server/channels/a.ts"], "export default defineChannel({ adapter: stripe({ durableState: true }) })", "CHANNELS_WEBHOOK_NEEDS_AGENT"],
+    [["server/channels/a.ts"], "export default defineChannel({ adapter: stripe({ stateScope: 'previous' }) })", "CHANNELS_WEBHOOK_NEEDS_AGENT"],
   ])("rejects webhook Channels that the standalone host cannot serve: %s", async (paths, body, code) => {
     const root = await createTempProject()
     for (const path of paths) {

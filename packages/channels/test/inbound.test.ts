@@ -90,6 +90,17 @@ describe("handleChannelWebhook()", () => {
     await expect(response.json()).resolves.toMatchObject({ error: { code: "CHANNEL_WEBHOOK_SECRET_UNSET" } })
   })
 
+  it.each([{ stateScope: "previous" }, { durableState: true }, { ackTimeout: false }] as const)("rejects Agent-only options at runtime: %o", async (options) => {
+    const handler = vi.fn<ChannelHandler>()
+    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ secret: false, ...options }), on: { webhook: handler } })) })
+
+    const response = await handleChannelWebhook("builds", new Request("https://app.test/", { method: "POST", body: "{}" }))
+
+    expect(response.status).toBe(500)
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "CHANNELS_WEBHOOK_NEEDS_AGENT", message: expect.stringContaining(Object.keys(options)[0]!) } })
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it("answers 503 when the handler throws, so the provider sends the delivery again", async () => {
     const handler = vi.fn<ChannelHandler>().mockRejectedValueOnce(new Error("down")).mockResolvedValue(undefined)
     setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ secret: false, id: payload => (payload as { id: string }).id }), on: { webhook: handler } })) })
