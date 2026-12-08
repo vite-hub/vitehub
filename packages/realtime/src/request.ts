@@ -203,7 +203,7 @@ export async function notifyRooms(definition: string, documentId: string, body: 
       return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "notify" }), undefined]
     }
   }
-  if (!reached && !runtime.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: runtime.reason, fix: runtime.fix }), undefined]
+  if (!reached && !runtime.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: runtime.reason }), undefined]
   return [undefined, { delivered }]
 }
 

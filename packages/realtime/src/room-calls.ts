@@ -51,7 +51,7 @@ export async function refreshRooms(definition: string, documentId: string): Prom
       return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "refresh" }), undefined]
     }
   }
-  if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason, fix: availability.fix }), undefined]
+  if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
   return [undefined, { reseeded }]
 }
 
@@ -113,6 +113,6 @@ export async function readRoomPeople(definition: string, documentId: string, use
     reached = true
     for (const person of await read(definition, documentId, user)) people.set(person.clientId, person)
   }
-  if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason, fix: availability.fix }), undefined]
+  if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
   return [undefined, [...people.values()]]
 }

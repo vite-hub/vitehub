@@ -78,18 +78,18 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ definition }: { definition: string }) => `The Realtime Definition "${definition}" does not take requests.`,
       fix: "Define it with `defineRealtime({ access: \"public\", document: false, requests: true })`.",
     },
-    REALTIME_UNAVAILABLE: {
-      why: ({ reason }: { reason: string, fix: string }) => `This build has no Realtime room driver: ${reason}`,
-      fix: ({ fix }: { reason: string, fix: string }) => fix,
+    REALTIME_ROOM_TIMEOUT: {
+      why: ({ timeout }: { timeout: number }) => `The browser did not answer in ${timeout / 1000} seconds.`,
+      fix: "Make the page answer sooner, or pass a longer `timeout` to `room.request()`, such as `\"1m\"`.",
     },
     REALTIME_ROOM_UNREACHABLE: {
       why: ({ operation, status }: { cause?: unknown, operation: "notify" | "people" | "refresh", status?: number }) =>
         `\`room.${operation}()\` could not reach the rooms${status === undefined ? "." : `: the Durable Object answered HTTP ${status}.`}`,
       fix: "Read `error.cause` for the network error. Check that the Worker binds `$DurableObject` and that the build enabled Realtime, then call again.",
     },
-    REALTIME_ROOM_TIMEOUT: {
-      why: ({ timeout }: { timeout: number }) => `The browser did not answer in ${timeout / 1000} seconds.`,
-      fix: "Make the page answer sooner, or pass a longer `timeout` to `room.request()`, such as `\"1m\"`.",
+    REALTIME_UNAVAILABLE: {
+      why: ({ reason }: { reason: string }) => `This build has no Realtime room driver: ${reason}`,
+      fix: "Enable `realtime` in vitehub() with the Cloudflare or Node preset. Call `isRealtimeAvailable()` to turn off features that need rooms.",
     },
 
     // Room errors.

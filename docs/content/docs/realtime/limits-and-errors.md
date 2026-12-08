@@ -136,14 +136,6 @@ The Realtime Definition does not take requests. Define it with `defineRealtime({
 
 The browser did not answer in `timeout`, `"30s"` by default.
 
-### REALTIME_ROOM_UNREACHABLE
-
-`notify()`, `refresh()`, or `people()` could not reach the Durable Object that holds the rooms. `error.data.status` has the HTTP status when there is one.
-
-### REALTIME_UNAVAILABLE
-
-This build has no Realtime room driver, so no room can open. Call `isRealtimeAvailable()` to turn off features that need rooms.
-
 ## Room errors
 
 ### REALTIME_AWARENESS_OWNERSHIP_CONFLICT
