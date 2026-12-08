@@ -37,7 +37,9 @@ export default defineBrowser({
 })
 ```
 
-The policy blocks the page URL, each redirect, and each request of the page, its frames, and its dedicated workers, when the host is a local name such as `localhost`, or a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/runtime/public-fetch). `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, or frame fails in the page, as an ad blocker does.
+The policy blocks the page URL, each redirect, and requests from the page and its frames when the host is a local name such as `localhost`, or a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/runtime/public-fetch). On Node, it also blocks requests when DNS verification fails. `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, or frame fails in the page, as an ad blocker does.
+
+If the browser cannot intercept a child target, such as a dedicated worker in Chromium, ViteHub does not resume it. Pending and later page steps fail with `BROWSER_NETWORK_UNSUPPORTED` instead.
 
 | Driver | What the policy checks |
 | --- | --- |

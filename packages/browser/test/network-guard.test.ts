@@ -1,3 +1,6 @@
+import dns from "node:dns/promises"
+import { syncBuiltinESMExports } from "node:module"
+
 import { describe, expect, it, vi } from "vitest"
 
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
@@ -8,13 +11,14 @@ import type { CDPClient } from "../src/controllers/cdp.ts"
 
 type Navigate = () => Promise<{ errorText?: string, loaderId?: string }>
 
-function fakeClient(engine?: CDPClient["engine"], navigate: Navigate = async () => ({ loaderId: "document-loader" })) {
+function fakeClient(engine?: CDPClient["engine"], navigate: Navigate = async () => ({ loaderId: "document-loader" }), unsupportedSession?: string) {
   const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
   const send = vi.fn(async (method: string, _params?: object, _sessionId?: string): Promise<unknown> => {
     if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
     if (method === "Target.attachToTarget") return { sessionId: "page-session" }
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
     if (method === "Page.navigate") return await navigate()
+    if (method === "Fetch.enable" && _sessionId && _sessionId === unsupportedSession) throw new Error("Fetch.enable wasn't found")
     if (method === "Runtime.evaluate") return { result: { value: "complete" } }
     return {}
   })
@@ -94,6 +98,42 @@ describe("network: \"public\" on a CDP page", () => {
       message: expect.stringContaining("link-local"),
     })
     expect(fake.sent("Page.navigate")).toEqual([])
+  })
+
+  it("refuses paused requests and navigation when Node cannot resolve the host", async () => {
+    const lookup = vi.spyOn(dns, "lookup").mockRejectedValue(new Error("resolver unavailable"))
+    syncBuiltinESMExports()
+    try {
+      const fake = fakeClient()
+      const { page } = await attachCDPPage(fake.client, { network: "public" })
+      const url = "https://missing.invalid/"
+      fake.emit("Fetch.requestPaused", { requestId: "unresolved", request: { url } })
+      await vi.waitFor(() => expect(fake.sent("Fetch.failRequest")).toEqual([
+        { params: { errorReason: "BlockedByClient", requestId: "unresolved" }, sessionId: "page-session" },
+      ]))
+      expect(fake.sent("Fetch.continueRequest")).toEqual([])
+      await expect(page.goto(url)).rejects.toMatchObject({
+        code: "BROWSER_NETWORK_BLOCKED",
+        message: expect.stringContaining("could not verify DNS answers for missing.invalid"),
+      })
+      expect(fake.sent("Page.navigate")).toEqual([])
+    }
+    finally {
+      lookup.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it("fails pending and later page operations without resuming an uninterceptable worker", async () => {
+    const fake = fakeClient(undefined, async () => {
+      fake.emit("Target.attachedToTarget", { sessionId: "worker-session", targetInfo: { type: "worker" } })
+      return { loaderId: "document-loader" }
+    }, "worker-session")
+    const { page } = await attachCDPPage(fake.client, { network: "public" })
+    const failure = { code: "BROWSER_NETWORK_UNSUPPORTED", message: expect.stringContaining("worker") }
+    await expect(page.goto("about:blank", { timeout: "200ms" })).rejects.toMatchObject(failure)
+    await expect(page.title()).rejects.toMatchObject(failure)
+    expect(fake.sent("Runtime.runIfWaitingForDebugger")).toEqual([])
   })
 
   it("names the blocked redirect when the navigation fails", async () => {

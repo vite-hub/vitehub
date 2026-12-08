@@ -28,6 +28,7 @@ interface PausedRequest {
 
 interface AttachedTarget {
   sessionId?: string
+  targetInfo?: { type?: string }
 }
 
 const autoAttach = { autoAttach: true, flatten: true, waitForDebuggerOnStart: true }
@@ -36,9 +37,15 @@ const interceptAll = { patterns: [{ urlPattern: "*" }] }
 /**
  * Pause every request of a page, its frames, and its workers, and fail the ones that `blockedBrowserUrl()` refuses.
  * A child target, such as a cross-site iframe or a worker, starts paused and runs only after its requests are
- * intercepted too; when that fails, it stays paused. `onBlocked` receives each refused URL and the reason.
+ * intercepted too. If setup fails, leave it paused and report the failure to the page. `onBlocked` receives each
+ * refused URL and the reason.
  */
-export async function guardPublicNetwork(client: CDPClient, sessionId: string, onBlocked: (url: string, reason: string) => void): Promise<void> {
+export async function guardPublicNetwork(
+  client: CDPClient,
+  sessionId: string,
+  onBlocked: (url: string, reason: string) => void,
+  onUnsupportedTarget: (targetType: string) => void,
+): Promise<void> {
   const guarded = new Set([sessionId])
   client.on("Fetch.requestPaused", (params, eventSessionId) => {
     if (!eventSessionId || !guarded.has(eventSessionId)) return
@@ -53,15 +60,17 @@ export async function guardPublicNetwork(client: CDPClient, sessionId: string, o
     }).catch(() => {})
   })
   client.on("Target.attachedToTarget", (params, eventSessionId) => {
-    // SAFETY: CDP sends `Target.attachedToTarget` with the `sessionId` of the child. It is checked before use.
-    const child = (params as AttachedTarget).sessionId
+    // SAFETY: CDP sends the child session ID and target info with this event. Absent fields are handled below.
+    const { sessionId: child, targetInfo } = params as AttachedTarget
     if (!eventSessionId || !guarded.has(eventSessionId) || !child) return
     guarded.add(child)
     void (async () => {
       await client.send("Fetch.enable", interceptAll, child)
-      await client.send("Target.setAutoAttach", autoAttach, child).catch(() => {})
+      await client.send("Target.setAutoAttach", autoAttach, child)
       await client.send("Runtime.runIfWaitingForDebugger", {}, child)
-    })().catch(() => {})
+    })().catch(() => {
+      if (guarded.has(child)) onUnsupportedTarget(targetInfo?.type ?? "unknown")
+    })
   })
   client.on("Target.detachedFromTarget", (params, eventSessionId) => {
     // SAFETY: CDP sends `Target.detachedFromTarget` with the `sessionId` of the child. It is checked before use.

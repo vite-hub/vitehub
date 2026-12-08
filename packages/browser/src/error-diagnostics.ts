@@ -55,7 +55,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     BROWSER_NETWORK_UNSUPPORTED: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Open the session with `browser.open()` from a Definition with `network: \"public\"`, which asks Browser Run for Chromium. Do not pass a CDP client that connects to Kitesurf.",
+      fix: "Use a Chromium session and a page whose child targets support request interception. Do not pass a CDP client that connects to Kitesurf.",
     },
     BROWSER_PAGE_CRASHED: {
       why: ({ engine, reason }: { engine: "chromium" | "kitesurf", reason?: string }) => `${engine === "kitesurf" ? "Kitesurf" : "The browser"} stopped the page${reason ? ` (${reason})` : ""}, so the Browser Session cannot run more page steps.`,

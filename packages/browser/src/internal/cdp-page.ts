@@ -303,12 +303,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     pageFailure ??= error
   }
   let crashFailure: Error | undefined
-  const crashed = new AbortController()
+  const pageStopped = new AbortController()
   const crashPage = (reason?: string) => {
     if (crashFailure) return crashFailure
     crashFailure = browserErrorDiagnostics.BROWSER_PAGE_CRASHED({ engine: kitesurf ? "kitesurf" : "chromium", reason })
-    pageFailure = crashFailure
-    crashed.abort(crashFailure)
+    invalidatePage(crashFailure)
+    pageStopped.abort(crashFailure)
     return crashFailure
   }
   const checkCommand = async <TResponse extends EvaluateResponse & { errorText?: string }>(method: string, sendCommand: () => Promise<TResponse>): Promise<TResponse> => {
@@ -360,7 +360,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       )
     })
   }
-  const send = <TResult>(method: string, params?: object) => sendWithSignal<TResult>(crashed.signal, method, params)
+  const send = <TResult>(method: string, params?: object) => sendWithSignal<TResult>(pageStopped.signal, method, params)
   await setup(send("Page.enable"), "enable the browser page")
   await setup(send("Page.setLifecycleEventsEnabled", { enabled: true }), "enable browser page lifecycle events")
   const frameTree = await setup(
@@ -384,7 +384,14 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   if (network === "public") {
     await setup(guardPublicNetwork(client, sessionId, (url, reason) => {
       lastBlocked = { reason, url }
+    }, (targetType) => {
+      const error = browserErrorDiagnostics.BROWSER_NETWORK_UNSUPPORTED({
+        reason: `The browser could not enforce \`network: "public"\` on a child target of type ${JSON.stringify(targetType)}. The Browser Page cannot run more steps.`,
+      })
+      invalidatePage(error)
+      pageStopped.abort(error)
     }), "intercept the requests of the browser page")
+    assertPageUsable()
   }
 
   client.on("Inspector.targetCrashed", (_params, eventSessionId) => {
@@ -479,7 +486,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       assertPageUsable()
       if (clickFailure) throw clickFailure
       started = true
-      await runClick(locator, AbortSignal.any([controller.signal, crashed.signal]))
+      await runClick(locator, AbortSignal.any([controller.signal, pageStopped.signal]))
     })
     pageQueue = barrier.catch(() => {})
     return withBrowserTimeout(
@@ -640,7 +647,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       let expired = false
       let started = false
       const controller = new AbortController()
-      const signal = AbortSignal.any([controller.signal, crashed.signal])
+      const signal = AbortSignal.any([controller.signal, pageStopped.signal])
       const barrier = pageQueue.then(async () => {
         if (expired) return
         assertPageUsable()

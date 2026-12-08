@@ -1,6 +1,8 @@
+import dns from "node:dns/promises"
 import { createServer } from "node:http"
+import { syncBuiltinESMExports } from "node:module"
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { ok } from "./result.ts"
 
 import { createBrowser } from "../src/client.ts"
@@ -8,6 +10,7 @@ import { findChromiumExecutable, localBrowser } from "../src/drivers/local.ts"
 import { defineBrowser, executeBrowserDefinition } from "../src/runtime.ts"
 
 import type { AddressInfo } from "node:net"
+import type { LookupAddress, LookupAllOptions } from "node:dns"
 import type { Server } from "node:http"
 
 describe.skipIf(!findChromiumExecutable())("network: \"public\" in local Chromium", () => {
@@ -31,6 +34,18 @@ describe.skipIf(!findChromiumExecutable())("network: \"public\" in local Chromiu
 
   beforeEach(() => {
     seen.length = 0
+    const dnsAll: { lookup: (hostname: string, options: LookupAllOptions) => Promise<LookupAddress[]> } = dns
+    const lookup = dnsAll.lookup
+    vi.spyOn(dnsAll, "lookup").mockImplementation(async (hostname, options) => {
+      if (hostname === "public.test" || hostname === "frame.test") return [{ address: "1.1.1.1", family: 4 }]
+      return await lookup(hostname, options)
+    })
+    syncBuiltinESMExports()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    syncBuiltinESMExports()
   })
 
   afterAll(async () => {
