@@ -60,8 +60,7 @@ function missingEnvDetail(error: EmailProviderError): string | undefined {
 }
 
 export function markRetryable(error: ResultError<EmailErrorCode>, retryable: boolean): EmailError {
-  Object.defineProperty(error, "retryable", { configurable: true, enumerable: false, value: retryable })
-  return error as EmailError
+  return Object.assign(error, { retryable })
 }
 
 const optionFlags = ["idempotencyKey", "metadata", "scheduledAt", "tags"] as const
