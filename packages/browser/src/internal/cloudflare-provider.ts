@@ -58,6 +58,7 @@ export function createCloudflareBrowser(
       if (typeof (binding as { fetch?: unknown } | null | undefined)?.fetch !== "function") {
         throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: String(bindingOption) })
       }
+      const keepAlive = openOptions.idleTimeout === undefined ? undefined : parseDuration(openOptions.idleTimeout, "idleTimeout")
       if (fitsKitesurf(openOptions)) {
         return {
           close() {},
@@ -73,8 +74,8 @@ export function createCloudflareBrowser(
       const driver = options.driver || await loadCloudflarePlaywright()
       let acquired: { sessionId: string }
       try {
-        acquired = openOptions.idleTimeout !== undefined
-          ? await driver.acquire(binding, { keep_alive: parseDuration(openOptions.idleTimeout, "idleTimeout") })
+        acquired = keepAlive !== undefined
+          ? await driver.acquire(binding, { keep_alive: keepAlive })
           : await driver.acquire(binding)
       }
       catch (error) {
