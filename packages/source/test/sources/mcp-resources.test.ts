@@ -368,7 +368,7 @@ describe("mcpResources", () => {
       },
     })
 
-    const pending = source.getKeys({ abortSignal: controller.signal, rootDir: "/tmp" })
+    const pending = source.getKeys({ signal: controller.signal, rootDir: "/tmp" })
     await started
     controller.abort(reason)
 
@@ -411,7 +411,7 @@ describe("mcpResources", () => {
     const { mcpResources } = await import("../../src/sources/mcp-resources.ts")
     const source = mcpResources({ server: { transport: { url: "https://example.com/mcp" } } })
 
-    const pending = source.getKeys({ abortSignal: controller.signal, rootDir: "/tmp" }).catch((error) => {
+    const pending = source.getKeys({ signal: controller.signal, rootDir: "/tmp" }).catch((error) => {
       order.push("rejected")
       return error
     })

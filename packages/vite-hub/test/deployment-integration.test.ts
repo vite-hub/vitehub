@@ -21,16 +21,17 @@ describe("built-in host integration", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-old-provider-"))
     onTestFinished(() => rm(root, { force: true, maxRetries: 5, recursive: true }))
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "old-provider-test", type: "module" }))
-    for (const feature of ["queue", "rateLimit", "sandboxTask"] as const) {
+    for (const feature of ["queue", "rateLimit", "sandbox.tasks"] as const) {
       const options = { host, env: false, blob: false, workflow: false, queue: false, rateLimit: false }
-      expect(() => vitehub({ ...options, [feature]: { provider: "vercel" } } as never))
-        .toThrow(expect.objectContaining({ code: "VITE_HUB_RENAMED_PROVIDER_KEY", fix: expect.stringContaining(`${feature}: { driver: "vercel" }`) }))
+      const given = (value: object) => feature === "sandbox.tasks" ? { sandbox: { tasks: value } } : { [feature]: value }
+      expect(() => vitehub({ ...options, ...given({ provider: "vercel" }) } as never))
+        .toThrow(expect.objectContaining({ code: "VITE_HUB_RENAMED_PROVIDER_KEY", fix: expect.stringContaining(`${feature}\` to \`{ driver: "vercel" }`) }))
       if (host === "node") continue
       for (const command of ["build", "serve"] as const) {
         await expect(resolveConfig({
           configFile: false,
           root,
-          plugins: [vitehub({ ...options, [feature]: { provider: "vercel", driver: feature !== "rateLimit" ? host : host === "vercel" ? "memory" : "durable-object" } } as never)],
+          plugins: [vitehub({ ...options, ...given({ provider: "vercel", driver: feature !== "rateLimit" ? host : host === "vercel" ? "memory" : "durable-object" }) } as never)],
         }, command)).resolves.toBeTruthy()
       }
     }
@@ -348,7 +349,7 @@ describe("built-in host integration", () => {
       await writeFile(join(root, "package.json"), JSON.stringify({ name: "original-root" }))
       await writeFile(join(appRoot, "package.json"), JSON.stringify({ name: "application-root" }))
       const rootPlugin = { name: "application-root", config: () => ({ root: appRoot }) }
-      const hub = vitehub({ host: "cloudflare", blob: true, queue: true, rateLimit: true, sandboxTask: true, env: false })
+      const hub = vitehub({ host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true }, env: false })
       const config = await resolveConfig({
         configFile: false,
         nitro: { modules: [{ name: "capture-resources", setup(nitro) {
@@ -359,7 +360,7 @@ describe("built-in host integration", () => {
       }, "build")
       expect(config.root).toBe(appRoot)
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "application-root", driver: "cloudflare" }, queue: { namePrefix: "application-root-", driver: "cloudflare" }, rateLimit: { namespace: "application-root", driver: "durable-object" }, sandboxTask: { name: "application-root-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "application-root", driver: "cloudflare" }, queue: { namePrefix: "application-root-", driver: "cloudflare" }, rateLimit: { namespace: "application-root", driver: "durable-object" }, sandbox: { name: "application-root-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: {
           name: "application-root",
           r2_buckets: [{ binding: "BLOB", bucket_name: "application-root" }],

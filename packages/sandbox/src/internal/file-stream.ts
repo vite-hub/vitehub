@@ -1,6 +1,6 @@
-import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { SandboxProcess, SandboxSession } from "../index.ts"
+import { stdinUnsupported } from "./driver-capabilities.ts"
 
 type Spawn = NonNullable<SandboxSession["spawn"]>
 
@@ -28,7 +28,7 @@ export async function writeFileStream(spawn: Spawn, path: string, source: Readab
   const stdout = new Response(process.stdout).arrayBuffer()
   if (!process.stdin) {
     await process.kill()
-    throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED()
+    throw stdinUnsupported("custom", "The process that writes the file has no writable stdin.")
   }
   await source.pipeThrough(base64Encoder()).pipeThrough(new TextEncoderStream()).pipeTo(process.stdin)
   await stdout
