@@ -1,5 +1,4 @@
 import { passkey } from "@better-auth/passkey"
-import { organization } from "better-auth/plugins"
 import { defineAuth } from "vite-hub/auth"
 import { authDatabase } from "vite-hub/auth/database"
 import { mcpOAuth } from "vite-hub/auth/mcp"
@@ -9,8 +8,10 @@ import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
 
 import { adoptGitHubEmail, bindGitHubInvitations, passkeySignUp, sessionTeam } from "../src/accounts.ts"
 import { consoleCliDeviceFlow, consoleDeviceDisabledPaths } from "../src/device.ts"
+import { consoleOrganization } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
 import { keepConsoleSignInMethod } from "../src/sign-in-methods.ts"
+import { refuseConsoleTeamWrites } from "../src/team-writes.ts"
 
 export default defineAuth(({ env, requestOrigin }) => ({
   appName: "ViteHub Console",
@@ -45,10 +46,11 @@ export default defineAuth(({ env, requestOrigin }) => ({
     },
   },
   plugins: [
-    organization({ creatorRole: "owner" }),
+    consoleOrganization({ database: () => useDatabase("default").db }),
     keepInvitationEmailPrivate(),
     passkey({ rpName: "ViteHub Console", registration: passkeySignUp }),
     keepConsoleSignInMethod(),
+    refuseConsoleTeamWrites(),
     ...consoleCliDeviceFlow({ database: () => useDatabase("default").db }),
     ...mcpOAuth({ loginPage: "/oauth", provider: { allowPublicClientPrelogin: true }, resource: `${requestOrigin}/mcp/account`, scopes: Object.keys(consoleOAuthScopes) }),
   ],

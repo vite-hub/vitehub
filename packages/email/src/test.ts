@@ -1,5 +1,6 @@
 import { createEmail } from "./client.ts"
 
+import type { EmailCapabilities } from "./capabilities.ts"
 import type { EmailClient, EmailDriver, EmailMessage } from "./types.ts"
 
 export interface MemoryEmailDriver extends EmailDriver {
@@ -34,10 +35,11 @@ export function createMemoryEmailDriver(): MemoryEmailDriver {
   }
 }
 
-export function createTestEmail(): TestEmailClient {
+export function createTestEmail(capabilities?: EmailCapabilities): TestEmailClient {
   const driver = createMemoryEmailDriver()
-  const client = createEmail({ driver })
+  const client = createEmail({ capabilities, driver })
   return {
+    capabilities: client.capabilities,
     clear: driver.clear,
     messages: driver.messages,
     send: client.send,

@@ -32,6 +32,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./providers/just-bash": {
       "types": "./dist/providers/just-bash.d.ts",
       "import": "./dist/providers/just-bash.js",

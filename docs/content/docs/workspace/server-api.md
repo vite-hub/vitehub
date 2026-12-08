@@ -27,6 +27,8 @@ icon: i-lucide-code-2
 
 `useWorkspace(name)` returns read access. `useWorkspace(name, { mode: 'write' })` returns write access.
 
+Every async method on `workspace`, `workspace.fs`, and `workspace.history` returns `[error, data]` and does not throw. When `error` is set, it has `code`, `why`, and `fix`. `workspace.tools` keeps its own shape.
+
 To inspect an existing Workspace without refreshing it, pass `refresh: false`:
 
 ```ts
@@ -39,7 +41,7 @@ This reuses the saved snapshots of Sources with `materialize: 'startup'` when th
 
 ### Check a Workspace name
 
-When a name comes from a request or a database row, check it with `isWorkspaceName()` first. It narrows a `string` to `ValidatedWorkspaceName`, which `useWorkspace()` and `useWorkspaceFiles()` accept alongside generated names. The check confirms runtime registration, not membership in the generated `WorkspaceName` union:
+When a name comes from a request or a database row, check it with `isWorkspaceName()` first. It narrows a `string` to `ValidatedWorkspaceName`, which `useWorkspace()` accepts alongside generated names. The check confirms runtime registration, not membership in the generated `WorkspaceName` union:
 
 ```ts [server/api/projects/[project]/files.get.ts]
 import { defineHandler, getRouterParam, HTTPError } from 'vite-hub/server'
@@ -48,7 +50,9 @@ import { isWorkspaceName, useWorkspace } from 'vite-hub/workspace'
 export default defineHandler(async (event) => {
   const project = getRouterParam(event, 'project') ?? ''
   if (!isWorkspaceName(project)) throw new HTTPError({ status: 404, message: `No project ${project}.` })
-  return await useWorkspace(project).fs.list('', { recursive: true })
+  const [error, files] = await useWorkspace(project).fs.list('', { recursive: true })
+  if (error) throw error
+  return files
 })
 ```
 
@@ -61,7 +65,7 @@ A Store can return `revision` from `stat()` to identify a file version. This opa
 | Surface | Methods |
 | --- | --- |
 | `workspace.fs` read mode | `readFile`, `stat`, `exists`, `list`, `glob`, `search` |
-| `workspace.fs` write mode | read methods plus `writeFile`, `appendFile`, `mkdir`, `rm`, `movePath`, `copyPath` |
+| `workspace.fs` write mode | read methods plus `writeFile`, `appendFile`, `mkdir`, `rm`, `rename`, `copyFile` |
 | writable facade | `diff`, `snapshot`, `history.checkpoint`, `history.rebase`, `materializeSources`, `sync`, `startSession`, optional Store metadata methods `getMeta` and `setMeta`, and `tools` |
 | tools | default tools, `tools.inspect(options)`, `tools.write(options)`, `tools.none()` |
 
@@ -81,15 +85,15 @@ When the model turn is cancelled, AI SDK tool cancellation reaches the Shell dri
 | `search(query)` | `pattern`, `cwd?`, `paths?`, `regex?`, `caseSensitive?`, `limit?` | Searches text. Default: case-insensitive literal pattern, limit `100`. |
 | `mkdir(path, options?)` | `recursive?: boolean` | Creates a directory. |
 | `rm(path, options?)` | `recursive?: boolean`, `force?: boolean` | Removes a file or directory if the write rules allow it. |
-| `movePath(from, to, options?)` | `overwrite?: boolean` | Copies a path, then removes the source. An existing destination fails without `overwrite`. |
-| `copyPath(from, to, options?)` | `overwrite?: boolean` | Copies a path. An existing destination fails without `overwrite`. |
+| `rename(from, to, options?)` | `overwrite?: boolean` | Copies a path, then removes the source. An existing destination fails without `overwrite`. |
+| `copyFile(from, to, options?)` | `overwrite?: boolean` | Copies a path. An existing destination fails without `overwrite`. |
 | `snapshot(options?)` | `name?: string`, `author?: { name, email }` | Saves the current tree, with an optional name. The GitHub and Cloudflare Artifacts Stores write `author` as the Git author of the commit. Stores with retained history keep it as `metadata.author`. `history.checkpoint({ message, author })` takes the same `author`. On the GitHub and Cloudflare Artifacts Stores, when another writer moved the branch, it moves your changes onto the new head and tries once more. A path that both sides changed fails with `WORKSPACE_CONFLICT` and `details.paths`. |
 | `history.rebase(options?)` | `takeRemote?: string[]` | Reloads a remote Store and keeps staged paths. A listed path takes the remote version only when both sides changed. Other overlapping changes stay conflicts, listed in `details.paths`. Listed paths must be writable, so a Source path fails. |
 | `diff(options?)` | `from?: WorkspaceSnapshot` | Compares the current tree with the given snapshot or the Store baseline. |
-| `materializeSources(options?)` | `abortSignal?`, `details?: 'paths'`, `onProgress?`, `sources?`, `path?` | Copies in every Source, or selected Sources or paths, with cancellation and progress. |
+| `materializeSources(options?)` | `signal?`, `details?: 'paths'`, `onProgress?`, `sources?`, `path?` | Copies in every Source, or selected Sources or paths, with cancellation and progress. |
 | `getMeta(key)` / `setMeta(key, value)` | Store-defined | Reads or writes Store metadata, if the Store supports it. Workspace reserves keys that start with `source:`, `workspace:`, `workspace-file-`, or `loader:`, and `setMeta` rejects them. |
 
-For `copyPath()` and `movePath()` overwrites, the Workspace checks write rules and Source ownership before replacing the destination. A Store that cannot safely replace a tree refuses before removing it. If the Store refuses the replacement, the old destination stays; if recovery also fails, the error includes both failures. Recovery does not cover a process crash or uncoordinated writes from another host.
+For `copyFile()` and `rename()` overwrites, the Workspace checks write rules and Source ownership before replacing the destination. A Store that cannot safely replace a tree refuses before removing it. If the Store refuses the replacement, the old destination stays; if recovery also fails, the error includes both failures. Recovery does not cover a process crash or uncoordinated writes from another host.
 
 On Stores without conditional writes, such as Vercel Blob, `appendFile()` only serializes calls through the same Workspace object. On Stores that stage changes, the write condition checks the Store's working tree, not changes staged by another Store instance. Publication still follows the Store's checkpoint rules. A validator cannot redirect an append, and a write hook cannot recursively append to the same file.
 
@@ -111,8 +115,9 @@ Retained history publishes a full folder and lets you read earlier versions. It 
 import { useWorkspace } from 'vite-hub/workspace'
 
 const workspace = useWorkspace('notes', { mode: 'write' })
-const base = await workspace.history.head()
-const revision = await workspace.history.commit({
+const [headError, base] = await workspace.history.head()
+if (headError) throw headError
+const [commitError, revision] = await workspace.history.commit({
   ifHead: base?.id ?? null,
   files: {
     'index.html': '<h1>Hello</h1>',
@@ -121,15 +126,15 @@ const revision = await workspace.history.commit({
   message: 'Publish the site',
   metadata: { author: 'ada' },
 })
+if (commitError) throw commitError
 
-const version = await workspace.history.open(revision.id)
-const html = await version.readFile('index.html')
-const bytes = await version.readFile('assets/data.bin', { encoding: 'binary' })
-const page = await workspace.history.list({ limit: 20 })
-const next = page.cursor
-  ? await workspace.history.list({ cursor: page.cursor, limit: 20 })
-  : undefined
-const usage = await workspace.history.usage()
+const [openError, version] = await workspace.history.open(revision.id)
+if (openError) throw openError
+const [htmlError, html] = await version.readFile('index.html')
+const [bytesError, bytes] = await version.readFile('assets/data.bin', { encoding: 'binary' })
+const [listError, page] = await workspace.history.list({ limit: 20 })
+if (listError) throw listError
+const [usageError, usage] = await workspace.history.usage()
 ```
 
 `files` is the full file set. Paths you leave out are deleted from the next version, and earlier versions keep their bytes.
@@ -142,13 +147,13 @@ const usage = await workspace.history.usage()
 
 ### Refs
 
-History has named refs, each with its own head and timeline. Refs share revisions and bytes, so `history.open(id)` opens a revision from any ref, and the same bytes on two refs upload once. Calls without `ref` use `main`. Ref names use letters, numbers, `_`, and `-`, joined by single `.` or `/`, up to 128 characters. Invalid names throw `WORKSPACE_R0071`.
+History has named refs, each with its own head and timeline. Refs share revisions and bytes, so `history.open(id)` opens a revision from any ref, and the same bytes on two refs upload once. Calls without `ref` use `main`. Ref names use letters, numbers, `_`, and `-`, joined by single `.` or `/`, up to 128 characters. Invalid names return a `WORKSPACE_R0071` error.
 
 Drafts are the usual reason for a ref. Save each edit to `draft`, then commit the chosen files to `published`:
 
 ```ts fragment
-const draft = await workspace.history.head({ ref: 'draft' })
-const saved = await workspace.history.commit({
+const [, draft] = await workspace.history.head({ ref: 'draft' })
+const [saveError, saved] = await workspace.history.commit({
   ref: 'draft',
   ifHead: draft?.id ?? null,
   changes: {
@@ -157,20 +162,25 @@ const saved = await workspace.history.commit({
   },
   message: 'Save hello',
 })
+if (saveError) throw saveError
 
-const view = await workspace.history.open(saved.id)
-const published = await workspace.history.head({ ref: 'published' })
-await workspace.history.commit({
+const [openError, view] = await workspace.history.open(saved.id)
+if (openError) throw openError
+const [readError, post] = await view.readFile('posts/hello.md')
+if (readError) throw readError
+const [, published] = await workspace.history.head({ ref: 'published' })
+const [publishError] = await workspace.history.commit({
   ref: 'published',
   ifHead: published?.id ?? null,
-  changes: { put: { 'posts/hello.md': await view.readFile('posts/hello.md') } },
+  changes: { put: { 'posts/hello.md': post } },
   message: 'Publish hello',
 })
+if (publishError) throw publishError
 ```
 
 `changes` patches the head of `ref`. `put` adds or replaces files, `delete` removes them, and other paths stay the same. It uploads only the bytes it adds.
 
-- Deleting a path missing from the head throws `WORKSPACE_NOT_FOUND`.
+- Deleting a path missing from the head returns a `WORKSPACE_NOT_FOUND` error.
 - A path goes in `put` or `delete`, not both.
 - A commit takes `files` or `changes`, never both.
 
@@ -181,11 +191,11 @@ In both forms, rules, validators, hooks, `maxBytes`, and Source write grants run
 When you no longer need a ref, such as the ref of one Agent run, delete it:
 
 ```ts fragment
-const head = await workspace.history.head({ ref: runId })
-await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
+const [, head] = await workspace.history.head({ ref: runId })
+const [deleteError, deleted] = await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
 ```
 
-It removes the ref or returns `false` when the ref does not exist and no `ifHead` was supplied. A head that does not match `ifHead` throws `WORKSPACE_CONFLICT`. Deleting `main` or the Store's working ref throws `WORKSPACE_DEFAULT_REF_DELETE`, including through a GitHub ref alias.
+It removes the ref or returns `false` when the ref does not exist and no `ifHead` was supplied. A head that does not match `ifHead` returns a `WORKSPACE_CONFLICT` error. Deleting `main` or the Store's working ref returns a `WORKSPACE_DEFAULT_REF_DELETE` error, including through a GitHub ref alias.
 
 - The Blob + Database Store checks `ifHead` and removes the ref and its revisions in one transaction. It then deletes the bytes that no other revision uses. If cleanup fails and `history.head()` confirms the ref is still absent, call `deleteRef({ ref })` without `ifHead` to finish cleanup. This call returns `false` because there was no ref left to delete.
   This cleanup includes bytes uploaded by commits that lost a head race on the deleted ref. Only committed revisions on other refs keep those bytes alive.
@@ -193,16 +203,16 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 ### Conflicts
 
-`ifHead` is required: `null` for the first revision on a ref, then a revision id. If the ref head changed, the commit fails with `WORKSPACE_CONFLICT` and `details.ref`, `details.expected`, and `details.actual`. Commits to other refs never conflict. Catch `isWorkspaceConflict(error)` and load the new head before you merge the edits. A conflict changes no ref. After any other error, read the head before you retry, because Database responses and post-write hooks can fail after publication.
+`ifHead` is required: `null` for the first revision on a ref, then a revision id. If the ref head changed, the commit returns a `WORKSPACE_CONFLICT` error with `details.ref`, `details.expected`, and `details.actual`. Commits to other refs never conflict. Check the returned error with `isWorkspaceConflict(error)` and load the new head before you merge the edits. A conflict changes no ref. After any other error, read the head before you retry, because Database responses and post-write hooks can fail after publication.
 
-| Method | Result |
+| Method | `data` in `[error, data]` |
 | --- | --- |
 | `history.commit({ ref?, ifHead, files, message?, metadata? })` | A revision with `id`, `ref`, `parentId`, `createdAt`, optional message and metadata, file count `files`, and total `bytes`. |
 | `history.commit({ ref?, ifHead, changes: { put?, delete? }, message?, metadata? })` | The same revision, built from the ref head plus the changes. |
 | `history.head({ ref? })` | Current revision of the ref, or `null` before its first commit. On the GitHub Store, revisions from `head()` and `list()` have no `files` and `bytes`, because counting them needs one more request per commit. `open(id).revision` has them. |
 | `history.list({ ref?, cursor?, limit?, path? })` | `{ revisions, cursor? }` for one ref, newest first. Default limit `20`, maximum `100`. Pass the cursor back unchanged with the same ref. A cursor from another ref throws `WORKSPACE_R0070`. With `path`, only revisions that changed that file or folder. |
 | `history.refs()` | `[{ name, head }]` for every ref with at least one revision, sorted by name. |
-| `history.open(id)` | Read-only view with `revision`, `list(path?, options?)`, `stat(path)`, and `readFile(path, { encoding? })`. UTF-8 by default. `'binary'` returns `Uint8Array`. On the GitHub Store, `preload(paths)` reads many files in one request first. `lastChanged(paths)` returns a map with `{ id, createdAt }` for confirmed changes on the first-parent history, including deletions. A `null` value means no change. A missing key means the Store could not confirm an answer. |
+| `history.open(id)` | Read-only view with `revision`, and these methods, each of which returns `[error, data]`: `list(path?, options?)`, `stat(path)`, and `readFile(path, { encoding? })`. UTF-8 by default. `'binary'` returns `Uint8Array`. On the GitHub Store, `preload(paths)` reads many files in one request first. `lastChanged(paths)` returns a map with `{ id, createdAt }` for confirmed changes on the first-parent history, including deletions. A `null` value means no change. A missing key means the Store could not confirm an answer. |
 | `history.diff({ from?, to })` | `{ from, to, entries }` with each file that was `added`, `modified`, or `removed` from revision `from` to revision `to`, sorted by path. The revisions can be on different refs. A file is modified when its bytes, media type, or retained metadata change. The `before` and `after` entries include `size`, `digest`, `mediaType`, and `metadata` when available. Without `from`, every file of `to` is `added`. |
 | `history.digest(bytes)` | The Store's digest for file bytes: SHA-256, or the Git blob sha on the [GitHub Store](/docs/workspace/configure#github-store). Compare it with the `digest` of entries from `history.open(id).list()`. |
 | `history.usage()` | `{ bytes, objects }` of unique file content in committed revisions on every ref. Excludes manifests, Database storage, Blob metadata, and failed uploads. |
@@ -210,7 +220,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 - Read mode has `head`, `list`, `refs`, `open`, `diff`, and `usage`. `commit` needs write mode.
 - `deleteRef` needs write mode and access to the complete Workspace.
-- `capabilities().retainedHistory` on the writable facade tells you if the Store supports history. Stores without it throw `WORKSPACE_R0069`.
+- `capabilities().retainedHistory` on the writable facade tells you if the Store supports history. Stores without it return a `WORKSPACE_OPERATION_UNSUPPORTED` error.
 - `history.checkpoint()` and `history.rebase()` work as before and use `main`. A checkpoint does not prove that every Store kept the file bytes.
 - History covers the Store file tree, not live Source responses or a running Session. Empty directories are not part of it.
 - The working tree follows `main`. A commit to `main` replaces staged `fs` writes. Commits to other refs leave them alone.
@@ -218,7 +228,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 A commit waits for Definition sync before it checks Source ownership. Sync can publish a Source revision and move the `main` head. The commit then reports `WORKSPACE_CONFLICT`, so read the new head and retry. No ref can change or delete Source-owned files, including materialized files not yet in a revision.
 
-Retained history needs access to the whole Workspace. A facade limited to some paths or Sources throws `WORKSPACE_R0069`, so it cannot expose or replace a full folder outside its scope.
+Retained history needs access to the whole Workspace. A Workspace limited to some paths or Sources returns a `WORKSPACE_OPERATION_UNSUPPORTED` error, so it cannot expose or replace a full folder outside its scope.
 
 ### Work on a ref in a local folder
 
@@ -365,10 +375,12 @@ import { useWorkspace } from 'vite-hub/workspace'
 export async function syncDocs() {
   const workspace = useWorkspace('docs', { mode: 'write' })
 
-  return workspace.sync({
+  const [error, result] = await workspace.sync({
     sources: ['handbook'],
     snapshot: { message: 'Sync handbook source' },
   })
+  if (error) throw error
+  return result
 }
 ```
 
@@ -406,7 +418,8 @@ export async function testDocs() {
   const sandbox = useSandbox(undefined, { driver: 'trusted-host' })
   const [error, host] = await sandbox.open()
   if (error) throw error
-  const session = await useWorkspace('docs', { mode: 'write' }).startSession({ host })
+  const [sessionError, session] = await useWorkspace('docs', { mode: 'write' }).startSession({ host })
+  if (sessionError) throw sessionError
 
   try {
     await session.exec('pnpm', ['test'])
@@ -426,7 +439,7 @@ export async function testDocs() {
 - `host` is required to run commands.
 - `paths` limits what is copied in and committed.
 - `target` is the host directory of the Session. If omitted, Workspace uses `host.workspaceTarget`, a directory the host lets Workspace replace, or `/workspace` if the host does not provide one. `trusted-host` and Crabbox Sandboxes provide their temporary workspace directory only when `cwd` is not configured.
-- `abortSignal` cancels setup. `onProgress` reports copy phases.
+- `signal` cancels setup. `onProgress` reports copy phases.
 
 Closing the Workspace Session does not close the Sandbox host. A Session can copy 32 or more files in one `tar.gz` archive on a host that declares `archiveMaxBytes`. Set it to the compressed upload size the host accepts after transport overhead. Workspace also caps the uncompressed archive at that limit or 64 MiB, whichever is smaller. If the archive is too large, the upload fails, or `tar` is unavailable, the Session copies files individually. Hosts copy one file at a time unless they declare a positive `materializationConcurrency`. The local Node host declares `8` and a 64 MiB archive limit.
 
@@ -440,7 +453,7 @@ Control what the Session writes back:
 | Method | Options | Behavior |
 | --- | --- | --- |
 | `readFile`, `writeFile`, `mkdir`, `rm`, `list`, `glob`, `search` | Same file options as the Workspace filesystem | Work inside the Session paths. |
-| `exec(command, args?, options?)` | `abortSignal?`, `cwd?`, `env?`, `timeout?` | Runs in the given Sandbox Session. `cwd` defaults to the Workspace target. Sessions without a host reject it. |
+| `exec(command, args?, options?)` | `signal?`, `cwd?`, `env?`, `timeout?` | Runs in the given Sandbox Session. `cwd` defaults to the Workspace target. Sessions without a host reject it. |
 | `diff()` | none | Returns changes inside the Session paths. |
 | `commit(options?)` | `message?: string` | Writes changes back and takes a snapshot, with an optional message. |
 | `close()` | none | Rolls uncommitted host changes back to the Workspace state and frees Session resources. |

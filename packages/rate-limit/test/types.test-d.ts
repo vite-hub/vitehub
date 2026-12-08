@@ -9,7 +9,7 @@ import type { H3Event } from "h3"
 import type { Result } from "@vite-hub/runtime"
 import { toResultError } from "@vite-hub/runtime"
 import { rateLimitErrorDiagnostics } from "../src/error-diagnostics.ts"
-import type { CheckRateLimitErrorCode, RateLimitDecision, RateLimitDeclaration, RateLimitDriver, RateLimitDriverOutcome, RateLimitDriverResult, RateLimiter, RateLimitRefundResult } from "../src/index.ts"
+import type { RateLimitDecision, RateLimitDeclaration, RateLimitDriver, RateLimitDriverOutcome, RateLimitDriverResult, RateLimiter, RateLimitOperationErrorCode, RateLimitResult } from "../src/index.ts"
 
 type H3EventWithHostContext = Omit<H3Event, "req"> & {
   readonly req: Omit<H3Event["req"], "context"> & {
@@ -20,13 +20,14 @@ type H3EventWithHostContext = Omit<H3Event, "req"> & {
 it("types the portable Rate Limit contract", async () => {
   const event = {} as H3EventWithHostContext
   expectTypeOf(await requireRateLimit(event, "uploads", { enforcement: "strict", failure: "deny", limit: 10, window: "1m" })).toEqualTypeOf<RateLimitDecision>()
-  expectTypeOf(await checkRateLimit(event, "uploads", { limit: 10, window: "1m" })).toEqualTypeOf<Result<RateLimitDecision, CheckRateLimitErrorCode>>()
+  expectTypeOf(await checkRateLimit(event, "uploads", { limit: 10, window: "1m" })).toEqualTypeOf<RateLimitResult>()
   expectTypeOf(await requireRateLimit(event, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<RateLimitDecision>()
   const limiter = createRateLimiter({ driver: memoryRateLimitDriver(), limit: 10, window: "1m" })
   expectTypeOf(limiter).toEqualTypeOf<RateLimiter>()
-  expectTypeOf(await limiter.consume({ key: "user" })).toEqualTypeOf<RateLimitDecision>()
+  expectTypeOf(await limiter.consume({ key: "user" })).toEqualTypeOf<RateLimitResult>()
   expectTypeOf(limiter.capabilities.enforcement).toEqualTypeOf<"best-effort" | "strict">()
-  expectTypeOf(await (await limiter.consume({ key: "user" })).refund()).toEqualTypeOf<RateLimitRefundResult>()
+  const [, decision] = await limiter.consume({ key: "user" })
+  if (decision) expectTypeOf(await decision.refund()).toEqualTypeOf<Result<void, RateLimitOperationErrorCode>>()
   // @ts-expect-error a decision refunds its own request, so refund() takes no key.
   limiter.refund({ key: "user" })
 
@@ -37,7 +38,7 @@ it("types the portable Rate Limit contract", async () => {
   requireRateLimit(event, "uploads", { limit: 10 })
   expectTypeOf(await requireRateLimit(new Request("https://example.com"), "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<RateLimitDecision>()
   const authRequest = {} as Pick<Request, "body" | "headers" | "method" | "signal" | "url">
-  expectTypeOf(await checkRateLimit(authRequest, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<Result<RateLimitDecision, CheckRateLimitErrorCode>>()
+  expectTypeOf(await checkRateLimit(authRequest, "uploads", { key: "user", limit: 10, window: "1m" })).toEqualTypeOf<RateLimitResult>()
   // @ts-expect-error the guard requires a Request or an event with Standard Context properties.
   requireRateLimit({}, "uploads", { limit: 10, window: "1m" })
   // @ts-expect-error check is not a portable atomic operation.
@@ -60,7 +61,7 @@ it("types custom and provider drivers", async () => {
     name: "custom",
   }
   createRateLimiter({ driver: custom, limit: 2, window: "10s" })
-  const [error, value] = await custom.consume({ key: "user", limit: 2, windowMs: 10_000 })
+  const [error, value] = await custom.consume({ algorithm: "fixed-window", cost: 1, key: "user", limit: 2, windowMs: 10_000 })
   if (error) throw error
   expectTypeOf(value).toEqualTypeOf<RateLimitDriverResult>()
   void unavailable

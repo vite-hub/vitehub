@@ -288,7 +288,7 @@ describe("Cloudflare Artifacts workspace store", () => {
     })
 
     const { configureCloudflareWorkspaceRuntime } = await import("../src/cloudflare.ts")
-    const { useWorkspace } = await import("../src/runtime.ts")
+    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureCloudflareWorkspaceRuntime({
       env: {
         VITEHUB_WORKSPACE_ARTIFACTS_NAMESPACE: "tasks",
@@ -298,7 +298,7 @@ describe("Cloudflare Artifacts workspace store", () => {
       docs: async () => ({ default: defineWorkspace({}) }),
     })
 
-    const workspace = useWorkspace("docs", { mode: "write" })
+    const workspace = useWorkspaceFacade("docs", { mode: "write" })
     await workspace.fs.writeFile("README.md", "hello")
     await expect(workspace.fs.readFile("README.md")).resolves.toBe("hello")
   })
@@ -310,13 +310,13 @@ describe("Cloudflare Artifacts workspace store", () => {
     vi.stubGlobal("fetch", fake.fetch)
 
     const { configureHostedWorkspaceRuntime } = await import("../src/hosted.ts")
-    const { useWorkspace } = await import("../src/runtime.ts")
+    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureHostedWorkspaceRuntime({
       store: { branch: "main", driver: "github", repo: "onmax/repo", root: "mirror" },
     })
     setWorkspaceRegistry({ mirror: async () => ({ default: defineWorkspace({}) }) })
 
-    const workspace = useWorkspace("mirror")
+    const workspace = useWorkspaceFacade("mirror")
     await expect(workspace.fs.readFile("tasks/todo.md")).resolves.toBe("hello\n")
     expect(fake.requests[0]?.headers.get("authorization")).toBe("Bearer github-token")
     expect(fake.requests.some(request => request.path.includes("/git/blobs/"))).toBe(true)
@@ -328,13 +328,13 @@ describe("Cloudflare Artifacts workspace store", () => {
     vi.stubGlobal("fetch", fake.fetch)
 
     const { configureCloudflareWorkspaceRuntime } = await import("../src/cloudflare.ts")
-    const { useWorkspace } = await import("../src/runtime.ts")
+    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureCloudflareWorkspaceRuntime({
       store: { branch: "main", driver: "github", repo: "onmax/repo", root: "mirror", token: "explicit-token" },
     })
     setWorkspaceRegistry({ mirror: async () => ({ default: defineWorkspace({}) }) })
 
-    const workspace = useWorkspace("mirror")
+    const workspace = useWorkspaceFacade("mirror")
     await expect(workspace.fs.list("", { recursive: true })).resolves.toEqual([])
     expect(fake.requests[0]?.headers.get("authorization")).toBe("Bearer explicit-token")
   })

@@ -5,6 +5,7 @@ import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { consoleApiKeys, consoleDeviceCodes } from "./api-keys.ts"
+import { consoleInvitationApps } from "./invitation-apps.ts"
 import { consoleMemberApps, memberReaches, removeMemberApp } from "./member-apps.ts"
 import { openProjectKey, sealProjectKey } from "./token-box.ts"
 
@@ -56,7 +57,7 @@ export const consoleMcpClients = sqliteTable("console_mcp_clients", {
 })
 
 /** The tables of the Console, for `defineDatabase({ schema })`. `deviceCode` is the key that Better Auth looks up. */
-export const consoleSchema = { consoleProjects, consoleApiKeys, deviceCode: consoleDeviceCodes, consoleMcpConnections, consoleMcpClients, consoleMemberApps }
+export const consoleSchema = { consoleProjects, consoleApiKeys, deviceCode: consoleDeviceCodes, consoleMcpConnections, consoleMcpClients, consoleMemberApps, consoleInvitationApps }
 
 /** A Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app. */
 export type ConsoleDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>

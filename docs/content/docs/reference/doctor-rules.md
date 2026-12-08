@@ -467,9 +467,9 @@ export default defineEventHandler(async (event) => {
 
 ## VHUB0008
 
-**Check `decision.allowed` from a Rate Limit.** Rule `vitehub/check-rate-limit-decision`.
+**Check the error of a Rate Limit result.** Rule `vitehub/check-rate-limit-decision`.
 
-`checkRateLimit()` uses a token and returns an `[error, decision]` Result. The `consume()` method of a limiter from `createRateLimiter()` returns a decision object. They do not stop the request. A Result and a decision object are always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
+`checkRateLimit()` and the `consume()` method of a limiter from `createRateLimiter()` use a token and return an `[error, decision]` Result. They do not stop the request. A Result is always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
 
 ```ts [server/api/og.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -487,8 +487,8 @@ import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
   // Valid
-  const [error, decision] = await checkRateLimit(event, 'og', { limit: 10, window: '1m' })
-  if (error || !decision.allowed) return
+  const [error] = await checkRateLimit(event, 'og', { limit: 10, window: '1m' })
+  if (error) return
 })
 ```
 

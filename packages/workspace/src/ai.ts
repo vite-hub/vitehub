@@ -133,10 +133,10 @@ export interface WorkspaceReadOperations {
 
 export interface WorkspaceWriteOperations {
   appendFile?: boolean
-  copyPath?: boolean
+  copyFile?: boolean
   deletePath?: boolean
   makeDir?: boolean
-  movePath?: boolean
+  rename?: boolean
   writeFile?: boolean
 }
 
@@ -169,10 +169,10 @@ type ResolvedWriteOperations<Operations> = Operations extends { write: infer Wri
 
 export type WorkspaceWriteToolMap = {
   appendFile: Tool<{ content: string, path: string }, WorkspacePathResult>
-  copyPath: Tool<{ from: string, overwrite?: boolean, to: string }, WorkspaceMoveResult>
+  copyFile: Tool<{ from: string, overwrite?: boolean, to: string }, WorkspaceMoveResult>
   deletePath: Tool<{ force?: boolean, path: string, recursive?: boolean }, WorkspacePathResult>
   makeDir: Tool<{ path: string, recursive?: boolean }, WorkspacePathResult>
-  movePath: Tool<{ from: string, overwrite?: boolean, to: string }, WorkspaceMoveResult>
+  rename: Tool<{ from: string, overwrite?: boolean, to: string }, WorkspaceMoveResult>
   writeFile: Tool<{ content: string, mediaType?: string, path: string }, WorkspacePathResult>
 }
 
@@ -240,13 +240,13 @@ function hasWriteCapabilities(workspace: Workspace, enabled: ReturnType<typeof r
   if (enabled.appendFile) {
     required.add("readFile")
   }
-  if (enabled.deletePath || enabled.movePath) {
+  if (enabled.deletePath || enabled.rename) {
     required.add("rm")
   }
-  if (enabled.makeDir || enabled.copyPath || enabled.movePath) {
+  if (enabled.makeDir || enabled.copyFile || enabled.rename) {
     required.add("mkdir")
   }
-  if (enabled.copyPath || enabled.movePath) {
+  if (enabled.copyFile || enabled.rename) {
     required.add("writeFile")
     required.add("stat")
     required.add("exists")
@@ -288,14 +288,14 @@ function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter, san
     },
     async exec(command: string, execOptions: ShellRuntimeExecOptions = {}) {
       const session = await starter.startSession({
-        ...(execOptions.signal ? { abortSignal: execOptions.signal } : {}),
+        ...(execOptions.signal ? { signal: execOptions.signal } : {}),
         paths: execOptions.workspacePaths,
       })
       const runner: CommandRunner = {
         exec: async (file, args = [], options = {}) => [undefined, await session.exec(file, [...args], {
           cwd: options.cwd,
           env: options.env,
-          ...(options.signal ? { abortSignal: options.signal } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
           ...(options.timeout ? { timeout: parseDuration(options.timeout) } : {}),
         })],
       }
@@ -354,20 +354,20 @@ function resolveWriteOperations(write: true | WorkspaceWriteOperations | undefin
   if (write === true) {
     return {
       appendFile: true,
-      copyPath: true,
+      copyFile: true,
       deletePath: true,
       makeDir: true,
-      movePath: true,
+      rename: true,
       writeFile: true,
     }
   }
 
   return {
     appendFile: write?.appendFile === true,
-    copyPath: write?.copyPath === true,
+    copyFile: write?.copyFile === true,
     deletePath: write?.deletePath === true,
     makeDir: write?.makeDir === true,
-    movePath: write?.movePath === true,
+    rename: write?.rename === true,
     writeFile: write?.writeFile === true,
   }
 }
@@ -597,8 +597,8 @@ function createWriteTools(workspace: Workspace, enabled: ReturnType<typeof resol
     })
   }
 
-  if (enabled.copyPath) {
-    result.copyPath = tool({
+  if (enabled.copyFile) {
+    result.copyFile = tool({
       description: "Copy a file or directory inside the workspace.",
       inputSchema: jsonSchema<{ from: string, overwrite?: boolean, to: string }>({
         additionalProperties: false,
@@ -620,8 +620,8 @@ function createWriteTools(workspace: Workspace, enabled: ReturnType<typeof resol
     })
   }
 
-  if (enabled.movePath) {
-    result.movePath = tool({
+  if (enabled.rename) {
+    result.rename = tool({
       description: "Move or rename a file or directory inside the workspace.",
       inputSchema: jsonSchema<{ from: string, overwrite?: boolean, to: string }>({
         additionalProperties: false,

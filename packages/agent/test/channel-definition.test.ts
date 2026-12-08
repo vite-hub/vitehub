@@ -7,7 +7,8 @@ import { defineChannel, sendChannelTrigger } from "@vite-hub/channels"
 import { stripe, webhook } from "@vite-hub/channels/adapters"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { defineChannelTrigger, ignored, slack, teams } from "../src/channels.ts"
+import { defineChannelTrigger, slack, teams } from "../src/channels.ts"
+import { ignored } from "@vite-hub/channels"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler, namedChannelHosts, registerAgentChannels } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
@@ -205,7 +206,7 @@ describe("defineChannel() on the Agent webhook route", () => {
   it("sends through a chat adapter", async () => {
     const postMessage = vi.fn(async () => ({ id: "ts-1", threadId: "slack:C1:" }))
     const channel = slack({ adapter: { postMessage } as never })
-    await expect(channel.send("Deploy finished.", { recipient: "slack:C1:" })).resolves.toEqual({ id: "ts-1" })
+    await expect(channel.send("Deploy finished.", { recipient: "slack:C1:" })).resolves.toMatchObject({ id: "ts-1", recipient: "slack:C1:" })
     expect(postMessage).toHaveBeenCalledWith("slack:C1:", { markdown: "Deploy finished." })
   })
 

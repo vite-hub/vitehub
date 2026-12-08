@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
-import { leaveConsoleTeam, renameConsoleTeam } from "../client/account";
+import { deleteConsoleTeam, leaveConsoleTeam, updateConsoleTeam } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
+import ConsoleAppLogo from "./console-app-logo.vue";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSettings from "./console-settings.vue";
@@ -17,11 +19,12 @@ const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
-const canLeave = computed(() => Boolean(team.value) && !account.value?.roles.includes("owner"));
+const isOwner = computed(() => account.value?.roles.includes("owner") ?? false);
+const canLeave = computed(() => Boolean(team.value) && !isOwner.value);
 
 const sections = computed(() => [
   { id: "general", label: "General" },
-  ...(canLeave.value ? [{ id: "danger", label: "Danger zone" }] : []),
+  ...(canLeave.value || isOwner.value ? [{ id: "danger", label: "Danger zone" }] : []),
 ].map(item => ({ ...item, href: `${window.location.pathname}${item.id === "general" ? "" : `#${item.id}`}` })));
 const requested = ref(window.location.hash.slice(1));
 const section = computed(() => sections.value.some(item => item.id === requested.value) ? requested.value : "general");
@@ -31,20 +34,140 @@ function select(id: string): void {
   window.history.replaceState(window.history.state, "", sections.value.find(item => item.id === id)?.href);
 }
 
-const name = ref(team.value?.name ?? "");
-const renaming = ref(false);
+const savedName = computed(() => team.value?.name ?? "");
+const savedLogo = computed(() => team.value?.logo ?? "");
+const name = ref(savedName.value);
+const logo = ref(savedLogo.value);
+const nameField = useTemplateRef("nameField");
+const logoField = useTemplateRef("logoField");
+const nameProblem = ref<string>();
+const logoProblem = ref<string>();
+const saveProblem = ref<string>();
+const saving = ref(false);
 
-async function rename(): Promise<void> {
-  if (renaming.value || name.value.trim() === team.value?.name) return;
-  renaming.value = true;
+function cleanTeamName(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+const cleanName = computed(() => cleanTeamName(name.value));
+const cleanLogo = computed(() => logo.value.trim());
+const nameChanged = computed(() => cleanName.value !== cleanTeamName(savedName.value));
+const logoChanged = computed(() => cleanLogo.value !== savedLogo.value);
+const dirty = computed(() => nameChanged.value || logoChanged.value);
+const logoAddress = computed(() => cleanLogo.value.startsWith("https://") && URL.canParse(cleanLogo.value) ? cleanLogo.value : undefined);
+
+const previewAddress = ref(savedLogo.value || undefined);
+const previewFailed = ref(false);
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+
+function teamLogo(teamName: string, address: string | undefined) {
+  return { name: teamName, host: "", letter: teamName.trim().charAt(0).toUpperCase() || "T", ...(address ? { icons: [address] } : {}) };
+}
+
+const preview = computed(() => teamLogo(cleanName.value, previewAddress.value));
+const saved = computed(() => teamLogo(savedName.value, savedLogo.value || undefined));
+
+watch(savedName, (value, previous) => { if (!saving.value && name.value === previous) name.value = value; }, { flush: "sync" });
+watch(savedLogo, (value, previous) => { if (!saving.value && logo.value === previous) logo.value = value; }, { flush: "sync" });
+watch(name, () => { nameProblem.value = undefined; saveProblem.value = undefined; });
+watch(logo, () => { logoProblem.value = undefined; saveProblem.value = undefined; });
+watch(logoAddress, (value) => {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    previewAddress.value = value;
+    previewFailed.value = false;
+  }, 400);
+});
+onBeforeUnmount(() => clearTimeout(previewTimer));
+
+function logoIssue(): string | undefined {
+  if (!cleanLogo.value) return undefined;
+  if (cleanLogo.value.length > 2048) return "Use an address of 2048 characters or fewer.";
+  return logoAddress.value ? undefined : "Use an address that starts with https://.";
+}
+
+function nameIssue(): string | undefined {
+  if (!cleanName.value) return "Enter a team name.";
+  return cleanName.value.length > 80 ? "Use 80 characters or fewer." : undefined;
+}
+
+function checkLogo(): void {
+  logoProblem.value = logoIssue();
+}
+
+function discard(): void {
+  name.value = savedName.value;
+  logo.value = savedLogo.value;
+}
+
+function remember(teamId: string, change: { name?: string, logoUrl?: string | null }): void {
+  const current = projects.account.value;
+  if (!current) return;
+  projects.account.value = {
+    ...current,
+    teams: current.teams.map((item) => {
+      if (item.id !== teamId) return item;
+      const { logo: previous, ...rest } = item;
+      const next = change.logoUrl === undefined ? previous : change.logoUrl;
+      return { ...rest, name: change.name ?? item.name, ...(next ? { logo: next } : {}) };
+    }),
+  };
+}
+
+async function save(): Promise<void> {
+  const current = team.value;
+  if (!current || saving.value || !dirty.value) return;
+  nameProblem.value = nameIssue();
+  logoProblem.value = logoIssue();
+  saveProblem.value = undefined;
+  if (nameProblem.value || logoProblem.value) {
+    (nameProblem.value ? nameField : logoField).value?.inputRef?.focus();
+    return;
+  }
+  const change = {
+    ...(nameChanged.value ? { name: cleanName.value } : {}),
+    ...(logoChanged.value ? { logoUrl: cleanLogo.value || null } : {}),
+  };
+  const submitted = { name: name.value, logo: logo.value };
+  saving.value = true;
   try {
-    await renameConsoleTeam(name.value);
-    window.location.reload();
+    await updateConsoleTeam(current.id, change);
+    remember(current.id, change);
+    if (name.value === submitted.name) name.value = savedName.value;
+    if (logo.value === submitted.logo) logo.value = savedLogo.value;
+    toast.show({ title: `Team ${[change.name === undefined ? "" : "name", change.logoUrl === undefined ? "" : "logo"].filter(Boolean).join(" and ")} saved` });
   }
   catch (error) {
-    toast.show({ title: error instanceof Error ? error.message : "Try again." });
-    renaming.value = false;
+    if (change.name === undefined && name.value === submitted.name) name.value = savedName.value;
+    if (change.logoUrl === undefined && logo.value === submitted.logo) logo.value = savedLogo.value;
+    await nextTick();
+    saveProblem.value = error instanceof Error ? error.message : "The team was not saved. Try again.";
   }
+  saving.value = false;
+}
+
+const deleting = ref(false);
+const deleteBusy = ref(false);
+const deleteProblem = ref<string>();
+
+async function deleteTeam(): Promise<void> {
+  const current = team.value;
+  if (!current || deleteBusy.value) return;
+  deleteBusy.value = true;
+  deleteProblem.value = undefined;
+  try {
+    await deleteConsoleTeam(current.id, account.value?.teams.find(item => item.id !== current.id)?.id);
+    reloadConsoleAccount();
+  }
+  catch (error) {
+    deleteProblem.value = error instanceof Error ? error.message : `${current.name} was not deleted. Try again.`;
+    deleteBusy.value = false;
+  }
+}
+
+function closeDelete(): void {
+  deleting.value = false;
+  deleteProblem.value = undefined;
 }
 
 const leaving = ref(false);
@@ -75,17 +198,35 @@ function closeLeave(): void {
 <template>
   <ConsoleSettings label="Team settings" :sections="sections" :current="section" @select="select">
     <template v-if="section === 'general'">
-      <ConsoleSettingsCard v-if="manage" title="Team name">
-        <form id="vitehub-team-settings-name" @submit.prevent="rename">
-          <ConsoleInput v-model="name" aria-label="Team name" required size="md" class="w-full max-w-105" />
+      <ConsoleSettingsCard v-if="manage" title="General">
+        <form id="vitehub-team-settings-general" class="grid gap-5" novalidate @submit.prevent="save" @reset.prevent="discard">
+          <ConsoleField label="Team name" class="max-w-105" :error="nameProblem">
+            <ConsoleInput ref="nameField" v-model="name" autocomplete="off" spellcheck="false" size="md" class="w-full" input-class="pointer-coarse:min-h-11" />
+          </ConsoleField>
+          <ConsoleField label="Team logo" class="max-w-105" help="The https:// address of an image. The Console stores the address and uploads no file. Leave it empty to remove the logo." :error="logoProblem">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <ConsoleAppLogo :app="preview" class="vitehub-team-logo" @failed="previewFailed = true" />
+              <ConsoleInput ref="logoField" v-model="logo" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/logo.png" size="md" class="w-full min-w-0 sm:flex-1" input-class="pointer-coarse:min-h-11" @blur="checkLogo" />
+            </div>
+            <p v-if="previewFailed" class="mt-1.5 text-xs text-muted">Couldn't load this image. Teammates will see the initial instead.</p>
+          </ConsoleField>
         </form>
+        <template #footer>
+          <span role="status"><span v-if="saveProblem" class="text-error">{{ saveProblem }}</span><template v-else-if="dirty">You have unsaved changes.</template></span>
+        </template>
         <template #action>
-          <Button form="vitehub-team-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === team?.name) || renaming" :aria-busy="renaming || undefined"><Icon v-if="renaming" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+          <div class="flex gap-2">
+            <Button v-if="dirty" class="pointer-coarse:min-h-11" form="vitehub-team-settings-general" data-variant="outline" data-size="sm" type="reset" :disabled="saving"><span data-slot="label">Discard</span></Button>
+            <Button class="pointer-coarse:min-h-11" form="vitehub-team-settings-general" data-variant="solid" data-size="sm" type="submit" :disabled="!dirty || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+          </div>
         </template>
       </ConsoleSettingsCard>
-      <ConsoleSettingsCard v-else title="Team name">
-        <ConsoleSettingsValue label="Team name" :value="team?.name" />
-        <template #footer>Only owners and admins can change it.</template>
+      <ConsoleSettingsCard v-else title="General">
+        <div class="flex items-center gap-3">
+          <ConsoleAppLogo :app="saved" class="vitehub-team-logo" />
+          <ConsoleSettingsValue label="Team name" :value="team?.name" />
+        </div>
+        <template #footer>Only owners and admins can change these.</template>
       </ConsoleSettingsCard>
 
       <ConsoleSettingsCard title="Team ID">
@@ -93,17 +234,49 @@ function closeLeave(): void {
       </ConsoleSettingsCard>
     </template>
 
-    <ConsoleSettingsCard
-      v-else-if="section === 'danger'"
-      title="Leave team"
-      :description="`You can no longer open the apps of ${team?.name ?? 'this team'}. An owner or admin can invite you again.`"
-      danger
+    <template v-else-if="section === 'danger'">
+      <ConsoleSettingsCard
+        v-if="isOwner"
+        title="Delete team"
+        :description="`Delete ${team?.name ?? 'this team'} for good. Its members, invitations and API keys go with it. A team with linked apps or a personal team cannot be deleted.`"
+        danger
+      >
+        <template #footer>Only owners can delete a team. This cannot be undone.</template>
+        <template #action>
+          <Button data-variant="outline" data-size="sm" @click="deleting = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">Delete team</span></Button>
+        </template>
+      </ConsoleSettingsCard>
+      <ConsoleSettingsCard
+        v-else
+        title="Leave team"
+        :description="`You can no longer open the apps of ${team?.name ?? 'this team'}. An owner or admin can invite you again.`"
+        danger
+      >
+        <template #footer>The apps of the team keep running.</template>
+        <template #action>
+          <Button data-variant="outline" data-size="sm" @click="leaving = true"><Icon name="i-lucide-log-out" data-slot="leadingIcon" /><span data-slot="label">Leave team</span></Button>
+        </template>
+      </ConsoleSettingsCard>
+    </template>
+
+    <ConsoleDialog
+      :open="deleting"
+      :title="`Delete ${team?.name ?? 'the team'}?`"
+      description="Its members, invitations and API keys are removed. This cannot be undone."
+      :dismissible="!deleteBusy"
+      :close="{ disabled: deleteBusy }"
+      @update:open="(value: boolean) => { if (!value) closeDelete(); }"
     >
-      <template #footer>The apps of the team keep running.</template>
-      <template #action>
-        <Button data-variant="outline" data-size="sm" @click="leaving = true"><Icon name="i-lucide-log-out" data-slot="leadingIcon" /><span data-slot="label">Leave team</span></Button>
+      <template v-if="deleteProblem" #body>
+        <p role="alert" class="text-sm text-error">{{ deleteProblem }}</p>
       </template>
-    </ConsoleSettingsCard>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <Button data-variant="outline" data-size="sm" :disabled="deleteBusy" @click="closeDelete"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="deleteBusy" :aria-busy="deleteBusy || undefined" @click="deleteTeam"><Icon v-if="deleteBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Delete team</span></Button>
+        </div>
+      </template>
+    </ConsoleDialog>
 
     <ConsoleDialog
       :open="leaving"
@@ -125,3 +298,12 @@ function closeLeave(): void {
     </ConsoleDialog>
   </ConsoleSettings>
 </template>
+
+<style>
+.vitehub-app-logo.vitehub-team-logo {
+  border-radius: 0.5rem;
+  font-size: 1.125rem;
+  height: 3rem;
+  width: 3rem;
+}
+</style>

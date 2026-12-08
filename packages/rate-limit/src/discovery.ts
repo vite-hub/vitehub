@@ -336,7 +336,7 @@ function staticPolicy(call: ESTree.CallExpression, guard: RateLimitGuard, scopes
       throw declarationError(file, source, property, `\`${guard}()\` options cannot use object spreads.`)
     }
     const name = staticPropertyName(property)
-    if (name === "key" || guard === "requireRateLimit" && (name === "message" || name === "code")) continue
+    if (name === "cost" || name === "key" || guard === "requireRateLimit" && (name === "message" || name === "code")) continue
     if (!name || !rateLimitPolicyKeys.has(name)) {
       throw declarationError(file, source, property, `\`${guard}()\` does not support the ${name ? `"${name}"` : "dynamic"} option.`)
     }
@@ -348,6 +348,7 @@ function staticPolicy(call: ESTree.CallExpression, guard: RateLimitGuard, scopes
   }
 
   const policy = {
+    ...(values.has("algorithm") ? { algorithm: values.get("algorithm") } : {}),
     ...(values.has("enforcement") ? { enforcement: values.get("enforcement") } : {}),
     ...(values.has("failure") ? { failure: values.get("failure") } : {}),
     limit: values.get("limit"),

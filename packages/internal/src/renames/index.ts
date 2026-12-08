@@ -1,29 +1,50 @@
 import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
+import { channelsRenames } from "./channels.ts"
 import { databaseRenames } from "./database.ts"
+import { emailRenames } from "./email.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
+import { rateLimitRenames } from "./rate-limit.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
 import { shellRenames } from "./shell.ts"
 import { workflowRenames } from "./workflow.ts"
+import { workspaceRenames } from "./workspace.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
 
-export type { ContextField, NumberDuration, NumberUnit, RemovedExport, RemovedMethod, RemovedOption, RenamedErrorCode, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
+export type {
+  ContextField,
+  NumberDuration,
+  NumberUnit,
+  RemovedExport,
+  RemovedMethod,
+  RemovedOption,
+  RenamedErrorCode,
+  RenamedMethod,
+  RenamedOption,
+  RenamedResultField,
+  RenameRow,
+  TupleResult,
+} from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
+  ...blobRenames,
+  ...browserRenames,
+  ...channelsRenames,
+  ...databaseRenames,
+  ...emailRenames,
   ...kvRenames,
   ...queueRenames,
-  ...workflowRenames,
-  ...blobRenames,
+  ...rateLimitRenames,
   ...sandboxRenames,
   ...sandboxTaskRenames,
-  ...shellRenames,
-  ...databaseRenames,
   ...scheduleRenames,
-  ...browserRenames,
+  ...shellRenames,
+  ...workflowRenames,
+  ...workspaceRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

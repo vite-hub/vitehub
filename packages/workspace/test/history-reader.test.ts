@@ -35,7 +35,7 @@ it.each([true, false])("requires complete access before listing pull requests (c
     expect(pullRequests).toHaveBeenCalledExactlyOnceWith(options)
   }
   else {
-    await expect(reader.pullRequests!(options)).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(reader.pullRequests!(options)).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
     expect(pullRequests).not.toHaveBeenCalled()
   }
 })

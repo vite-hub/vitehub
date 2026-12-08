@@ -1,5 +1,5 @@
 import { ViteHubError } from "@vite-hub/runtime"
-import { isWorkspaceConflict } from "@vite-hub/workspace/files"
+import { isWorkspaceConflict } from "@vite-hub/workspace/internal/files"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -10,8 +10,8 @@ import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 export { contentScheduleOverdueMs, contentSchedulesRef }
 
-type WorkspaceRetainedHistory = import("@vite-hub/workspace/files").WorkspaceRetainedHistory
-type WorkspaceRevision = import("@vite-hub/workspace/files").WorkspaceRevision
+type WorkspaceRetainedHistory = import("@vite-hub/workspace/internal/files").WorkspaceRetainedHistory
+type WorkspaceRevision = import("@vite-hub/workspace/internal/files").WorkspaceRevision
 
 /** A crashed publisher must not strand a schedule forever. */
 export const contentScheduleClaimLeaseMs: number = 15 * 60_000

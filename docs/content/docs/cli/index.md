@@ -102,6 +102,8 @@ Available namespaces:
 | `vitehub members` | Available | ViteHub CLI | [List the members of a team, change their roles, and remove them](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub invitations` | Available | ViteHub CLI | [Invite people to a team by email or GitHub login, and resend, cancel, list, and accept invitations](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
+| `vitehub app-env` | Available | ViteHub CLI | [List, set, reveal, and delete the env values of an app](/docs/console/account/app-env) in the Console. Does not load the project config. |
+| `vitehub access` | Available | ViteHub CLI | [Invite guests to a site or its comments, and revoke their invitations and sessions](/docs/console/account/access) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |
 | `vitehub agent dev` | Available | Agent Package | Talk to a discovered Agent through a running Vite Development Server. |

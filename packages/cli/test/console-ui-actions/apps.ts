@@ -7,6 +7,7 @@ export const appsUiActions: ConsoleUiActions = {
   "app-copy-link": { uiOnly: browser },
   "app-favorite": { uiOnly: "The favorite is kept in the browser." },
   "app-link": { operation: "apps.link" },
+  "app-move": { operation: "apps.move" },
   "app-open": { uiOnly: browser },
   "app-rename": { operation: "apps.rename" },
   "app-switch": { uiOnly: browser },

@@ -56,7 +56,10 @@ function follow(event: MouseEvent, id: string): void {
   color: var(--muted-foreground);
   display: inline-flex;
   font-size: 0.875rem;
+  min-height: 2.5rem;
   padding: 0.375rem 0.625rem;
+  transition-duration: 150ms;
+  transition-property: color, background-color;
 }
 
 .vitehub-settings__menu-item:hover {

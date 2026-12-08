@@ -27,7 +27,7 @@ File methods, Sessions, and history commits throw these codes as a `ViteHubError
 
 Retained-history methods need a Store with `history`.
 
-- `WORKSPACE_R0069`: the Store does not support history, or the Workspace scope is partial.
+- `WORKSPACE_OPERATION_UNSUPPORTED`: the Store does not support history, or the Workspace scope is partial.
 - `WORKSPACE_R0070`: a list limit is not an integer from `1` to `100`, or a cursor comes from another ref.
 - `WORKSPACE_R0071`: a ref name is not valid.
 - `WORKSPACE_R0077`: the `database` of the Blob + Database Store is not a Drizzle database on SQLite, libSQL, D1, or Postgres, for example a Database Definition.

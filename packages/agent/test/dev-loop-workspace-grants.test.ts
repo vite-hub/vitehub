@@ -29,7 +29,7 @@ it("shares Agent Scope and Workspace Store grants between Node and Vite SSR", as
         driver: { run: () => "scope applied" },
       })
     `)
-    await writeFile(join(root, "store-target.ts"), `export { resolveWorkspaceStoreTarget } from "@vite-hub/workspace/files"`)
+    await writeFile(join(root, "store-target.ts"), `export { resolveWorkspaceStoreTarget } from "@vite-hub/workspace/internal/files"`)
 
     await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
       import assert from "node:assert/strict"

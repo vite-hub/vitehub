@@ -32,6 +32,14 @@ A member with the role `member` can have a list of apps. Then that member reache
 vitehub members update <id> --project-ids <docs-app-id> --project-ids <shop-app-id>
 ```
 
+You can also set the list in the invitation, with `projectIds` in `invite_member`:
+
+```bash
+vitehub invitations create --email ada@example.com --project-ids <docs-app-id>
+```
+
+The person gets the list when they accept, through `accept_invitation` or the `/invite/<id>` page. An invitation without `projectIds` gives every app to a new member. A person who is already a member cannot accept another invitation to the same team.
+
 - An empty list gives no app. `projectIds: null`, or `--project-ids null`, gives every app again.
 - An app that the team links later is not in the list. Add it to give the member access.
 - Owners and admins always reach every app. A list for an owner or admin is refused, and a new role of owner or admin removes the list.
@@ -57,6 +65,6 @@ These are the rules of the Console team page.
 
 Inviting an unlinked GitHub account requires [GitHub sign-in](/docs/console/self-host#sign-in-with-github). If it is not configured, invite by email instead.
 
-The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Repeating an invitation with the same email or GitHub login renews its link without changing the granted role. Email and GitHub invitations use separate links. `invitations.mine` only shows invitations for a verified email on your account.
+The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Repeating an invitation with the same email or GitHub login renews its link without changing the granted role. A repeat with `projectIds` replaces the app list of the invitation, and a repeat without it keeps the list. `invitations.list` shows the list of each invitation in `projectIds`, `null` for every app. Email and GitHub invitations use separate links. `invitations.mine` only shows invitations for a verified email on your account.
 
 Pass `--email` or `--github`, not both. With `--github`, the Console asks GitHub for the numeric id of the login and binds the invitation to that id, not to the login. The Console shows the login instead of the email. If the GitHub account has already signed in to the Console, its email checks who can accept. If it has not, the invitation waits, and when that GitHub account signs in, or links GitHub to an existing account, the invitation takes the email of that account and works like any other invitation. A different account that later uses the same login name cannot take it. If GitHub does not know the login, or the Console account has no email, the call fails with a message to pass `--email` instead. A Console that restricts sign-in with `VITEHUB_MEMBERS` still refuses a person outside that list, with or without an invitation.

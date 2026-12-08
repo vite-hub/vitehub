@@ -22,6 +22,7 @@ export default defineConfig({
     },
     entry: [
       "src/index.ts",
+      "src/capabilities.ts",
       "src/cli.ts",
       "src/drivers/cloudflare.ts",
       "src/drivers/log.ts",

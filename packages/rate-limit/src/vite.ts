@@ -1,3 +1,4 @@
+import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
@@ -16,6 +17,7 @@ import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
 
+import { cloudflareRateLimitCapabilities, durableObjectRateLimitCapabilities, kvRateLimitCapabilities, memoryRateLimitCapabilities } from "./capabilities.ts"
 import { createRateLimitCatalogDiscovery } from "./discovery.ts"
 import { inspectRateLimitDefinitions, type RateLimitInspectionOptions } from "./inspect.ts"
 import { writeRateLimitManifest } from "./internal/manifest.ts"
@@ -23,6 +25,7 @@ import { resolveKVRateLimitDriver } from "./internal/kv-provider.ts"
 import { assertCloudflareRateLimitPolicies, createCloudflareRateLimitBindings, usesCloudflareBinding } from "./internal/cloudflare-bindings.ts"
 import { addRateLimitDurableObject, rateLimitDurableObjectResource } from "./internal/cloudflare-durable-object.ts"
 
+import type { RateLimitCapabilities } from "./capabilities.ts"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
@@ -110,6 +113,23 @@ function mergeNitroConfig(
     rateLimits: createCloudflareRateLimitBindings(declarations, namespace),
   })
   return composeNitroCloudflareProviderOutput(providerOutput, baseNitro, value)
+}
+
+const driverCapabilities: Record<ResolvedRateLimitDriver, RateLimitCapabilities> = {
+  "cloudflare-binding": cloudflareRateLimitCapabilities,
+  "durable-object": durableObjectRateLimitCapabilities,
+  kv: kvRateLimitCapabilities,
+  memory: memoryRateLimitCapabilities,
+}
+
+function assertDriverAlgorithms(declarations: RateLimitDeclaration[], driver: ResolvedRateLimitDriver): void {
+  const capabilities = driverCapabilities[driver]
+  for (const declaration of declarations) {
+    const { algorithm } = normalizeRateLimitPolicy(declaration.policy)
+    if (capabilities[algorithm]) continue
+    const reason = inspectCapabilities(capabilities)?.reasons[algorithm]
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_ALGORITHM_UNSUPPORTED({ message: `[vitehub] Rate Limit "${declaration.name}" counts with the ${algorithm} algorithm, but the ${driver} driver cannot.${reason ? ` ${reason}` : ""}` })
+  }
 }
 
 function countsInCloudflare(driver: ResolvedRateLimitDriver | undefined): boolean {
@@ -210,6 +230,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
   const assertBuildDriver = (): void => {
     if (!resolved || resolved.command !== "build") return
     const effective = effectiveDriver(driver, resolved)
+    assertDriverAlgorithms(declarations, effective)
     if (effective === "cloudflare-binding") {
       assertCloudflareRateLimitPolicies(declarations)
       return

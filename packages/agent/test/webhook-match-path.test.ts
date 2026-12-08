@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { channelAdapter, defineChannelTrigger, ignored } from "../src/channels.ts"
+import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
+import { ignored } from "@vite-hub/channels"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 

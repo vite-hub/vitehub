@@ -16,6 +16,7 @@ import { consoleUnlinkDocs, consoleUnlinkPrompt } from "../client/prompts/link";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
+import ConsoleAccountMove from "./console-account-move.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -117,6 +118,7 @@ watch(section, (value) => {
 }, { immediate: true });
 
 const unlinking = ref(false);
+const moving = ref(false);
 
 let unsubscribe: (() => void) | undefined;
 onMounted(() => {
@@ -259,6 +261,13 @@ onBeforeUnmount(() => unsubscribe?.());
           </template>
 
           <template v-else-if="section === 'danger' && link">
+            <ConsoleSettingsCard title="Move app" :description="`Move ${app.name} to another team where you are an owner or admin. Members of this team lose access to it unless they are in that team too.`" danger>
+              <template #action>
+                <Button data-variant="outline" data-size="sm" @click="moving = true"><Icon name="i-lucide-arrow-right-left" data-slot="leadingIcon" /><span data-slot="label">Move app</span></Button>
+              </template>
+            </ConsoleSettingsCard>
+            <ConsoleAccountMove v-model:open="moving" :project-id="link.id" :name="app.name" />
+
             <ConsoleSettingsCard title="Unlink app" :description="`Unlink ${app.name} for the whole team and permanently delete its hosted comments. The site keeps running.`" danger>
               <ConsoleCopyPrompt v-if="link.keyVariable" :prompt="consoleUnlinkPrompt(link.keyVariable)">
                 <p class="text-sm text-pretty text-muted">After unlinking, remove <code class="break-all">{{ link.keyVariable }}</code> from the host. Follow the <a class="text-primary underline" :href="consoleUnlinkDocs">unlink steps</a> to deploy without linking the app again.</p>

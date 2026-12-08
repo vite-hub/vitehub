@@ -45,6 +45,74 @@ function fakeClient(engine?: CDPClient["engine"]) {
 }
 
 describe("CDP page", () => {
+  it("waits for a rendered frame after the pointer moves in hover", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockClear()
+    await page.locator("button").hover()
+    const methods = fake.send.mock.calls.map(([method]) => method)
+    const move = methods.indexOf("Input.dispatchMouseEvent")
+    expect(move).toBeGreaterThan(-1)
+    expect(fake.send.mock.calls.slice(move + 1).some(([method, params]) => method === "Runtime.evaluate" && params?.expression?.includes("requestAnimationFrame"))).toBe(true)
+  })
+
+  it("rejects hover when the frame probe throws", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ exceptionDetails: { text: "Frame probe failed" } })
+
+    await expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+  })
+
+  it("bounds hover when no frame arrives", async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = fakeClient("kitesurf")
+      const { page } = await attachCDPPage(fake.client)
+      fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
+        .mockResolvedValueOnce({})
+        .mockImplementationOnce(() => new Promise(() => {}))
+
+      const result = expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await result
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("rejects a PDF provider error even when fallback bytes are returned", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockResolvedValueOnce({ data: btoa("%PDF-1.4"), error: "Render failed" })
+
+    await expect(page.pdf()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR", cause: "Render failed" })
+  })
+
+  it("bounds waitForLoad by its timeout while an earlier page operation runs", async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = fakeClient()
+      const { page } = await attachCDPPage(fake.client)
+      fake.send.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ result: { value: 1 } }), 100)))
+      const slow = page.evaluate("slow")
+      const result = expect(page.waitForLoad({ timeout: "20ms" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      await vi.advanceTimersByTimeAsync(20)
+      await result
+
+      await vi.advanceTimersByTimeAsync(80)
+      await slow
+      await expect(page.evaluate("true")).resolves.toBe(true)
+      expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.objectContaining({ expression: "document.readyState" }), "page-session")
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("creates a page target when the browser opens empty", async () => {
     const fake = fakeClient()
     fake.send.mockImplementation(async (method: string) => {

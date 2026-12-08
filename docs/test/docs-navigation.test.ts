@@ -227,6 +227,13 @@ describe("docs product navigation", () => {
     expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]).toBeUndefined();
   });
 
+  it("redirects the old Nitro guide and its raw Markdown", () => {
+    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts/nitro-unjs"]?.redirect.to)
+      .toBe("/docs/frameworks/nitro");
+    expect(workerRawMarkdownRedirects.get("/raw/docs/frameworks-hosts/nitro-unjs.md"))
+      .toBe("/raw/docs/frameworks/nitro.md");
+  });
+
   it("preserves old Choices diagnostic and CLI bookmarks", () => {
     const routeRules = createDocsRedirectRouteRules();
     expect(routeRules["/docs/decisions/diagnostics"]?.redirect.to).toBe("/docs/choices/diagnostics");
@@ -234,6 +241,12 @@ describe("docs product navigation", () => {
     for (const path of ["/docs/cli", "/docs/cli/primitives"] as const) {
       expect(docsLegacyFragmentRedirects[path]["run-a-decision"]).toBe("/docs/cli/primitives#run-choices");
     }
+  });
+
+  it("redirects old installation bookmarks to sections in the framework guides", () => {
+    const redirects = docsLegacyFragmentRedirects["/docs/getting-started/installation"];
+    expect(redirects["add-vitehub-to-an-existing-nitro-app"]).toBe("/docs/frameworks/nitro#quick-start");
+    expect(redirects["build-for-production"]).toBe("/docs/frameworks#pick-your-framework");
   });
 
   it("redirects each removed page and its raw Markdown copy to a published page, with one rule for both slash forms", () => {

@@ -1,7 +1,7 @@
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { analyzeShellCommand } from "../command/analyze.ts"
-import { driverCapabilities } from "../capabilities.ts"
+import { driverCapabilities } from "../internal/capabilities.ts"
 
 import type {
   ShellAnalyzeOptions,

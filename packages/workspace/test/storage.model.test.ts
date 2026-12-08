@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { hostilePath, propertyRuns } from "../../internal/test-utils/property.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 
 import type { WorkspaceContent, WorkspaceEntry, WorkspaceStore } from "../src/core/types.ts"
@@ -95,8 +95,8 @@ function apply(fs: WritableWorkspaceFacade["fs"], step: Command): Promise<unknow
     case "glob": return fs.glob(step.pattern).then(entries => entries.map(entry))
     case "mkdir": return fs.mkdir(step.path, { recursive: step.recursive })
     case "rm": return fs.rm(step.path, { recursive: step.recursive, force: step.force })
-    case "copy": return fs.copyPath(step.from, step.to, { overwrite: step.overwrite })
-    case "move": return fs.movePath(step.from, step.to, { overwrite: step.overwrite })
+    case "copy": return fs.copyFile(step.from, step.to, { overwrite: step.overwrite })
+    case "move": return fs.rename(step.from, step.to, { overwrite: step.overwrite })
   }
 }
 
@@ -145,8 +145,8 @@ async function expectContained(at: Place, listed: WorkspaceEntry[]) {
 async function play(commands: Command[], expectedPaths?: string[]) {
   const at = await newPlace()
   const id = place
-  const memory = useWorkspace(registerWorkspace(`memory-${id}`, defineWorkspace({ store: { driver: "memory" } })).name, { mode: "write" }).fs
-  const local = useWorkspace(registerWorkspace(`local-${id}`, defineWorkspace({ store: { driver: "local", root: at.root, locks: "process" } })).name, { mode: "write" }).fs
+  const memory = useWorkspaceFacade(registerWorkspace(`memory-${id}`, defineWorkspace({ store: { driver: "memory" } })).name, { mode: "write" }).fs
+  const local = useWorkspaceFacade(registerWorkspace(`local-${id}`, defineWorkspace({ store: { driver: "local", root: at.root, locks: "process" } })).name, { mode: "write" }).fs
   try {
     for (const [index, step] of commands.entries()) {
       const expected = await outcome(() => apply(memory, step))

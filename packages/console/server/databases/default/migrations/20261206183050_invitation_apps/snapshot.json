@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "81a788cf-23fc-45f0-ad58-03dcdfbb953a",
+  "id": "1665ed9b-61ed-485d-a4cf-5b84a4234267",
   "prevIds": [
-    "b7d77a92-0434-498f-a2c6-fa9dbd3b6d61"
+    "81a788cf-23fc-45f0-ad58-03dcdfbb953a"
   ],
   "ddl": [
     {
@@ -28,6 +28,10 @@
     },
     {
       "name": "console_comment_threads",
+      "entityType": "tables"
+    },
+    {
+      "name": "console_invitation_apps",
       "entityType": "tables"
     },
     {
@@ -782,6 +786,26 @@
       "table": "console_comment_threads",
       "name": "updated_at",
       "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_invitation_apps",
+      "name": "invitation_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_invitation_apps",
+      "name": "project_ids",
+      "type": "text",
       "notNull": true,
       "autoincrement": false,
       "default": null,
@@ -4347,6 +4371,21 @@
       "entityType": "fks"
     },
     {
+      "table": "console_invitation_apps",
+      "name": "fk_console_invitation_apps_invitation_id_invitation_id_fk",
+      "columns": [
+        "invitation_id"
+      ],
+      "tableTo": "invitation",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
       "table": "console_mcp_connections",
       "name": "fk_console_mcp_connections_user_id_user_id_fk",
       "columns": [
@@ -4825,6 +4864,15 @@
       "name": "console_comment_threads_pk",
       "columns": [
         "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "console_invitation_apps",
+      "name": "console_invitation_apps_pk",
+      "columns": [
+        "invitation_id"
       ],
       "nameExplicit": false,
       "entityType": "pks"

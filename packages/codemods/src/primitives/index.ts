@@ -23,8 +23,10 @@ function importedModules(program: ReturnType<typeof parseProgram>): Set<string> 
   const modules = new Set<string>()
   for (const statement of program.program.body) {
     if (statement.type !== "ImportDeclaration") continue
-    const match = /^(?:@)?vite-hub\/([^/]+)/.exec(statement.source.value)
-    if (match?.[1]) modules.add(match[1])
+    const match = /^(?:@)?vite-hub\/(.+)$/.exec(statement.source.value)
+    if (!match?.[1]) continue
+    const segments = match[1].split("/")
+    for (let count = 1; count <= segments.length; count++) modules.add(segments.slice(0, count).join("/"))
   }
   return modules
 }
@@ -125,6 +127,34 @@ function memberCall(node: Node): { object: string, property: string } | undefine
   return object.type === "Identifier" && property.type === "Identifier" ? { object: object.name, property: property.name } : undefined
 }
 
+function isWorkspaceFactoryCall(path: NodePath, node: Node | null | undefined): boolean {
+  return node?.type === "CallExpression" && ["useWorkspace", "createWorkspace"].some(name => importedFunction(path, node.callee, "workspace", name))
+}
+
+function isWorkspaceHandle(path: NodePath, node: Node): boolean {
+  if (isWorkspaceFactoryCall(path, node)) return true
+  if (node.type !== "Identifier") return false
+  const binding = path.scope.getBinding(node.name)
+  return Boolean(binding?.constant && binding.path.isVariableDeclarator() && binding.path.node.id.type === "Identifier"
+    && isWorkspaceFactoryCall(binding.path, binding.path.node.init))
+}
+
+function workspaceOptionCall(path: NodePath, callee: Node): string | undefined {
+  if (callee.type !== "MemberExpression" || callee.computed || callee.property.type !== "Identifier") return
+  if (isWorkspaceHandle(path, callee.object)) return `workspace.${callee.property.name}`
+  if (callee.object.type === "MemberExpression" && !callee.object.computed && callee.object.property.type === "Identifier"
+    && callee.object.property.name === "tools" && isWorkspaceHandle(path, callee.object.object)) return `workspace.tools.${callee.property.name}`
+  if (callee.object.type !== "Identifier") return
+  const binding = path.scope.getBinding(callee.object.name)
+  if (!binding?.constant || !binding.path.isVariableDeclarator()) return
+  const { id, init } = binding.path.node
+  if (id.type !== "Identifier" && (id.type !== "ArrayPattern" || id.elements[1] !== binding.identifier)) return
+  const call = init?.type === "AwaitExpression" ? init.argument : undefined
+  if (call?.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.callee.computed
+    || call.callee.property.type !== "Identifier" || call.callee.property.name !== "startSession") return
+  if (isWorkspaceHandle(binding.path, call.callee.object)) return `session.${callee.property.name}`
+}
+
 export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
   const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
   if (!/vite-hub\//.test(code) && !errorCodes.size) return undefined
@@ -214,23 +244,36 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         const member = memberCall(node)
         if (!member ? !importedFunction(path, node.callee, row.module, row.call) : !matchesMemberCall(path, row, member)) continue
         const argument = node.arguments[row.argument]
-        const target = row.option && argument?.type === "ObjectExpression"
-          ? argument.properties.find(property => propertyKey(property) === row.option)
-          : undefined
-        const value = target?.type === "ObjectProperty" ? target.value : argument
-        if (value?.type !== "NumericLiteral") continue
-        const text = quoteString(durationText(value.value, row.unit), style)
-        output.overwrite(start(value), end(value), row.wrap ? `{ ${row.wrap}: ${text} }` : text)
-        changed = true
+        const values = row.option && argument?.type === "ObjectExpression"
+          ? argument.properties.flatMap((property) => {
+              if (property.type !== "ObjectProperty") return []
+              const key = propertyKey(property)
+              const renamed = present.some(entry => entry.kind === "renamed-option"
+                && entry.module === row.module && entry.call === row.call && (entry.argument ?? 0) === row.argument
+                && entry.from === key && entry.to === row.option)
+              return key === row.option || renamed ? [property.value] : []
+            })
+          : row.option ? [] : [argument]
+        for (const value of values) {
+          if (value?.type !== "NumericLiteral") continue
+          const text = quoteString(durationText(value.value, row.unit), style)
+          output.overwrite(start(value), end(value), row.wrap ? `{ ${row.wrap}: ${text} }` : text)
+          changed = true
+        }
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method") continue
-      if (!importedFunction(path, node.callee, row.module, row.call)) continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result") continue
+      if (!importedFunction(path, node.callee, row.module, row.call)
+        && (row.kind !== "renamed-option" || row.module !== "workspace" || workspaceOptionCall(path, callee) !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue
       for (const property of options.properties) {
         const key = propertyKey(property)
         if (row.kind === "renamed-option" && key === row.from && property.type !== "SpreadElement") {
+          if (row.call === "workspace.tools.write" && (property.computed || options.properties.some(option => propertyKey(option) === row.to || propertyKey(option) === undefined))) {
+            followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. Keep the tool disabled if either option is false.` })
+            continue
+          }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
           changed = true
         }

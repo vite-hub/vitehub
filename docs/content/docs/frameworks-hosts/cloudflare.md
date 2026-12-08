@@ -16,6 +16,7 @@ host-neutral. Cloudflare details stay in the config and generated output.
 | Blob | R2 bucket named after the app |
 | KV | Workers KV binding `KV` |
 | Database | D1 binding from the Database Definition |
+| Daemon | `ViteHubDaemon` Durable Object, one object for each Daemon. See [Daemon hosts](/docs/daemon/hosts#cloudflare). |
 | Queue | Cloudflare Queues with the app name as prefix |
 | Rate Limit | `VITEHUB_RATE_LIMIT` Durable Object, one exact counter for each key |
 | Sandbox | Cloudflare Sandbox |
@@ -371,7 +372,7 @@ See [Deploy from your machine](/docs/cli/project#deploy-from-your-machine) for t
 
 With `vitehub({ host: 'cloudflare', rateLimit: true })`, ViteHub selects the `durable-object` driver. Every Rate Limit counts in the `ViteHubRateLimit` Durable Object: one exact counter for each Rate Limit ID and key, which every Worker isolate and location shares. The build adds the `VITEHUB_RATE_LIMIT` binding to `durable_objects.bindings`, a `new_sqlite_classes` migration with the tag `vitehub-rate-limit-v1`, and the class export to the Worker entry. It keeps a binding or migration for the class that your Wrangler config already declares. Wrangler creates the class on the first deploy, so it needs no provisioning. Wrangler applies only the migrations after the last tag that the Worker already applied, so the build puts `vitehub-rate-limit-v1` after every other migration, unless your Wrangler config lists it. The class keeps its counters in SQLite, so a migration that lists `ViteHubRateLimit` under `new_classes` fails the build with `VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE`.
 
-Each check is one Durable Object request. Every window works, `enforcement: 'strict'` holds, and refund, peek, and reset work from any isolate. The manifest reports `provider: 'durable-object'` and `scope: 'global'`. If the binding is missing at runtime, the check fails with `RATE_LIMIT_R0009`.
+Each check is one Durable Object request. Every window works, `enforcement: 'strict'` holds, and refund, peek, and reset work from any isolate. The manifest reports `provider: 'durable-object'` and `scope: 'global'`. If the binding is missing at runtime, the check fails with `RATE_LIMIT_UNAVAILABLE`.
 
 To trade exact counts for no Durable Object request, set `rateLimit: { driver: 'cloudflare-binding' }`. Then each `10s` or `1m` policy adds one `ratelimits` entry, with the app name as the namespace, and checks a local cached count in the best-effort Workers Rate Limiting binding and shares updates asynchronously within each location, so calls can pass the limit. The build rejects `enforcement: 'strict'` on these windows rather than weaken a policy silently, and other windows still count in the Durable Object. See [Use the Workers Rate Limiting binding](/docs/rate-limit/hosts#use-the-workers-rate-limiting-binding).
 

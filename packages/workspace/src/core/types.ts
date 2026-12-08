@@ -177,7 +177,7 @@ export interface WorkspaceSyncOptions {
 }
 
 export interface WorkspaceSessionOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   attach?: boolean
   /**
    * Set when the caller owns `target` and deletes it after `close()`.
@@ -236,7 +236,7 @@ export interface WorkspaceSessionHost {
 }
 
 export interface ExecOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   cwd?: string
   env?: Record<string, string>
   timeout?: number
@@ -261,13 +261,13 @@ export interface WorkspaceSession {
   list(path?: string, options?: ListOptions): Promise<WorkspaceEntry[]>
   glob(pattern: string | string[], options?: GlobOptions): Promise<WorkspaceEntry[]>
   search(query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]>
-  diff(options?: { abortSignal?: AbortSignal }): Promise<WorkspaceDiff>
-  commit(options?: { abortSignal?: AbortSignal, message?: string }): Promise<void>
+  diff(options?: { signal?: AbortSignal }): Promise<WorkspaceDiff>
+  commit(options?: { signal?: AbortSignal, message?: string }): Promise<void>
   exec(command: string, args?: string[], options?: ExecOptions): Promise<ExecResult>
   tools?: {
     aiSdk?(): Promise<Record<string, unknown>>
   }
-  close(options?: { abortSignal?: AbortSignal }): Promise<void>
+  close(options?: { signal?: AbortSignal }): Promise<void>
 }
 
 declare global {
@@ -642,6 +642,7 @@ export interface WorkspaceRebaseOptions {
 }
 
 export interface WorkspaceStore {
+  readonly capabilities?: WorkspaceCapabilities
   [replaceStorePath]?(replacement: WorkspaceReplacement): Promise<void>
   history?: WorkspaceStoreHistory
   readFile(path: string): Promise<WorkspaceFile | undefined>
@@ -909,7 +910,7 @@ export interface WorkspaceLoaderSource extends WorkspaceSource {
 }
 
 export interface LoaderContext {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   workspace: string
   rootDir: string
   sourceRootDir?: string
@@ -1040,15 +1041,27 @@ export interface ResolvedWorkspaceModuleOptions {
   store: Exclude<WorkspaceStoreOptions, WorkspaceStore>
 }
 
-export interface WorkspaceCapabilities {
-  conditionalWrites: boolean
-  retainedHistory?: boolean
+/** What a Workspace Store can do. Each `false` flag has a reason in `vitehub inspect capabilities`. */
+export type WorkspaceCapabilities = {
+  /** The files stay after the process ends. */
+  readonly persistent: boolean
+  /** `history` keeps revisions that a later call can open. */
+  readonly retainedHistory: boolean
+  /** `writeFile()` can check the digest of the file that it replaces. */
+  readonly conditionalWrites: boolean
+  /** `history.deleteRef()` removes a ref. */
+  readonly deleteRef: boolean
+  /** `history.usage()` counts the bytes and objects that revisions keep. */
+  readonly revisionStats: boolean
+  /** A revision has a Git author that the Store gives to the commit. */
+  readonly gitAuthor: boolean
 }
 
 export interface Workspace {
   name: string
   history: WorkspaceRetainedHistory
-  capabilities?(): Promise<WorkspaceCapabilities>
+  capabilities(): Promise<WorkspaceCapabilities>
+  readonly storeCapabilities?: WorkspaceCapabilities
   sync(options: WorkspaceSyncOptions): Promise<WorkspaceSourceSyncResult>
   materializeSources?(options?: WorkspaceMaterializeSourcesOptions): Promise<WorkspaceMaterializeSourcesResult>
   getMeta?(key: string): Promise<unknown>
@@ -1142,7 +1155,7 @@ export interface WorkspaceMaterializeSourcesProgressEvent {
 }
 
 export interface WorkspaceMaterializeSourcesOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   details?: "paths"
   onProgress?: (event: WorkspaceMaterializeSourcesProgressEvent) => void | Promise<void>
   sources?: string[]

@@ -36,39 +36,30 @@ async function importFromProject(rootDir: string, specifier: string): Promise<Re
   return await import(pathToFileURL(path).href)
 }
 
-function packageReader(primitive: string): CapabilityReader {
+function packageReader(primitive: string, specifier = `@vite-hub/${primitive}/capabilities`, helper?: string): CapabilityReader {
   return {
     primitive,
     async read({ rootDir }) {
-      const drivers = await importFromProject(rootDir, `@vite-hub/${primitive}/capabilities`)
-      return Object.values(drivers).map(capabilities => toReport(capabilities))
+      const drivers = await importFromProject(rootDir, specifier)
+      return Object.entries(drivers).flatMap(([name, capabilities]) => name === helper ? [] : [toReport(capabilities)])
     },
   }
 }
 
-const kvReader: CapabilityReader = {
-  primitive: "kv",
-  async read({ rootDir }) {
-    const drivers = await importFromProject(rootDir, "@vite-hub/kv/capabilities")
-    return Object.values(drivers).map(capabilities => toReport(capabilities))
-  },
-}
-
-const sandboxReader: CapabilityReader = {
-  primitive: "sandbox",
-  async read({ rootDir }) {
-    const drivers = await importFromProject(rootDir, "@vite-hub/sandbox/capabilities")
-    return Object.values(drivers).map(capabilities => toReport(capabilities))
-  },
-}
-
-const sandboxTaskReader: CapabilityReader = {
-  primitive: "sandbox-task",
-  async read({ rootDir }) {
-    const drivers = await importFromProject(rootDir, "@vite-hub/sandbox/task/capabilities")
-    return Object.values(drivers).map(capabilities => toReport(capabilities))
-  },
-}
-
 /** Each primitive that reports its capabilities adds one reader here. */
-export const capabilityReaders: readonly CapabilityReader[] = [kvReader, packageReader("database"), packageReader("queue"), packageReader("blob"), packageReader("schedule"), packageReader("workflow"), sandboxReader, sandboxTaskReader, packageReader("browser")]
+export const capabilityReaders: readonly CapabilityReader[] = [
+  packageReader("blob"),
+  packageReader("browser"),
+  packageReader("channels"),
+  packageReader("database"),
+  packageReader("email"),
+  packageReader("kv"),
+  packageReader("queue"),
+  packageReader("rate-limit", undefined, "rateLimitAlgorithmsOf"),
+  packageReader("sandbox"),
+  packageReader("sandbox-task", "@vite-hub/sandbox/task/capabilities"),
+  packageReader("schedule"),
+  packageReader("shell"),
+  packageReader("workflow"),
+  packageReader("workspace"),
+]

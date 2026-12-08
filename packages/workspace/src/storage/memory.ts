@@ -1,3 +1,4 @@
+import { memoryStoreCapabilities } from "../core/capabilities.ts"
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
@@ -36,6 +37,7 @@ function now() {
 }
 
 class MemoryWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = memoryStoreCapabilities
   constructor() {
     provideWorkspaceStoreTarget(this, () => ({ provider: "memory" }))
   }

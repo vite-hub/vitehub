@@ -1,3 +1,4 @@
+import { workspaceStoreCapabilities } from "./capabilities.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
 import { attachWorkspaceSourceRequestExecution, createWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { normalizeWorkspaceSources } from "../sources/config.ts"
@@ -36,8 +37,9 @@ export function createWorkspace(definition: WorkspaceDefinition, options: { reus
   const workspace: Workspace = {
     name: definition.name,
     history: createWorkspaceHistory(definition, store, files),
+    storeCapabilities: workspaceStoreCapabilities(store),
     async capabilities() {
-      return { conditionalWrites: typeof store.writeFileConditional === "function", retainedHistory: Boolean(store.history) }
+      return workspaceStoreCapabilities(store)
     },
     async sync(options) {
       const { syncWorkspaceSources } = await import("../sources/sync.ts")

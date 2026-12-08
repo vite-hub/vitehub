@@ -6197,7 +6197,7 @@ describe("agent message protocol", () => {
       waitUntil: vi.fn(),
     }, {})).resolves.toMatchObject({ text: "ok" })
 
-    await expect(useWorkspace(workspaceName, { mode: "write" }).diff()).resolves.toMatchObject({ entries: [] })
+    await expect(useWorkspace(workspaceName, { mode: "write" }).diff()).resolves.toMatchObject([undefined, { entries: [] }])
   })
 
   it.each([

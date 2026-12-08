@@ -147,16 +147,20 @@ export const content: PrimitiveRow[] = [
           const path = \`drafts/\${String(getQuery(event).key)}.md\`
           if (event.req.method === "PUT") {
             const workspace = useWorkspace("primitive-drafts", { mode: "write" })
-            await workspace.fs.writeFile(path, await event.req.text(), { mediaType: "text/markdown" })
-            const diff = await workspace.diff()
+            const [writeError] = await workspace.fs.writeFile(path, await event.req.text(), { mediaType: "text/markdown" })
+            if (writeError) throw writeError
+            const [diffError, diff] = await workspace.diff()
+            if (diffError) throw diffError
             return { added: diff.entries.filter(entry => entry.path === path).map(entry => entry.type) }
           }
           const workspace = useWorkspace("primitive-drafts")
-          return {
-            source: await workspace.fs.readFile("docs/intro.md"),
-            draft: await workspace.fs.readFile(path),
-            listed: (await workspace.fs.glob("**/*.md")).some(entry => entry.path === path),
-          }
+          const [sourceError, source] = await workspace.fs.readFile("docs/intro.md")
+          if (sourceError) throw sourceError
+          const [draftError, draft] = await workspace.fs.readFile(path)
+          if (draftError) throw draftError
+          const [globError, files] = await workspace.fs.glob("**/*.md")
+          if (globError) throw globError
+          return { source, draft, listed: files.some(entry => entry.path === path) }
         })
       `,
     },

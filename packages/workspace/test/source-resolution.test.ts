@@ -123,14 +123,14 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
         const current = await workspace.readFile(path).catch(() => "")
         await workspace.writeFile(path, `${current}${content}`)
       },
-      copyPath: async (from, to) => {
+      copyFile: async (from, to) => {
         await workspace.writeFile(to, await workspace.readFile(from, { encoding: "binary" }))
       },
       exists: async path => await workspace.exists(path),
       glob: async (pattern, options) => await workspace.glob(pattern as never, options),
       list: async (path, options) => await workspace.list(path || "", options),
       mkdir: async (path, options) => await workspace.mkdir(path, options),
-      movePath: async (from, to) => {
+      rename: async (from, to) => {
         await workspace.writeFile(to, await workspace.readFile(from, { encoding: "binary" }))
         await workspace.rm(from, { force: true, recursive: true })
       },
@@ -177,6 +177,17 @@ afterEach(() => {
 })
 
 describe("Workspace Source Resolution", () => {
+  it("keeps renamed write tools disabled in a Source overlay", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const resolved = await createWorkspaceSourceResolutionFacade(writableFacade(base), { name: "support" }, { invocation, overlay: true })
+    const workspace = resolved.workspace as WritableWorkspaceFacade
+
+    const tools = workspace.tools.write({ writeFile: true, copyFile: true, rename: true, copyPath: false, movePath: false })
+    expect(tools).toHaveProperty("writeFile")
+    expect(tools).not.toHaveProperty("copyFile")
+    expect(tools).not.toHaveProperty("rename")
+  })
+
   it("does not treat inherited files as a custom source definition", async () => {
     const source = Object.create({ files: [{ path: "inherited.md", content: "unexpected" }] }) as {
       getKeys: () => Promise<string[]>
@@ -1267,12 +1278,12 @@ describe("Workspace Source Resolution", () => {
     await expect(writable.fs.writeFile("pull-request/body.md", "nope")).rejects.toThrow("read-only")
     await expect(writable.fs.mkdir("pull-request/new")).rejects.toThrow("read-only")
     await expect(writable.fs.rm("pull-request/body.md")).rejects.toThrow("read-only")
-    await expect(writable.fs.copyPath("pull-request/body.md", "pull-request/copy.md")).rejects.toThrow("read-only")
+    await expect(writable.fs.copyFile("pull-request/body.md", "pull-request/copy.md")).rejects.toThrow("read-only")
 
     await expect(writable.fs.writeFile("artifacts/review.md", "nope")).rejects.toThrow("limits writes")
     await writable.fs.writeFile("artifacts/review.md", "ok")
-    await writable.fs.copyPath("pull-request/body.md", "artifacts/body.md")
-    await expect(writable.fs.movePath("pull-request/body.md", "artifacts/moved.md")).rejects.toThrow("read-only")
+    await writable.fs.copyFile("pull-request/body.md", "artifacts/body.md")
+    await expect(writable.fs.rename("pull-request/body.md", "artifacts/moved.md")).rejects.toThrow("read-only")
     await expect(base.readFile("artifacts/review.md")).resolves.toBe("ok")
     await expect(base.readFile("artifacts/body.md")).resolves.toBe("# Pull request\n")
     await expect(base.exists("artifacts/moved.md")).resolves.toBe(false)
@@ -1307,7 +1318,7 @@ describe("Workspace Source Resolution", () => {
     const writable = workspace as WritableWorkspaceFacade
 
     await expect(writable.fs.appendFile("pull-request/body.md", "nope")).rejects.toThrow("read-only")
-    await expect(writable.fs.movePath("artifacts/draft.md", "pull-request/draft.md")).rejects.toThrow("read-only")
+    await expect(writable.fs.rename("artifacts/draft.md", "pull-request/draft.md")).rejects.toThrow("read-only")
     await expect(writable.fs.writeFile("redirect/body.md", "nope")).rejects.toThrow("read-only")
     await expect(writable.fs.mkdir("redirect/new")).rejects.toThrow("read-only")
     await expect(writable.fs.rm("redirect/body.md", { force: true })).rejects.toThrow("read-only")
@@ -1372,9 +1383,22 @@ describe("Workspace Source Resolution", () => {
     const resolved = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { invocation, overlay: true })
     const history = (resolved.workspace as WritableWorkspaceFacade).history
     await expect(history.checkpoint()).resolves.toMatchObject({})
-    await expect(history.head()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
-    await expect(history.diff({ to: "revision" })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
-    await expect(history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(history.head()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
+    await expect(history.diff({ to: "revision" })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
+    await expect(history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
+  })
+
+  it("reports no ref deletion or revision stats on a partial scope", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const facade = writableFacade(base)
+    facade.capabilities = async () => ({ ...(await base.capabilities()), retainedHistory: true, deleteRef: true, revisionStats: true })
+    const partial = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { ...scope("support", ["notes"]), overlay: true })
+    const history = (partial.workspace as WritableWorkspaceFacade).history
+    await expect((partial.workspace as WritableWorkspaceFacade).capabilities()).resolves.toMatchObject({ retainedHistory: false, deleteRef: false, revisionStats: false })
+    await expect(history.deleteRef({ ref: "main" })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", data: { operation: "deleteRef" } })
+    await expect(history.usage()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", data: { operation: "revisionStats" } })
+    const complete = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { invocation, overlay: true })
+    await expect((complete.workspace as WritableWorkspaceFacade).capabilities()).resolves.toMatchObject({ deleteRef: true, revisionStats: true })
   })
 
   it.each([false, true])("keeps parent Source guards during nested sync and ordinary writes (wrapped: %s)", async (wrapped) => {
@@ -1847,7 +1871,7 @@ describe("Workspace Source Resolution", () => {
         exitCode: 0,
         stdout: "portal/app/components/OrderSuggestion.vue:1:Months of Stock (Incl. Order Suggestion)\n",
       })
-      expect(startSession).toHaveBeenCalledWith({ abortSignal: expect.any(AbortSignal), paths: ["portal/app"] })
+      expect(startSession).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), paths: ["portal/app"] })
     }
     finally {
       if (originalPath === undefined) delete process.env.PATH

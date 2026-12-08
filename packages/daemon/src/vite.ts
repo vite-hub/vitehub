@@ -11,6 +11,7 @@ import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { cloneRecord, isRecord } from "@vite-hub/internal/object"
 
 import { daemonBinding, daemonClassName, daemonMigrationTag } from "./cloudflare.ts"
+import { collectDaemonContributions } from "./contributions.ts"
 import { daemonErrors } from "./errors.ts"
 import { daemonMemoryBytes, defaultDaemonShutdownTimeout } from "./index.ts"
 import { prepareVercelDaemons, staleVercelDaemonFiles, vercelDaemonDockerfile } from "./vercel.ts"
@@ -25,6 +26,11 @@ import type { Nitro } from "nitro/types"
 import type { Plugin, Rollup, UserConfig } from "vite"
 
 export { discoverDaemons }
+export { collectDaemonContributions } from "./contributions.ts"
+export type { DaemonContributingPlugin, DaemonContribution } from "./contributions.ts"
+
+/** The `source` of a Daemon that a Vite plugin contributes through `vitehub.daemons`. */
+export const contributedDaemonSource = "vite-plugin-contribution"
 
 export const DAEMON_VITE_PLUGIN_NAME = "@vite-hub/daemon/vite"
 
@@ -68,7 +74,10 @@ export interface DaemonBuildOptions {
 }
 
 /** A discovered Daemon with the options that the build reads from its file. */
-export interface DiscoveredDaemon extends DiscoveredDefinition, DaemonBuildOptions {}
+export interface DiscoveredDaemon extends DiscoveredDefinition, DaemonBuildOptions {
+  /** Why a Vite plugin contributes the Daemon. */
+  reason?: string
+}
 
 function daemonOptions(module: ScannedModule): ObjectExpression | undefined {
   const definition = defaultExportExpression(module)
@@ -139,8 +148,14 @@ export function readDaemonOptions(source: string, file: string, requireStaticIns
   return read
 }
 
-function readDaemons(projectRoot: string, serverDirs: readonly string[] | undefined, requireStaticInstances: boolean): DiscoveredDaemon[] {
-  return discoverDaemons({ rootDir: projectRoot, serverDirs }).map(daemon => ({ ...daemon, ...readDaemonOptions(readFileSync(daemon.handler, "utf8"), daemon.handler, requireStaticInstances) }))
+function readDaemons(projectRoot: string, serverDirs: readonly string[] | undefined, requireStaticInstances: boolean, contributed: readonly DiscoveredDaemon[]): DiscoveredDaemon[] {
+  const daemons = discoverDaemons({ rootDir: projectRoot, serverDirs }).map(daemon => ({ ...daemon, ...readDaemonOptions(readFileSync(daemon.handler, "utf8"), daemon.handler, requireStaticInstances) }))
+  for (const daemon of contributed) {
+    const file = daemons.find(found => found.name === daemon.name)
+    if (file) throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `Two Daemons are named ${JSON.stringify(daemon.name)}: ${relative(projectRoot, file.handler)} and the Daemon that ${daemon.reason ?? "a Vite plugin"} adds. Rename the file.` })
+    daemons.push(daemon)
+  }
+  return daemons.sort((left, right) => left.name.localeCompare(right.name))
 }
 
 function daemonEntries(daemons: readonly DiscoveredDefinition[]): string[] {
@@ -318,6 +333,8 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
   let projectRoot = process.cwd()
   let serverDirs: readonly string[] | undefined
   let host: ViteHubHost | undefined
+  let contributed: DiscoveredDaemon[] = []
+  const daemonsOf = (requireStaticInstances = false) => readDaemons(projectRoot, serverDirs, requireStaticInstances, contributed)
   return {
     name: DAEMON_VITE_PLUGIN_NAME,
     enforce: "pre",
@@ -338,7 +355,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                 context.stdout.write(`prepare: the ${host ?? "node"} host needs no prepared files.\n`)
                 return 0
               }
-              const changed = prepareVercelDaemons(projectRoot, readDaemons(projectRoot, serverDirs, true), options.vercelBuildArgs?.())
+              const changed = prepareVercelDaemons(projectRoot, daemonsOf(true), options.vercelBuildArgs?.())
               context.stdout.write(changed.length ? `prepare: wrote ${changed.join(", ")}. Commit them.\n` : `prepare: vercel.json and ${vercelDaemonDockerfile} are up to date.\n`)
               return 0
             },
@@ -347,11 +364,11 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
           name: "prepare",
         }],
       },
-      operations: () => discoverDaemons({ rootDir: projectRoot, serverDirs }).length
+      operations: () => daemonsOf().length
         ? [{ export: "daemonOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).daemonOperations, module: imports.operations }]
         : [],
       inspect: () => {
-        const daemons = readDaemons(projectRoot, serverDirs, host === "vercel")
+        const daemons = daemonsOf(host === "vercel")
         return daemons.length
           ? {
             definitions: [{
@@ -362,6 +379,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                   { label: "Shutdown timeout", value: daemon.shutdownTimeout ?? defaultDaemonShutdownTimeout },
                   ...daemon.memory ? [{ label: "Memory", value: daemon.memory }] : [],
                   ...daemon.instances === 0 ? [{ label: "Instances", value: "0" }] : [],
+                  ...daemon.reason ? [{ label: "Reason", value: daemon.reason }] : [],
                 ],
                 file: relativeDefinitionFile(projectRoot, daemon.handler),
                 name: daemon.name,
@@ -379,17 +397,19 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
       },
     },
     config: {
-      handler(config: UserConfig, env) {
+      async handler(config: UserConfig, env) {
         const configuredRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
+        const found = await collectDaemonContributions(config.plugins, { plugins: config.plugins, projectRoot, root: resolve(config.root ?? process.cwd()), serverDirs })
+        contributed = found.map(daemon => ({ handler: daemon.definition.module, name: daemon.name, source: contributedDaemonSource, ...daemon.reason ? { reason: daemon.reason } : {} }))
         const directory = resolve(projectRoot, ".vitehub/nitro/daemon")
         host = resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") })
         const vercel = env.command === "build" && host === "vercel"
         const cloudflare = env.command === "build" && host === "cloudflare"
         const checkDeployment = vercel && isProductionBuild(config, env) && Reflect.get(config, "vitehubCliDiscovery") !== true
-        const daemons = readDaemons(projectRoot, serverDirs, checkDeployment && process.env.VERCEL_ENV !== "preview")
+        const daemons = daemonsOf(checkDeployment && process.env.VERCEL_ENV !== "preview")
         if (!daemons.length) {
           rmSync(directory, { force: true, recursive: true })
           return

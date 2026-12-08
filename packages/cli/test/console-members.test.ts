@@ -50,8 +50,13 @@ describe("vitehub members and invitations", () => {
     expect(unknown.exitCode).toBe(1)
     expect(unknown.stderr).toContain("Nobody with the GitHub login ghost")
 
+    const limited = await runSetup(["invitations", "create", "--email", "grace@example.com", "--project-ids", "p-docs"], home, env(home), { fetch: console.fetch })
+    expect(limited.stdout).toContain("Invited grace@example.com as member for 1 app of the team.")
+    expect(console.requests.at(-1)?.body).toEqual({ email: "grace@example.com", projectIds: ["p-docs"] })
+
     const list = await runSetup(["invitations", "list"], home, env(home), { fetch: console.fetch })
-    expect(list.stdout).toMatch(/eve@example.com\s+admin/)
+    expect(list.stdout).toMatch(/eve@example.com\s+admin\s+all/)
+    expect(list.stdout).toMatch(/grace@example.com\s+member\s+1 app/)
 
     const resend = await runSetup(["invitations", "resend", "i1"], home, env(home), { fetch: console.fetch })
     expect(resend.stdout).toContain("Renewed the invitation of eve@example.com.")

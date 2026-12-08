@@ -6,9 +6,24 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
+The same Browser Definition and the same `useBrowser()` calls run on every host. The conformance suite runs one set of tests on Cloudflare Browser Run (with a fake binding), local Chromium, and a remote Chromium over CDP: the page methods, screenshots, cookies, init scripts, timeouts, `close()`, `inspect()`, and each action. This page lists what still differs.
+
+## Capabilities
+
+`useBrowser().capabilities` and `createBrowser({ driver }).capabilities` return this table for the driver. A method whose flag is `false` returns `BROWSER_OPERATION_UNSUPPORTED`, and `browser.open({ require })` refuses a session that needs a flag that is `false`. A test checks the table against the capabilities of each driver, so the two cannot differ.
+
+| Capability | Cloudflare | Local | CDP |
+| --- | --- | --- | --- |
+| `actions` | accessibilityTree, content, json, links, markdown, pdf, scrape, screenshot, snapshot | accessibilityTree, content, links, markdown, pdf, scrape, screenshot, snapshot. `json` needs the model of Browser Run. | accessibilityTree, content, links, markdown, pdf, scrape, screenshot, snapshot. `json` needs the model of Browser Run. |
+| `fullChromium` | Yes. Browser Run uses Kitesurf by default, and Chromium for `require: ['fullChromium']`. | Yes | Yes |
+| `idleTimeout` | Yes | No. A local Chromium runs until `session.close()`. | No. The remote browser service sets its own idle timeout. |
+| `liveHandoff` | Yes. Browser Run uses Chromium for `require: ['liveHandoff']`. | Yes | No. The session ends when it disconnects. |
+| `maxViewport` | 10000 x 10000 CSS pixels. Kitesurf takes at most 2560 x 1440. | 10000 x 10000 CSS pixels | 10000 x 10000 CSS pixels |
+| `scale` | Yes. Kitesurf supports only a scale of 1, so ViteHub asks for `require: ['scale']`. | Yes | Yes |
+
 ## Drivers
 
-`browser: true` picks the driver from the host. Browser Definitions and `runBrowserContent()` work the same with each driver.
+`browser: true` picks the driver from the host.
 
 | Host | Driver | What to set |
 | --- | --- | --- |
@@ -41,7 +56,7 @@ Chromium runs in its own sandbox. A root process, the default in Docker, runs wi
 
 If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket. For `cdpBrowser()`, pass the `token` option.
 
-Off Cloudflare, `useBrowser()` runs every action except `json` in a page session. `json()` asks a model for the data, so it needs Browser Run and returns `BROWSER_OPERATION_UNSUPPORTED` on the other drivers. An action accepts the portable options `timeout`, `viewport`, `userAgent`, `waitForSelector`, `screenshotOptions`, and `elements`. Other Browser Run options fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. See [Browser actions](/docs/browser/server-api#browser-actions).
+Off Cloudflare, `useBrowser()` runs every action in `capabilities.actions` in a page session. `json()` asks a model for the data, so it needs Browser Run and returns `BROWSER_OPERATION_UNSUPPORTED` on the other drivers. An action accepts the portable options `timeout`, `viewport`, `userAgent`, `waitForSelector`, `screenshotOptions`, and `elements`. Other Browser Run options fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. See [Browser actions](/docs/browser/server-api#browser-actions).
 
 ## Cloudflare
 

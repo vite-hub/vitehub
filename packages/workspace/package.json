@@ -55,6 +55,11 @@
       "import": "./dist/blob-database/postgres.js",
       "default": "./dist/blob-database/postgres.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./checkout": {
       "types": "./dist/checkout.d.ts",
       "import": "./dist/checkout.js",
@@ -70,10 +75,10 @@
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
-    "./files": {
-      "types": "./dist/files.d.ts",
-      "import": "./dist/files.js",
-      "default": "./dist/files.js"
+    "./internal/files": {
+      "types": "./dist/internal/files.d.ts",
+      "import": "./dist/internal/files.js",
+      "default": "./dist/internal/files.js"
     },
     "./internal/path": {
       "types": "./dist/internal/path.d.ts",
@@ -190,7 +195,8 @@
     "vitest": "catalog:tooling",
     "drizzle-orm": "catalog:database",
     "miniflare": "4.20260730.0",
-    "@libsql/client": "catalog:database"
+    "@libsql/client": "catalog:database",
+    "postgres": "catalog:database"
   },
   "peerDependencies": {
     "@vite-hub/shell": "workspace:*",

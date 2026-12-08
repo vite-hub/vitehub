@@ -9,7 +9,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors, tupleResultVisitors, workspaceOptionCall } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -541,6 +541,7 @@ const removedPaths = new Map([
   ...["vite-hub/schedule/runtime", "vite-hub/schedule/runtime/kv", "vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime", "@vite-hub/schedule/runtime/kv", "@vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime/static"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useSchedule(name)` from `vite-hub/schedule`", note: "The Schedule runtime wiring is internal. Run and start Schedules through `useSchedule(name)`, and let ViteHub pick the run store." }]),
   ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
+  ...["vite-hub/workspace/files", "@vite-hub/workspace/files"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useWorkspace(name, { mode })` from `vite-hub/workspace`. Each method returns `[error, data]`", note: "`useWorkspaceFiles()` was removed. `useWorkspace()` is the one way in." }]),
   ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
   ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root." }],
   ["vite-hub/agent/observability", { replacement: "vite-hub/observability", note: "`useObservability()` has its own entry." }],
@@ -633,7 +634,11 @@ export const noRemovedApis: DoctorRule = createRule({
     const methods = renamedMethodVisitors(ctx, r, importsModule)
     const fields = resultFieldVisitors(ctx, r)
     const context = contextFieldVisitors(ctx, r)
+    const tuples = tupleResultVisitors(ctx, r)
     return {
+      AwaitExpression(node) {
+        tuples.AwaitExpression?.(node)
+      },
       MemberExpression(node) {
         fields.MemberExpression?.(node)
         context.MemberExpression?.(node)
@@ -676,6 +681,10 @@ export const noRemovedApis: DoctorRule = createRule({
         checkNumberDurations(ctx, r, importsModule, node)
         const reference = r.callee(node)
         if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))
+        else {
+          const call = workspaceOptionCall(r, node.callee)
+          if (call) checkOptions(ctx, "workspace", call, callArguments(node))
+        }
         if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
         }

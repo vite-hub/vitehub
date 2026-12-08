@@ -75,6 +75,7 @@ const agentCapabilities = {
 const movedLearningPages = new Map(Object.entries({
   "/docs/ui/built-for-vue": "/docs/getting-started/built-for-vue",
   "/docs/frameworks-hosts/migrate-from-nuxthub": "/docs/compare/nuxthub",
+  "/docs/frameworks-hosts/nitro-unjs": "/docs/frameworks/nitro",
   "/docs/frameworks-hosts/nuxt": "/docs/frameworks/nuxt",
   "/docs/frameworks-hosts/nuxt-server-auto-imports": "/docs/frameworks/nuxt-server-auto-imports",
   "/docs/getting-started/migrate-from-nuxthub": "/docs/compare/nuxthub",
@@ -181,6 +182,15 @@ export const docsPageRedirects = {
 } satisfies Record<string, string>;
 
 export const docsLegacyFragmentRedirects = {
+  "/docs/getting-started/installation": {
+    "add-vitehub-to-an-existing-nitro-app": "/docs/frameworks/nitro#quick-start",
+    "add-your-first-feature": "/docs/getting-started/installation#next-steps",
+    "add-feature-packages": "/docs/reference/packages#add-feature-packages",
+    "update-vitehub": "/docs/cli/project#update-vitehub-packages",
+    "build-for-production": "/docs/frameworks#pick-your-framework",
+    "install-one-package-without-vite-hub": "/docs/reference/packages#install-one-package-without-vite-hub",
+    "model-and-coding-providers": "/docs/reference/packages#model-and-coding-providers",
+  },
   "/docs/frameworks-hosts": {
     "choose-a-framework": "/docs/frameworks#pick-your-framework",
   },

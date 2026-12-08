@@ -9,7 +9,8 @@ import { defineRelations, eq, sql } from "drizzle-orm"
 import { Miniflare } from "miniflare"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createWorkspace, defineWorkspace, file, isWorkspaceConflict, registerWorkspacePlugin, useWorkspace } from "../src/index.ts"
+import { createWorkspace, defineWorkspace, file, isWorkspaceConflict, registerWorkspacePlugin } from "../src/index.ts"
+import { useWorkspace, useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "../src/blob-database.ts"
 import { registerWorkspace } from "../src/test.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
@@ -81,7 +82,7 @@ async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1") 
   for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
   const uploads = vi.spyOn(blob, "put")
   const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace })
-  const facade = () => useWorkspace("history", { mode: "write", definition: { name: "history", store } })
+  const facade = () => useWorkspaceFacade("history", { mode: "write", definition: { name: "history", store } })
   return { blob, database, store, uploads, facade, fresh: () => createBlobDatabaseWorkspaceStore({ blob, database, workspace }) }
 }
 
@@ -108,6 +109,20 @@ it.each(["published", "draft"])("observes its own head rejection but not a post-
   expect(onHeadConflict).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "WORKSPACE_CONFLICT" }))
 })
 
+it("keeps conflict details and the callback cause in the public tuple", async () => {
+  const { store } = await setup("libsql")
+  const workspace = useWorkspace("history", { mode: "write", definition: { name: "history", store } })
+  const [firstError, first] = await workspace.history.commit({ ref: "draft", ifHead: null, files: { "a.txt": "first" } })
+  if (firstError) throw firstError
+  const onHeadConflict = vi.fn()
+  const [error, revision] = await workspace.history.commit({ ref: "draft", ifHead: null, files: { "a.txt": "stale" }, onHeadConflict })
+  expect(revision).toBeUndefined()
+  expect(isWorkspaceConflict(error)).toBe(true)
+  expect(error?.details).toMatchObject({ ref: "draft", expected: null, actual: first.id })
+  expect(error?.status).toBe(409)
+  expect(onHeadConflict).toHaveBeenCalledExactlyOnceWith(error?.cause)
+}, 30_000)
+
 describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { timeout: 30_000 }, (driver) => {
   it("commits, lists, opens, and reads immutable text and binary files after a reopen", async () => {
     const { store, facade, fresh } = await setup(driver)
@@ -125,7 +140,7 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(page.revisions).toEqual([second])
     expect(page.cursor).toBe(second.id)
     expect(await workspace.history.list({ cursor: page.cursor, limit: 1 })).toEqual({ revisions: [first] })
-    const readonly = useWorkspace("history", { definition: { name: "history", store: fresh() } })
+    const readonly = useWorkspaceFacade("history", { definition: { name: "history", store: fresh() } })
     const version = await readonly.history.open(first.id)
     expect(await version.stat("")).toMatchObject({ path: "", type: "directory" })
     expect(await store.stat("")).toMatchObject({ path: "", type: "directory" })
@@ -546,7 +561,7 @@ describe("history policy and capabilities", () => {
     const after = vi.fn()
     const error = vi.fn()
     const definition = { name: "history", store, rules: { "**": { validate } }, hooks: { "write:before": before, "write:validate": checked, "write:after": after, "write:error": error } }
-    const base = useWorkspace("history", { mode: "write", definition })
+    const base = useWorkspaceFacade("history", { mode: "write", definition })
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
     const workspace = resolved.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
@@ -580,7 +595,7 @@ describe("history policy and capabilities", () => {
       { rule: { mediaType: "text/plain" }, content: "ok", mediaType: "application/octet-stream", error: "does not allow media type" },
     ]) {
       const { store, uploads } = await setup("libsql")
-      const workspace = useWorkspace("replacement", { mode: "write", definition: { name: "replacement", store, rules: { "**": {
+      const workspace = useWorkspaceFacade("replacement", { mode: "write", definition: { name: "replacement", store, rules: { "**": {
         ...policy.rule,
         validate: input => ({ operation: input.operation, path: input.path, workspace: input.workspace, content: policy.content, mediaType: policy.mediaType }),
       } } } })
@@ -631,7 +646,7 @@ describe("history policy and capabilities", () => {
       materialize: "build", getKeys,
       async getItem(key: string) { return { key, content: "owned" } },
     } } }))
-    await expect(useWorkspace("stale-build", { mode: "write" }).history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { expected: null, actual: revision.id } })
+    await expect(useWorkspaceFacade("stale-build", { mode: "write" }).history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { expected: null, actual: revision.id } })
     expect(getKeys).not.toHaveBeenCalled()
   })
 
@@ -642,7 +657,7 @@ describe("history policy and capabilities", () => {
       async getKeys() { return ["locked.txt"] },
       async getItem(key: string) { return { key, content: "owned" } },
     } } }))
-    const workspace = useWorkspace("build-owned", { mode: "write" })
+    const workspace = useWorkspaceFacade("build-owned", { mode: "write" })
     await expect(workspace.history.commit({ ifHead: null, files: { "locked.txt": "unauthorized" } })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
     const synced = await store.history.head()
     expect(synced).not.toBeNull()
@@ -655,7 +670,7 @@ describe("history policy and capabilities", () => {
   it("preserves staged Source ownership outside the retained head", async () => {
     const { store, uploads } = await setup("libsql")
     registerWorkspace("lazy-owned", defineWorkspace({ store, sources: { locked: file({ workspacePath: "locked.txt", content: "owned", materialize: "lazy" }) } }))
-    const workspace = useWorkspace("lazy-owned", { mode: "write" })
+    const workspace = useWorkspaceFacade("lazy-owned", { mode: "write" })
     expect(await workspace.fs.readFile("locked.txt")).toBe("owned")
     expect(await store.history.head()).toBeNull()
     await expect(workspace.history.commit({ ifHead: null, files: { "app.txt": "new" } })).rejects.toThrow("read-only")
@@ -668,7 +683,7 @@ describe("history policy and capabilities", () => {
     const { store, uploads } = await setup("libsql")
     const validate = vi.fn((input: import("../src/core/types.ts").WorkspaceWriteInput) => input.operation === "writeFile" ? { ...input, metadata: { checked: true } } : input)
     const after = vi.fn()
-    const workspace = useWorkspace("changes", { mode: "write", definition: { name: "changes", store, sources: { locked: file({ workspacePath: "locked.txt", content: "locked", materialize: "lazy" }) }, rules: {
+    const workspace = useWorkspaceFacade("changes", { mode: "write", definition: { name: "changes", store, sources: { locked: file({ workspacePath: "locked.txt", content: "locked", materialize: "lazy" }) }, rules: {
       "**": { maxBytes: 8, validate },
       "keep.txt": { write: "create" as const },
     }, hooks: { "write:after": after } } })
@@ -715,7 +730,7 @@ describe("history policy and capabilities", () => {
   it("adds contributed plugins to a discovered Workspace by name", async () => {
     const { store } = await setup("libsql")
     registerWorkspace("contributed", defineWorkspace({ store, plugins: [{ id: "own", rules: { "own.txt": { write: false } } }] }))
-    const workspace = useWorkspace("contributed", { mode: "write" })
+    const workspace = useWorkspaceFacade("contributed", { mode: "write" })
     await workspace.fs.writeFile("posts/early.md", "no plugin yet")
     const validate = vi.fn((input: import("../src/core/types.ts").WorkspaceWriteInput) => {
       if (input.path.startsWith("posts/") && input.operation === "writeFile" && !String(input.content).startsWith("---")) throw new Error("frontmatter required")
@@ -738,9 +753,9 @@ describe("history policy and capabilities", () => {
 
   it("reports a capability error for Stores without historical bytes", async () => {
     registerWorkspace("no-history", defineWorkspace({ store: createMemoryWorkspaceStore() }))
-    const workspace = useWorkspace("no-history", { mode: "write" })
+    const workspace = useWorkspaceFacade("no-history", { mode: "write" })
     for (const read of [() => workspace.history.head(), () => workspace.history.list(), () => workspace.history.open("missing"), () => workspace.history.usage(), () => workspace.history.commit({ ifHead: null, files: {} })]) {
-      await expect(read()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+      await expect(read()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
     }
     await expect(workspace.history.checkpoint()).resolves.toHaveProperty("id")
   })
@@ -793,9 +808,9 @@ describe("history policy and capabilities", () => {
     expect(second).toMatchObject({ parentId: first.id })
     await expect(writable.history.commit({ ifHead: first.id, files: { "locked.txt": "owned" } })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { expected: first.id, actual: second.id } })
     const scoped = await createWorkspaceSourceResolutionFacade(facade(), definition, { invocation, selectedWorkspaceScope: { all: false, name: "private", paths: ["a.txt"] } })
-    await expect(scoped.workspace.history.head()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(scoped.workspace.history.head()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
     const scopedWritable = scoped.workspace as import("../src/core/use.ts").WritableWorkspaceFacade
-    await expect(scopedWritable.history.commit({ ifHead: first.id, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(scopedWritable.history.commit({ ifHead: first.id, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
   })
 
   it("requires grants for the actual additions and deletions and rejects foreign grants", async () => {

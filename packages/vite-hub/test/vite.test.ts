@@ -86,6 +86,7 @@ const integrationMocks = vi.hoisted(() => ({
 vi.mock("@vite-hub/agent/vite", () => ({
   agentRuntimeModule: (entry: string) => `/agent/dist/${entry}.js`,
   discoverAgentDefinitionEntries: integrationMocks.discoverAgentDefinitionEntries,
+  findDiscordGatewayChannel: () => undefined,
   hubAgent: integrationMocks.hubAgent,
 }))
 vi.mock("@vite-hub/internal/build/deno-runtime-packages", () => ({
@@ -915,7 +916,6 @@ describe("vitehub", () => {
       hosting: "cloudflare-module",
       importBase: "vite-hub/email",
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
-      workflowDriver: undefined,
     })
     expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
     expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
@@ -1184,11 +1184,7 @@ describe("vitehub", () => {
       hosting: "node-server",
       importBase: "vite-hub/email",
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
-      workflowDriver: undefined,
     })
-
-    vitehub({ email, host: "node", workflow: { driver: "vercel" } })
-    expect(integrationMocks.hubEmail).toHaveBeenLastCalledWith(expect.objectContaining({ workflowDriver: "vercel" }))
   })
 
   it("uses Cloudflare Email when Email is enabled by preset", () => {
@@ -1199,7 +1195,6 @@ describe("vitehub", () => {
       hosting: "cloudflare-module",
       importBase: "vite-hub/email",
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
-      workflowDriver: undefined,
     })
   })
 

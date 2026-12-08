@@ -1,5 +1,6 @@
 import type { Duration } from "@vite-hub/runtime"
 
+import { stripeCapabilities, webhookCapabilities } from "./capabilities.ts"
 import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter } from "./types.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -20,7 +21,7 @@ export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, Bluesk
  */
 export function webhook<TData = unknown>(options: WebhookAdapterOptions<TData>): WebhookChannelAdapter<TData> {
   const { kind = "webhook", ...webhookOptions } = options
-  return { kind, webhook: webhookOptions }
+  return { kind, channelCapabilities: webhookCapabilities, webhook: webhookOptions }
 }
 
 /** A Stripe event, as Stripe sends it to a webhook endpoint. */
@@ -66,7 +67,7 @@ export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapte
   if ("toleranceSeconds" in options) {
     throw channelsErrorDiagnostics.CHANNELS_C0011({ message: "The Stripe webhook adapter sets `toleranceSeconds`, which is now `tolerance`. Set `tolerance` to a duration, such as `tolerance: '30s'`." })
   }
-  return webhook<StripeEvent>({
+  const adapter = webhook<StripeEvent>({
     kind: "stripe",
     ...(options.path === undefined ? {} : { path: options.path }),
     ...(options.stateScope === undefined ? {} : { stateScope: options.stateScope }),
@@ -75,4 +76,5 @@ export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapte
     event: payload => typeof payload?.type === "string" ? payload.type : undefined,
     id: payload => typeof payload?.id === "string" ? payload.id : undefined,
   })
+  return { ...adapter, channelCapabilities: stripeCapabilities }
 }

@@ -17,10 +17,10 @@ it("counts in memory per test, also with a Cloudflare config and a request witho
   setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
   const request = () => new Request("https://example.com/upload", { method: "POST" })
 
-  expect((await checkRateLimit(request(), "uploads", { limit: 1, window: "1m" }))[1]?.allowed).toBe(true)
-  expect((await checkRateLimit(request(), "uploads", { limit: 1, window: "1m" }))[1]?.allowed).toBe(false)
+  expect((await checkRateLimit(request(), "uploads", { limit: 1, window: "1m" }))[0]).toBeUndefined()
+  expect((await checkRateLimit(request(), "uploads", { limit: 1, window: "1m" }))[0]?.code).toBe("RATE_LIMIT_LIMITED")
 
   await mode.reset()
 
-  expect((await checkRateLimit(request(), "uploads", { limit: 1, window: "1m" }))[1]?.allowed).toBe(true)
+  expect((await checkRateLimit(request(), "uploads", { limit: 1, window: "1m" }))[0]).toBeUndefined()
 })
