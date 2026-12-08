@@ -17,7 +17,7 @@ import {
   EditorToolbar,
   mapEditorItems,
 } from "@vite-hub/ui/editor";
-import { computed, defineComponent, h, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineComponent, h, inject, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
 
 import {
   consoleComponentDefaults,
@@ -28,6 +28,7 @@ import {
   consoleSlashGroups,
   consoleTurnIntoItems,
 } from "../client/editor";
+import { consoleMarkdownFieldsKey } from "../client/markdown-fields";
 import { useConsoleMediaPicker } from "../client/media";
 import { useConsoleToast } from "../client/toast";
 import ConsoleComarkComponent from "./console-comark-component.vue";
@@ -36,6 +37,7 @@ import ConsoleLoading from "./console-loading.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 
 import type { Editor, JSONContent } from "@tiptap/vue-3";
 import type { EditorHandlers, EditorItem, EditorSuggestionMenuItem, EditorToolbarItem } from "@vite-hub/ui/editor";
@@ -51,7 +53,7 @@ const props = defineProps<{
   components?: readonly ConsoleDocumentComponent[];
   disabled?: boolean;
   documentId?: string;
-  field?: boolean;
+  field?: string;
   label?: string;
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
 }>();
@@ -65,6 +67,7 @@ const model = defineModel<string>({ required: true });
 const toast = useConsoleToast();
 const clipboard = useCopy();
 const lossy = ref<string>();
+const sourceField = ref(false);
 const editable = ref(Boolean(props.live) && !props.disabled);
 const hydrating = ref(!props.live);
 let written = model.value;
@@ -76,6 +79,9 @@ let pending: ReturnType<typeof setTimeout> | undefined;
 let flushing: Promise<void> | undefined;
 let flushVersion = 0;
 let committing = 0;
+const fields = props.field ? inject(consoleMarkdownFieldsKey, undefined) : undefined;
+const fieldEditor = { commit, pending: () => Boolean(pending || flushing) };
+fields?.add(fieldEditor);
 
 const live = props.live;
 const components = computed(() => consoleEditorComponents(props.components));
@@ -157,7 +163,7 @@ const extensions = codec.extensions().map(extension => extension.extend({
 }));
 const editor = useEditor({
   editable: Boolean(props.live) && !props.disabled,
-  editorProps: { attributes: { "aria-label": props.label ?? "Body", "aria-multiline": "true", class: "vitehub-markdown-editor__content", role: "textbox" } },
+  editorProps: { attributes: { ...(props.field ? { id: props.field } : {}), "aria-label": props.label ?? "Body", "aria-multiline": "true", class: "vitehub-markdown-editor__content", role: "textbox" } },
   extensions: [
     ...extensions,
     Placeholder.configure({
@@ -250,6 +256,7 @@ async function load(markdown: string): Promise<void> {
   finally {
     if (token === loading) {
       loading = 0;
+      if (props.field && lossy.value) sourceField.value = true;
       hydrating.value = false;
       setEditable();
     }
@@ -267,7 +274,7 @@ watch(editor, (instance) => {
 }, { once: true });
 
 watch(model, (value) => {
-  if (live || value === written) return;
+  if (live || sourceField.value || value === written) return;
   written = value;
   if (props.active !== false) void load(value);
 });
@@ -319,6 +326,7 @@ function focus(position: "end" | "start" = "start"): void {
 }
 
 onBeforeUnmount(() => {
+  fields?.delete(fieldEditor);
   loading = 0;
   flushVersion++;
   if (pending) clearTimeout(pending);
@@ -483,9 +491,20 @@ watch(editor, (instance) => {
     <ConsoleLoading v-if="hydrating" label="Loading editor…" />
     <p v-if="lossy" class="mb-4 flex items-start gap-2 rounded-md bg-elevated/60 px-3 py-2 text-[13px] text-muted" role="status">
       <Icon name="i-lucide-lock" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>Read-only here. {{ lossy }} Switch to Source to read or edit the Markdown.</span>
+      <span v-if="sourceField">The rich editor cannot keep this Markdown unchanged. Edit the Markdown source below.</span>
+      <span v-else>Read-only here. {{ lossy }} Switch to Source to read or edit the Markdown.</span>
     </p>
-    <template v-if="editor">
+    <ConsoleTextarea
+      v-if="sourceField"
+      :id="field"
+      v-model="model"
+      :aria-label="label"
+      :disabled
+      class="w-full"
+      textarea-class="font-mono"
+      spellcheck="false"
+    />
+    <template v-else-if="editor">
       <EditorContent v-show="!hydrating" :editor="editor" :aria-busy="hydrating" />
       <EditorToolbar
         :editor="editor"

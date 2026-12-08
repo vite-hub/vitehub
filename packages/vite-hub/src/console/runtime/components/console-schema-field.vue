@@ -383,7 +383,7 @@ function updateChild(name: string, value: unknown): void {
       v-else-if="field.kind === 'markdown'"
       v-model="text"
       active
-      field
+      :field="inputId"
       :label="field.label"
       :disabled
     />

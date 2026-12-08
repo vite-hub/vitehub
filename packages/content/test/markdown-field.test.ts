@@ -8,7 +8,7 @@ describe("markdown()", () => {
     const field = markdown()
     expect(field["~standard"].validate("Hello **world**")).toEqual({ value: "Hello **world**" })
     expect(field["~standard"].validate("")).toEqual({ value: "" })
-    for (const value of [1, undefined, null, { text: "a" }]) {
+    for (const value of [1, undefined, null, { text: "a" }, { toString: "text" }]) {
       expect(field["~standard"].validate(value)).toEqual({ issues: [{ message: "Expected Markdown text." }] })
     }
   })

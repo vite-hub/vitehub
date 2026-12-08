@@ -704,7 +704,7 @@ test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 
   }
 });
 
-test("A Markdown field on a JSON singleton saves the formatted text and reloads it unchanged", { timeout: 120_000 }, async () => {
+async function withMarkdownSettings(data, check) {
   const browser = await chromium.launch({ headless: true });
   const settings = {
     name: "settings",
@@ -732,7 +732,7 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
       id: "settings",
       collection: "settings",
       path: "content/settings.json",
-      data: { title: "Cafe" },
+      data: { title: "Cafe", ...data },
       body: "",
       digest: "digest-settings",
       revision: "revision-1",
@@ -740,6 +740,15 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
       updatedAt: "2026-10-28T10:00:00.000Z",
     });
     await page.goto(`${origin}/_vitehub/content/settings`);
+    await check(page, controls);
+  } finally {
+    collections.splice(collections.indexOf(settings), 1);
+    await browser.close();
+  }
+}
+
+test("A Markdown field on a JSON singleton saves the formatted text and reloads it unchanged", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({}, async (page, controls) => {
     const hours = page.getByRole("textbox", { name: "Hours", exact: true });
     await hours.waitFor();
     const row = await page.locator("[data-vitehub-field='field-hours']").evaluate((element) => ({
@@ -766,8 +775,46 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
     assert.equal(await hours.innerText(), "Open daily");
     await page.waitForTimeout(1500);
     assert.equal(controls.saves.length, count, "opening the field does not rewrite the stored Markdown");
-  } finally {
-    collections.splice(collections.indexOf(settings), 1);
-    await browser.close();
-  }
+  });
+});
+
+test("A Markdown field can edit source the rich editor cannot preserve", { timeout: 120_000 }, async () => {
+  const original = "* Main hours\n\n+ Holiday hours\n";
+  await withMarkdownSettings({ hours: original }, async (page, controls) => {
+    const hours = page.locator("textarea#field-hours");
+    await hours.waitFor();
+    assert.equal(await hours.inputValue(), original);
+    assert.equal(controls.saves.length, 0);
+
+    const edited = original.replace("Holiday hours", "Holiday hours vary");
+    await hours.fill(edited);
+    assert.equal((await savedData(controls, (data) => data.hours === edited)).hours, edited);
+    await page.reload();
+    assert.equal(await hours.inputValue(), edited);
+  });
+});
+
+test("A Markdown field commits before a save shortcut or route leave", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({ hours: "Open\n" }, async (page, controls) => {
+    const hours = page.getByRole("textbox", { name: "Hours", exact: true }).and(page.locator("[contenteditable='true']"));
+    await hours.click();
+    await page.keyboard.press("End");
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 10_000));
+
+    await page.keyboard.insertText(" daily");
+    await page.keyboard.press("Control+s");
+    assert.equal((await savedData(controls, (data) => data.hours === "Open daily\n")).hours, "Open daily\n");
+
+    await hours.press("End");
+    await page.keyboard.insertText(" until noon");
+    assert.ok(await page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      return !window.dispatchEvent(event);
+    }));
+    await page.getByRole("link", { name: "English", exact: true }).evaluate((link) => link.click());
+    await page.waitForURL(/\/content\/en$/);
+    assert.equal(controls.saves.at(-1)?.data.hours, "Open daily until noon\n");
+  });
 });
