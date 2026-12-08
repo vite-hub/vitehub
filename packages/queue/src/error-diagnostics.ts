@@ -57,14 +57,6 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       }[reason]),
       fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
     },
-    QUEUE_UNSUPPORTED_OPTION: {
-      why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue driver no longer reads the enqueue option ${options}.`,
-      fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
-        ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`."
-        : options.includes("`id`")
-          ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
-          : "Remove the option. It no longer exists.",
-    },
 
     // Provider cause errors.
     QUEUE_LOCAL_LIMIT_EXCEEDED: {

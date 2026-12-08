@@ -40,9 +40,8 @@ import type {
   ResolvedAgentTriggerTask,
 } from "./types.ts"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
-import { parseDuration } from "@vite-hub/runtime"
-import { serverVariable } from "./internal/server-variable.ts"
-import { githubHmacSignatureFormat, stripeSignatureToleranceSeconds, verifyViteHubHmacSignature, verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
+import { checkInboundWebhook, inboundWebhookHeader } from "@vite-hub/webhooks/verify"
+import type { InboundWebhookRejection, InboundWebhookSource } from "@vite-hub/webhooks/verify"
 import { agentChannelTriggerQueue, channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import { agentCapabilityOptions, agentChannelOptions, hasAgentDefinition } from "./internal/agent-definition-options.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
@@ -377,33 +376,9 @@ export interface AgentWebhookVerificationResult {
   verified: boolean
 }
 
-async function resolveWebhookSecret(
-  value: unknown,
-  context: AgentCallbackContext,
-): Promise<unknown> {
-  if (value === undefined) return undefined
-  if (typeof value === "string") return serverVariable(value)
-  if (typeof value === "function") {
-    return unsealWebhookSecret(await value(context))
-  }
-  if (isRuntimeRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
-    return unsealWebhookSecret(await value.resolve(context))
-  }
-  return unsealWebhookSecret(value)
-}
-
-function unsealWebhookSecret(value: unknown): unknown {
-  return isRuntimeRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
-}
-
 /** `signature: "bearer"` reads `Authorization` unless `secretHeader` names another header. */
 export function webhookSecretHeader(registration: AgentWebhookRegistrationDefinition): string | undefined {
-  return registration.secretHeader ?? (registration.signature === "bearer" ? "authorization" : undefined)
-}
-
-async function verifyBearerSignature(secret: string, header: string): Promise<boolean> {
-  const match = /^bearer[ \t]+(.+)$/i.exec(header.trim())
-  return await constantTimeEqual(secret, match?.[1] ?? `\0${header}`)
+  return inboundWebhookHeader(webhookSource(registration))
 }
 
 function missingBearerSecretError(registration: AgentWebhookRegistrationDefinition): AgentHttpError {
@@ -415,37 +390,36 @@ async function sha256(value: string | Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes))
 }
 
-type HmacSignaturePreset = Extract<NonNullable<AgentWebhookRegistrationDefinition["signature"]>, { type: "hmac-sha256" }>
-
-function hmacSignaturePreset(signature: AgentWebhookRegistrationDefinition["signature"]): HmacSignaturePreset | undefined {
-  if (signature === "github") return { type: "hmac-sha256", ...githubHmacSignatureFormat }
-  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "hmac-sha256") return signature
-  return undefined
+interface AgentWebhookSource<TRuntimeConfig extends AgentRuntimeConfig> extends InboundWebhookSource<AgentCallbackContext<TRuntimeConfig>> {
+  registration: AgentWebhookRegistrationDefinition<TRuntimeConfig>
 }
 
-async function constantTimeEqual(left: string, right: string): Promise<boolean> {
-  const [leftDigest, rightDigest] = await Promise.all([sha256(left), sha256(right)])
-  let diff = leftDigest.length ^ rightDigest.length
-  for (let index = 0; index < Math.max(leftDigest.length, rightDigest.length); index += 1) {
-    diff |= (leftDigest[index] ?? 0) ^ (rightDigest[index] ?? 0)
+function webhookSource<TRuntimeConfig extends AgentRuntimeConfig>(registration: AgentWebhookRegistrationDefinition<TRuntimeConfig>): AgentWebhookSource<TRuntimeConfig> {
+  const { signature } = registration
+  return {
+    registration,
+    header: registration.secretHeader,
+    secret: registration.secret,
+    signature: typeof signature === "object" ? signature : signature === "bearer" ? "bearer" : signature === "github" ? "github" : signature === "stripe" ? "stripe" : undefined,
   }
-  return diff === 0
-}
-
-function stripeSignatureTolerance(signature: AgentWebhookRegistrationDefinition["signature"]): number | undefined {
-  if (signature === "stripe") return stripeSignatureToleranceSeconds
-  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "stripe") {
-    return signature.tolerance === undefined ? stripeSignatureToleranceSeconds : parseDuration(signature.tolerance, "tolerance") / 1000
-  }
-  return undefined
 }
 
 function webhookVerificationError(message: string) {
   return withHttpStatus(agentDiagnostics.AGENT_WEBHOOK_UNVERIFIED({ message }), 401)
 }
 
-function unresolvedSecretError(registration: AgentWebhookRegistrationDefinition) {
-  return webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secret but it resolved to no secret. Set the server variable that secret names; secret: false explicitly disables verification.`)
+function webhookRejectionError(reason: InboundWebhookRejection, registration: AgentWebhookRegistrationDefinition | undefined, header: string | undefined) {
+  const name = registration?.id || registration?.provider
+  if (!registration || reason === "unverified") return webhookVerificationError("[vitehub] Webhook secret verification failed.")
+  if (reason === "secret-invalid") return webhookVerificationError(`[vitehub] Webhook registration "${name}" resolved secret to an invalid value.`)
+  if (reason === "header-unset") return webhookVerificationError(`[vitehub] Webhook registration "${name}" declares secret but no secretHeader is configured. Verification requires secretHeader; secret: false explicitly disables verification.`)
+  if (reason === "header-missing") return webhookVerificationError(`[vitehub] Webhook secret header "${header}" is required.`)
+  if (reason === "unconfigured") return webhookVerificationError(`[vitehub] Webhook registration "${name}" declares no verification. Set secret with secretHeader, signature: "bearer", or signature: { verify }; secret: false explicitly disables verification.`)
+  if (registration.signature === "bearer") return missingBearerSecretError(registration)
+  if (header === undefined || (typeof registration.signature === "object" && "verify" in registration.signature)) {
+    return webhookVerificationError(`[vitehub] Webhook registration "${name}" declares secret but it resolved to no secret. Set the server variable that secret names; secret: false explicitly disables verification.`)
+  }
+  return webhookVerificationError(`[vitehub] Webhook registration "${name}" declares secretHeader "${header}" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.`)
 }
 
 export interface AgentWebhookVerificationOptions {
@@ -458,43 +432,6 @@ export interface AgentWebhookVerificationOptions {
   requireSecretHeader?: boolean
 }
 
-async function verifyRequiredWebhookHeaders<TRuntimeConfig extends AgentRuntimeConfig>(
-  registrations: AgentWebhookRegistrationDefinition<TRuntimeConfig>[],
-  context: AgentCallbackContext<TRuntimeConfig>,
-): Promise<AgentWebhookVerificationResult> {
-  let unconfigured: AgentWebhookRegistrationDefinition<TRuntimeConfig> | undefined
-  for (const registration of registrations) {
-    const resolvedSecret = await resolveWebhookSecret(registration.secret, context)
-    if (resolvedSecret !== undefined && resolvedSecret !== false && typeof resolvedSecret !== "string") {
-      throw webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" resolved secret to an invalid value.`)
-    }
-    if (!resolvedSecret && resolvedSecret !== false && registration.signature === "bearer") throw missingBearerSecretError(registration)
-    const secretHeader = webhookSecretHeader(registration)
-    if (!secretHeader) {
-      if (resolvedSecret === false) return { registration, verified: true }
-      if (resolvedSecret) {
-        throw webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secret but no secretHeader is configured. Verification requires secretHeader; secret: false explicitly disables verification.`)
-      }
-      if (registration.secret !== undefined) {
-        throw unresolvedSecretError(registration)
-      }
-      if (registration.signature === undefined) unconfigured ??= registration
-      continue
-    }
-    if (resolvedSecret === false) {
-      return { registration, verified: true }
-    }
-    if (!resolvedSecret) {
-      throw webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secretHeader "${secretHeader}" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.`)
-    }
-    throw webhookVerificationError(`[vitehub] Webhook secret header "${secretHeader}" is required.`)
-  }
-  if (unconfigured) {
-    throw webhookVerificationError(`[vitehub] Webhook registration "${unconfigured.id || unconfigured.provider}" declares no verification. Set secret with secretHeader, signature: "bearer", or signature: { verify }; secret: false explicitly disables verification.`)
-  }
-  throw webhookVerificationError("[vitehub] Webhook secret verification failed.")
-}
-
 export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>(
   registrations: AgentWebhookRegistrationDefinition<TRuntimeConfig>[],
   request: Request,
@@ -502,7 +439,7 @@ export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRunt
   options: AgentWebhookVerificationOptions = {},
 ): Promise<AgentWebhookVerificationResult> {
   const values = new Map<string, unknown>()
-  const verificationContext = context ?? {
+  const verificationContext: AgentCallbackContext<TRuntimeConfig> = context ?? {
     capabilities: {},
     memo<T>(key: string, create: () => T): T {
       if (!values.has(key)) values.set(key, create())
@@ -511,77 +448,14 @@ export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRunt
     runtime: "unknown",
     waitUntil: task => void Promise.resolve(task).catch(() => {}),
   }
-  const targeted = registrations
-    .map((registration) => {
-      const secretHeader = webhookSecretHeader(registration)
-      return { headerValue: secretHeader ? request.headers.get(secretHeader) : null, registration }
-    })
-    .filter((entry): entry is { headerValue: string | null, registration: AgentWebhookRegistrationDefinition } =>
-      entry.headerValue !== null || (typeof entry.registration.signature === "object" && entry.registration.signature !== null && "verify" in entry.registration.signature && typeof entry.registration.signature.verify === "function"))
-
-  if (!targeted.length) {
-    return options.requireSecretHeader
-      ? await verifyRequiredWebhookHeaders(registrations, verificationContext)
-      : { verified: true }
-  }
-
-  let requestBody: Promise<Uint8Array> | undefined
-  const readRawBody = async (): Promise<Uint8Array<ArrayBuffer>> => {
-    if (options.rawBody) return Uint8Array.from(options.rawBody)
-    requestBody ??= request.clone().arrayBuffer().then(value => new Uint8Array(value))
-    return Uint8Array.from(await requestBody)
-  }
-
-  for (const { headerValue, registration } of targeted) {
-    const resolvedSecret = await resolveWebhookSecret(registration.secret, verificationContext)
-    if (resolvedSecret !== undefined && resolvedSecret !== false && typeof resolvedSecret !== "string") {
-      throw webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" resolved secret to an invalid value.`)
-    }
-    if (resolvedSecret === false) {
-      return { registration, verified: true }
-    }
-    if (typeof registration.signature === "object" && registration.signature !== null && "verify" in registration.signature && typeof registration.signature.verify === "function") {
-      if (!resolvedSecret && registration.secret !== undefined) {
-        throw unresolvedSecretError(registration)
-      }
-      const rawBody = await readRawBody()
-      if (await registration.signature.verify({ context: verificationContext, header: headerValue ?? "", rawBody, request, secret: resolvedSecret || "" })) {
-        return { registration, verified: true }
-      }
-      continue
-    }
-    if (!resolvedSecret) {
-      if (registration.signature === "bearer") throw missingBearerSecretError(registration)
-      throw webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secretHeader "${registration.secretHeader}" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.`)
-    }
-    if (headerValue === null) continue
-    if (registration.signature === "bearer") {
-      if (await verifyBearerSignature(resolvedSecret, headerValue)) {
-        return { registration, verified: true }
-      }
-      continue
-    }
-    const stripeTolerance = stripeSignatureTolerance(registration.signature)
-    if (stripeTolerance !== undefined) {
-      const rawBody = await readRawBody()
-      if (await verifyViteHubStripeSignature(resolvedSecret, headerValue, rawBody, { receivedAt: options.receivedAt, toleranceSeconds: stripeTolerance })) {
-        return { registration, verified: true }
-      }
-      continue
-    }
-    const hmacSignature = hmacSignaturePreset(registration.signature)
-    if (hmacSignature) {
-      if (await verifyViteHubHmacSignature(resolvedSecret, headerValue, await readRawBody(), hmacSignature)) {
-        return { registration, verified: true }
-      }
-      continue
-    }
-    if (await constantTimeEqual(resolvedSecret, headerValue)) {
-      return { registration, verified: true }
-    }
-  }
-
-  throw webhookVerificationError("[vitehub] Webhook secret verification failed.")
+  const result = await checkInboundWebhook(registrations.map(webhookSource), request, {
+    context: verificationContext,
+    ...(options.rawBody === undefined ? {} : { rawBody: options.rawBody }),
+    ...(options.receivedAt === undefined ? {} : { receivedAt: options.receivedAt }),
+    ...(options.requireSecretHeader ? {} : { allowUnsigned: true }),
+  })
+  if (!result.verified) throw webhookRejectionError(result.reason, result.source?.registration, result.header)
+  return result.source ? { registration: result.source.registration, verified: true } : { verified: true }
 }
 
 function requiresWebhookSecretHeader(registrations: AgentWebhookRegistrationDefinition[]) {

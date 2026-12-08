@@ -3,17 +3,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { closePostgresQueues, createPostgresQueueRuntimeClient, startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createPostgresQueueEngine } from "../src/providers/postgres.ts"
+import { createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
 
-import type { PostgresQueueEngine } from "../src/providers/postgres.ts"
+import type { PostgresQueueEngine } from "../src/drivers/postgres.ts"
 
-vi.mock("../src/providers/postgres.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/providers/postgres.ts")>()
+vi.mock("../src/drivers/postgres.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/drivers/postgres.ts")>()
   return { ...actual, createPostgresQueueEngine: vi.fn(actual.createPostgresQueueEngine) }
 })
 
-const actual = await vi.importActual<typeof import("../src/providers/postgres.ts")>("../src/providers/postgres.ts")
+const actual = await vi.importActual<typeof import("../src/drivers/postgres.ts")>("../src/drivers/postgres.ts")
 const created: PostgresQueueEngine[] = []
 
 function gate() {

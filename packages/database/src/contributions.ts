@@ -7,7 +7,7 @@ import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveDefaultDatabase } from "./default-database-name.ts"
 
 import type { CollectedContribution, Contribution, ContributionContext } from "@vite-hub/internal/contributions"
-import type { DatabaseDialect } from "./types.ts"
+import type { DatabaseBuildOptions, DatabaseDialect } from "./types.ts"
 
 export { resolveDefaultDatabase, type DefaultDatabaseResolution } from "./default-database-name.ts"
 
@@ -76,6 +76,8 @@ export type DatabaseContributionEntry = DatabaseContribution | DatabaseUseContri
  * Definitions are discovered from, and `plugins` lets a factory inspect the contributions of other plugins.
  */
 export interface DatabaseContributionContext extends ContributionContext {
+  /** The `database` option of the app. Without a Definition file, `dialect: "postgresql"` sets the dialect of the default Database. */
+  database?: DatabaseBuildOptions
   rootDir: string
   plugins?: readonly unknown[]
 }

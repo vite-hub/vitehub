@@ -334,7 +334,7 @@ describe("Vite schedule integration", () => {
     await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n", "utf8")
 
     const userConfig: Record<string, unknown> = { plugins: [{ name: "@vite-hub/workflow/vite" }], root }
-    await (hubSchedule({ retention: "7 days", runtime: { catchUpMs: 3_600_000, driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
+    await (hubSchedule({ retention: "7 days", runtime: { catchUp: "1h", driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
       userConfig,
       { command: "build", mode: "production" },
     )
@@ -361,7 +361,7 @@ describe("Vite schedule integration", () => {
       runtime: {
         concurrency: 2,
         driver: "process",
-        intervalMs: 5_000,
+        interval: "5s",
         prefix: "brujula:schedule",
       },
     })
@@ -388,7 +388,7 @@ describe("Vite schedule integration", () => {
     expect(pluginSource).toContain("kvStore: scheduleKVStorage")
     expect(pluginSource).toContain("\"prefix\": \"brujula:schedule\"")
     expect(pluginSource).toContain("\"concurrency\": 2")
-    expect(pluginSource).toContain("\"intervalMs\": 5000")
+    expect(pluginSource).toContain("\"interval\": \"5s\"")
     expect(pluginSource).toContain("nitroApp.captureError")
     expect(pluginSource).not.toContain("hooks.hook('request'")
     expect(pluginSource).not.toContain("nitroApp.fetch")
@@ -822,8 +822,8 @@ describe("Vite schedule integration", () => {
     await writeFile(join(root, "server", "schedules", "report.ts"), "export default defineSchedule({ cron: '* * * * *', run: () => {} })\n", "utf8")
 
     for (const runtime of [
-      { driver: "process", intervalMs: 0 },
-      { driver: "process", intervalMs: 60_001 },
+      { driver: "process", interval: "0s" },
+      { driver: "process", interval: "60001ms" },
       { concurrency: 0, driver: "process" },
       { driver: "process", prefix: 1 },
     ]) {
