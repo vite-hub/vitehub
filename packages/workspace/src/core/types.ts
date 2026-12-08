@@ -955,6 +955,15 @@ export interface MemoryWorkspaceStoreOptions {
   driver: "memory"
 }
 
+export interface DatabaseWorkspaceStoreOptions {
+  driver: "database"
+  /** Named Blob store for file bytes. Defaults to `default`. */
+  blob?: string
+  /** Named Database that contains the Workspace history schema. Defaults to `default`. */
+  database?: string
+  prefix?: string
+}
+
 export interface CloudflareArtifactsWorkspaceStoreOptions {
   driver: "cloudflare"
   binding?: string
@@ -1005,6 +1014,7 @@ export interface GitHubWorkspaceStoreOptions {
 export type WorkspaceStoreOptions =
   | LocalWorkspaceStoreOptions
   | MemoryWorkspaceStoreOptions
+  | DatabaseWorkspaceStoreOptions
   | CloudflareArtifactsWorkspaceStoreOptions
   | VercelBlobWorkspaceStoreOptions
   | GitHubWorkspaceStoreOptions

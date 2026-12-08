@@ -260,6 +260,10 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       for (const property of options.properties) {
         const key = propertyKey(property)
         if (row.kind === "renamed-option" && key === row.from && property.type !== "SpreadElement") {
+          if (row.module === "workspace" && row.call === "workspace.tools.write" && options.properties.some(option => propertyKey(option) === row.to)) {
+            followUps.push({ line: line(property), message: `Both \`${row.from}\` and \`${row.to}\` are set. Keep only \`${row.to}\` and set it to false if either option was false.` })
+            continue
+          }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
           changed = true
         }

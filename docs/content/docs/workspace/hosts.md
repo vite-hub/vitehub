@@ -58,6 +58,17 @@ Use a Blob backend with strong read-after-write consistency and atomic file writ
 
 Deletion writes a permanent Database tombstone that blocks publishers, then removes bytes with the object catalog and a paginated Blob sweep. Blob and Database do not share a transaction. A request that stops during upload can leave an unreferenced object. Stop abandoned requests, then retry deletion to remove it. Live-history pruning and cross-workspace dedupe are not implemented.
 
+## Store capabilities
+
+| Capability | Local | Memory | Database | GitHub | Cloudflare | Vercel |
+| --- | --- | --- | --- | --- | --- | --- |
+| `persistent` | Yes | No | Yes | Yes | Yes | Yes |
+| `retainedHistory` | No | No | Yes | Yes | No | No |
+| `conditionalWrites` | Yes | Yes | Yes | Yes | Yes | No |
+| `deleteRef` | No | No | Yes | Yes | No | No |
+| `revisionStats` | No | No | Yes | Yes | No | No |
+| `gitAuthor` | No | No | No | Yes | Yes | No |
+
 ## Cloudflare Artifacts
 
 Select Cloudflare Artifacts when a deployed Worker must keep Workspace state:

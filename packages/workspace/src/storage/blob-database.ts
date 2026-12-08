@@ -1,6 +1,4 @@
 import { blobDatabaseStoreCapabilities } from "../core/capabilities.ts"
-import { is } from "drizzle-orm"
-import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
 import { ViteHubError } from "@vite-hub/runtime"
 import { vitehubOwnedPrefix } from "@vite-hub/internal/owned-paths"
 
@@ -12,8 +10,6 @@ import { createMemoryWorkspaceStore, forkMemoryWorkspaceStore } from "./memory.t
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "./utils.ts"
 import { blobDatabaseSources } from "./blob-database-sources.ts"
-import { postgresHistoryIndex } from "./history-index-postgres.ts"
-import { sqliteHistoryIndex } from "./history-index-sqlite.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { BlobStorage } from "@vite-hub/blob"
@@ -128,11 +124,14 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     const db: unknown = typeof database === "string"
       ? (await useNamedDatabase())(database).db
       : typeof database === "function" ? database() : database
-    if (is(db, PgAsyncDatabase)) {
-      return { blob: storage, index: postgresHistoryIndex(db), target: { provider: "blob-database", workspace, dialect: "postgresql", database: db } }
-    }
     if (isSqliteDatabase(db)) {
+      const { sqliteHistoryIndex } = await import("./history-index-sqlite.ts")
       return { blob: storage, index: sqliteHistoryIndex(db), target: { provider: "blob-database", workspace, dialect: "sqlite", database: db } }
+    }
+    const [{ is }, { PgAsyncDatabase }] = await Promise.all([import("drizzle-orm"), import("drizzle-orm/pg-core/async/db")])
+    if (is(db, PgAsyncDatabase)) {
+      const { postgresHistoryIndex } = await import("./history-index-postgres.ts")
+      return { blob: storage, index: postgresHistoryIndex(db), target: { provider: "blob-database", workspace, dialect: "postgresql", database: db } }
     }
     throw workspaceErrorDiagnostics.WORKSPACE_R0077({ message: `[vitehub] The \`database\` of the Blob + Database Store for workspace "${workspace}" is not a Drizzle database.` })
   }

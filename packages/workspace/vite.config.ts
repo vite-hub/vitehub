@@ -30,7 +30,6 @@ export default defineConfig({
       "src/blob-database/postgres.ts",
       "src/capabilities.ts",
       "src/checkout.ts",
-      "src/cloudflare.ts",
       "src/durability.ts",
       "src/internal/files.ts",
       "src/hosted.ts",

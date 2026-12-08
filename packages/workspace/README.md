@@ -482,16 +482,6 @@ export default defineNuxtConfig({
 })
 ```
 
-Cloudflare-hosted apps outside Nuxt can install the public runtime setup instead of importing internal runtime state or store adapters:
-
-```ts
-import { configureCloudflareWorkspaceRuntime } from "@vite-hub/workspace/cloudflare"
-
-configureCloudflareWorkspaceRuntime()
-```
-
-`useWorkspace()` will then resolve `cloudflare` Workspace Stores from the configured runtime store or the Workspace Definition's `store` option.
-
 Select Cloudflare Artifacts explicitly when a Cloudflare Worker needs durable, versioned Workspace state:
 
 ```ts

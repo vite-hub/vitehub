@@ -6,9 +6,10 @@ import { describe, expect, it } from "vitest"
 const workspaceRoot = fileURLToPath(new URL("..", import.meta.url))
 
 describe("workspace package exports", () => {
-  it("keeps generated registries private", () => {
+  it("keeps generated registries private and removes the Cloudflare subpath", () => {
     const script = `
       const registries = [
+        "@vite-hub/workspace/cloudflare",
         "@vite-hub/workspace/internal/runtime/empty-assets-registry",
         "@vite-hub/workspace/internal/runtime/empty-registry",
       ]
@@ -28,7 +29,6 @@ describe("workspace package exports", () => {
 
       await import("#vitehub-workspace-assets-registry")
       await import("#vitehub-workspace-registry")
-      await import("@vite-hub/workspace/cloudflare")
       await import("@vite-hub/workspace/internal/runtime/hosted-vercel-blob")
     `
     const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {

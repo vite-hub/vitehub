@@ -30,7 +30,7 @@ A file in `server/workspaces/` turns on Workspace, so you do not add a `workspac
 | Vercel Blob | `{ driver: 'vercel', token?, prefix?, access? }` | Files live under `_vitehub/workspaces/<workspace>/`. `prefix`, or `VITEHUB_WORKSPACE_BLOB_PREFIX`, adds a namespace below `_vitehub/workspaces/` (letters, numbers, underscores, dashes, single slashes). The Console Blob section hides these files by default. Access defaults to `private`. On Vercel, it uses OIDC when the project has `BLOB_STORE_ID`. Elsewhere, it uses `BLOB_READ_WRITE_TOKEN`. |
 | GitHub | `{ driver: 'github', repo?, branch?, root?, token?, refs?, database? }` | Files in a repository, with branches as history refs. Defaults: branch `main`, root `.vitehub/workspaces/<workspace>`. See [GitHub Store](#github-store). |
 | Custom | `WorkspaceStore` | Your own implementation of the Store contract. |
-| Blob + Database | `createBlobDatabaseWorkspaceStore({ blob, database, workspace, prefix? })` | Folder history that works on any host, on SQLite, libSQL, D1, or Postgres. Instances that share the Blob store and the Database share the Workspace. Pass the returned Store to a Workspace Definition. |
+| Blob + Database | `{ driver: 'database', blob?, database?, prefix? }` | Folder history that works on any host, on SQLite, libSQL, D1, or Postgres. The driver uses the Workspace name as its identity and the `default` Blob store and Database unless you name others. Apply the Workspace history schema to the selected Database. Use `createBlobDatabaseWorkspaceStore()` if you need to supply an explicit identity or Store objects. |
 
 Any other `driver` fails with `WORKSPACE_UNKNOWN_STORE_DRIVER`. The former `cloudflare-artifacts` and `vercel-blob` are now `cloudflare` and `vercel`, and the former `provider` key fails with `WORKSPACE_RENAMED_STORE_PROVIDER_KEY` instead of making a local Store. Rename them by hand.
 
@@ -84,18 +84,13 @@ export default defineDatabase({ name: 'history', schema: workspaceHistorySchema 
 
 ```ts [server/workspaces/notes.ts]
 import { defineWorkspace } from 'vite-hub/workspace'
-import { createBlobDatabaseWorkspaceStore } from 'vite-hub/workspace/blob-database'
 
-export const notesStore = createBlobDatabaseWorkspaceStore({
-  blob: 'workspace-history',
-  database: 'history',
-  workspace: 'notes-123',
+export default defineWorkspace({
+  store: { driver: 'database', blob: 'workspace-history', database: 'history' },
 })
-
-export default defineWorkspace({ store: notesStore })
 ```
 
-`blob` is the name of a Blob store, and `database` is the name of a Database. The Store looks them up on first use, because the build loads the Workspace Definition without your Databases. You can also pass a `BlobStorage` object, and a Drizzle database or a function that returns one, such as `() => useDatabase('history').db`. Do not pass the Database Definition: it holds options only. A value that is not a Drizzle database throws `WORKSPACE_R0077`.
+`blob` is the name of a Blob store, and `database` is the name of a Database. The Store looks them up on first use, because the build loads the Workspace Definition without your Databases. If you need a custom identity or already have Store objects, use `createBlobDatabaseWorkspaceStore({ blob, database, workspace })` and pass the result to `defineWorkspace({ store })`. The constructor accepts a `BlobStorage` object and a Drizzle database or a function that returns one, such as `() => useDatabase('history').db`. Do not pass the Database Definition: it holds options only. A value that is not a Drizzle database throws `WORKSPACE_R0077`.
 
 On Postgres, import the schema from `vite-hub/workspace/blob-database/postgres`. The tables and columns have the same names:
 

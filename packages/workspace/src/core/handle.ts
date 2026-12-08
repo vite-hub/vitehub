@@ -68,6 +68,7 @@ export type WorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
 export type WritableWorkspaceHandle<Name extends WorkspaceLookupName = WorkspaceName> =
   ResultMethods<Omit<WritableWorkspaceFiles<Name>, "fs" | "history" | "capabilities" | "storeCapabilities">> & {
     readonly capabilities: WorkspaceCapabilities
+    loadCapabilities(): Promise<WorkspaceResult<WorkspaceCapabilities>>
     fs: WritableWorkspaceHandleFs<Name>
     history: ResultHistory<WorkspaceHistory>
     tools: WorkspaceWriteToolSet
@@ -150,16 +151,19 @@ function historyResult<THistory extends { open(id: string): Promise<WorkspaceRev
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: WritableWorkspaceFacade<Name>): WritableWorkspaceHandle<Name>
 export function createWorkspaceHandle<Name extends WorkspaceLookupName>(facade: ReadonlyWorkspaceFacade<Name>): WorkspaceHandle<Name>
 export function createWorkspaceHandle(facade: ReadonlyWorkspaceFacade | WritableWorkspaceFacade): WorkspaceHandle | WritableWorkspaceHandle {
-  const { fs, history, tools, ...rest } = facade
-  const methods = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== "capabilities" && key !== "storeCapabilities"))
+  const { fs, history, tools } = facade
+  const methods = Object.fromEntries(Object.keys(facade)
+    .filter(key => key !== "fs" && key !== "history" && key !== "tools" && key !== "capabilities" && key !== "storeCapabilities")
+    .map(key => [key, facade[key as keyof typeof facade]]))
   // SAFETY: `resultMethods` maps the facade members one to one, so the handle has the shape of the facade with results.
   const handle = { ...resultMethods(methods), fs: resultMethods(fs), history: historyResult(history), tools } as WorkspaceHandle | WritableWorkspaceHandle
   if ("capabilities" in facade) {
+    Object.assign(handle, { loadCapabilities: () => workspaceResult(() => facade.capabilities()) })
     Object.defineProperty(handle, "capabilities", {
       enumerable: true,
       get() {
         const capabilities = "storeCapabilities" in facade ? facade.storeCapabilities : undefined
-        if (!capabilities) throw workspaceError("[vitehub] The Workspace Store is not known yet. Read `capabilities` after the first Workspace call, or pass `definition`.")
+        if (!capabilities) throw workspaceError("[vitehub] The Workspace Store is not known yet. Call `loadCapabilities()` before reading `capabilities`, or pass `definition`.")
         return capabilities
       },
     })
