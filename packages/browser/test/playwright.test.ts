@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
+import { ok, testCapabilities } from "./result.ts"
 
 import { playwright } from "../src/controllers/playwright.ts"
 import { createBrowser } from "../src/index.ts"
@@ -37,7 +38,7 @@ describe("playwright controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: true }), features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
       sessionId: "safe-id",
     })
     const complete = vi.fn()
@@ -61,8 +62,9 @@ describe("playwright controller", () => {
     browser.close.mockRejectedValueOnce(failure).mockImplementationOnce(() => new Promise<void>(resolve => { completeClose = resolve }))
     const providerClose = vi.fn()
     const controller = playwright({ chromium: { connectOverCDP: vi.fn(async () => browser) } as never })
-    const session = await createBrowser({
+    const session = await ok(createBrowser({
       driver: {
+        capabilities: testCapabilities({ liveHandoff: true }),
         features: { liveHandoff: true },
         isolation: "trusted-host",
         name: "local",
@@ -72,12 +74,12 @@ describe("playwright controller", () => {
           id: "provider-session",
         }),
       },
-    }).open()
-    const control = await session.attach(controller)
+    }).open())
+    const control = await ok(session.attach(controller))
 
     await expect(control.release()).rejects.toBe(failure)
     expect(session.inspect().state).toBe("controlled")
-    await expect(session.attach(controller)).rejects.toMatchObject({ code: "BROWSER_SESSION_STATE" })
+    await expect(ok(session.attach(controller))).rejects.toMatchObject({ code: "BROWSER_SESSION_STATE" })
     const first = control.release()
     const second = control.release()
     await vi.waitFor(() => expect(browser.close).toHaveBeenCalledTimes(2))
@@ -102,7 +104,7 @@ describe("playwright controller", () => {
       engine: "kitesurf",
       kind: "cloudflare-binding",
     }, {
-      driver: { features: { liveHandoff: false }, isolation: "provider", name: "cloudflare" },
+      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "provider", name: "cloudflare" },
       sessionId: "safe-id",
     })
 
@@ -123,6 +125,7 @@ describe("playwright controller", () => {
 
     const attached = await controller.attach(connection, {
       driver: {
+        capabilities: testCapabilities({ liveHandoff: true }),
         features: { liveHandoff: true },
         isolation: "trusted-host",
         name: "local",
@@ -161,6 +164,7 @@ describe("playwright controller", () => {
 
     const attached = await controller.attach(connection, {
       driver: {
+        capabilities: testCapabilities({ liveHandoff: true }),
         features: { liveHandoff: true },
         isolation: "provider",
         name: "cloudflare",
@@ -185,7 +189,7 @@ describe("playwright controller", () => {
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
     }, {
-      driver: { features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
+      driver: { capabilities: testCapabilities({ liveHandoff: true }), features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
       sessionId: "safe-id",
     })).rejects.toThrow("target lookup failed")
 
