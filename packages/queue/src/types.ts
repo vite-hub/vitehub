@@ -621,11 +621,19 @@ export interface QueueJobs {
 export interface QueueRegistry {}
 
 export type QueueName = Extract<keyof QueueRegistry, string>
-export type QueuePayload<TName extends QueueName> = QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
-  ? TInput
-  : QueueRegistry[TName] extends { run: (job: infer TJob) => unknown }
-    ? TJob extends QueueJob<infer TPayload> ? TPayload : never
-    : never
+type QueuePayloadMap = {
+  [TName in QueueName]: QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
+    ? TInput
+    : QueueRegistry[TName] extends { run: (job: infer TJob) => unknown }
+      ? TJob extends QueueJob<infer TPayload> ? TPayload : never
+      : never
+}
+
+/**
+ * The payload of a Queue. A union of names gives the union of their payloads, and a generic `TName` stays an indexed
+ * type, so `useQueue(topic).send(messages[topic])` needs no cast.
+ */
+export type QueuePayload<TName extends QueueName> = QueuePayloadMap[TName]
 
 export interface QueueDefinitionRegistry {
   [name: string]: () => Promise<{ default?: QueueDefinition } | QueueDefinition>

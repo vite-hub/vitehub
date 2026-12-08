@@ -117,6 +117,18 @@ declare module "../src/types.ts" {
   }
 }
 
+interface TopicMessages {
+  welcome: { email: string }
+  audit: { payload: string, region: string, id: string }
+}
+
+it("types useQueue() of a generic topic without a cast", async () => {
+  async function publish<TTopic extends keyof TopicMessages>(topic: TTopic, message: TopicMessages[TTopic]) {
+    return await useQueue(topic).send(message)
+  }
+  await publish("welcome", { email: "ada@example.test" })
+})
+
 it("checks dispatch against the selected Queue Definition", async () => {
   const client = useQueue("welcome")
   await client.send({ email: "ada@example.test" }, { delay: "1s" })
@@ -155,8 +167,9 @@ it("checks dispatch against the selected Queue Definition", async () => {
     await client.sendBatch([{ body: { count: 1 } }])
   }
   const selected: "welcome" | "audit" = Math.random() > 0.5 ? "welcome" : "audit"
-  // @ts-expect-error A union name cannot accept input valid for only one possible target.
-  await useQueue(selected).send({ email: "ada@example.test" })
+  expectTypeOf(useQueue(selected).send).parameter(0).toEqualTypeOf<{ email: string } | { payload: string, region: string, id: string }>()
+  // @ts-expect-error A payload that fits no queue of the union is refused.
+  await useQueue(selected).send({ count: 1 })
   // @ts-expect-error Missing definition name.
   useQueue("missing")
   const name: string = "external-name"

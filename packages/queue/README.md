@@ -287,7 +287,7 @@ const queue = useQueue("welcome-email")
 const [sendError] = await queue.send({ email: "ada@example.com" })
 ```
 
-`QueueRegistry` is the generated definition map. `QueuePayload<"welcome-email">` extracts a payload type. A missing name or wrong payload is a type error. Run Vite configuration or the Nuxt prepare step after you add a definition. For a standalone TypeScript host, you can extend `QueueRegistry` with `typeof import("./welcome.queue").default`.
+`QueueRegistry` is the generated definition map. `QueuePayload<"welcome-email">` extracts a payload type. `useQueue()` and `QueuePayload` also take a union of names, or a generic name, and type `send()` by the union of their payloads, so `useQueue(topic).send(messages[topic])` needs no cast. The union does not check that a payload belongs to the name you pass. A missing name or wrong payload is a type error. Run Vite configuration or the Nuxt prepare step after you add a definition. For a standalone TypeScript host, you can extend `QueueRegistry` with `typeof import("./welcome.queue").default`.
 
 For a name read from external input, check it against your own list before you call `useQueue()`. At runtime, `send()` throws `QUEUE_DEFINITION_NOT_FOUND` for an unknown name. ViteHub does not validate payload shape. Validate external data in your application.
 
