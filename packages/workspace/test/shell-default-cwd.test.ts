@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { createShellRuntime } from "@vite-hub/shell"
-import { createJustBashDriver } from "@vite-hub/shell/providers/just-bash"
-import { createReadonlyWorkspaceFs } from "@vite-hub/shell/workspace"
+import { useShell } from "@vite-hub/shell"
 import { defineWorkspace, useWorkspace } from "../src/index.ts"
 import { registerWorkspace } from "../src/test.ts"
 
@@ -17,16 +15,10 @@ describe("Workspace Shell working directory", () => {
     const workspace = useWorkspace(name, { mode: "write" })
     await workspace.fs.writeFile("notes.md", "root")
     await workspace.fs.writeFile("docs/notes.md", "nested")
-    const runtime = createShellRuntime({
-      driver: createJustBashDriver({
-        commands: ["pwd", "cat"],
-        cwd: driver,
-        fs: createReadonlyWorkspaceFs(workspace.fs),
-      }),
-    })
+    const shell = useShell({ workspace, commands: ["pwd", "cat"], cwd: driver })
 
-    await expect(runtime.exec("pwd", { cwd: exec })).resolves.toMatchObject({ cwd, exitCode: 0, stdout: `${cwd}\n` })
-    await expect(runtime.exec("cat notes.md", { cwd: exec })).resolves.toMatchObject({ cwd, exitCode: 0, stdout: content })
-    await expect(runtime.exec("cat /workspace/notes.md", { cwd: exec })).resolves.toMatchObject({ cwd, exitCode: 0, stdout: "root" })
+    await expect(shell.exec("pwd", { cwd: exec })).resolves.toMatchObject([undefined, { cwd, exitCode: 0, stdout: `${cwd}\n` }])
+    await expect(shell.exec("cat notes.md", { cwd: exec })).resolves.toMatchObject([undefined, { cwd, exitCode: 0, stdout: content }])
+    await expect(shell.exec("cat /workspace/notes.md", { cwd: exec })).resolves.toMatchObject([undefined, { cwd, exitCode: 0, stdout: "root" }])
   })
 })

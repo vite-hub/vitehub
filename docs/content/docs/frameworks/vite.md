@@ -81,7 +81,7 @@ You get `{"ok":true}`. The path `/` returns `404` until you add a page.
 
 ## Options
 
-To turn on KV, run `pnpm add @vite-hub/kv valibot`, then set `kv: true`. The route below uses Valibot to check the stored count.
+To turn on KV, run `pnpm add @vite-hub/kv`, then set `kv: true`:
 
 ```ts [vite.config.ts]
 import { defineConfig } from "vite"
@@ -102,15 +102,14 @@ Put server code in `server/`. Routes go in `server/api/` and `server/routes/`, a
 
 ```ts [server/api/visits.get.ts]
 import { defineEventHandler } from "nitro/h3"
-import { number } from "valibot"
 import { kv } from "vite-hub/kv"
 
-const visitCount = number()
-
 export default defineEventHandler(async () => {
-  const [readError, visits] = await kv.get("visits", { schema: visitCount })
+  const [readError, stored] = await kv.get("visits")
   if (readError) throw readError
-  const next = (visits ?? 0) + 1
+  const visits = stored ?? 0
+  if (typeof visits !== "number") throw new TypeError("Expected a visit count")
+  const next = visits + 1
   const [writeError] = await kv.set("visits", next)
   if (writeError) throw writeError
   return { visits: next }

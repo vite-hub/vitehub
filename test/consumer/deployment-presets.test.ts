@@ -298,7 +298,7 @@ it("loads the generated Schedule module and emits each Cloudflare cron once", as
     await writeFile(join(root, "index.html"), "<!doctype html><title>ViteHub</title>\n", "utf8")
     await writeFile(join(root, "server/schedules/cleanup.ts"), [
       'import { defineSchedule } from "vite-hub/schedule"',
-      `export default defineSchedule({ cron: ${JSON.stringify(cron)}, handler: () => undefined })`,
+      `export default defineSchedule({ cron: ${JSON.stringify(cron)}, run: () => undefined })`,
       "",
     ].join("\n"), "utf8")
 

@@ -40,46 +40,39 @@ pnpm add @vite-hub/shell @vite-hub/workspace
 
 ```ts
 // server/tasks/search-docs.ts
-import { createShellRuntime } from "@vite-hub/shell";
-import { createJustBashDriver } from "@vite-hub/shell/providers/just-bash";
-import { createReadonlyWorkspaceFs, workspaceMountPoint } from "@vite-hub/shell/workspace";
+import { useShell } from "@vite-hub/shell";
 import { useWorkspace } from "@vite-hub/workspace";
 
 export async function searchDocs() {
-  const workspace = useWorkspace("docs");
-  const shell = createShellRuntime({
-    policy: {
-      maxOutputLength: 10_000,
-      maxShellCalls: 1,
-      timeout: 30_000,
-    },
-    driver: createJustBashDriver({
-      commands: ["cat", "ls", "pwd", "rg"],
-      cwd: workspaceMountPoint,
-      fs: createReadonlyWorkspaceFs(workspace.fs),
-    }),
+  const shell = useShell({
+    workspace: useWorkspace("docs"),
+    commands: ["cat", "ls", "pwd", "rg"],
+    policy: { maxOutputLength: 10_000, maxShellCalls: 1, timeout: "30s" },
   });
 
-  return shell.exec("rg auth .", { cwd: workspaceMountPoint });
+  const [error, observation] = await shell.exec("rg auth .");
+  if (error) throw error;
+  return observation;
 }
 ```
 
-`shell.exec()` creates a short-lived Shell Session and returns a Shell Observation with `event`, `exitCode`, `stdout`, and `stderr`. The driver above has no network access, background processes, or interactive processes, and its Workspace filesystem cannot write.
+`shell.exec()` returns `[error, observation]`. The observation has `event`, `exitCode`, `stdout`, and `stderr`. A non-zero exit code is an observation, not an error. This Shell has no network access, background processes, or interactive processes, and it cannot write to the Workspace. Pass `mode: "write"` with a writable Workspace to allow writes. Read `shell.capabilities` for what it can do, and call `shell.close()` when you are done.
 
 For writable access, pass `useWorkspace(name, { mode: "write" }).fs` directly to `createWritableWorkspaceFs()`. The adapter accepts Workspace writes that return revision receipts. Its `writeFile()` and `appendFile()` methods wait for the write and return `void`.
 
 ## Drivers and boundaries
 
 - `@vite-hub/shell/providers/just-bash` runs selected commands in `just-bash` against a supplied filesystem adapter.
+- `sandboxShell(useSandbox())` runs each command with `sh -c` in a Sandbox. It takes any `CommandRunner` from `@vite-hub/runtime/execution`.
 - A custom `ShellDriver` declares its boundary and implements execution for another host.
 
-Custom drivers can return Shell Processes as class instances. Sessions read the process ID, command, and working directory from the driver handle when inspected. These public metadata fields are readonly. A failed metadata read does not prevent process cleanup.
+Custom drivers can return Shell Processes as class instances. A Shell reads the process ID, command, and working directory from the driver handle when inspected. These public metadata fields are readonly. A failed metadata read does not prevent process cleanup.
 
 Shell policy can bound calls, processes, output size, and timeouts. A declared boundary describes the driver contract; it is not proof of operating-system isolation. Use [Sandbox](https://vitehub.dev/docs/sandbox) when work needs provider-managed isolation.
 
 `runtime.boundary.execution` and `runtime.boundary.resources` expose the driver's execution model and resource controls. The Just Bash driver runs in a virtual in-process filesystem and truncates completed output before it creates a Shell Observation. It buffers the full result first, so this is not an execution memory limit. Pass an `AbortSignal` to `exec()` to cancel the command and any controlled Source request it starts.
 
-Custom drivers can return Shell Observations as class instances. Sessions preserve every declared observation field, including fields exposed through getters.
+Custom drivers can return Shell Observations as class instances. A Shell preserves every declared observation field, including fields exposed through getters.
 
 The Workspace filesystem has a virtual root at `/workspace`. Root existence checks return true. On a writable filesystem, recursive directory creation at the root succeeds without changing the Workspace. Creating the root without `recursive` fails because it already exists. `/dev/null` is the only path outside `/workspace` that commands can use: reads return nothing, writes are discarded on read-only and writable filesystems, and directory operations on it are rejected.
 

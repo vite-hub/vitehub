@@ -59,4 +59,24 @@ export interface RenamedMethod {
   to: string
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod
+/** A method of a context object that no longer exists, such as `browser.run()` in a Browser Definition. `receiver` is a field of the second parameter of the `handler` that `definition` takes. */
+export interface RemovedMethod {
+  kind: "removed-method"
+  module: string
+  definition: string
+  receiver: string
+  name: string
+  fix: string
+}
+
+export interface ContextField {
+  kind: "context-field"
+  module: string
+  call: string
+  option: string
+  from: string
+  to?: string
+  fix: string
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | ContextField | RemovedMethod

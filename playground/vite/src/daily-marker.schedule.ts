@@ -9,7 +9,7 @@ declare global {
 
 export default defineSchedule({
   cron: "* * * * *",
-  handler: async ({ id, scheduledAt }) => {
+  run: async ({ id, scheduledAt }) => {
     const marker = {
       id,
       provider: resolveScheduleMarkerProvider(),

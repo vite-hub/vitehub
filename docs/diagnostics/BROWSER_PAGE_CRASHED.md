@@ -7,25 +7,25 @@ A page step, such as `page.goto()`, `page.evaluate()`, `page.addStyle()`, or `pa
 
 ## Why it happens
 
-- On Cloudflare, the default Kitesurf engine cannot run some pages, such as pages with heavy scripts. Kitesurf stops the page and answers each command with `session is dead`. The message gives the reason from Kitesurf, such as `page engine crashed (Maximum call stack size exceeded)`.
+- On Cloudflare, a session without `require` uses Kitesurf. Kitesurf cannot run some pages, such as pages with heavy scripts. Kitesurf stops the page and answers each command with `session is dead`. The message gives the reason from Kitesurf, such as `page engine crashed (Maximum call stack size exceeded)`.
 - On Chromium, the page process crashed, for example because it ran out of memory.
 
 ## Fix it
 
-On Cloudflare, use Chromium on Browser Run:
+On Cloudflare, open the session with full Chromium on Browser Run:
 
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
+```ts [server/browsers/heavy-page.ts]
+import { defineBrowser } from 'vite-hub/browser'
 
-export default defineConfig({
-  plugins: [vitehub({
-    host: 'cloudflare',
-    browser: { engine: 'chromium' },
-  })],
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    const { page } = await browser.open({ require: ['fullChromium'] })
+    await page.goto(input.url)
+    return await page.content()
+  },
 })
 ```
 
-With `engine: 'chromium'`, install `@cloudflare/playwright` and `playwright-core`. See [Configure Browser](/docs/browser/configure).
+A Chromium session needs `@cloudflare/playwright` and `playwright-core`. See [Configure Browser](/docs/browser/configure#ask-for-what-a-session-needs).
 
 On Chromium, open the page again in a new Browser Session. If the same page crashes each time, check its memory use.

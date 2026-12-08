@@ -10,13 +10,16 @@ import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 import { expect, it, vi } from "vitest"
 
 import { createDefaultCloudflareOutputRoot } from "@vite-hub/internal/build/deployment-output"
-import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
+import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
+import { collectViteHubDefinitionInspectors, collectViteHubResourceSummaries } from "@vite-hub/internal/inspect"
 
 import { createCloudflareWorkflowNitroConfig } from "../src/internal/vite-build.ts"
 import { workflowRuntimeModule } from "../src/internal/runtime-modules.ts"
+import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
 import { hubWorkflow } from "../src/vite.ts"
 import { nitroOrderPlugins } from "../../vite-hub/src/nitro-order.ts"
 import type { WorkflowOptions } from "../src/types.ts"
+import type { WorkflowContributingPlugin } from "../src/contributions.ts"
 import { useWorkflow } from "../src/runtime/client.ts"
 import * as workflowState from "../src/runtime/state.ts"
 
@@ -224,6 +227,40 @@ async function runConfigHook(config: UserConfig & { nitro?: Record<string, unkno
   }, "build")
   return nitro
 }
+
+it("passes split Vite and project roots to Workflow factories in Nitro and inspection", async () => {
+  const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-workflow-nitro-split-root-"))
+  const root = join(projectRoot, "frontend")
+  const module = join(projectRoot, "tick.mjs")
+  const name = "fixture/tick"
+  const binding = getCloudflareWorkflowBindingName(name)
+  const workflow = hubWorkflow({ driver: "cloudflare" }, { hosting: "cloudflare-module" })
+  const contributor: Plugin & WorkflowContributingPlugin = {
+    name: "fixture-package",
+    vitehub: { workflows: context => context.root === root && context.projectRoot === projectRoot ? [{ name, definition: { module } }] : [] },
+  }
+  const config = {
+    configFile: false as const,
+    logLevel: "silent" as const,
+    nitro: {},
+    plugins: [workflow, contributor, { name: "nitro:init", config() {} }, nitroOrderPlugins()],
+    root,
+    [VITEHUB_PROJECT_ROOT]: projectRoot,
+  }
+  try {
+    await mkdir(root)
+    await writeFile(module, "export default { run: async () => 'tick' }\n")
+    const resolved = await resolveConfig(config, "build")
+    expect(Reflect.get(resolved, "nitro")).toMatchObject({ cloudflare: { wrangler: { workflows: [{ binding }] } } })
+    expect(await readFile(join(projectRoot, ".vitehub", "workflow", "registry.mjs"), "utf8")).toContain(JSON.stringify(name))
+    const [inspector] = await collectViteHubDefinitionInspectors([workflow])
+    expect(await inspector!.list()).toMatchObject([{ name }])
+    expect(await collectViteHubResourceSummaries([workflow])).toMatchObject([{ binding }])
+  }
+  finally {
+    await rm(projectRoot, { recursive: true, force: true })
+  }
+})
 
 async function runProviderOutput(config: ResolvedConfig) {
   const plugin = config.plugins.find(plugin => plugin.name === "@vite-hub/workflow/vite")!

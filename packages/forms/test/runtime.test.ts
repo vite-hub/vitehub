@@ -119,9 +119,17 @@ describe("hubForms without a Database", () => {
 describe("hubForms with a Database", () => {
   const tables = (files: Record<string, string>) => hubForms({ database: true }).vitehub.databases({ projectRoot: app(files) })
 
-  it("adds the submissions table only when a form stores submissions", () => {
-    expect(tables({ "server/forms/notify.ts": notifying })).toEqual([])
-    expect(tables({ "server/forms/contact.ts": storing, "server/forms/notify.ts": notifying })).toMatchObject([{ name: "forms", tables: { formSubmissions: "vitehub_form_submissions" } }])
+  it("adds the submissions table only when a form stores submissions", async () => {
+    expect(await tables({ "server/forms/notify.ts": notifying })).toEqual([])
+    expect(await tables({ "server/forms/contact.ts": storing, "server/forms/notify.ts": notifying })).toMatchObject([{ name: "forms", dialect: "sqlite", definition: { export: "formsSchema" }, tables: { formSubmissions: "vitehub_form_submissions" } }])
+  })
+
+  it("adds the Postgres table to a Postgres default Database", async () => {
+    const files = {
+      "server/forms/contact.ts": storing,
+      "server/databases/default.ts": "import { defineDatabase } from '@vite-hub/database'\nexport default defineDatabase({ dialect: 'postgresql', schema: {} })\n",
+    }
+    expect(await tables(files)).toMatchObject([{ name: "forms", dialect: "postgresql", definition: { export: "formsPostgresSchema" } }])
   })
 })
 
@@ -156,7 +164,7 @@ describe("createFormsHandler", () => {
       calls.push([name, options])
       const used = (counts.get(options.key) ?? 0) + 1
       counts.set(options.key, used)
-      return [undefined, used <= options.limit ? { allowed: true } : { allowed: false, reason: "limited", retryAfter: 30 }]
+      return used <= options.limit ? [undefined, {}] : [{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 30 } }, undefined]
     }
     const one = createFormsHandler({ forms: { contact }, memory: true, rateLimit, context: () => ({ runtime: { clientAddress: "1.1.1.1" } }) })
     const two = createFormsHandler({ forms: { contact }, memory: true, rateLimit, context: () => ({ runtime: { clientAddress: "1.1.1.1" } }) })
@@ -183,7 +191,7 @@ describe("createFormsHandler", () => {
   it("counts in memory and logs when the shared Rate Limit does not answer", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     onTestFinished(() => error.mockRestore())
-    const rateLimit: FormsSharedRateLimit = async () => [undefined, { allowed: false, reason: "unavailable", cause: new Error("KV down") }]
+    const rateLimit: FormsSharedRateLimit = async () => [new Error("KV down"), undefined]
     const handler = createFormsHandler({ forms: { contact }, memory: true, rateLimit, context: () => ({ runtime: { clientAddress: "3.3.3.3" } }) })
     expect((await handler.fetch(post("contact").request)).status).toBe(201)
     expect((await handler.fetch(post("contact").request)).status).toBe(201)
@@ -251,15 +259,15 @@ describe("createFormsHandler", () => {
     expect(await inbox.list()).toEqual([undefined, []])
   })
 
-  it("does not run SQLite Forms queries on a Postgres Database when storage is disabled", async () => {
-    const query = vi.fn(async () => { throw new Error("Unexpected Forms query") })
+  it("reads historical submissions from a Postgres Database when storage is disabled, and tolerates a missing table", async () => {
+    const query = vi.fn(async () => { throw new Error("relation \"vitehub_form_submissions\" does not exist") })
     const db = postgresProxy(query)
     const app = {}
     createFormsHandler({ forms: { contact: unstored }, useDatabase: () => ({ db: db as unknown as FormsDatabase }) }).registerUserData(app)
 
     expect(await installedForms()!.inbox.list()).toEqual([undefined, []])
     await expect(viteHubUserData(app)[0]!.delete("user-1")).resolves.toBeUndefined()
-    expect(query).not.toHaveBeenCalled()
+    expect(query).toHaveBeenCalled()
   })
 
   it("refuses `authorize: true` in an app without Auth", () => {

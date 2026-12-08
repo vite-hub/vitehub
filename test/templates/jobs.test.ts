@@ -86,7 +86,7 @@ it("stores every batch member before the first queue delivery", async () => {
     expect(writes).toContainEqual({ id: runId, trigger: "schedule", batch })
     return []
   })
-  await expect(nightly.handler({ scheduledAt, id: "nightly-review", idempotencyKey: `schedule:nightly-review:${batch}`, waitUntil: vi.fn() })).resolves.toEqual({ batch, repositories: 2 })
+  await expect(nightly.run({ attempt: 1, id: `srun_static_nightly-review_${batch}`, payload: undefined, scheduledAt, signal: new AbortController().signal, waitUntil: vi.fn() })).resolves.toEqual({ batch, repositories: 2 })
   expect(send.mock.calls).toEqual([["review", { runId: "run-early" }], ["review", { runId: "run-late" }]])
 })
 

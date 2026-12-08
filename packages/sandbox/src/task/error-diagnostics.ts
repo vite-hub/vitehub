@@ -180,6 +180,10 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`sandboxTask.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`.`,
     },
+    SANDBOX_TASK_RUN_OPTIONS_VALIDATION: {
+      why: "A Sandbox Task cannot restore a snapshot and reuse a named Sandbox in the same run.",
+      fix: "Pass either `sandboxId` to reuse a named Sandbox or `snapshot` to start a new one.",
+    },
     SANDBOX_TASK_SIZE_INVALID: {
       why: ({ key, value }: { key: string, value: string }) => `[vitehub] Sandbox Task option ${key} must be a positive number${key === 'maxInstances' ? ' and a whole number' : ''}. Received ${value}.`,
       fix: "Set `cpu` to a number of vCPUs, such as `2` or `0.5`, `memory` to a number of MiB, such as `4096`, and `maxInstances` to a whole number, such as `20`.",

@@ -36,6 +36,7 @@ export default defineConfig({
       "src/internal/host-toolchain.ts",
       "src/internal/vercel.ts",
       "src/task/index.ts",
+      "src/task/capabilities.ts",
       "src/task/vite.ts",
       "src/vite.ts",
       "src/task/runtime/empty-registry.ts",

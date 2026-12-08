@@ -83,7 +83,7 @@ describe("nuxt-cron migration safety", () => {
   it.each(["daily.js", "daily.mjs", "daily.cjs", "daily.cts", "daily.mts", "daily.tsx", "daily.jsx", "daily/index.ts"])("preserves an existing Schedule named daily in %s", async (file) => {
     const cwd = await createApp('export default defineNuxtConfig({ modules: ["nuxt-cron"] })', { "daily.ts": dailyJob, "independent.ts": dailyJob })
     const existing = join(cwd, "server/schedules", file)
-    const schedule = 'export default defineSchedule({ cron: "0 * * * *", handler: () => {} })\n'
+    const schedule = 'export default defineSchedule({ cron: "0 * * * *", run: () => {} })\n'
     await mkdir(dirname(existing), { recursive: true })
     await writeFile(existing, schedule)
 

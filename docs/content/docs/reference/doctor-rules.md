@@ -162,7 +162,7 @@ The rule checks Vue components and, in Nuxt, files in `app/components`, `app/com
 
 - `#vitehub/env/server` and `#vitehub/auth/server`
 - every `vite-hub` or `@vite-hub/*` path with a `server` segment, for example `vite-hub/env/server` and `vite-hub/agent/server/github`
-- package entries that load server runtime code, such as generated registries, Node.js built-ins, or `process.env`: `agent`, `agent/capabilities`, `agent/channels`, `agent/mcp`, `blob`, `browser` and its subpaths, `channels`, `comments`, `content`, `database`, `email`, `env` and its server subpaths, `forge`, `gateways`, `kv`, `markdown-template/file`, `queue`, `rate-limit`, `sandbox`, `sandbox/ssh`, `sandbox/task`, `schedule`, `schedule/runtime` and its subpaths, `workflow`, `workspace`, and `workspace/runtime`
+- package entries that load server runtime code, such as generated registries, Node.js built-ins, or `process.env`: `agent`, `agent/capabilities`, `agent/channels`, `agent/mcp`, `blob`, `browser` and its subpaths, `channels`, `comments`, `content`, `database`, `email`, `env` and its server subpaths, `forge`, `gateways`, `kv`, `markdown-template/file`, `queue`, `rate-limit`, `sandbox`, `sandbox/ssh`, `sandbox/task`, `schedule`, `schedule/os`, `workflow`, `workspace`, and `workspace/runtime`
 
 Each name follows `vite-hub/` or `@vite-hub/`. Browser entries such as `vite-hub/agent/vue`, `vite-hub/blob/vue`, `vite-hub/blob/client`, and `vite-hub/realtime/vue` are allowed.
 
@@ -198,7 +198,7 @@ The rule checks these calls:
 - `email.send()` from `vite-hub/email`
 - `send()` and `sendBatch()` of a handle from `useQueue()`, also when the code awaits the handle
 - The methods of `useWorkflow()` from `vite-hub/workflow` except `defer()`, such as `start()`, `get()`, and `sendEvent()`
-- `runSchedule()` from `vite-hub/schedule`
+- The methods of `useSchedule()` from `vite-hub/schedule`, such as `run()` and `start()`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
 - `callMcpTool()` from `vite-hub/agent/mcp`
 - `enqueueChannelTask()` and `cancelChannelTask()` from `vite-hub/agent/server`
@@ -467,9 +467,9 @@ export default defineEventHandler(async (event) => {
 
 ## VHUB0008
 
-**Check `decision.allowed` from a Rate Limit.** Rule `vitehub/check-rate-limit-decision`.
+**Check the error of a Rate Limit result.** Rule `vitehub/check-rate-limit-decision`.
 
-`checkRateLimit()` uses a token and returns an `[error, decision]` Result. The `consume()` method of a limiter from `createRateLimiter()` returns a decision object. They do not stop the request. A Result and a decision object are always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
+`checkRateLimit()` and the `consume()` method of a limiter from `createRateLimiter()` use a token and return an `[error, decision]` Result. They do not stop the request. A Result is always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
 
 ```ts [server/api/og.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -487,8 +487,8 @@ import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
   // Valid
-  const [error, decision] = await checkRateLimit(event, 'og', { limit: 10, window: '1m' })
-  if (error || !decision.allowed) return
+  const [error] = await checkRateLimit(event, 'og', { limit: 10, window: '1m' })
+  if (error) return
 })
 ```
 
@@ -616,7 +616,7 @@ Read [Blob server API](/docs/blob/server-api#use-with-other-schema-libraries).
 
 A Runtime Helper gets a literal name that matches no discovered Definition. The call fails only when it runs, for example with `QUEUE_DEFINITION_NOT_FOUND`.
 
-The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `useSandboxTask()`, `runSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
+The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `useSandboxTask()`, `useSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
 
 ```ts [server/utils/signup.ts] fails=TS2345
 import { useQueue } from 'vite-hub/queue'
@@ -677,14 +677,14 @@ The rule does not report a module that a discovered file re-exports, as in `expo
 // Invalid: ViteHub does not scan server/utils/.
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 ```ts [server/schedules/report.ts] fragment
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 An Agent can extend an Agent from any file, so the rule checks `defineAgent()` only under `agents/` or in `.agent.ts` files. [Definition discovery](/docs/development/definition-discovery) lists each convention.
@@ -773,7 +773,7 @@ const queue = useQueue('welcome-email')
 const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
-The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `runSchedule()`, `runBrowser()`, `useSandboxTask().run()`, `runAgent()`, and `streamAgent()`.
+The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `useSchedule().run()`, `runBrowser()`, `useSandboxTask().run()`, `runAgent()`, and `streamAgent()`.
 
 ## VHUB0020
 
@@ -809,25 +809,25 @@ It does not report names such as `MON`, or a cron that sets both day fields. The
 import { defineSchedule } from 'vite-hub/schedule'
 
 // Invalid: the hour 24 is outside 0-23.
-export default defineSchedule({ cron: '0 24 * * 1', handler })
+export default defineSchedule({ cron: '0 24 * * 1', run })
 
 // Valid
-export default defineSchedule({ cron: '0 8 * * 1', handler })
+export default defineSchedule({ cron: '0 8 * * 1', run })
 ```
 
 ## VHUB0022
 
 **Run by name only Schedules that allow manual runs.** Rule `vitehub/manual-schedule-run`.
 
-`runSchedule(name)` from `vite-hub/schedule` runs Static Schedule Definitions. A Static Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
+`useSchedule(name).run()` from `vite-hub/schedule` runs a Schedule Definition now. A Schedule with `manual: false` returns `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { runSchedule } from 'vite-hub/schedule'
+import { useSchedule } from 'vite-hub/schedule'
 
 // Invalid: server/schedules/report.ts sets manual: false.
 export default defineEventHandler(async () => {
-  const [error, run] = await runSchedule('report')
+  const [error, run] = await useSchedule('report').run()
   if (error) throw error
   return run
 })
@@ -837,7 +837,7 @@ export default defineEventHandler(async () => {
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 ## VHUB0023
@@ -1085,6 +1085,7 @@ Code uses a ViteHub API that a release removed or renamed:
 | `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
 | `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
 | `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
+| `vite-hub/schedule/runtime`, `/kv`, `/process`, and `@vite-hub/schedule/runtime`, `/kv`, `/process`, `/static` | `useSchedule(name)` from `vite-hub/schedule` |
 | `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
 | `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
 | `#vitehub/env/server` | `vite-hub/env`. |

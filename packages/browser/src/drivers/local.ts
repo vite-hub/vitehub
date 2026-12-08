@@ -6,7 +6,9 @@ import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 
 import { isPlainObject } from "@vite-hub/internal/object"
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime"
+import { localBrowserCapabilities } from "../internal/capabilities.ts"
 import { confirmLocalExtensions } from "../internal/local-extensions.ts"
 import { browserProviderError } from "../errors.ts"
 
@@ -25,7 +27,8 @@ export interface LocalBrowserOptions {
    * Ubuntu 23.10+ without unprivileged user namespaces. A root process always runs without it, because Chromium refuses it.
    */
   sandbox?: boolean
-  startupTimeout?: number
+  /** How long Chromium may take to start, such as `"30s"`. Default `"15s"`. */
+  startupTimeout?: Duration
 }
 
 type Platform = "darwin" | "linux" | "win32"
@@ -289,11 +292,12 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
   if (options?.executablePath !== undefined && (!options.executablePath || !isString(options.executablePath))) {
     throw browserErrorDiagnostics.BROWSER_R0007({ message: "[vitehub:browser] localBrowser() executablePath must be a non-empty string." })
   }
-  const startupTimeout = options.startupTimeout ?? 15_000
+  const startupTimeout = options.startupTimeout === undefined ? 15_000 : parseDuration(options.startupTimeout, "startupTimeout")
   if (!Number.isFinite(startupTimeout) || startupTimeout <= 0 || startupTimeout > 2_147_483_647) {
     throw browserErrorDiagnostics.BROWSER_R0008({ message: "[vitehub:browser] localBrowser() startupTimeout must be greater than zero and no greater than 2147483647ms." })
   }
   const driver: BrowserDriver<CDPBrowserConnection> = {
+    capabilities: localBrowserCapabilities,
     features: {
       extensions: true,
       liveHandoff: true,

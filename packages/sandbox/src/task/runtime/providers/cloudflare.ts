@@ -1,5 +1,5 @@
 import type { CloudflareSandboxOptions } from '../../../cloudflare.ts'
-import { cloudflareCapabilities } from '../../../capabilities.ts'
+import { cloudflareTaskCapabilities } from '../../capabilities.ts'
 import { checkCloudflareSandbox } from '../../../cloudflare.ts'
 import { resolveCloudflareSandbox } from '../../../internal/cloudflare.ts'
 import { parseDuration } from '@vite-hub/runtime/duration'
@@ -27,7 +27,7 @@ export async function resolveCloudflareTaskSandbox(options: SandboxTaskOptions) 
   }
 
   return {
-    capabilities: cloudflareCapabilities,
+    capabilities: cloudflareTaskCapabilities,
     check: async (signal?: AbortSignal) => await checkCloudflareSandbox(namespace as CloudflareSandboxOptions['namespace'], {
       sandboxId: options.provider.sandboxId,
       normalizeId: options.provider.normalizeId,

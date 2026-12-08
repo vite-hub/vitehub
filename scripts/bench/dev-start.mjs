@@ -60,7 +60,7 @@ const kinds = [
   },
   {
     dir: "schedules",
-    source: index => `import { defineSchedule } from "vite-hub/schedule"\n\nexport default defineSchedule({\n  cron: "${index % 60} * * * *",\n  handler: () => ({ marker: "schedule-${index}" }),\n})\n`,
+    source: index => `import { defineSchedule } from "vite-hub/schedule"\n\nexport default defineSchedule({\n  cron: "${index % 60} * * * *",\n  run: () => ({ marker: "schedule-${index}" }),\n})\n`,
   },
   {
     dir: "queues",

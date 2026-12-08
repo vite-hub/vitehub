@@ -227,6 +227,13 @@ describe("docs product navigation", () => {
     expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]).toBeUndefined();
   });
 
+  it("redirects the old Nitro guide and its raw Markdown", () => {
+    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts/nitro-unjs"]?.redirect.to)
+      .toBe("/docs/frameworks/nitro");
+    expect(workerRawMarkdownRedirects.get("/raw/docs/frameworks-hosts/nitro-unjs.md"))
+      .toBe("/raw/docs/frameworks/nitro.md");
+  });
+
   it("preserves old Choices diagnostic and CLI bookmarks", () => {
     const routeRules = createDocsRedirectRouteRules();
     expect(routeRules["/docs/decisions/diagnostics"]?.redirect.to).toBe("/docs/choices/diagnostics");

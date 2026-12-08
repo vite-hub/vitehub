@@ -3,13 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   isBrowserAvailable,
-  runBrowserAction,
   runBrowserContent,
+  useBrowser,
 } from "../src/actions.ts"
 
 import type { BrowserAvailability } from "../src/types.ts"
 
-const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "chromium", host: "cloudflare" }))
+const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, host: "cloudflare" }))
 const availability = vi.hoisted(() => ({ current: { available: true } as BrowserAvailability }))
 vi.mock("#vitehub/browser/runtime", async () => ({ default: runtimeConfig, loadCloudflarePlaywright: undefined, loadHostDriver: async () => (await import("../src/internal/host-driver.ts")).hostBrowserDriver }))
 vi.mock("#vitehub/browser/availability", () => ({
@@ -28,37 +28,60 @@ afterEach(() => {
 })
 
 describe("Browser Run actions", () => {
-  it.each(["local", "cdp"])("rejects Markdown on the %s driver instead of returning HTML", async (driver) => {
+  it.each(["local", "cdp"])("refuses json on the %s driver with its capabilities", async (driver) => {
     runtimeConfig.driver = driver
-    await expect(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqual([
-      expect.objectContaining({
-        code: "BROWSER_CONTENT_FAILED",
-        cause: expect.objectContaining({ code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" }),
-      }),
-      undefined,
-    ])
+    const [error, data] = await useBrowser().json({ prompt: "Read the title", url: "https://example.com" })
+    expect(data).toBeUndefined()
+    expect(error).toMatchObject({
+      code: "BROWSER_OPERATION_UNSUPPORTED",
+      data: { driver, operation: "actions", reason: expect.stringContaining("Browser Run") },
+      status: 501,
+    })
+    expect(useBrowser().capabilities?.actions).toEqual(["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"])
   })
 
-  it.each(["waitForSelector", "authenticate", "rejectRequestPattern"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
+  it("reports the CDP capabilities when BROWSER_CDP_URL replaces the local driver", () => {
+    runtimeConfig.driver = "local"
+    expect(useBrowser().capabilities?.liveHandoff).toBe(true)
+    vi.stubEnv("BROWSER_CDP_URL", "ws://127.0.0.1:9222")
+    expect(useBrowser().capabilities?.liveHandoff).toBe(false)
+  })
+
+  it("has the capabilities of the Cloudflare driver on Cloudflare", () => {
+    expect(useBrowser().capabilities).toMatchObject({ actions: expect.arrayContaining(["markdown", "pdf"]), liveHandoff: true })
+  })
+
+  it.each(["authenticate", "rejectRequestPattern", "gotoOptions"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
     runtimeConfig.driver = "local"
     const [error] = await runBrowserContent({ url: "https://example.com", [key]: {} })
     expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
   })
 
+  it.each([
+    ["viewport", { width: 800, height: 600, deviceScaleFactor: 2 }],
+    ["elements", [{ selector: "h1", timeout: 100 }]],
+  ])("rejects a Browser Run key inside the portable %s option", async (key, value) => {
+    runtimeConfig.driver = "local"
+    const [error] = await useBrowser().scrape({ url: "https://example.com", elements: [{ selector: "h1" }], [key]: value })
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" } })
+  })
+
   it("keeps actionable setup diagnostics in action errors", async () => {
     vi.stubEnv("BROWSER_CDP_URL", "")
     runtimeConfig.driver = "cdp"
-    const screenshot = await runBrowserAction("screenshot", "https://example.com")
-    await expect(screenshot.json()).resolves.toMatchObject({ error: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
-    const content = await runBrowserAction("content", "https://example.com")
-    await expect(content.json()).resolves.toMatchObject({ error: { code: "BROWSER_CDP_URL_REQUIRED", details: { fix: expect.stringContaining("BROWSER_CDP_URL") } } })
+    const [screenshotError, screenshot] = await useBrowser().screenshot("https://example.com")
+    expect(screenshot).toBeUndefined()
+    expect(screenshotError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED" } })
+    const [contentError] = await useBrowser().content("https://example.com")
+    expect(contentError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED", details: { fix: expect.stringContaining("BROWSER_CDP_URL") } } })
     const [error] = await runBrowserContent("https://example.com")
     expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED" } })
   })
   it("rejects actions when Browser is not configured", async () => {
     runtimeConfig.driver = undefined
-    const response = await runBrowserAction("content", "https://example.com")
-    expect(response.status).toBe(500)
+    const [error, html] = await useBrowser().content("https://example.com")
+    expect(html).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_UNAVAILABLE" } })
   })
 
   it("names the preset and the fix when the build does not enable Browser", async () => {
@@ -70,10 +93,10 @@ describe("Browser Run actions", () => {
     }
     expect(isBrowserAvailable()).toBe(false)
 
-    const response = await runBrowserAction("content", "https://example.com")
-    expect(response.status).toBe(500)
-    await expect(response.json()).resolves.toEqual({
-      error: {
+    const [error] = await useBrowser().pdf("https://example.com")
+    expect(error).toMatchObject({
+      code: "BROWSER_CONTENT_FAILED",
+      cause: {
         code: "BROWSER_UNAVAILABLE",
         message: "[vitehub:browser] Browser is not available on the netlify host. Netlify has no built-in Browser Provider. Deploy with the Cloudflare, Node, or Vercel host and set `browser: true` in vitehub().",
         details: {
@@ -162,9 +185,9 @@ describe("Browser Run actions", () => {
     const quickAction = vi.fn(async () => new Response("unexpected"))
     runtime.__env__ = Object.create({ BROWSER: { quickAction } })
 
-    const response = await runBrowserAction("content", "https://example.com")
+    const [error] = await useBrowser().content("https://example.com")
 
-    expect(response.status).toBe(500)
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_BINDING_MISSING" } })
     expect(quickAction).not.toHaveBeenCalled()
   })
 
@@ -174,22 +197,73 @@ describe("Browser Run actions", () => {
     const quickAction = vi.fn(async () => new Response("complete"))
     runtime.__env__ = { BROWSER: { quickAction } }
 
-    const response = await runBrowserAction("content", input)
-
-    expect(response.status).toBe(200)
+    await expect(useBrowser().content(input)).resolves.toEqual([undefined, "complete"])
     expect(quickAction).toHaveBeenCalledWith("content", input)
   })
 
-  it("returns raw quick action responses for binary actions", async () => {
-    const response = new Response(new Uint8Array([1, 2, 3]), {
-      headers: { "content-type": "image/png" },
-    })
-    const binding = { quickAction: vi.fn(async () => response) }
-    runtime.__env__ = { BROWSER: binding }
+  it.each(["screenshot", "pdf"] as const)("returns the bytes of the %s action", async (action) => {
+    const quickAction = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }))
+    runtime.__env__ = { BROWSER: { quickAction } }
 
-    const result = await runBrowserAction("screenshot", { url: "https://example.com" })
-    expect(result).toBe(response)
-    expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    const [error, bytes] = await useBrowser()[action]({ url: "https://example.com" })
+    expect(error).toBeUndefined()
+    expect(bytes).toEqual(new Uint8Array([1, 2, 3]))
+    expect(quickAction).toHaveBeenCalledWith(action, { url: "https://example.com" })
+  })
+
+  it("decodes a base64 screenshot to image bytes", async () => {
+    const quickAction = vi.fn(async () => new Response("data:image/png;base64,AQID", { headers: { "content-type": "text/plain" } }))
+    runtime.__env__ = { BROWSER: { quickAction } }
+    const input = { url: "https://example.com", screenshotOptions: { encoding: "base64" } }
+
+    const [error, bytes] = await useBrowser().screenshot(input)
+    expect(error).toBeUndefined()
+    expect(bytes).toEqual(new Uint8Array([1, 2, 3]))
+    expect(quickAction).toHaveBeenCalledWith("screenshot", input)
+  })
+
+  it("returns an error tuple when the encoded screenshot cannot be decoded", async () => {
+    runtime.__env__ = { BROWSER: { quickAction: async () => new Response("data:image/png;base64,!") } }
+    const input = { url: "https://example.com", screenshotOptions: { encoding: "base64" } }
+
+    await expect(useBrowser().screenshot(input)).resolves.toEqual([
+      expect.objectContaining({ code: "BROWSER_CONTENT_FAILED", cause: expect.objectContaining({ name: "InvalidCharacterError" }) }),
+      undefined,
+    ])
+  })
+
+  it("returns the result of a JSON action as data", async () => {
+    const quickAction = vi.fn(async () => Response.json({ success: true, result: ["https://example.com/a", "https://example.com/b"] }))
+    runtime.__env__ = { BROWSER: { quickAction } }
+
+    await expect(useBrowser().links("https://example.com")).resolves.toEqual([undefined, ["https://example.com/a", "https://example.com/b"]])
+    expect(quickAction).toHaveBeenCalledWith("links", { url: "https://example.com" })
+  })
+
+  it("returns the root node of the Browser Run accessibility tree, or null when no node matches", async () => {
+    const node = { role: "RootWebArea", name: "Example", children: [{ role: "heading", name: "Hello" }] }
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result: { accessibilityTree: node } }) } }
+    await expect(useBrowser().accessibilityTree("https://example.com")).resolves.toEqual([undefined, node])
+
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result: { accessibilityTree: null } }) } }
+    await expect(useBrowser().accessibilityTree({ url: "https://example.com", root: "#missing" })).resolves.toEqual([undefined, null])
+  })
+
+  it("returns an error when a snapshot misses the content or the screenshot", async () => {
+    const result = { content: "<html></html>", markdown: "# Hi" }
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result }) } }
+    const [error, snapshot] = await useBrowser().snapshot({ url: "https://example.com", formats: ["content", "markdown"] })
+    expect(snapshot).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: result })
+  })
+
+  it("returns a failed JSON body of a binary action as an error", async () => {
+    const body = { success: false, errors: [{ code: 5005, message: "DNS resolution failed" }] }
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json(body, { status: 422 }) } }
+
+    const [error, bytes] = await useBrowser().screenshot("https://example.com")
+    expect(bytes).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", status: 502, message: "The Browser screenshot request failed with status 422.", cause: body })
   })
 
   it("reports non-ok quick action responses as Browser errors", async () => {
@@ -222,9 +296,9 @@ describe("Browser Run actions", () => {
         return new Response("complete")
       } } }
 
-      const response = await runBrowserAction("content", "https://example.com")
+      const [error] = await useBrowser().content("https://example.com")
 
-      expect(response.status).toBe(reject ? 500 : 200)
+      expect(error?.code).toBe(reject ? "BROWSER_CONTENT_FAILED" : undefined)
       expect(vi.getTimerCount()).toBe(0)
     }
     finally {
@@ -237,10 +311,10 @@ describe("Browser Run actions", () => {
     try {
       runtime.__env__ = { BROWSER: { quickAction: async () => await new Promise(() => {}) } }
 
-      const action = runBrowserAction("content", "https://example.com")
+      const action = useBrowser().content("https://example.com")
       await vi.advanceTimersByTimeAsync(30_000)
 
-      await expect(action).resolves.toMatchObject({ status: 500 })
+      await expect(action).resolves.toMatchObject([{ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_PROVIDER_ERROR" } }, undefined])
     }
     finally {
       vi.useRealTimers()
@@ -259,9 +333,9 @@ describe("Browser Run actions", () => {
       const provider = new Promise<Response>((resolve) => { resolveResponse = resolve })
       runtime.__env__ = { BROWSER: { quickAction: () => provider } }
 
-      const action = runBrowserAction("content", "https://example.com")
+      const action = useBrowser().content("https://example.com")
       await vi.advanceTimersByTimeAsync(30_000)
-      await expect(action).resolves.toMatchObject({ status: 500 })
+      await expect(action).resolves.toMatchObject([{ code: "BROWSER_CONTENT_FAILED" }, undefined])
       expect(cancel).not.toHaveBeenCalled()
 
       resolveResponse(response)

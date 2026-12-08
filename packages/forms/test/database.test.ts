@@ -1,9 +1,11 @@
 import { createClient } from "@libsql/client"
+import { PGlite } from "@electric-sql/pglite"
 import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 
-import { createDrizzleFormsStore, formsTables } from "../src/database.ts"
+import { createDrizzleFormsStore, formsPostgresTables, formsTables } from "../src/database.ts"
 import { formsDiagnostics } from "../src/errors.ts"
 import { createFormsInbox, createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
 
@@ -13,6 +15,12 @@ async function drizzleStore(): Promise<FormsStore> {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${formsTables.join(";\n")};`)
   return createDrizzleFormsStore(drizzle({ client }))
+}
+
+async function postgresStore(): Promise<FormsStore> {
+  const client = new PGlite()
+  await client.exec(`${formsPostgresTables.join(";\n")};`)
+  return createDrizzleFormsStore(drizzlePostgres({ client }))
 }
 
 it("runs a keyed submission hook once across independent handlers sharing SQLite", async () => {
@@ -68,6 +76,7 @@ function submission(id: string, form: string, createdAt: number): FormSubmission
 
 describe.each([
   ["Drizzle SQLite", drizzleStore],
+  ["Drizzle Postgres", postgresStore],
   ["memory", async () => createMemoryFormsStore()],
 ])("%s store", (_, create) => {
   const request = () => new Request("https://site.test/form", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Hi" }) })
