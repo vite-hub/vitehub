@@ -9,10 +9,9 @@ export function sameValue(left: unknown, right: unknown): boolean {
   if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false
   if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((value, index) => sameValue(value, right[index]))
   if (Array.isArray(right)) return false
-  const l = left as Record<string, unknown>
-  const r = right as Record<string, unknown>
-  const keys = Object.keys(l)
-  return keys.length === Object.keys(r).length && keys.every(key => Object.hasOwn(r, key) && sameValue(l[key], r[key]))
+  const entries = Object.entries(left)
+  const others = new Map(Object.entries(right))
+  return entries.length === others.size && entries.every(([key, value]) => others.has(key) && sameValue(value, others.get(key)))
 }
 
 interface StoredPair {
@@ -64,7 +63,7 @@ export function editMarkdownFile(previous: string | undefined, frontmatter: Reco
   const map = document.contents
   const stored = !document.errors.length && isMap(map) && !map.flow ? storedPairs(source, map) : undefined
   if (!stored?.size) return renderDocumentFile(frontmatter, body)
-  const values: Record<string, unknown> = document.toJS()
+  const values = new Map<string, unknown>(Object.entries(document.toJS()))
   const edits: Array<{ start: number, end: number, text: string }> = []
   for (const [key, { start, end }] of stored) {
     if (!Object.hasOwn(frontmatter, key)) edits.push({ start, end, text: "" })
@@ -75,7 +74,7 @@ export function editMarkdownFile(previous: string | undefined, frontmatter: Reco
     const value = frontmatter[key]
     if (!found) edits.push({ start: at, end: at, text: renderPair(document, document.createPair(key, null), value) })
     else {
-      if (!sameValue(values[key], value)) edits.push({ start: found.start, end: found.end, text: renderPair(document, found.pair, value) })
+      if (!sameValue(values.get(key), value)) edits.push({ start: found.start, end: found.end, text: renderPair(document, found.pair, value) })
       at = found.end
     }
   }
@@ -93,11 +92,14 @@ export function editMarkdownFile(previous: string | undefined, frontmatter: Reco
 export async function keepStoredValues(fields: ContentFields, previous: string | undefined, frontmatter: Record<string, unknown>): Promise<void> {
   const stored = previous === undefined ? undefined : parseDocumentFile(previous)
   if (!stored || !("frontmatter" in stored)) return
+  const kept = new Map(Object.entries(stored.frontmatter))
+  const current = new Map(Object.entries(frontmatter))
   await Promise.all(Object.entries(fields).map(async ([key, field]) => {
-    const before = stored.frontmatter[key]
-    if (!Object.hasOwn(stored.frontmatter, key) || !Object.hasOwn(frontmatter, key) || sameValue(before, frontmatter[key])) return
+    const before = kept.get(key)
+    const after = current.get(key)
+    if (!kept.has(key) || !current.has(key) || sameValue(before, after)) return
     const old = await validateFields({ [key]: field }, { [key]: before })
-    const next = await validateFields({ [key]: field }, { [key]: frontmatter[key] })
+    const next = await validateFields({ [key]: field }, { [key]: after })
     if ("data" in old && "data" in next && JSON.stringify(old.data) === JSON.stringify(next.data)) frontmatter[key] = before
   }))
 }
