@@ -202,9 +202,8 @@ async function request<T>(parsed: ParsedArgs, options: ConnectionsCliOptions, bo
     const parsedError = v.safeParse(v.object({ error: errorBody }), value)
     const topLevel = v.safeParse(errorBody, value)
     const error = parsedError.success ? parsedError.output.error : topLevel.success ? topLevel.output : undefined
-    const fix = response.status === 404 && error?.code === "CONSOLE_NOT_FOUND"
-      ? managementRouteFix
-      : error?.fix ?? statusFix(response.status, error?.code)
+    if (response.status === 404 && error?.code === "CONSOLE_NOT_FOUND") throw connectionsErrorDiagnostics.CONNECTIONS_CLI_MANAGEMENT_OFF({ origin: endpoint.origin })
+    const fix = error?.fix ?? statusFix(response.status, error?.code)
     throw connectionsErrorDiagnostics.CONNECTIONS_CLI_REQUEST_FAILED({ problem: `${error?.message ?? `Request failed with ${response.status}.`}${error?.code ? ` (${error.code})` : ""}${fix ? `\n${fix}` : ""}` })
   }
   const result = v.safeParse(schema, value)
@@ -550,7 +549,8 @@ export async function runConnectionsCli(command: string, args: string[], context
     }
     else {
       const fix = connectionsErrorDiagnostics.is(error) && error.code.startsWith("CONNECTIONS_CLI_") ? error.fix : undefined
-      context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${fix ? `Fix: ${fix}\n` : ""}`)
+      const code = connectionsErrorDiagnostics.is(error) && error.code === "CONNECTIONS_CLI_MANAGEMENT_OFF" ? ` (${error.code})` : ""
+      context.stderr.write(`${error instanceof Error ? error.message : String(error)}${code}\n${fix ? `Fix: ${fix}\n` : ""}`)
     }
     return 1
   }
