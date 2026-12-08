@@ -149,10 +149,10 @@ describe("Browser providers per host", () => {
     expect(localBrowser).not.toHaveBeenCalled()
   })
 
-  it("explains that screenshot quick actions need Cloudflare Browser Run on a host that uses BROWSER_CDP_URL", async () => {
+  it("explains that the json action needs Cloudflare Browser Run on a host that uses BROWSER_CDP_URL", async () => {
     process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
-    const [error] = await useBrowser().screenshot({ url: "https://example.com" })
-    expect(error).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { operation: "actions" } })
+    const [error] = await useBrowser().json({ prompt: "Read the title", url: "https://example.com" })
+    expect(error).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { driver: "cdp", operation: "actions" } })
   })
 
   it("explains that quick actions need Cloudflare Browser Run on Node without a host preset or provider", async () => {

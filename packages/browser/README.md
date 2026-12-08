@@ -40,7 +40,7 @@ On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` U
 
 Local Chromium checks `BROWSER_EXECUTABLE_PATH`, then the newest Chromium that `npx playwright install chromium` downloaded, then a system Chromium such as `/usr/bin/chromium`. When it finds none, the call fails with `BROWSER_CHROMIUM_NOT_FOUND` and the fix. In a Docker image, run `apt-get install -y chromium`. A root process runs Chromium without its sandbox, because Chromium refuses it as root. When the host blocks the sandbox, the call fails with `BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE`; on a trusted host, set `BROWSER_SANDBOX=false`.
 
-Off Cloudflare, `runBrowserContent()` accepts a URL or `{ url, timeout }`, with an optional navigation timeout in milliseconds. It rejects other options instead of ignoring them. Other quick actions need Browser Run and fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`.
+Off Cloudflare, `useBrowser()` runs every action except `json` in a page session and returns the same data as Browser Run. An action accepts a URL or `{ url, timeout, viewport, userAgent, waitForSelector, screenshotOptions, elements }`. It rejects other options with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN` instead of ignoring them. `json()` needs the model of Browser Run and returns `BROWSER_OPERATION_UNSUPPORTED` elsewhere.
 
 ## Get rendered HTML
 
