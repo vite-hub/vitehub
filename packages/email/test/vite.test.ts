@@ -274,9 +274,8 @@ describe("hubEmail", () => {
 
     await resolvePlugin(plugin, root)
     const source = await loadConfiguredDefinition(plugin)
-    expect(source).toContain("cloudflare:email")
     expect(source).toContain("binding:env.EMAIL")
-    expect(source).toContain("EmailMessage")
+    expect(source).not.toContain("cloudflare:email")
     expect(source).not.toContain("fileURLToPath(import.meta.url)")
   })
 

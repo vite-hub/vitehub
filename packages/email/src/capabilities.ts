@@ -45,13 +45,26 @@ export const smtpCapabilities: EmailCapabilities = defineDriverCapabilities("smt
 export const cloudflareCapabilities: EmailCapabilities = defineDriverCapabilities("cloudflare", {
   idempotencyKey: false,
   metadata: false,
+  multipleRecipients: true,
+  scheduledAt: false,
+  tags: false,
+}, {
+  idempotencyKey: `The Cloudflare Email binding has no idempotency key, so a retry can deliver the message twice. ${resendOnly}`,
+  metadata: `The Cloudflare Email binding has no field for metadata. ${resendOnly}`,
+  scheduledAt: `The Cloudflare Email binding sends at once and has no scheduled delivery. ${resendOnly}`,
+  tags: `The Cloudflare Email binding has no field for tags. ${resendOnly}`,
+})
+
+export const cloudflareRawCapabilities: EmailCapabilities = defineDriverCapabilities("cloudflare", {
+  idempotencyKey: false,
+  metadata: false,
   multipleRecipients: false,
   scheduledAt: false,
   tags: false,
 }, {
   idempotencyKey: `The Cloudflare Email binding has no idempotency key, so a retry can deliver the message twice. ${resendOnly}`,
   metadata: `The Cloudflare Email binding has no field for metadata. ${resendOnly}`,
-  multipleRecipients: "The Cloudflare Email binding takes one envelope recipient for each message. Send one message for each recipient.",
+  multipleRecipients: "A raw EmailMessage takes one envelope recipient. Remove the `EmailMessage` option to send with the structured builder.",
   scheduledAt: `The Cloudflare Email binding sends at once and has no scheduled delivery. ${resendOnly}`,
   tags: `The Cloudflare Email binding has no field for tags. ${resendOnly}`,
 })

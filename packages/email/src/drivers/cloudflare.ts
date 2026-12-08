@@ -1,4 +1,5 @@
-import { cloudflareCapabilities } from "../capabilities.ts";
+import { cloudflareCapabilities, cloudflareRawCapabilities } from "../capabilities.ts";
+import { cloudflareBuilder } from "./cloudflare-builder.ts";
 import { emailProviderError, isEmailProviderError } from "../provider.ts";
 import { encodeCloudflareMimeMessage } from "./cloudflare-mime.ts";
 import {
@@ -10,10 +11,10 @@ import {
   validateAttachments,
 } from "./shared.ts";
 
-import type { EmailDriver } from "../types.ts";
+import type { EmailDriver, EmailMessage } from "../types.ts";
 
 export interface CloudflareEmailBinding {
-  send: (message: unknown) => Promise<void> | void;
+  send: (message: unknown) => unknown;
 }
 
 export type CloudflareEmailMessageConstructor = new (
@@ -24,6 +25,7 @@ export type CloudflareEmailMessageConstructor = new (
 
 export interface CloudflareEmailDriverOptions {
   binding: CloudflareEmailBinding;
+  /** Sends a raw MIME message with one recipient. Leave it out to send with the structured builder. */
   EmailMessage?: CloudflareEmailMessageConstructor;
 }
 
@@ -36,7 +38,7 @@ async function sendWithCancellation(
   binding: CloudflareEmailBinding,
   value: unknown,
   signal: AbortSignal | undefined,
-): Promise<void> {
+): Promise<unknown> {
   if (signal?.aborted) {
     throw emailProviderError(
       "cloudflare",
@@ -45,7 +47,7 @@ async function sendWithCancellation(
       { cause: signal.reason, retryable: false },
     );
   }
-  await binding.send(value);
+  return await binding.send(value);
 }
 
 function headerValue(
@@ -83,24 +85,27 @@ function rejectTransportOwnedHeaders(headers: Record<string, string> | undefined
     );
 }
 
+async function sendBuilder(
+  binding: CloudflareEmailBinding,
+  message: EmailMessage,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const result = await sendWithCancellation(binding, cloudflareBuilder(message), signal);
+  const id = typeof result === "object" && result !== null ? Reflect.get(result, "messageId") : undefined;
+  if (typeof id !== "string" || id.trim() === "")
+    throw emailProviderError("cloudflare", "PROVIDER", "Cloudflare Email returned no message id.");
+  return id;
+}
+
 export { cloudflareCapabilities as capabilities } from "../capabilities.ts"
 
 export default function cloudflareEmailDriver(options: CloudflareEmailDriverOptions): EmailDriver {
   requiredOption("cloudflare", options?.binding, "binding");
   if (typeof options.binding.send !== "function")
     throw emailProviderError("cloudflare", "NOT_CONFIGURED", "binding must have a send method.");
-  const Constructor =
-    options.EmailMessage ??
-    (globalThis as typeof globalThis & { EmailMessage?: CloudflareEmailMessageConstructor })
-      .EmailMessage;
-  if (!Constructor)
-    throw emailProviderError(
-      "cloudflare",
-      "NOT_CONFIGURED",
-      "EmailMessage constructor is unavailable.",
-    );
+  const Constructor = options.EmailMessage;
   return {
-    capabilities: cloudflareCapabilities,
+    capabilities: Constructor ? cloudflareRawCapabilities : cloudflareCapabilities,
     name: "cloudflare",
     async send(message, context) {
       try {
@@ -152,6 +157,10 @@ export default function cloudflareEmailDriver(options: CloudflareEmailDriverOpti
             "INVALID_OPTIONS",
             "from and to are required.",
           ), undefined];
+        if (!Constructor) {
+          const messageId = await sendBuilder(options.binding, message, context.signal);
+          return [undefined, { at: new Date(), driver: "cloudflare", id: messageId }];
+        }
         if (recipients.length > 1)
           return [emailProviderError(
             "cloudflare",
