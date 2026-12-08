@@ -10,6 +10,7 @@ import { mergeConfig, normalizePath, resolveConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { discoverConnectionDefinitions } from "../src/discovery.ts";
+import type { ConnectionActivityRetention } from "../src/types.ts";
 import { CONNECTIONS_REGISTRY_ID, hubConnections, hubConnectionsTypesCleanup } from "../src/vite.ts";
 
 const tempDirs: string[] = [];
@@ -189,14 +190,14 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
   });
 
   it("writes the resolved activity retention into the registry", async () => {
-    const registryFor = async (activityRetention?: { maxAgeMs?: number, maxRecords?: number } | false) => {
+    const registryFor = async (activityRetention?: ConnectionActivityRetention | false) => {
       const root = await createTempProject();
       const config = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
       await (hubConnections({ activityRetention }).config as unknown as ConfigHook)(config, { command: "serve", mode: "development" });
       return readFile((config.nitro as { alias: Record<string, string> }).alias[CONNECTIONS_REGISTRY_ID]!, "utf8");
     };
-    await expect(registryFor()).resolves.toContain('export const activityRetention = {"maxAgeMs":1209600000,"maxRecords":10000}');
-    await expect(registryFor({ maxRecords: 50 })).resolves.toContain('export const activityRetention = {"maxAgeMs":1209600000,"maxRecords":50}');
+    await expect(registryFor()).resolves.toContain('export const activityRetention = {"maxAge":"14d","maxRecords":10000}');
+    await expect(registryFor({ maxRecords: 50 })).resolves.toContain('export const activityRetention = {"maxAge":"14d","maxRecords":50}');
     await expect(registryFor(false)).resolves.toContain("export const activityRetention = false");
   });
 
@@ -216,8 +217,13 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
     expect(discoverConnectionDefinitions({ rootDir: root }).map(definition => definition.name).sort()).toEqual(["github", "linear", "slack"]);
   });
 
-  it.each([{ maxRecords: 0 }, { maxAgeMs: -1 }, { maxRecords: 1.5 }, { maxAgeMs: Number.MAX_SAFE_INTEGER + 1 }])("rejects activity retention %j when the plugin is created", (activityRetention) => {
-    expect(() => hubConnections({ activityRetention })).toThrow(/activityRetention\.max(AgeMs|Records) must be a positive integer/);
+  it.each<ConnectionActivityRetention>([{ maxRecords: 0 }, { maxAge: "0s" }, { maxRecords: 1.5 }])("rejects activity retention %j when the plugin is created", (activityRetention) => {
+    expect(() => hubConnections({ activityRetention })).toThrow(/activityRetention\.max(Age|Records) must be positive/);
+  });
+
+  it("rejects a number maxAge with RUNTIME_DURATION_INVALID", () => {
+    const activityRetention = { maxAgeMs: 60_000, maxAge: 60_000 } as unknown as ConnectionActivityRetention;
+    expect(() => hubConnections({ activityRetention })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"1m"') }));
   });
 
   it("mounts the management API under the configured Vite base", async () => {

@@ -1,8 +1,10 @@
+import { parseDuration } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { apiKeyOrigin, isSafeEndpoint, isValidApiKeyProvider } from "./api-key.ts"
 import { chatgptProviderSchema } from "./chatgpt.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
+import type { Duration } from "@vite-hub/runtime"
 import type { ConnectionApiSelection, ConnectionDefinition, ConnectionInstancesDefinition } from "./types.ts"
 
 const connectionValue = v.union([v.string(), v.function()])
@@ -17,21 +19,20 @@ const apiCatalogsSchema = v.record(v.string(), v.object({
   highRisk: v.optional(v.array(v.string())),
 }))
 const mcpSchema = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
-const delaySchema = v.pipe(v.number(), v.finite(), v.minValue(0))
-const spanSchema = v.pipe(v.number(), v.finite(), v.gtValue(0))
+const durationSchema = (option: string, zero = false) => v.custom<Duration>(value => parseDuration(value as Duration, `requests.${option}`) > 0 || zero)
 const requestsSchema = v.optional(v.strictObject({
   bucket: v.optional(v.pipe(v.string(), v.minLength(1))),
   rate: v.optional(v.union([
-    v.strictObject({ intervalMs: spanSchema }),
-    v.strictObject({ limit: v.pipe(v.number(), v.integer(), v.minValue(1)), perMs: spanSchema }),
+    v.strictObject({ interval: durationSchema("rate.interval") }),
+    v.strictObject({ limit: v.pipe(v.number(), v.integer(), v.minValue(1)), per: durationSchema("rate.per") }),
   ])),
   retry: v.optional(v.strictObject({
     attempts: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
     methods: v.optional(v.array(v.pipe(v.string(), v.regex(/^[A-Za-z]+$/)))),
-    delayMs: v.optional(delaySchema),
-    on429: v.optional(v.strictObject({ minDelayMs: v.optional(delaySchema) })),
+    delay: v.optional(durationSchema("retry.delay", true)),
+    on429: v.optional(v.strictObject({ minDelay: v.optional(durationSchema("retry.on429.minDelay", true)) })),
   })),
-  timeoutMs: v.optional(spanSchema),
+  timeout: v.optional(durationSchema("timeout")),
 }))
 
 const rulesSchema = {
