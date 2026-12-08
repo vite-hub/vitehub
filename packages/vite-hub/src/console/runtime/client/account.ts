@@ -30,6 +30,8 @@ export interface ConsoleAccountTeam {
   id: string
   name: string
   slug: string
+  /** The https address of the team logo, when the team has one. */
+  logo?: string
   /** The name of the person whose personal team this is, for a personal team of another person. */
   owner?: string
 }
@@ -217,10 +219,9 @@ export async function cancelConsoleInvitation(invitationId: string): Promise<voi
   await consoleOperation("invitations.cancel", { team: shownTeam(), id: invitationId, confirm: true })
 }
 
-export async function renameConsoleTeam(name: string): Promise<void> {
-  const trimmed = name.replace(/\s+/g, " ").trim()
-  if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a team name.")
-  await consoleOperation("teams.update", { team: shownTeam(), name: trimmed })
+/** Change the name and the logo of a team in one request. A `null` logo removes it. */
+export async function updateConsoleTeam(team: string, change: { name?: string, logoUrl?: string | null }): Promise<void> {
+  await consoleOperation("teams.update", { team, ...change })
 }
 
 /** A team of the person, with the logo and the roles that `teams.list` returns. */
@@ -234,13 +235,6 @@ export interface ConsoleTeamEntry {
 
 export async function listConsoleTeams(): Promise<ConsoleTeamEntry[]> {
   return (await consoleOperation("teams.list", {})).teams
-}
-
-/** Set the logo of the active team. An empty address removes the logo. */
-export async function setConsoleTeamLogo(logoUrl: string): Promise<void> {
-  const trimmed = logoUrl.trim()
-  if (trimmed && !trimmed.startsWith("https://")) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "The logo address must start with https://.")
-  await consoleOperation("teams.update", { team: shownTeam(), logoUrl: trimmed || null })
 }
 
 /** Delete the active team. The Console refuses a team with apps and a personal team. The session then opens `next`. */
@@ -298,10 +292,12 @@ export async function listConsoleSignInProviders(): Promise<string[]> {
   return (data ?? []).map(account => account.providerId)
 }
 
-export async function renameConsoleAccount(name: string): Promise<void> {
+/** Rename the signed-in person. Returns the name the Console keeps: the answer with single spaces and no padding. */
+export async function renameConsoleAccount(name: string): Promise<string> {
   const trimmed = name.replace(/\s+/g, " ").trim()
   if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a name.")
   await consoleOperation("account.update", { name: trimmed })
+  return trimmed
 }
 
 /** An API key of the signed-in person, as `GET /api/api-keys` lists it. It never holds the key. */
