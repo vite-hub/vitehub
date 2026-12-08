@@ -1,7 +1,8 @@
 import { runInNewContext } from "node:vm"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { defineWorkspace, url as urlSource, useWorkspace } from "../src/index.ts"
+import { defineWorkspace, url as urlSource } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resolveRegisteredWorkspaceDefinition } from "../src/core/registry.ts"
 import type { FetchSourceOptions } from "../src/sources/fetch.ts"
 import { resetWorkspaceRegistry, useRegisteredWorkspace } from "../src/core/registry.ts"
@@ -237,7 +238,7 @@ describe("fetch sources", () => {
       },
     }))
 
-    const fs = useWorkspace("fetch-plain-object-path").fs
+    const fs = useWorkspaceFacade("fetch-plain-object-path").fs
     await expect(fs.readFile("status.json")).resolves.toBe(JSON.stringify({ status: "ok" }, null, 2))
     await expect(fs.list(".vitehub/sources")).resolves.toEqual([
       { path: ".vitehub/sources/status.json", type: "file" },
@@ -260,7 +261,7 @@ describe("fetch sources", () => {
       },
     }))
 
-    await expect(useWorkspace("fetch-cross-realm-bytes").fs.readFile("payload.bin", { encoding: "binary" })).resolves.toEqual(Uint8Array.from([1, 2, 3]))
+    await expect(useWorkspaceFacade("fetch-cross-realm-bytes").fs.readFile("payload.bin", { encoding: "binary" })).resolves.toEqual(Uint8Array.from([1, 2, 3]))
   })
 
   it("supports text, POST request factories, and explicit paths", async () => {
@@ -285,7 +286,7 @@ describe("fetch sources", () => {
       },
     }))
 
-    const workspace = useWorkspace("fetch-text")
+    const workspace = useWorkspaceFacade("fetch-text")
 
     await expect(workspace.fs.readFile("external/status/health.txt")).resolves.toBe("healthy")
     const init = request.mock.calls[0]?.[1] as RequestInit
@@ -313,7 +314,7 @@ describe("fetch sources", () => {
       },
     }))
 
-    await expect(useWorkspace("fetch-bounded").fs.readFile("status.txt"))
+    await expect(useWorkspaceFacade("fetch-bounded").fs.readFile("status.txt"))
       .rejects.toThrow("configured 4-byte limit")
   })
 
@@ -351,7 +352,7 @@ describe("fetch sources", () => {
       },
     }))
 
-    const workspace = useWorkspace("fetch-json-string")
+    const workspace = useWorkspaceFacade("fetch-json-string")
 
     await expect(workspace.fs.readFile("external/status/string.json")).resolves.toBe(JSON.stringify("ok"))
   })
@@ -370,7 +371,7 @@ describe("fetch sources", () => {
       },
     }))
 
-    const workspace = useWorkspace("fetch-head")
+    const workspace = useWorkspaceFacade("fetch-head")
 
     await expect(workspace.fs.readFile("external/status/ping.txt")).resolves.toBe("")
     expect(request).toHaveBeenCalledWith("https://status.example.com/ping", expect.objectContaining({ method: "HEAD" }))
@@ -399,7 +400,7 @@ describe("fetch sources", () => {
       },
     }))
 
-    const workspace = useWorkspace("fetch-readonly", { mode: "write" })
+    const workspace = useWorkspaceFacade("fetch-readonly", { mode: "write" })
 
     await expect(workspace.fs.writeFile("status/eu.json", "nope")).rejects.toThrow("read-only")
   })

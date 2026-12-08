@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 
 const roots: string[] = []
 
@@ -23,7 +23,7 @@ async function createFs(driver: "memory" | "local") {
       ? { driver, root, locks: "process" }
       : { driver },
   }))
-  return useWorkspace("copy-overlap", { mode: "write" }).fs
+  return useWorkspaceFacade("copy-overlap", { mode: "write" }).fs
 }
 
 describe.each(["memory", "local"] as const)("%s Workspace copy overlap", (provider) => {

@@ -6,10 +6,10 @@ import { createJustBashDriver } from "./providers/just-bash.ts"
 import { ShellSessionCore } from "./runtime/session.ts"
 import { createReadonlyWorkspaceFs, createWritableWorkspaceFs, workspaceMountPoint } from "./workspace/filesystem.ts"
 
-import type { ResultError } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime/duration"
 import type { Shell, ShellDriver, ShellDriverExecOptions, ShellExecOptions, ShellPolicy } from "./runtime/types.ts"
-import type { ReadonlyShellWorkspace, WritableShellWorkspace } from "./workspace/types.ts"
+import type { ReadonlyShellWorkspace, ReadonlyShellWorkspaceHandle, WritableShellWorkspace, WritableShellWorkspaceHandle } from "./workspace/types.ts"
 
 /** A Workspace for `useShell()`: `useWorkspace(name)`, or its `fs`. */
 export type ShellWorkspaceInput<TWorkspace> = TWorkspace | { fs: TWorkspace }
@@ -27,17 +27,43 @@ interface WorkspaceShellOptions extends ShellBaseOptions {
 
 /** The options of `useShell()`: a Workspace that Just Bash mounts at `/workspace`, or a driver, such as `sandboxShell(sandbox)`. */
 export type UseShellOptions =
-  | (WorkspaceShellOptions & { workspace: ShellWorkspaceInput<ReadonlyShellWorkspace>, mode?: "read" })
-  | (WorkspaceShellOptions & { workspace: ShellWorkspaceInput<WritableShellWorkspace>, mode: "write" })
+  | (WorkspaceShellOptions & { workspace: ShellWorkspaceInput<ReadonlyShellWorkspaceHandle>, mode?: "read" })
+  | (WorkspaceShellOptions & { workspace: ShellWorkspaceInput<WritableShellWorkspaceHandle>, mode: "write" })
   | (ShellBaseOptions & { driver: ShellDriver, workspace?: never, mode?: never })
 
 function workspaceFs<TWorkspace extends object>(input: ShellWorkspaceInput<TWorkspace>): TWorkspace {
   return "fs" in input ? input.fs : input
 }
 
+async function unwrap<T>(result: Promise<Result<T>>): Promise<T> {
+  const [error, data] = await result
+  if (error) throw error
+  return data
+}
+
+function readonlyWorkspace(fs: ReadonlyShellWorkspaceHandle): ReadonlyShellWorkspace {
+  return {
+    readFile: async (path, options) => await unwrap(fs.readFile(path, options)),
+    exists: async path => await unwrap(fs.exists(path)),
+    stat: async path => await unwrap(fs.stat(path)),
+    list: async (path, options) => await unwrap(fs.list(path, options)),
+  }
+}
+
+function writableWorkspace(fs: WritableShellWorkspaceHandle): WritableShellWorkspace {
+  return {
+    ...readonlyWorkspace(fs),
+    writeFile: async (path, content) => await unwrap(fs.writeFile(path, content)),
+    mkdir: async (path, options) => await unwrap(fs.mkdir(path, options)),
+    rm: async (path, options) => await unwrap(fs.rm(path, options)),
+  }
+}
+
 function workspaceDriver(options: UseShellOptions): ShellDriver {
   if (options.driver) return options.driver
-  const fs = options.mode === "write" ? createWritableWorkspaceFs(workspaceFs(options.workspace)) : createReadonlyWorkspaceFs(workspaceFs(options.workspace))
+  const fs = options.mode === "write"
+    ? createWritableWorkspaceFs(writableWorkspace(workspaceFs(options.workspace)))
+    : createReadonlyWorkspaceFs(readonlyWorkspace(workspaceFs(options.workspace)))
   return createJustBashDriver({ commands: options.commands, cwd: options.cwd ?? workspaceMountPoint, fs })
 }
 

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { createWorkspaceTools } from "../src/ai.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { appendWorkspaceFile } from "../src/fs-ops.ts"
 import { custom } from "../src/index.ts"
@@ -36,7 +36,7 @@ const lines = (count: number) => Array.from({ length: count }, (_, index) => `en
 describe.each(["memory", "local"] as const)("%s Store appendFile", (driver) => {
   it("keeps every write of 20 parallel calls", async () => {
     registerWorkspace("append", await definition_(driver))
-    const { fs } = useWorkspace("append", { mode: "write" })
+    const { fs } = useWorkspaceFacade("append", { mode: "write" })
     await fs.writeFile("log.txt", "start\n")
 
     await Promise.all(lines(20).map(async line => await fs.appendFile("log.txt", line)))
@@ -68,7 +68,7 @@ describe.each(["memory", "local"] as const)("%s Store appendFile", (driver) => {
 
   it("keeps every write through a Source resolution facade", async () => {
     const definition: WorkspaceDefinition = registerWorkspace("append-resolved", await definition_(driver))
-    const base = useWorkspace("append-resolved", { mode: "write" })
+    const base = useWorkspaceFacade("append-resolved", { mode: "write" })
     const resolved = (await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })).workspace as WritableWorkspaceFacade
 
     await Promise.all(lines(10).map(async (line, index) => await (index % 2 ? base : resolved).fs.appendFile("log.txt", line)))
@@ -89,7 +89,7 @@ describe("appendFile reads", () => {
         getItem: async key => ({ key, content: "keep me\n" }),
       }) },
     }))
-    const base = useWorkspace("append-hidden", { mode: "write" })
+    const base = useWorkspaceFacade("append-hidden", { mode: "write" })
     await base.materializeSources({ sources: ["root"] })
     const resolved = (await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })).workspace as WritableWorkspaceFacade
     await resolved.materializeSources({ sources: ["root"] })

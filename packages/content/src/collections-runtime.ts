@@ -4,7 +4,7 @@ import { titleCase } from "./title-case.ts"
 
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
-import { isWorkspaceConflict, registerWorkspaceKV, registerWorkspacePlugin, resolveWorkspaceStoreTarget, useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { isWorkspaceConflict, registerWorkspaceKV, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { lineageDigest, readDerivedFrom } from "@vite-hub/workspace/lineage"
 
 import {
@@ -34,7 +34,7 @@ import { publishBranchPrefix } from "./source-access.ts"
 
 import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
-import type { WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceRevisionView, WorkspaceWriteCommit, WorkspaceWriteInput } from "@vite-hub/workspace/files"
+import type { WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceRevisionView, WorkspaceWriteCommit, WorkspaceWriteInput } from "@vite-hub/workspace/internal/files"
 import type { MarkdownDocument } from "comark"
 import type { JsonSchema, Source as ComarkContentSource } from "comark-content"
 import type {
@@ -826,7 +826,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     historyPromise ??= (async () => {
       registerWorkspaceKV(contentKV())
       // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
-      const workspace = useWorkspaceFiles(workspaceName as never, { mode: "write" })
+      const workspace = openWorkspaceFiles(workspaceName as never, { mode: "write" })
       const capabilities = await workspace.capabilities().catch((error: unknown) => {
         if (options.defaultStore && error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND" && error.message.includes("is not registered")) {
           throw contentErrorDiagnostics.CONTENT_COLLECTIONS_WORKSPACE_MISSING({ workspace: workspaceName })
@@ -858,7 +858,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   /** Schedules are files on a `schedules` ref of the Workspace, which the GitHub Store does not keep. */
   async function supportsScheduling(): Promise<boolean> {
     // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
-    const target = await resolveWorkspaceStoreTarget(useWorkspaceFiles(workspaceName as never, { mode: "write" }))
+    const target = await resolveWorkspaceStoreTarget(openWorkspaceFiles(workspaceName as never, { mode: "write" }))
     return target?.provider !== "github"
   }
 
