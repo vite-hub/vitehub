@@ -12,8 +12,8 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_TASK_R0003: { ...dynamicError, fix: "Install `@cloudflare/sandbox` 1.x in the app, for example `pnpm add @cloudflare/sandbox`." },
     SANDBOX_TASK_R0004: { ...dynamicError, fix: "Install `@cloudflare/sandbox` again, for example `pnpm add @cloudflare/sandbox`. Its `package.json` must have a `version`." },
     SANDBOX_TASK_R0006: { ...dynamicError, fix: "Remove `exports` from the Wrangler config, or declare the Sandbox Durable Object class, binding, and migration in it yourself." },
-    SANDBOX_TASK_R0007: { ...dynamicError, fix: "Set `migrationTag` in `vitehub({ sandboxTask: { migrationTag } })` or `hubSandboxTask()` to a tag that the Wrangler `migrations` do not use yet, for example `\"vitehub-sandbox-v1\"`." },
-    SANDBOX_TASK_R0008: { ...dynamicError, fix: "Set `binding` in `vitehub({ sandboxTask: { binding } })` or `hubSandboxTask()` to a name that no other Durable Object binding uses, or rename the other binding in the Wrangler config." },
+    SANDBOX_TASK_R0007: { ...dynamicError, fix: "Set `migrationTag` in `vitehub({ sandbox: { tasks: { migrationTag } } })` or `hubSandboxTask()` to a tag that the Wrangler `migrations` do not use yet, for example `\"vitehub-sandbox-v1\"`." },
+    SANDBOX_TASK_R0008: { ...dynamicError, fix: "Set `binding` in `vitehub({ sandbox: { tasks: { binding } } })` or `hubSandboxTask()` to a name that no other Durable Object binding uses, or rename the other binding in the Wrangler config." },
     SANDBOX_TASK_C0001: {
       ...dynamicError,
       fix: "Write each array item in the `defineSandboxTask()` options as a literal value, without spread items or empty slots.",
@@ -53,7 +53,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_TASK_R0009: { ...dynamicError, fix: "Keep one entrypoint in the Sandbox package that the message names: `index.ts`, `index.mts`, `index.js`, or `index.mjs`. Remove the others." },
     SANDBOX_TASK_R0010: { ...dynamicError, fix: "Add one ESM entrypoint to the Sandbox package that the message names: `index.ts`, `index.mts`, `index.js`, or `index.mjs`." },
     SANDBOX_TASK_R0011: { ...dynamicError, fix: "Make the options of the Sandbox Task Definition that the message names JSON-serializable. Remove functions, class instances, and cycles; `error.cause` shows the failure." },
-    SANDBOX_TASK_R0012: { ...dynamicError, fix: "Set `driver` to `\"cloudflare\"` or `\"vercel\"` in `vitehub({ sandboxTask: { driver } })` or `hubSandboxTask()`, because this host has no built-in Sandbox driver." },
+    SANDBOX_TASK_R0012: { ...dynamicError, fix: "Set `driver` to `\"cloudflare\"` or `\"vercel\"` in `vitehub({ sandbox: { tasks: { driver } } })` or `hubSandboxTask()`, because this host has no built-in Sandbox driver." },
     SANDBOX_TASK_R0013: { ...dynamicError, fix: "Rename one of the two Sandbox Task Definitions that the message names, so that their names do not map to the same file." },
     SANDBOX_TASK_R0015: { ...dynamicError, fix: "Check that the file that the message names exists in the Sandbox package, and that no ignore file removes it from the project." },
     SANDBOX_TASK_R0016: { ...dynamicError, fix: "Make the `package.json` that the message names valid JSON. `error.cause` shows the parse error." },
@@ -81,7 +81,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_TASK_R0038: { ...dynamicError, fix: "Another build or dev server changed the Sandbox runtime lock in the directory that the message names. Run one build or dev server at a time for that directory, then build again." },
     SANDBOX_TASK_R0039: { ...dynamicError, fix: "Another build or dev server changed the Sandbox runtime lock in the directory that the message names. Run one build or dev server at a time for that directory, then build again." },
     SANDBOX_TASK_R0041: { ...dynamicError, fix: "Another build or dev server changed the Sandbox runtime during activation. Run one build or dev server at a time for the project, then build again." },
-    SANDBOX_TASK_R0042: { ...dynamicError, fix: "Set `sandboxTask` in `vitehub()`, or the options of `hubSandboxTask()`, to an object such as `{ driver: \"vercel\" }`, or to `false`." },
+    SANDBOX_TASK_R0042: { ...dynamicError, fix: "Set `sandbox.tasks` in `vitehub()`, or the options of `hubSandboxTask()`, to an object such as `{ driver: \"vercel\" }`, or to `false`." },
     SANDBOX_TASK_R0045: { ...dynamicError, fix: "Remove the duplicate Cloudflare entry that the message names from the Wrangler config, or give both entries the same values." },
     SANDBOX_TASK_R0046: { ...dynamicError, fix: "Add a Wrangler migration with `new_sqlite_classes` for each Durable Object class that the message names." },
     SANDBOX_TASK_C0010: {
@@ -105,7 +105,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Rename `handler` to `run`: `defineSandboxTask({ run })`.",
     },
     SANDBOX_TASK_R0052: { ...dynamicError, fix: "Pass the Sandbox Task name to `useSandboxTask()`, for example `useSandboxTask(\"release-notes\")`." },
-    SANDBOX_TASK_R0053: { ...dynamicError, fix: "Use the name of a Definition in `server/sandbox-tasks/` or of a `*.sandbox-task.ts` file. If the message says that Sandbox Tasks are not enabled, set `sandboxTask: true` in the ViteHub config." },
+    SANDBOX_TASK_R0053: { ...dynamicError, fix: "Use the name of a Definition in `server/sandbox-tasks/` or of a `*.sandbox-task.ts` file. If the message says that Sandbox Tasks are not enabled, set `sandbox: { tasks: true }` in the ViteHub config." },
     SANDBOX_TASK_R0054: { ...dynamicError, fix: "Build the app again, so that ViteHub writes a valid bundle for the Sandbox Task that the message names." },
     SANDBOX_TASK_R0055: { ...dynamicError, fix: "Replace the symbolic link that the message names with a real file, or move its target inside the project." },
     SANDBOX_TASK_R0056: { ...dynamicError, fix: "Make the `package.json` that the message names valid JSON. `error.cause` shows the parse error." },
@@ -120,15 +120,15 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_TASK_R0065: { ...dynamicError, fix: "Move the pnpm patch file that the message names inside the install root, and update `patchedDependencies` in `pnpm-workspace.yaml`." },
     SANDBOX_TASK_R0066: { ...dynamicError, fix: "Write the file before you read it, or check it with `exists()` first." },
     SANDBOX_TASK_R0067: { ...dynamicError, fix: "Keep each file of the Sandbox project inside the project directory. Remove the absolute path or the `..` segments from the path that the message names." },
-    SANDBOX_TASK_R0068: { ...dynamicError, fix: "Set the Sandbox driver to `\"cloudflare\"` or `\"vercel\"`, in `vitehub({ sandboxTask: { driver } })`, `hubSandboxTask({ driver })`, or the `SANDBOX_PROVIDER` env variable." },
+    SANDBOX_TASK_R0068: { ...dynamicError, fix: "Set the Sandbox driver to `\"cloudflare\"` or `\"vercel\"`, in `vitehub({ sandbox: { tasks: { driver } } })`, `hubSandboxTask({ driver })`, or the `SANDBOX_PROVIDER` env variable." },
     SANDBOX_TASK_R0069: { ...dynamicError, fix: "Remove the options that the message names from `defineSandboxTask()`. A Definition supports only `run`, `timeout`, `env`, `transfer`, and `project`." },
     SANDBOX_TASK_R0070: { ...dynamicError, fix: "Set `timeout` of `defineSandboxTask()` to a Duration such as `\"30s\"` or `\"5m\"` that is longer than 0 and no longer than 2147483647 milliseconds." },
-    SANDBOX_TASK_R0071: { ...dynamicError, fix: "Add the Sandbox Durable Object binding to the Worker, or set `binding` in `vitehub({ sandboxTask: { binding } })` or `hubSandboxTask()` to its name. To run locally, build, then run `npx wrangler dev --config .output/server/wrangler.json`." },
+    SANDBOX_TASK_R0071: { ...dynamicError, fix: "Add the Sandbox Durable Object binding to the Worker, or set `binding` in `vitehub({ sandbox: { tasks: { binding } } })` or `hubSandboxTask()` to its name. To run locally, build, then run `npx wrangler dev --config .output/server/wrangler.json`." },
     SANDBOX_TASK_R0072: { ...dynamicError, fix: "Pass an options object to the function that the message names, for example `defineSandboxTask({ run })`." },
     SANDBOX_TASK_R0073: { ...dynamicError, fix: "Set `project` of `defineSandboxTask()` to `true` or `false`, or remove it." },
     SANDBOX_TASK_R0074: { ...dynamicError, fix: "Restart the dev server or build again, so that ViteHub generates the Sandbox Task Definition again. Check that its file still exists." },
     SANDBOX_TASK_R0075: { ...dynamicError, fix: "Restart the dev server or build again, so that ViteHub generates the Sandbox Task Definition again. Check that its file still exists." },
-    SANDBOX_TASK_R0076: { ...dynamicError, fix: "Use the Sandbox driver that the build selected, or build again with `driver` in `vitehub({ sandboxTask: { driver } })` or `hubSandboxTask()` set to the driver that you need." },
+    SANDBOX_TASK_R0076: { ...dynamicError, fix: "Use the Sandbox driver that the build selected, or build again with `driver` in `vitehub({ sandbox: { tasks: { driver } } })` or `hubSandboxTask()` set to the driver that you need." },
     // Named errors.
     SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING: {
       why: "[vitehub] Sandbox Tasks run in Cloudflare Containers here, but the Sandbox Durable Object has no Container.",
@@ -153,7 +153,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_TASK_DOCKER_UNAVAILABLE: {
       why: ({ detail }: { detail: string }) => `[vitehub] Sandbox Tasks run in Docker containers here, but the Docker CLI cannot reach a daemon: ${detail}`,
-      fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon over TLS (`tcp://host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`). Or set `sandboxTask: { driver: \"vercel\" }` to use Vercel Sandbox. In `vite dev` only, `unsafeHostProcess: true` runs trusted tasks on this machine without isolation.",
+      fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon over TLS (`tcp://host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`). Or set `sandbox: { tasks: { driver: \"vercel\" } }` to use Vercel Sandbox. In `vite dev` only, `unsafeHostProcess: true` runs trusted tasks on this machine without isolation.",
     },
     SANDBOX_TASK_LOCAL_NETWORK_POLICY: {
       why: "`unsafeHostProcess: true` runs Sandbox Tasks on this machine and cannot enforce the configured `networkPolicy`.",
@@ -177,8 +177,8 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check that the Sandbox can reach the npm registry, and that the install works in a clean copy of the package with the lockfile. Remove dependencies that the task does not need, or set `project: false` in `defineSandboxTask()` so that ViteHub bundles the task and installs nothing.",
     },
     SANDBOX_TASK_RENAMED_PROVIDER_KEY: {
-      why: ({ value }: { value: string }) => `\`sandboxTask.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`.`,
+      why: ({ value }: { value: string }) => `\`sandbox.tasks.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
+      fix: ({ value }: { value: string }) => `Set \`sandbox: { tasks: { driver: ${value} } }\`.`,
     },
     SANDBOX_TASK_RUN_OPTIONS_VALIDATION: {
       why: "A Sandbox Task cannot restore a snapshot and reuse a named Sandbox in the same run.",
@@ -198,10 +198,10 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING: {
       why: "Sandbox Tasks use Vercel Sandbox, but neither static credentials nor a Vercel OIDC token could be resolved.",
-      fix: "Outside Vercel, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env so the server reads `VERCEL_OIDC_TOKEN`. You can also set `VERCEL_OIDC_TOKEN_FILE` to a readable token file. On Vercel, turn on OIDC Federation in the project settings. For static credentials, set `token`, `teamId`, and `projectId` in `sandboxTask`, or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` (or their `VITE_SANDBOX_*` equivalents).",
+      fix: "Outside Vercel, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env so the server reads `VERCEL_OIDC_TOKEN`. You can also set `VERCEL_OIDC_TOKEN_FILE` to a readable token file. On Vercel, turn on OIDC Federation in the project settings. For static credentials, set `token`, `teamId`, and `projectId` in `sandbox.tasks`, or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` (or their `VITE_SANDBOX_*` equivalents).",
     },
     SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD: {
-      why: "Sandbox Tasks use Vercel Sandbox, but this build found no credentials in the `sandboxTask` options or the env. On Vercel, the deployment supplies an OIDC token. Outside Vercel, a run without credentials fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.",
+      why: "Sandbox Tasks use Vercel Sandbox, but this build found no credentials in the `sandbox.tasks` options or the env. On Vercel, the deployment supplies an OIDC token. Outside Vercel, a run without credentials fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.",
       fix: "To run this build outside Vercel, such as with `vite preview`, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` where the server runs. On Vercel you need nothing more.",
     },
     SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT: {

@@ -2,7 +2,7 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
-import { browserProviderError } from "../errors.ts"
+import { browserProviderError, sessionErrorCause } from "../errors.ts"
 import { attachCDPPage } from "./cdp-page.ts"
 import { linksExpression, markdownExpression, scrapeExpression } from "./page-actions.injected.ts"
 import { withBrowserTimeout } from "./timeout.ts"
@@ -162,9 +162,11 @@ async function read(page: BrowserPage, commands: PageCommands, action: BrowserAc
  */
 export async function readPageAction(client: BrowserClient<CDPBrowserConnection>, action: BrowserAction, raw: Record<string, unknown>): Promise<PageActionData> {
   const input = readInput(action, raw)
-  const session = await client.open()
+  const [openError, session] = await client.open()
+  if (openError) throw sessionErrorCause(openError)
   try {
-    const control = await withBrowserTimeout(session.attach(cdp()), () => browserProviderError("cdp", "attach the browser controller"))
+    const [attachError, control] = await withBrowserTimeout(session.attach(cdp()), () => browserProviderError("cdp", "attach the browser controller"))
+    if (attachError) throw sessionErrorCause(attachError)
     try {
       const { page, send } = await attachCDPPage(control.client, { userAgent: input.userAgent, viewport: input.viewport })
       await page.goto(input.url, { timeout: `${input.timeout}ms` })

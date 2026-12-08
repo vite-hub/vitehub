@@ -1435,7 +1435,7 @@ describe("GitHub workspace store", () => {
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const { createWorkspace } = await import("../src/core/workspace.ts");
-    const { createLocalQueueEngine } = await import("../../queue/src/providers/local.ts");
+    const { createLocalQueueEngine } = await import("../../queue/src/drivers/local.ts");
     const definition: WorkspaceDefinition = {
       name: "docs",
       store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },

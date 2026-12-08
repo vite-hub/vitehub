@@ -22,7 +22,7 @@ it.each(["vite", "nuxt"] as const)("runs the Queue of a Node app with the local 
   const options = {
     agent: false, auth: false, blob: false, database: false,
     env: false, host: "node", kv: false, queue: true, rateLimit: false,
-    realtime: false, sandboxTask: false, schedule: false, workflow: false, workspace: false,
+    realtime: false, sandbox: { tasks: false }, schedule: false, workflow: false, workspace: false,
   } as const
   if (framework === "nuxt") {
     const hooks: Array<(config: Record<string, unknown>) => Promise<void>> = []

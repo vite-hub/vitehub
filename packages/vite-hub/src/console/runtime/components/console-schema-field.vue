@@ -145,17 +145,31 @@ const enumValue = computed({
     model.value = value;
   },
 });
-const enumSegments = computed(() => (props.field.enum ?? []).map(option => ({ label: String(option), value: String(option) })));
+const enumSegmentKey = (option: string | number) => `${typeof option}:${String(option)}`;
+const enumSegments = computed(() => enumItems.value.map(item => ({ ...item, value: enumSegmentKey(item.value) })));
 const enumSegment = computed({
-  get: () => (enumValue.value === undefined ? undefined : String(enumValue.value)),
+  get: () => (enumValue.value === undefined ? undefined : enumSegmentKey(enumValue.value)),
   set: (value: string | undefined) => {
-    model.value = props.field.enum?.find(option => String(option) === value);
+    model.value = props.field.enum?.find(option => enumSegmentKey(option) === value);
   },
 });
 
+const unavailableEnums = computed((): unknown[] => {
+  const value = model.value;
+  return Array.isArray(value) ? value.filter(entry => !props.field.enum?.includes(entry)) : [];
+});
 const enumList = computed(() => consoleEnumListValue(props.field, model.value));
+function updateEnumList(value: unknown): void {
+  model.value = [...consoleEnumListValue(props.field, value), ...unavailableEnums.value];
+}
 function toggleEnum(option: string | number, checked: boolean): void {
-  model.value = consoleEnumListValue(props.field, checked ? [...enumList.value, option] : enumList.value.filter(entry => entry !== option));
+  updateEnumList(checked ? [...enumList.value, option] : enumList.value.filter(entry => entry !== option));
+}
+function removeUnavailableEnum(index: number): void {
+  model.value = [...enumList.value, ...unavailableEnums.value.filter((_, position) => position !== index)];
+}
+function unavailableEnumLabel(value: unknown): string {
+  return typeof value === "string" && value ? value : JSON.stringify(value) ?? String(value);
 }
 
 const jsonText = ref("");
@@ -372,7 +386,6 @@ function updateChild(name: string, value: unknown): void {
         placeholder="Empty"
         spellcheck="false"
         autocomplete="off"
-        :maxlength="7"
         :invalid="Boolean(error)"
         :disabled
         :aria-invalid="error ? 'true' : undefined"
@@ -383,7 +396,7 @@ function updateChild(name: string, value: unknown): void {
       v-else-if="field.kind === 'markdown'"
       v-model="text"
       active
-      field
+      :field="inputId"
       :label="field.label"
       :disabled
     />
@@ -473,7 +486,7 @@ function updateChild(name: string, value: unknown): void {
     >
       <ConsoleCheckbox
         v-for="option in field.enum"
-        :key="String(option)"
+        :key="enumSegmentKey(option)"
         :label="String(option)"
         :model-value="enumList.includes(option)"
         :disabled="disabled"
@@ -494,7 +507,7 @@ function updateChild(name: string, value: unknown): void {
       :disabled="disabled"
       placeholder="Empty"
       :aria-invalid="error ? 'true' : undefined"
-      @update:model-value="model = consoleEnumListValue(field, $event)"
+      @update:model-value="updateEnumList"
     />
     <ConsoleSchemaDateInput
       v-else-if="field.kind === 'date' || field.kind === 'date-time'"
@@ -552,6 +565,18 @@ function updateChild(name: string, value: unknown): void {
       @update:model-value="updateJson(String($event ?? ''))"
       @keydown="onTextKeydown"
     />
+    <ul v-if="field.kind === 'enum-list' && unavailableEnums.length" class="space-y-1 px-2.5 py-1.5 text-sm">
+      <li v-for="(entry, index) in unavailableEnums" :key="index" class="flex flex-wrap items-center gap-x-2">
+        <span class="min-w-0 wrap-anywhere text-error">{{ unavailableEnumLabel(entry) }} (not in schema)</span>
+        <button
+          type="button"
+          class="rounded-sm text-muted underline hover:text-default disabled:opacity-50"
+          :aria-label="`Remove ${unavailableEnumLabel(entry)}`"
+          :disabled="disabled"
+          @click="removeUnavailableEnum(index)"
+        >Remove</button>
+      </li>
+    </ul>
   </ConsolePropertyRow>
 </template>
 

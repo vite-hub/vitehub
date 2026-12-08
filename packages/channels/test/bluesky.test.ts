@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { bluesky as blueskyProvider } from "../../connections/src/bluesky.ts"
 import { defineConnection } from "../../connections/src/definition.ts"
 import { createDatabaseConnectionStore } from "../../connections/src/store.ts"
-import { getConnectionsRuntime, setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { getConnectionsRuntime, setConnectionsRuntimeConfig } from "../../connections/src/runtime/state.ts"
 import { bluesky } from "../src/adapters.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
 
@@ -19,13 +19,13 @@ let pds: ReturnType<typeof fakePds>
 beforeEach(async () => {
   pds = fakePds()
   const store = createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: createClient({ url: ":memory:" }) }), encryptionKeys: [new Uint8Array(32).fill(3)] })
-  setConnectionsRuntime({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
+  setConnectionsRuntimeConfig({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
   await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
   pds.hits.length = 0
 })
 
 afterEach(() => {
-  setConnectionsRuntime(undefined)
+  setConnectionsRuntimeConfig(undefined)
 })
 
 function created(): Array<{ collection: string, record: unknown, repo: string }> {
@@ -205,6 +205,26 @@ describe("receive()", () => {
 
     expect(result[1]).toMatchObject({ id: uri, status: "handled" })
     expect(seen[0]?.data.reply).toEqual({ root, parent: { uri: uri, cid: postCid } })
+  })
+
+  it("reads links from the post text that have no link facet, once each", async () => {
+    const { jetstream } = mentionFixtures()
+    const text = "@alice.test look at https://vitehub.dev, then (https://example.com/a?b=1). Also https://vitehub.dev"
+    const record = { ...mentionRecord, text, facets: mentionRecord.facets.slice(0, 1) }
+    const seen: Array<{ data: { links: string[] } }> = []
+    await channel({}, { mention: event => void seen.push(event as never) }).receive({ ...jetstream, commit: { ...jetstream.commit, record } })
+
+    expect(seen[0]?.data.links).toEqual(["https://vitehub.dev", "https://example.com/a?b=1"])
+  })
+
+  it("keeps the facet URI of a shortened link and adds plain links after it", async () => {
+    const { notification } = mentionFixtures()
+    const text = "@alice.test vitehub.dev/report... and https://example.com"
+    const record = { ...mentionRecord, text, facets: [mentionRecord.facets[0], { index: { byteStart: 12, byteEnd: 33 }, features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://vitehub.dev/report?a=1" }] }] }
+    const seen: Array<{ data: { links: string[] } }> = []
+    await channel({}, { mention: event => void seen.push(event as never) }).receive({ ...notification, record } as never)
+
+    expect(seen[0]?.data.links).toEqual(["https://vitehub.dev/report?a=1", "https://example.com"])
   })
 
   it("runs the handler once for the same post URI from either source", async () => {

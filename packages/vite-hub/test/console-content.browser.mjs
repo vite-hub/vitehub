@@ -55,17 +55,18 @@ async function fixture(page) {
     if (controls.hold[action]) await controls.hold[action];
     if (controls.delay[action])
       await new Promise((resolve) => setTimeout(resolve, controls.delay[action]));
-    if (controls.fail[action])
+    const failure = controls.fail[action];
+    if (failure)
       return route.fulfill({
-        status: 503,
+        status: failure.status ?? 503,
         json: {
           t: "s",
           i,
-          e: {
+          e: failure === true ? {
             status: 503,
             code: "CONSOLE_REQUEST_FAILED",
             message: "The local fixture is temporarily unavailable.",
-          },
+          } : failure,
         },
       });
     const query = input.body ?? {};
@@ -570,14 +571,15 @@ test("A schema date field opens a compact calendar that takes the focus", { time
   }
 });
 
-async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280 }) {
+async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280, hasTouch = false, state = "published" }) {
   const schema = collections[0].schema;
   const restore = { properties: schema.properties, required: schema.required };
   schema.properties = { ...schema.properties, ...properties };
   schema.required = [...schema.required, ...required];
-  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch });
   const controls = await fixture(page);
   Object.assign(controls.documents[0].data, data);
+  controls.documents[0].state = state;
   await page.goto(`${origin}/_vitehub/content/en/weather`);
   await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
   Object.assign(schema, restore);
@@ -608,17 +610,18 @@ test("URL and email fields use their own input type without the browser bubble",
   const browser = await chromium.launch({ headless: true });
   try {
     const { page } = await openSchemaFields(browser, {
-      properties: { website: { type: "string", format: "uri" }, contact: { type: "string", format: "email" } },
+      properties: { website: { type: "string", format: "uri", maxLength: 2048 }, contact: { type: "string", format: "email", maxLength: 254 } },
       data: { website: "https://example.com", contact: "team@example.com" },
     });
     const attributes = (selector) => page.locator(selector).evaluate((input) => ({
       type: input.type,
       inputmode: input.inputMode,
       autocomplete: input.autocomplete,
+      maxLength: input.maxLength,
       validates: Boolean(input.form && !input.form.noValidate),
     }));
-    assert.deepEqual(await attributes("#field-website"), { type: "url", inputmode: "url", autocomplete: "url", validates: false });
-    assert.deepEqual(await attributes("#field-contact"), { type: "email", inputmode: "email", autocomplete: "email", validates: false });
+    assert.deepEqual(await attributes("#field-website"), { type: "url", inputmode: "url", autocomplete: "url", maxLength: 2048, validates: false });
+    assert.deepEqual(await attributes("#field-contact"), { type: "email", inputmode: "email", autocomplete: "email", maxLength: 254, validates: false });
     await page.locator("#field-website").fill("example dot com");
     await page.keyboard.press("Tab");
     assert.equal(await page.locator("#field-website-error").innerText(), "Website must be a valid URL.");
@@ -636,14 +639,26 @@ test("A small enum is a segmented control with no silent default", { timeout: 12
   const properties = {
     status: { type: "string", enum: ["draft", "review", "live"] },
     category: { type: "string", enum: ["guide", "release"], default: "guide" },
+    level: { enum: [1, "1"], default: 1 },
   };
   try {
-    const { controls, page } = await openSchemaFields(browser, { properties, required: ["status"], data: { category: "release" } });
+    const { controls, page } = await openSchemaFields(browser, {
+      properties, required: ["status"], data: { category: "release", level: 1 }, state: "changed",
+    });
     const status = page.getByRole("radiogroup", { name: "Status" });
     assert.equal(await status.getByRole("radio").count(), 3);
     assert.equal(await status.locator("[aria-checked='true']").count(), 0, "a required field with no value shows no option as chosen");
     assert.equal(await page.locator("label[for='field-status'] .bg-error").count(), 1, "the red dot stays");
     assert.equal(await page.getByRole("radiogroup", { name: "Category" }).getByRole("radio", { name: "release" }).getAttribute("aria-checked"), "true");
+    controls.fail.publish = {
+      status: 422, code: "CONTENT_INVALID", message: "Invalid content",
+      details: { issues: [{ path: ["status"], message: "Choose a status." }] },
+    };
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.locator("#field-status-error").waitFor();
+    await page.locator("#field-status [role='radio']:focus").waitFor();
+    assert.equal(await status.getByRole("radio", { name: "draft" }).evaluate((radio) => radio === document.activeElement), true);
+    assert.equal(await status.getAttribute("aria-describedby"), "field-status-error");
     await status.getByRole("radio", { name: "review" }).click();
     assert.equal(await status.getByRole("radio", { name: "review" }).getAttribute("aria-checked"), "true");
     await page.keyboard.press("ArrowRight");
@@ -652,14 +667,25 @@ test("A small enum is a segmented control with no silent default", { timeout: 12
     assert.equal(await live.evaluate((radio) => radio === document.activeElement), true);
     assert.equal((await savedData(controls, (data) => data.status === "live")).status, "live");
     assert.equal(await page.locator("label[for='field-status'] .bg-error").count(), 0);
+    const levels = page.getByRole("radiogroup", { name: "Level" });
+    assert.equal(await levels.locator("[aria-checked='true']").count(), 1);
+    await levels.getByRole("radio").nth(1).click();
+    assert.deepEqual(await levels.getByRole("radio").evaluateAll((radios) => radios.map((radio) => radio.getAttribute("aria-checked"))), ["false", "true"]);
+    assert.equal((await savedData(controls, (data) => data.level === "1")).level, "1");
     await page.close();
 
-    const narrow = await openSchemaFields(browser, { properties, required: ["status"], data: { category: "release" }, width: 390 });
+    const narrow = await openSchemaFields(browser, {
+      properties: { status: { type: "string", enum: ["WORKSHOP", "COMMUNITY", "WEBINAR"] } },
+      required: ["status"], width: 390, hasTouch: true,
+    });
+    assert.equal(await narrow.page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
     const fit = await narrow.page.getByRole("radiogroup", { name: "Status" }).evaluate((group) => ({
-      right: group.getBoundingClientRect().right,
+      right: Math.max(...[group, ...group.querySelectorAll("[role='radio']")].map((element) => element.getBoundingClientRect().right)),
       row: group.closest("[data-vitehub-field]").getBoundingClientRect().right,
+      overflow: group.scrollWidth > group.clientWidth,
     }));
     assert.ok(fit.right <= fit.row, `the control ends at ${fit.right}px inside a row that ends at ${fit.row}px`);
+    assert.equal(fit.overflow, false, "the option labels do not overflow the control");
   } finally {
     await browser.close();
   }
@@ -671,16 +697,19 @@ test("Many enum values are chosen as checkboxes or one menu in schema order", { 
   try {
     const { controls, page } = await openSchemaFields(browser, {
       properties: {
-        channels: { type: "array", items: { type: "string", enum: ["email", "sms", "push"] } },
-        topics: { type: "array", items: { type: "string", enum: topics } },
+        channels: { type: "array", uniqueItems: true, items: { type: "string", enum: ["email", "sms", "push"] } },
+        topics: { type: "array", uniqueItems: true, items: { type: "string", enum: topics } },
+        repeats: { type: "array", items: { type: "string", enum: ["email", "sms", "push"] } },
       },
       required: ["channels"],
-      data: { topics: ["topic-3"] },
+      data: { channels: ["fax"], topics: ["retired", "topic-3"], repeats: ["email", "email", "sms"] },
     });
     const channels = page.getByRole("group", { name: "Channels" });
     assert.equal(await channels.getByRole("checkbox").count(), 3);
     await channels.getByRole("checkbox", { name: "push" }).click();
     await channels.getByRole("checkbox", { name: "email" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.channels?.length === 3)).channels, ["email", "push", "fax"]);
+    await page.getByRole("button", { name: "Remove fax" }).click();
     assert.deepEqual((await savedData(controls, (data) => data.channels?.length === 2)).channels, ["email", "push"]);
 
     const trigger = page.locator("#field-topics");
@@ -692,8 +721,15 @@ test("Many enum values are chosen as checkboxes or one menu in schema order", { 
     await list.getByRole("option", { name: "topic-12" }).click();
     await list.getByRole("option", { name: "topic-1", exact: true }).click();
     await page.keyboard.press("Escape");
+    assert.deepEqual((await savedData(controls, (data) => data.topics?.length === 4)).topics, ["topic-1", "topic-3", "topic-12", "retired"]);
+    await page.getByRole("button", { name: "Remove retired" }).click();
     assert.deepEqual((await savedData(controls, (data) => data.topics?.length === 3)).topics, ["topic-1", "topic-3", "topic-12"]);
     assert.deepEqual(await trigger.locator("[data-console='select-chip']").allInnerTexts(), ["topic-1", "topic-3", "topic-12"]);
+
+    const repeatRows = page.getByRole("list", { name: "Repeats" });
+    const lastRow = repeatRows.getByRole("listitem").last();
+    await lastRow.getByRole("radio", { name: "push" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.repeats?.at(-1) === "push")).repeats, ["email", "email", "push"]);
   } finally {
     await browser.close();
   }
@@ -711,7 +747,9 @@ test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 
     const swatch = page.getByLabel("Pick accent");
     assert.equal(await accent.inputValue(), "#1E90FF");
     assert.equal(await swatch.inputValue(), "#1e90ff");
-    await accent.fill("blue");
+    await accent.selectText();
+    await page.keyboard.insertText("#11223380");
+    assert.equal(await accent.inputValue(), "#11223380");
     await page.keyboard.press("Tab");
     assert.equal(await page.locator("#field-accent-error").innerText(), "Accent must be a hex color with six digits after the #.");
     assert.equal(await swatch.getAttribute("data-empty"), "");
@@ -725,7 +763,7 @@ test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 
   }
 });
 
-test("A Markdown field on a JSON singleton saves the formatted text and reloads it unchanged", { timeout: 120_000 }, async () => {
+async function withMarkdownSettings(data, check) {
   const browser = await chromium.launch({ headless: true });
   const settings = {
     name: "settings",
@@ -753,7 +791,7 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
       id: "settings",
       collection: "settings",
       path: "content/settings.json",
-      data: { title: "Cafe" },
+      data: { title: "Cafe", ...data },
       body: "",
       digest: "digest-settings",
       revision: "revision-1",
@@ -761,6 +799,15 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
       updatedAt: "2026-10-28T10:00:00.000Z",
     });
     await page.goto(`${origin}/_vitehub/content/settings`);
+    await check(page, controls);
+  } finally {
+    collections.splice(collections.indexOf(settings), 1);
+    await browser.close();
+  }
+}
+
+test("A Markdown field on a JSON singleton saves the formatted text and reloads it unchanged", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({}, async (page, controls) => {
     const hours = page.getByRole("textbox", { name: "Hours", exact: true });
     await hours.waitFor();
     const row = await page.locator("[data-vitehub-field='field-hours']").evaluate((element) => ({
@@ -787,8 +834,46 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
     assert.equal(await hours.innerText(), "Open daily");
     await page.waitForTimeout(1500);
     assert.equal(controls.saves.length, count, "opening the field does not rewrite the stored Markdown");
-  } finally {
-    collections.splice(collections.indexOf(settings), 1);
-    await browser.close();
-  }
+  });
+});
+
+test("A Markdown field can edit source the rich editor cannot preserve", { timeout: 120_000 }, async () => {
+  const original = "* Main hours\n\n+ Holiday hours\n";
+  await withMarkdownSettings({ hours: original }, async (page, controls) => {
+    const hours = page.locator("textarea#field-hours");
+    await hours.waitFor();
+    assert.equal(await hours.inputValue(), original);
+    assert.equal(controls.saves.length, 0);
+
+    const edited = original.replace("Holiday hours", "Holiday hours vary");
+    await hours.fill(edited);
+    assert.equal((await savedData(controls, (data) => data.hours === edited)).hours, edited);
+    await page.reload();
+    assert.equal(await hours.inputValue(), edited);
+  });
+});
+
+test("A Markdown field commits before a save shortcut or route leave", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({ hours: "Open\n" }, async (page, controls) => {
+    const hours = page.getByRole("textbox", { name: "Hours", exact: true }).and(page.locator("[contenteditable='true']"));
+    await hours.click();
+    await page.keyboard.press("End");
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 10_000));
+
+    await page.keyboard.insertText(" daily");
+    await page.keyboard.press("Control+s");
+    assert.equal((await savedData(controls, (data) => data.hours === "Open daily\n")).hours, "Open daily\n");
+
+    await hours.press("End");
+    await page.keyboard.insertText(" until noon");
+    assert.ok(await page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      return !window.dispatchEvent(event);
+    }));
+    await page.getByRole("link", { name: "English", exact: true }).evaluate((link) => link.click());
+    await page.waitForURL(/\/content\/en$/);
+    assert.equal(controls.saves.at(-1)?.data.hours, "Open daily until noon\n");
+  });
 });
