@@ -259,6 +259,10 @@ function discordAdapterResolver<TRuntimeConfig extends AgentRuntimeConfig>(
   return context => createDiscordAdapterFromEnv(options, context)
 }
 
+function missingPackage(input: { message: string, cause: unknown }) {
+  return Object.assign(agentDiagnostics.AGENT_R0365(input), { isRetryable: false as const })
+}
+
 async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, context: BuiltInEnvContext): Promise<Adapter> {
   const { longContent, ...adapterOptions } = options
   let createDiscordAdapter: (options?: Record<string, unknown>) => Adapter
@@ -266,7 +270,7 @@ async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, conte
     ({ createDiscordAdapter } = await import("@chat-adapter/discord"))
   }
   catch (error) {
-    throw agentDiagnostics.AGENT_R0365({ message: "[vitehub] discord({ adapter: true }) requires @chat-adapter/discord to be installed.", cause: error })
+    throw missingPackage({ message: "[vitehub] discord({ adapter: true }) requires @chat-adapter/discord to be installed.", cause: error })
   }
   const applicationId = cleanSecret(adapterOptions.applicationId ?? await channelEnvValue("discord", "applicationId", context))
   const botToken = cleanSecret(adapterOptions.botToken ?? await channelEnvValue("discord", "botToken", context))
@@ -275,6 +279,7 @@ async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, conte
   if (applicationId) adapterConfig.applicationId = applicationId
   if (botToken) adapterConfig.botToken = botToken
   if (publicKey) adapterConfig.publicKey = publicKey
+  else adapterConfig.webhookVerifier = () => false
   const adapter = createDiscordAdapter(adapterConfig)
   addDiscordThreadTitleSupport(adapter, adapterOptions, botToken)
   if (longContent?.mode === "split") {
@@ -296,7 +301,7 @@ async function createTeamsAdapterFromEnv(options: TeamsAdapterOptions, context: 
     ({ createTeamsAdapter } = await import("@chat-adapter/teams"))
   }
   catch (error) {
-    throw agentDiagnostics.AGENT_R0365({ message: "[vitehub] teams() requires @chat-adapter/teams to be installed.", cause: error })
+    throw missingPackage({ message: "[vitehub] teams() requires @chat-adapter/teams to be installed.", cause: error })
   }
   const env = await channelEnv("teams", context)
   // SAFETY: the adapter resolver receives the Agent callback context at runtime;
@@ -345,7 +350,7 @@ type ConnectorKV = Pick<import("@vite-hub/kv").KVStorage, "delete" | "get" | "se
 
 function connectorKV(name: string): Promise<ConnectorKV> {
   return importOptionalKV().then(module => module.kv, (error: unknown) => {
-    throw agentDiagnostics.AGENT_R0365({ message: `[vitehub] Sending with ${name}() requires @vite-hub/kv to be installed and configured.`, cause: error })
+    throw missingPackage({ message: `[vitehub] Sending with ${name}() requires @vite-hub/kv to be installed and configured.`, cause: error })
   })
 }
 

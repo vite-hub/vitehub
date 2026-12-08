@@ -346,7 +346,7 @@ export default defineChannel({ adapter: teams() })
 | --- | --- | --- |
 | `teams()` | Built from `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`, and the optional `TEAMS_API_URL`. Install `@chat-adapter/teams`. | Yes |
 | `slack({ adapter })` | Required. Pass your adapter, such as `createSlackAdapter()` from `@chat-adapter/slack`. Without it, `slack()` only receives. | Yes |
-| `discord()` | Built from `DISCORD_APPLICATION_ID`, `DISCORD_BOT_TOKEN`, and `DISCORD_PUBLIC_KEY`. Install `@chat-adapter/discord`. | No |
+| `discord()` | Built from `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN`. `DISCORD_PUBLIC_KEY` is for interaction requests only; without it the Channel rejects them. Install `@chat-adapter/discord`. The build warns with `AGENT_CHANNEL_SEND_PREREQUISITES_MISSING` when the package or `@vite-hub/kv` is missing, and a send that fails for a missing package or store is not retried. | No |
 | `telegram()` | Built from `TELEGRAM_BOT_TOKEN` and `TELEGRAM_API_BASE_URL`, or the `botToken` and `apiBaseUrl` options. | No |
 
 Each adapter also accepts `{ adapter }` with your own Chat SDK adapter or a function that returns it. A send with `thread` on an adapter without thread support returns `CHANNEL_OPERATION_UNSUPPORTED`.

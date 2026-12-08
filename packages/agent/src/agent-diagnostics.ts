@@ -4178,6 +4178,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ thread }: { thread: string }) => `The Channel has no Invocation and no transcript for the thread ${thread}.`,
       fix: "Run `vitehub channels threads <agent> <channel>` to see the threads of the Channel.",
     },
+    AGENT_CHANNEL_SEND_PREREQUISITES_MISSING: {
+      why: ({ channel, missing }: { channel: string, missing: readonly string[] }) => `The ${channel}() Channel of this app fails each send until ${missing.join(" and ")}. A failed send is not retried.`,
+      fix: "Install the Chat adapter package that the message names with `pnpm add`. For @vite-hub/kv, install it and set `kv` in `vitehub()`. Run `vitehub env check` to list missing Env values, such as DISCORD_BOT_TOKEN and DISCORD_APPLICATION_ID.",
+    },
     AGENT_CHANNEL_ACTIVITY_UNSUPPORTED: {
       why: ({ channelId }: { channelId: string }) => `Agent channel ${channelId} does not support activity.`,
       fix: "Pass the id of a Channel that has an `activity` adapter to `publishAgentActivity({ channelId })`.",
