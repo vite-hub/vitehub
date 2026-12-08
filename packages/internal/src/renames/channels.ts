@@ -1,12 +1,12 @@
 import type { RenameRow } from "./types.ts"
 
 export const channelsRenames: readonly RenameRow[] = [
-  { kind: "removed-export", module: "agent/channels", name: "bluesky", fix: "Import `bluesky` from `vite-hub/channels/adapters`." },
-  { kind: "removed-export", module: "agent/channels", name: "stripe", fix: "Import `stripe` from `vite-hub/channels/adapters`." },
-  { kind: "removed-export", module: "agent/channels", name: "webhook", fix: "Import `webhook` from `vite-hub/channels/adapters`." },
-  { kind: "removed-export", module: "agent/channels", name: "ignored", fix: "Import `ignored` from `vite-hub/channels`." },
-  { kind: "removed-export", module: "agent/channels", name: "rejected", fix: "Import `rejected` from `vite-hub/channels`." },
-  { kind: "removed-export", module: "agent/channels", name: "retryLater", fix: "Import `retryLater` from `vite-hub/channels`." },
+  { kind: "removed-export", module: "agent/channels", name: "bluesky", fix: "Import `bluesky` from `vite-hub/channels/adapters`.", importOnly: true },
+  { kind: "removed-export", module: "agent/channels", name: "stripe", fix: "Import `stripe` from `vite-hub/channels/adapters`.", importOnly: true },
+  { kind: "removed-export", module: "agent/channels", name: "webhook", fix: "Import `webhook` from `vite-hub/channels/adapters`.", importOnly: true },
+  { kind: "removed-export", module: "agent/channels", name: "ignored", fix: "Import `ignored` from `vite-hub/channels`.", importOnly: true },
+  { kind: "removed-export", module: "agent/channels", name: "rejected", fix: "Import `rejected` from `vite-hub/channels`.", importOnly: true },
+  { kind: "removed-export", module: "agent/channels", name: "retryLater", fix: "Import `retryLater` from `vite-hub/channels`.", importOnly: true },
   ...[
     "BlueskyAdapterOptions",
     "BlueskyChannelAdapter",
@@ -20,5 +20,5 @@ export const channelsRenames: readonly RenameRow[] = [
     "BlueskySelfLabel",
     "StripeAdapterOptions",
     "StripeEvent",
-  ].map((name): RenameRow => ({ kind: "removed-export", module: "agent/channels", name, fix: "Import the type from `vite-hub/channels/adapters`." })),
+  ].map((name): RenameRow => ({ kind: "removed-export", module: "agent/channels", name, fix: "Import the type from `vite-hub/channels/adapters`.", importOnly: true })),
 ]

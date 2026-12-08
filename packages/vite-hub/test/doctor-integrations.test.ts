@@ -808,6 +808,15 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).not.toContain("slack()")
   })
 
+  it("ignores an app function that shares a name with a removed adapter export", async () => {
+    const files = {
+      "server/utils/webhook.ts": "export const webhook = () => 1",
+      "server/api/hook.ts": "export default () => webhook()",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "nuxt", files })
+    expect(JSON.stringify(result.diagnostics)).not.toContain("webhook()")
+  })
+
   it("reports the removed Workspace files entry and the abortSignal option", async () => {
     const files = {
       "server/api/files.ts": lines(
