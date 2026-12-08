@@ -1,5 +1,5 @@
 import { lookup } from "mrmime"
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
 
 import { matchesAny, normalizeSafeWorkspacePath } from "./core/path.ts"
@@ -9,7 +9,8 @@ import { openWorkspaceFiles } from "./core/use.ts"
 import { withWorkspaceProgress } from "./session/progress.ts"
 
 import type { ReadonlyWorkspaceFiles, WritableWorkspaceFiles } from "./core/use.ts"
-import type { ExecResult, WorkspaceDefinition, WorkspaceMaterializeSourcesOptions, WorkspaceName, WorkspacePrepareSessionProgressEvent, WorkspaceSession, WorkspaceSessionHost, WorkspaceSessionOptions } from "./core/types.ts"
+import type { WorkspaceHandle, WorkspaceResult, WritableWorkspaceHandle } from "./core/handle.ts"
+import type { ExecResult, WorkspaceDefinition, WorkspaceMaterializeSourcesOptions, WorkspaceMaterializeSourcesResult, WorkspaceName, WorkspacePrepareSessionProgressEvent, WorkspaceSession, WorkspaceSessionHost, WorkspaceSessionOptions } from "./core/types.ts"
 import { workspaceErrorDiagnostics } from "./error-diagnostics.ts"
 
 export const workspaceDevRoute = "/__vitehub/workspace/dev"
@@ -17,15 +18,17 @@ export const workspaceDevHeader = "x-vitehub-workspace-dev"
 export const workspaceDevHeaderValue = "1"
 export const workspaceDevTokenHeader = "x-vitehub-dev-token"
 
-type WorkspaceInput<Name extends WorkspaceName> =
-  | Name
+type WorkspaceFilesInput<Name extends WorkspaceName> =
   | ReadonlyWorkspaceFiles<Name>
   | WritableWorkspaceFiles<Name>
-  | (() => ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name> | Promise<ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name>>)
+  | WorkspaceHandle<Name>
+  | WritableWorkspaceHandle<Name>
+type WorkspaceInput<Name extends WorkspaceName> = Name | WorkspaceFilesInput<Name>
+  | (() => WorkspaceFilesInput<Name> | Promise<WorkspaceFilesInput<Name>>)
 type WorkspaceSessionStarter = {
-  startSession(options?: WorkspaceSessionOptions): Promise<WorkspaceSession>
+  startSession(options?: WorkspaceSessionOptions): Promise<WorkspaceSession | WorkspaceResult<WorkspaceSession>>
 }
-type WorkspaceSourceMaterializer = (options?: WorkspaceMaterializeSourcesOptions) => Promise<unknown>
+type WorkspaceSourceMaterializer = (options?: WorkspaceMaterializeSourcesOptions) => Promise<WorkspaceMaterializeSourcesResult | WorkspaceResult<WorkspaceMaterializeSourcesResult>>
 type WorkspaceWithMaterializeSources = { materializeSources?: WorkspaceSourceMaterializer }
 type ResponseBody = ConstructorParameters<typeof Response>[0]
 type ResponseHeaders = ConstructorParameters<typeof Headers>[0]
@@ -63,7 +66,7 @@ export interface WorkspaceDevCommandInput<Name extends WorkspaceName = Workspace
   onProgress?: (event: WorkspacePrepareSessionProgressEvent) => void | Promise<void>
   paths?: readonly string[]
   timeout?: number
-  workspace: Name | WritableWorkspaceFiles<Name> | (ReadonlyWorkspaceFiles<Name> & { fs: ReadonlyWorkspaceFiles<Name>["fs"] & Partial<WorkspaceSessionStarter> })
+  workspace: Name | WritableWorkspaceHandle<Name> | WritableWorkspaceFiles<Name> | (ReadonlyWorkspaceFiles<Name> & { fs: ReadonlyWorkspaceFiles<Name>["fs"] & Partial<WorkspaceSessionStarter> })
 }
 
 export interface WorkspaceDevTokenOptions {
@@ -207,7 +210,7 @@ export async function validateWorkspaceDevToken(rootDir: string, headers: Worksp
 
 async function resolveWorkspace<Name extends WorkspaceName>(
   workspace: WorkspaceInput<Name>,
-): Promise<ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name>> {
+): Promise<WorkspaceFilesInput<Name>> {
   if (typeof workspace === "string") return openWorkspaceFiles(workspace)
   if (typeof workspace === "function") return await workspace()
   return workspace
@@ -239,12 +242,23 @@ function errorMessage(error: unknown): string | undefined {
 }
 
 function isNotFoundError(error: unknown): boolean {
-  const code = getViteHubErrorShape(error)?.code
+  const code = isRuntimeDiagnostic(error) ? error.code : getViteHubErrorShape(error)?.code
   const message = errorMessage(error)
   return code === "WORKSPACE_NOT_FOUND"
     || code === "WORKSPACE_PATH_INVALID"
     || message?.includes("Workspace file does not exist:") === true
     || message?.includes("Workspace path does not exist:") === true
+}
+
+function isWorkspaceTuple<T>(value: T | WorkspaceResult<T>): value is WorkspaceResult<T> {
+  return Array.isArray(value)
+}
+
+function workspaceValue<T>(value: T | WorkspaceResult<T>): T {
+  if (!isWorkspaceTuple(value)) return value
+  const [error, data] = value
+  if (error) throw error
+  return data
 }
 
 function workspaceSessionStarter(input: unknown): WorkspaceSessionStarter | undefined {
@@ -283,7 +297,7 @@ async function materializeWorkspaceDevSources(
           status: event.status,
         }),
         path,
-      }).catch((error) => {
+      }).then(workspaceValue).catch((error) => {
         if (path && isNotFoundError(error)) return
         throw error
       })
@@ -312,8 +326,8 @@ export async function readWorkspaceFileResponse<Name extends WorkspaceName>(
   const workspace = await resolveWorkspace(options.workspace)
   try {
     const [content, stat] = await Promise.all([
-      workspace.fs.readFile(filePath as never, { encoding: "binary" }),
-      workspace.fs.stat(filePath as never),
+      workspace.fs.readFile(filePath as never, { encoding: "binary" }).then(value => workspaceValue<Uint8Array>(value)),
+      workspace.fs.stat(filePath as never).then(value => workspaceValue(value)),
     ])
     if (stat.type !== "file") return workspaceFileNotFound()
 
@@ -381,7 +395,7 @@ export async function runWorkspaceDevCommand<Name extends WorkspaceName>(
       id: "workspace.dev.start-session",
       label: "Starting workspace session",
     }, async () => {
-      session = await startSession({ signal: input.signal, host: input.host, paths: input.paths })
+      session = workspaceValue(await startSession({ signal: input.signal, host: input.host, paths: input.paths }))
       return session
     })
     if (!session) throw workspaceErrorDiagnostics.WORKSPACE_R0042({ message: "Workspace Dev Session did not start." })

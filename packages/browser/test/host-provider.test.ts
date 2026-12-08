@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { runBrowserAction } from "../src/actions.ts"
+import { useBrowser } from "../src/actions.ts"
 import { isBrowserAvailable } from "../src/availability.ts"
 import { defineBrowser, executeBrowserDefinition, runBrowser } from "../src/runtime.ts"
 
@@ -8,7 +8,7 @@ import type { BrowserController } from "../src/types.ts"
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { PlaywrightBrowserConnection } from "../src/internal/connections.ts"
 
-const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "local" as string | undefined, engine: "kitesurf", host: "node" as string | undefined, getWorkerEnv: vi.fn<() => Record<string, unknown> | undefined>() }))
+const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "local" as string | undefined, host: "node" as string | undefined, getWorkerEnv: vi.fn<() => Record<string, unknown> | undefined>() }))
 const availability = vi.hoisted(() => ({ available: true }))
 const browserRegistry = vi.hoisted(() => Object.create(null) as Record<string, unknown>)
 const localBrowser = vi.hoisted(() => vi.fn((options: { executablePath: string }) => ({
@@ -21,7 +21,7 @@ vi.mock("#vitehub/browser/runtime", () => ({ default: runtimeConfig, loadCloudfl
 vi.mock("#vitehub/browser/availability", () => ({ default: availability }))
 vi.mock("#vitehub/browser/registry", () => ({ default: browserRegistry }))
 vi.mock("#vitehub/browser/local", () => ({ localBrowser }))
-vi.mock("../src/providers/cdp.ts", () => ({
+vi.mock("../src/drivers/cdp.ts", () => ({
   cdpBrowser: ({ url }: { url: string }) => ({
     features: { liveHandoff: false },
     isolation: "provider",
@@ -66,14 +66,31 @@ const openPage = defineBrowser({ handler: async (_input, { browser }) => {
 } })
 
 describe("Browser providers per host", () => {
-  it("reports the CDP setup diagnostic on a remote-only host without an endpoint", async () => {
+  it("returns BROWSER_UNAVAILABLE on a remote-only host without an endpoint", async () => {
     runtimeConfig.host = "vercel"
     runtimeConfig.driver = "cdp"
     expect(isBrowserAvailable()).toBe(false)
     browserRegistry.page = openPage
     const name: string = "page"
     const [error] = await runBrowser(name)
-    expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED" } })
+    expect(error).toMatchObject({
+      code: "BROWSER_UNAVAILABLE",
+      status: 503,
+      data: { host: "vercel", reason: expect.stringContaining("BROWSER_CDP_URL"), fix: expect.stringContaining("BROWSER_CDP_URL") },
+      cause: { code: "BROWSER_CDP_URL_REQUIRED" },
+    })
+  })
+
+  it("keeps a failure to reach a configured endpoint as BROWSER_RUN_FAILED", async () => {
+    runtimeConfig.host = "vercel"
+    runtimeConfig.driver = "cdp"
+    process.env.BROWSER_CDP_URL = "ws://127.0.0.1:1"
+    browserRegistry.page = defineBrowser({ handler: async () => {
+      throw new Error("connect failed")
+    } })
+    const name: string = "page"
+    const [error] = await runBrowser(name)
+    expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED" })
   })
 
   it("is not available on the Cloudflare host when the Worker has no Browser binding", () => {
@@ -134,10 +151,8 @@ describe("Browser providers per host", () => {
 
   it("explains that screenshot quick actions need Cloudflare Browser Run on a host that uses BROWSER_CDP_URL", async () => {
     process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
-    const response = await runBrowserAction("screenshot", { url: "https://example.com" })
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" },
-    })
+    const [error] = await useBrowser().screenshot({ url: "https://example.com" })
+    expect(error).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { operation: "actions" } })
   })
 
   it("explains that quick actions need Cloudflare Browser Run on Node without a host preset or provider", async () => {
@@ -145,10 +160,8 @@ describe("Browser providers per host", () => {
     runtimeConfig.driver = undefined
     vi.stubEnv("BROWSER_CDP_URL", undefined)
     vi.stubEnv("BROWSER_EXECUTABLE_PATH", undefined)
-    const response = await runBrowserAction("content", { url: "https://example.com" })
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: "BROWSER_UNAVAILABLE", details: { reason: expect.stringContaining("Cloudflare Browser Run") } },
-    })
+    const [error] = await useBrowser().content({ url: "https://example.com" })
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_UNAVAILABLE", details: { reason: expect.stringContaining("Cloudflare Browser Run") } } })
   })
 
   it("is not available in a build that turns Browser off, whatever the Env says", () => {

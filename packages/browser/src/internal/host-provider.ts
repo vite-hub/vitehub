@@ -18,6 +18,13 @@ export function hasBrowserRunBinding(): boolean {
   return hasBinding(workerEnv()) || hasBinding(getWorkerEnv?.())
 }
 
+/** The driver that runs sessions: `BROWSER_CDP_URL` replaces the local driver with remote CDP. */
+export function activeBrowserDriver(): string | undefined {
+  const driver = runtimeConfig.driver
+  if (driver === "local" && globalThis.process?.env?.[browserCdpUrlVariable]?.trim()) return "cdp"
+  return driver
+}
+
 /** Says why no provider is set, for `BROWSER_UNAVAILABLE`. */
 export function missingProvider(): { host?: string, reason: string, fix: string } {
   const host = runtimeConfig.host
@@ -26,6 +33,13 @@ export function missingProvider(): { host?: string, reason: string, fix: string 
       host,
       reason: `This runtime has no Browser Run binding named ${JSON.stringify(runtimeConfig.binding)}.`,
       fix: "Run the built Worker with `wrangler dev` or deploy it, and check that the Wrangler config has the `browser` binding that `vitehub()` writes. `vite dev` on Node.js has no binding.",
+    }
+  }
+  if (runtimeConfig.driver === "cdp") {
+    return {
+      host,
+      reason: `The cdp driver connects to a remote Chromium, and \`${browserCdpUrlVariable}\` is not set.`,
+      fix: `Set \`${browserCdpUrlVariable}\` to the WebSocket URL of a remote Chromium, such as a hosted browser service.`,
     }
   }
   return {

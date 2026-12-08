@@ -203,7 +203,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 ### Conflicts
 
-`ifHead` is required: `null` for the first revision on a ref, then a revision id. If the ref head changed, the commit fails with `WORKSPACE_CONFLICT` and `details.ref`, `details.expected`, and `details.actual`. Commits to other refs never conflict. Catch `isWorkspaceConflict(error)` and load the new head before you merge the edits. A conflict changes no ref. After any other error, read the head before you retry, because Database responses and post-write hooks can fail after publication.
+`ifHead` is required: `null` for the first revision on a ref, then a revision id. If the ref head changed, the commit returns a `WORKSPACE_CONFLICT` error with `details.ref`, `details.expected`, and `details.actual`. Commits to other refs never conflict. Check the returned error with `isWorkspaceConflict(error)` and load the new head before you merge the edits. A conflict changes no ref. After any other error, read the head before you retry, because Database responses and post-write hooks can fail after publication.
 
 | Method | `data` in `[error, data]` |
 | --- | --- |

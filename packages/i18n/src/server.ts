@@ -401,7 +401,7 @@ export function useTranslations(): Translations {
         message: `Translate ${id} to ${entry}`,
       })
       if (commitError) {
-        if (headConflict === undefined || commitError !== headConflict) throw commitError
+        if (headConflict === undefined || (commitError !== headConflict && commitError.cause !== headConflict)) throw commitError
         return [i18nErrorDiagnostics.I18N_SAVE_CONFLICT({ cause: commitError, id, locale: entry }), undefined]
       }
       return [undefined, { id, revision: revision.id }]

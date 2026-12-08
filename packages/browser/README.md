@@ -20,7 +20,7 @@ The package requires Node.js 24.15 or newer.
 
 Use `vite-hub` with `@vite-hub/browser` for normal application code. `vite-hub` declares `@vite-hub/browser` as an optional peer dependency and keeps the Browser integration with the rest of the ViteHub deployment.
 
-Install `@vite-hub/browser` directly in a library, or when you need explicit providers and controllers. Choose one import family for application code so its package dependency stays clear.
+Install `@vite-hub/browser` directly in a library, or when you need explicit drivers and controllers. Choose one import family for application code so its package dependency stays clear.
 
 ## Choose the driver
 
@@ -112,7 +112,7 @@ if (error) throw error
 console.log(html.includes("<h1>Example Domain</h1>")) // true
 ```
 
-The generated Browser registry infers the Definition's input and result types. `runBrowser()` returns `[error, data]`, where `data` is the value that the handler returned. An unknown name returns `BROWSER_DEFINITION_NOT_FOUND`, and a failed handler or provider returns `BROWSER_RUN_FAILED` with the error in `error.cause`. A build without Browser throws `BROWSER_UNAVAILABLE`. `runBrowserContent()` returns `[error, text]`, with `BROWSER_CONTENT_FAILED` for a failed request. On Cloudflare Browser Run, pass `{ format: "markdown" }` as the second argument to `runBrowserContent()` or `browser.content()` to get Markdown instead of HTML. Inspect `error.cause` on the server for the provider's JSON error body or the underlying Browser error. In a route, `return toResponse(error)` from `vite-hub/runtime` answers with the status of the error and omits the cause.
+The generated Browser registry infers the Definition's input and result types. `runBrowser()` returns `[error, data]`, where `data` is the value that the handler returned. An unknown name returns `BROWSER_DEFINITION_NOT_FOUND`, and a failed handler or provider returns `BROWSER_RUN_FAILED` with the error in `error.cause`. A build or host without a Browser driver returns `BROWSER_UNAVAILABLE`; `runBrowser()` never throws. `useBrowser()` runs one action, such as `useBrowser().screenshot(url)`, and returns `[error, data]` with bytes, text, or the JSON result. `runBrowserContent()` returns `[error, text]`, with `BROWSER_CONTENT_FAILED` for a failed request. On Cloudflare Browser Run, pass `{ format: "markdown" }` as the second argument to `runBrowserContent()` or `browser.content()` to get Markdown instead of HTML. Inspect `error.cause` on the server for the provider's JSON error body or the underlying Browser error. In a route, `return toResponse(error)` from `vite-hub/runtime` answers with the status of the error and omits the cause.
 
 Keep target validation beside the route or job that accepts the URL. A reusable Definition does not make an untrusted destination safe.
 
@@ -133,13 +133,13 @@ export default defineBrowser({
 })
 ```
 
-`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. On the default Browser Run engine, Kitesurf, each viewport side must be from 16 to 2560 pixels with at most 2560 × 1440 pixels in total, screenshot scale must be `1`, and JPEG and WebP quality must be from 1 to 100. Use Chromium for other scales or quality `0`.
+`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. Browser Run opens a Kitesurf session by default. Pass `browser.open({ require: ["scale"] })` for screenshot scale other than `1`, and `require: ["fullChromium"]` for JPEG or WebP quality `0` or pages with heavy scripts. A viewport larger than 2560 × 1440 pixels or an `idleTimeout` also opens a Chromium session.
 
 `extensions: { paths, required }` next to `handler` loads unpacked extensions in local Chromium or Chrome for Testing. Do not use commas in extension paths. If the driver cannot confirm that all requested extensions loaded, `browser.open()` fails with `BROWSER_EXTENSIONS_UNSUPPORTED`. With `required: false`, the local driver can open without them, and `session.inspect().features.extensions` is `false`. A build for an unsupported host warns when it finds `extensions` directly in the Definition object.
 
 ViteHub releases the controller and closes Definition-owned sessions after the handler succeeds or fails. Call `session.close()` when the operation can release the session sooner.
 
-The default Kitesurf engine uses the Browser binding and does not support live handoff. Set `browser: { engine: "chromium" }` for a persistent Cloudflare Chromium session. That path requires the optional `@cloudflare/playwright` and `playwright-core` peers. The `playwright()` controller uses Cloudflare's adapter in Workers. Builds with the `workerd` export condition exclude the Node Playwright loader. The built-in Playwright CDP adapter requires Node.js.
+Kitesurf sessions use the Browser binding and do not support live handoff. `browser.open({ require: ["liveHandoff"] })` opens a persistent Cloudflare Chromium session. `useBrowser().capabilities` and `npx vitehub inspect capabilities browser` show what each driver can do, with a reason for each `false`. An action or `open()` requirement that the driver cannot give returns or throws `BROWSER_OPERATION_UNSUPPORTED`. That path requires the optional `@cloudflare/playwright` and `playwright-core` peers. The `playwright()` controller uses Cloudflare's adapter in Workers. Builds with the `workerd` export condition exclude the Node Playwright loader. The built-in Playwright CDP adapter requires Node.js.
 
 Browser sessions can observe authenticated pages, cookies, network responses, screenshots, and rendered private UI. Do not log provider session ids, CDP endpoints, authorization headers, cookies, or handoff references. Apply the application's access, retention, and deletion rules to screenshots and downloads.
 
@@ -158,7 +158,7 @@ pnpm add @vite-hub/browser playwright-core
 ```ts
 import { createBrowser } from "@vite-hub/browser"
 import { playwright } from "@vite-hub/browser/controllers/playwright"
-import { localBrowser } from "@vite-hub/browser/providers/local"
+import { localBrowser } from "@vite-hub/browser/drivers/local"
 
 const browser = createBrowser({
   driver: localBrowser({ executablePath: "/usr/bin/chromium" }),
@@ -179,7 +179,7 @@ try {
 }
 ```
 
-Set `executablePath` to an installed Chromium-compatible browser, or remove it to find one as Browser Definitions do. The path above is a Linux example. `sandbox: false` runs Chromium without its sandbox. Use `cdpBrowser({ url })` from `@vite-hub/browser/providers/cdp` for a remote Chromium. `playwright-core` supplies the controller but does not download a browser. The local provider rejects `idleTimeoutMs`, from `open()` or `policy`, because nothing closes an idle local Chromium. Close the session yourself.
+Set `executablePath` to an installed Chromium-compatible browser, or remove it to find one as Browser Definitions do. The path above is a Linux example. `sandbox: false` runs Chromium without its sandbox. Use `cdpBrowser({ url })` from `@vite-hub/browser/drivers/cdp` for a remote Chromium. `playwright-core` supplies the controller but does not download a browser. The local driver refuses `idleTimeout`, from `open()` or `policy`, with `BROWSER_OPERATION_UNSUPPORTED`, because nothing closes an idle local Chromium. Close the session yourself.
 
 If reading the controller client or attachment tracing fails, ViteHub releases the attached controller before rejecting `session.attach()`. If that release also fails, the session keeps controller ownership and rejects another attachment or handoff. Call `session.close()` to retry failed rollback cleanup before terminating the provider session. Closure waits for pending controller rollback cleanup before terminating the provider; if it fails again, closure rejects and can be retried. Detach tracing does not delay provider termination after controller cleanup succeeds.
 
@@ -187,9 +187,9 @@ Concurrent `control.release()` calls wait for the same cleanup. If controller cl
 
 Use this adapter only when the process is allowed to start Chromium and isolate it according to the host's threat model. It uses a temporary browser profile and removes that profile when the session closes. ViteHub does not provide an untrusted-code sandbox around the browser process.
 
-Low-level Cloudflare sessions can also transfer an exact provider session through an audience-bound live handoff reference. Handoff requires the persistent Chromium engine. The receiver must claim the reference through the same `createBrowser()` client that created the session; references do not cross clients or processes. A handed-off session is not closed for the original caller. Treat the reference as a short-lived credential and close the claimed session when its work finishes.
+Low-level Cloudflare sessions can also transfer an exact provider session through an audience-bound live handoff reference. Open the session with `require: ["liveHandoff"]`. The receiver must claim the reference through the same `createBrowser()` client that created the session; references do not cross clients or processes. A handed-off session is not closed for the original caller. Treat the reference as a short-lived credential and close the claimed session when its work finishes.
 
-Handoff references expire after 60 seconds by default. Set `policy.handoffTtl` or pass `ttl` to `session.handoff()` to change this duration. The value must be greater than zero and no greater than 2,147,483,647 milliseconds, the runtime timer limit.
+Handoff references expire after 60 seconds by default. Set `policy.handoffTtl` or pass `ttl` to `session.handoff()` to change this duration, as a string such as `"30s"`. The value must be greater than zero and no greater than 2,147,483,647 milliseconds, about 24 days, the runtime timer limit. A bare number fails with `RUNTIME_DURATION_INVALID`.
 
 ## Production checks
 

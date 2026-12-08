@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createWorkspace, defineWorkspace, file, isWorkspaceConflict, registerWorkspacePlugin } from "../src/index.ts"
-import { useWorkspaceFacade } from "../src/core/use-tools.ts"
+import { useWorkspace, useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "../src/blob-database.ts"
 import { registerWorkspace } from "../src/test.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
@@ -108,6 +108,20 @@ it.each(["published", "draft"])("observes its own head rejection but not a post-
   await expect(workspace.history.commit(commit)).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "draft" } })
   expect(onHeadConflict).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "WORKSPACE_CONFLICT" }))
 })
+
+it("keeps conflict details and the callback cause in the public tuple", async () => {
+  const { store } = await setup("libsql")
+  const workspace = useWorkspace("history", { mode: "write", definition: { name: "history", store } })
+  const [firstError, first] = await workspace.history.commit({ ref: "draft", ifHead: null, files: { "a.txt": "first" } })
+  if (firstError) throw firstError
+  const onHeadConflict = vi.fn()
+  const [error, revision] = await workspace.history.commit({ ref: "draft", ifHead: null, files: { "a.txt": "stale" }, onHeadConflict })
+  expect(revision).toBeUndefined()
+  expect(isWorkspaceConflict(error)).toBe(true)
+  expect(error?.details).toMatchObject({ ref: "draft", expected: null, actual: first.id })
+  expect(error?.status).toBe(409)
+  expect(onHeadConflict).toHaveBeenCalledExactlyOnceWith(error?.cause)
+}, 30_000)
 
 describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { timeout: 30_000 }, (driver) => {
   it("commits, lists, opens, and reads immutable text and binary files after a reopen", async () => {

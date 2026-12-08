@@ -14,6 +14,8 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
+import { useWorkspace } from "../src/core/use-tools.ts"
+import { runWorkspaceDevCommand } from "../src/server.ts"
 import { custom } from "../src/sources/custom.ts"
 import { url as fetchSource } from "../src/sources/fetch.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
@@ -278,6 +280,13 @@ async function retainedWorkspace() {
 }
 
 describe("workspace host sessions", () => {
+  it("runs a dev command with a public writable handle", async () => {
+    const docs = useWorkspace("docs", { mode: "write", definition: { name: "docs", store: { driver: "memory" } } })
+    await expect(runWorkspaceDevCommand({ command: "write", args: ["guide.txt", "Guide"], host: memoryHost(), workspace: docs }))
+      .resolves.toMatchObject({ exitCode: 0 })
+    expect(await docs.fs.readFile("guide.txt")).toEqual([undefined, "Guide"])
+  })
+
   it.each([
     { workspaceTarget: undefined, target: undefined, expected: "/workspace" },
     { workspaceTarget: "/scratch", target: undefined, expected: "/scratch" },

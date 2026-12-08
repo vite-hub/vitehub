@@ -25,7 +25,7 @@ export function browserUnavailableError(): ViteHubError<"BROWSER_UNAVAILABLE"> {
 
 export function browserActionsUnavailableError(): ViteHubError<"BROWSER_UNAVAILABLE"> {
   const host = runtimeConfig.host
-  const reason = `Quick Browser actions, such as \`runBrowserContent()\` and \`runBrowserAction()\`, use Cloudflare Browser Run, which the ${host ?? "current"} host does not have.`
+  const reason = `Quick Browser actions, such as \`runBrowserContent()\` and \`useBrowser().screenshot()\`, use Cloudflare Browser Run, which the ${host ?? "current"} host does not have.`
   const fix = "On this host, open the page in a Browser Definition, run it with `runBrowser()`, and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH`. To use quick actions, build with `host: \"cloudflare\"`."
   return new ViteHubError(
     "BROWSER_UNAVAILABLE",

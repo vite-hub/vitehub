@@ -10,5 +10,7 @@ export default defineHandler(async (event) => {
   if (!path) return { head: head.id, value: null }
   const [openError, version] = await history.open(head.id)
   if (openError) throw openError
-  return { head: head.id, value: await version.readFile(String(path)) }
+  const [readError, value] = await version.readFile(String(path))
+  if (readError) throw readError
+  return { head: head.id, value }
 })

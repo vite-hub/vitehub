@@ -9,7 +9,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors, workspaceOptionCall } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -631,7 +631,7 @@ export const noRemovedApis: DoctorRule = createRule({
     const r = resolver(ctx)
     const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
     const importsModule = (module: string): boolean => imported.has(module)
-    const methods = renamedMethodVisitors(ctx, importsModule)
+    const methods = renamedMethodVisitors(ctx, r, importsModule)
     const fields = resultFieldVisitors(ctx, r)
     const context = contextFieldVisitors(ctx, r)
     return {
@@ -677,7 +677,10 @@ export const noRemovedApis: DoctorRule = createRule({
         checkNumberDurations(ctx, r, importsModule, node)
         const reference = r.callee(node)
         if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))
-        else if (isNodeType(node.callee, "MemberExpression") && isIdentifier(node.callee.object) && isIdentifier(node.callee.property)) checkOptions(ctx, importsModule, `${node.callee.object.name}.${node.callee.property.name}`, callArguments(node))
+        else {
+          const call = workspaceOptionCall(r, node.callee)
+          if (call) checkOptions(ctx, "workspace", call, callArguments(node))
+        }
         if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
         }

@@ -19,6 +19,8 @@ import { messageId, readRecords } from "../src/records.ts"
 import { configureI18n, getI18n, setLocale, translate } from "../src/runtime.ts"
 import { i18nCatalogResponse, installI18nServer, useTranslations } from "../src/server.ts"
 import { hubI18n } from "../src/vite.ts"
+import { useWorkspace } from "../../workspace/src/core/use-tools.ts"
+import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { WritableTranslationsWorkspace } from "../src/live.ts"
@@ -334,14 +336,14 @@ describe("forced Workspace refreshes", () => {
   })
 })
 
-function setup(store = memoryWorkspace()) {
+function setup(store = memoryWorkspace(), open = (): WritableTranslationsWorkspace => store.workspace) {
   const context = new AsyncLocalStorage<object>()
   const hooks: ((event: object) => unknown)[] = []
   installI18nServer({ hooks: { hook: (name: string, callback: (...args: never[]) => unknown) => name === "request" && hooks.push(callback as (event: object) => unknown) } }, {
     config,
     messages: { en: {}, es: { [deploy.id]: compileMessage("Despliega tu agente"), [note.id]: compileMessage("Nota del servidor") } },
     current: () => context.getStore(),
-    workspace: { name: "translations", open: () => store.workspace, clientIds: [deploy.id], interval: 0 },
+    workspace: { name: "translations", open, clientIds: [deploy.id], interval: 0 },
   })
   const request = async <T>(run: () => T, language = "es"): Promise<T> => {
     const event = { req: new Request("http://app.test/", { headers: { "accept-language": language } }), context: {} }
@@ -414,20 +416,32 @@ describe("translations in a Workspace", () => {
   })
 
   it("returns I18N_SAVE_CONFLICT when another save moves the draft first", async () => {
-    const { store } = setup()
-    const translations = useTranslations()
-    const commit = store.raw.history.commit
-    store.raw.history.commit = async (options) => {
-      store.raw.history.commit = commit
-      await commit({ ...options, onHeadConflict: undefined, message: "Other save" })
-      return await commit(options)
+    const github = createFakeGitHub({ owner: "example", repo: "translations" })
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(github.fetch)
+    try {
+      const workspace = useWorkspace("translations", { mode: "write", definition: {
+        name: "translations",
+        store: { driver: "github", repo: "example/translations", root: "", token: "token", refs: { published: "main", draft: "translations-draft" } },
+      } })
+      setup(undefined, () => workspace)
+      const translations = useTranslations()
+      const commit = workspace.history.commit
+      workspace.history.commit = async (options) => {
+        workspace.history.commit = commit
+        const [error] = await commit({ ...options, onHeadConflict: undefined, message: "Other save" })
+        if (error) throw error
+        return await commit(options)
+      }
+
+      const [error, saved] = await translations.save({ locale: "es", source: deploy.message, translation: "Publica tu agente", review: "machine" })
+
+      expect(saved).toBeUndefined()
+      expect(error).toMatchObject({ code: "I18N_SAVE_CONFLICT", status: 409, cause: expect.objectContaining({ code: "WORKSPACE_CONFLICT" }) })
+      expect(toResponse(error).status).toBe(409)
     }
-
-    const [error, saved] = await translations.save({ locale: "es", source: deploy.message, translation: "Publica tu agente", review: "machine" })
-
-    expect(saved).toBeUndefined()
-    expect(error).toMatchObject({ code: "I18N_SAVE_CONFLICT", status: 409, cause: expect.objectContaining({ code: "WORKSPACE_CONFLICT" }) })
-    expect(toResponse(error).status).toBe(409)
+    finally {
+      fetch.mockRestore()
+    }
   })
 
   it.each(["published", "draft"])("propagates a conflict on %s from a hook after the draft was committed", async (ref) => {

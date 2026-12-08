@@ -1,11 +1,12 @@
 import { getViteHubErrorShape, isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
-import type { Result, ResultError } from "@vite-hub/runtime"
+import type { ResultError, ViteHubErrorDetails } from "@vite-hub/runtime"
 import { Diagnostic } from "nostics"
 import { isRecord } from "@vite-hub/internal/object"
 
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { forwardWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { forwardWorkspaceStoreTarget } from "../storage/target.ts"
+import { runWorkspaceResultOperation } from "./request-scope.ts"
 
 import type { ReadFileOptions, ReadFileResult, WorkspaceAssetPath, WorkspaceLookupName, WorkspaceName, WorkspaceRevisionView } from "./types.ts"
 import type {
@@ -23,8 +24,11 @@ import type {
 /** Code of an error that a `useWorkspace()` method returns, for example `WORKSPACE_NOT_FOUND`. */
 export type WorkspaceResultErrorCode = `WORKSPACE_${string}`
 
+/** A Workspace diagnostic with public metadata from the original Workspace error, when available. */
+export type WorkspaceResultError = ResultError<WorkspaceResultErrorCode> & { readonly details?: ViteHubErrorDetails }
+
 /** The `[error, data]` tuple that each async method of `useWorkspace()` returns. Check `error` first. */
-export type WorkspaceResult<TData> = Result<TData, WorkspaceResultErrorCode>
+export type WorkspaceResult<TData> = [error: WorkspaceResultError, data: undefined] | [error: undefined, data: TData]
 
 type ResultMethod<TMethod> = TMethod extends (...args: infer TArgs) => Promise<infer TData>
   ? (...args: TArgs) => Promise<WorkspaceResult<TData>>
@@ -75,7 +79,7 @@ function isWorkspaceCode(code: string): code is WorkspaceResultErrorCode {
  * The error that a `useWorkspace()` method returns for a thrown failure. A Workspace code keeps its code, `why`, `fix`,
  * and `status`. Any other failure becomes `WORKSPACE_FAILED` with the failure in `cause`.
  */
-export function toWorkspaceResultError(cause: unknown): ResultError<WorkspaceResultErrorCode> {
+export function toWorkspaceResultError(cause: unknown): WorkspaceResultError {
   // SAFETY: The guard checked that the diagnostic code starts with `WORKSPACE_`.
   if (isRuntimeDiagnostic(cause) && isWorkspaceCode(cause.code)) return toResultError(cause) as ResultError<WorkspaceResultErrorCode>
   const shape = getViteHubErrorShape(cause)
@@ -91,13 +95,14 @@ export function toWorkspaceResultError(cause: unknown): ResultError<WorkspaceRes
   }))
   const status = fields.status
   if (typeof status === "number") Object.defineProperty(error, "status", { configurable: true, value: status })
+  if (shape?.details) Object.defineProperty(error, "details", { value: shape.details })
   return error
 }
 
 /** Runs one Workspace operation and returns `[error, data]`. */
 export async function workspaceResult<TData>(run: () => Promise<TData>): Promise<WorkspaceResult<TData>> {
   try {
-    return [undefined, await run()]
+    return [undefined, await runWorkspaceResultOperation(run)]
   }
   catch (cause) {
     return [toWorkspaceResultError(cause), undefined]

@@ -3,7 +3,7 @@ import { createServer } from "node:http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { createBrowser } from "../src/client.ts"
-import { findChromiumExecutable, localBrowser } from "../src/providers/local.ts"
+import { findChromiumExecutable, localBrowser } from "../src/drivers/local.ts"
 import { defineBrowser, executeBrowserDefinition } from "../src/runtime.ts"
 
 import type { AddressInfo } from "node:net"
@@ -96,7 +96,7 @@ describe.skipIf(!findChromiumExecutable())("Browser Definition pages in local Ch
     })
 
     const result = await executeBrowserDefinition(capture, { url }, {
-      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: 45_000 }) }),
+      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: "45s" }) }),
     })
 
     expect(result.init).toBe("true")
@@ -124,7 +124,7 @@ describe.skipIf(!findChromiumExecutable())("Browser Definition pages in local Ch
     })
 
     await expect(executeBrowserDefinition(capture, undefined, {
-      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: 45_000 }) }),
+      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: "45s" }) }),
     })).resolves.toEqual({ full: { width: 1280, height: 2500 }, scaled: { width: 640, height: 1250 } })
   }, 60_000)
 
@@ -139,7 +139,7 @@ describe.skipIf(!findChromiumExecutable())("Browser Definition pages in local Ch
     })
 
     await expect(executeBrowserDefinition(failing, undefined, {
-      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: 45_000 }) }),
+      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: "45s" }) }),
     })).rejects.toThrow("no banner")
   }, 60_000)
 })
