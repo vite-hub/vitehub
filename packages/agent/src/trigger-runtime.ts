@@ -533,7 +533,9 @@ export async function verifyAgentWebhookRequest<TRuntimeConfig extends AgentRunt
       throw webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secretHeader "${registration.secretHeader}" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.`)
     }
     if (headerValue === null) continue
-    if (await verifyInboundWebhook({ signature: inboundSignature(registration.signature), secret: resolvedSecret, header: headerValue, rawBody: await readRawBody(), receivedAt: options.receivedAt })) {
+    const signature = inboundSignature(registration.signature)
+    const rawBody = signature === "bearer" || signature === "token" ? new Uint8Array(0) : await readRawBody()
+    if (await verifyInboundWebhook({ signature, secret: resolvedSecret, header: headerValue, rawBody, receivedAt: options.receivedAt })) {
       return { registration, verified: true }
     }
   }
