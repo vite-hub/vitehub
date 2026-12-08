@@ -5,7 +5,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
-import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { viteHubNitroBase, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { cloneRecord as record } from "@vite-hub/internal/object"
@@ -354,8 +354,8 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       nitro.features = { ...nitro.features, websocket: true }
       if (build) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), configureNitro]
       const kit = createNitroServerKit(nitro)
-      const { base, mount } = viteHubPageToolsBase(config)
-      noticeBase = base
+      const { mount } = viteHubPageToolsBase(config)
+      noticeBase = `${viteHubNitroBase(config)}${mount}`
       kit.addHandler({ handler: handlerFile, lazy: !nodeDriver, meta: { ...ownAccessRouteMeta }, route: `${mount}/_vitehub/realtime/**` })
       if (durablePlugin) kit.addPlugin(durablePlugin)
       if (busPlugin) kit.addPlugin(busPlugin)

@@ -30,22 +30,26 @@ describe("hubRealtime", () => {
   })
 
   it.each([
-    { base: "/", nitro: {}, route: "/_vitehub/realtime/**" },
-    { base: "/portal/", nitro: {}, route: "/_vitehub/realtime/**" },
-    { base: "/portal/", nitro: { baseURL: "/" }, route: "/portal/_vitehub/realtime/**" },
-    { base: "/portal/", nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
-    { base: "/nested/portal/", nitro: { baseURL: "/nested/" }, route: "/portal/_vitehub/realtime/**" },
-    { base: "/assets/", define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") }, nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
-  ])("mounts Realtime for $base with Nitro $nitro", async ({ base, define, nitro, route }) => {
+    { base: "/", nitro: {}, route: "/_vitehub/realtime/**", served: "" },
+    { base: "/portal/", nitro: {}, route: "/_vitehub/realtime/**", served: "/portal" },
+    { base: "/portal/", nitro: { baseURL: "/" }, route: "/portal/_vitehub/realtime/**", served: "/portal" },
+    { base: "/portal/", nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**", served: "/portal" },
+    { base: "/nested/portal/", nitro: { baseURL: "/nested/" }, route: "/portal/_vitehub/realtime/**", served: "/nested/portal" },
+    { base: "https://cdn.example/assets/", nitro: { baseURL: "/api/" }, route: "/_vitehub/realtime/**", served: "/api" },
+    { base: "/assets/", define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") }, nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**", served: "/portal" },
+  ])("mounts Realtime for $base with Nitro $nitro", async ({ base, define, nitro, route, served }) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/comments.ts"), "export default {}\n")
     const { hubRealtime } = await import("../src/vite.ts")
     const config = { root, base, define, nitro }
-    const hook = hubRealtime({ driver: "memory" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
-    await hook(config)
+    const plugin = hubRealtime({ driver: "memory" })
+    const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await hook(config, { command: "build" })
     expect(config.nitro).toMatchObject({ handlers: [expect.objectContaining({ route })] })
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe(`export default { available: true${served ? `, noticeBase: ${JSON.stringify(served)}` : ""} }\n`)
   })
 
   it("tells server code that the build has rooms", async () => {

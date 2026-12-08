@@ -60,8 +60,7 @@ export function viteHubPageToolsBase(config: unknown, env: Record<string, string
   const define: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "define") : undefined
   const defined = readStringField(define, "__VITEHUB_APP_BASE_URL__")
   const viteBase = readStringField(config, "base")
-  const pathBase = viteBase?.startsWith("/") && !viteBase.startsWith("//") ? viteBase : undefined
-  let appBase = pathBase
+  let appBase = viteBase?.startsWith("/") && !viteBase.startsWith("//") ? viteBase : undefined
   if (defined) {
     try {
       const value: unknown = JSON.parse(defined)
@@ -70,9 +69,20 @@ export function viteHubPageToolsBase(config: unknown, env: Record<string, string
     catch {}
   }
   const base = viteHubBasePath(readStringField(config, VITEHUB_APP_BASE_URL) ?? appBase)
-  const nitro: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "nitro") : undefined
-  const nitroBase = viteHubBasePath(readStringField(nitro, "baseURL") ?? (env.NITRO_APP_BASE_URL || pathBase))
+  const nitroBase = viteHubNitroBase(config, env)
   return { base, mount: nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base }
+}
+
+/**
+ * The base path that Nitro serves its routes below: `nitro.baseURL`, else `NITRO_APP_BASE_URL`, else the root-relative
+ * Vite `base`, as the Nitro Vite plugin sets it. A route at `viteHubPageToolsBase(config).mount` answers at this base
+ * plus the mount.
+ */
+export function viteHubNitroBase(config: unknown, env: Record<string, string | undefined> = process.env): string {
+  const viteBase = readStringField(config, "base")
+  const pathBase = viteBase?.startsWith("/") && !viteBase.startsWith("//") ? viteBase : undefined
+  const nitro: unknown = config !== null && typeof config === "object" ? Reflect.get(config, "nitro") : undefined
+  return viteHubBasePath(readStringField(nitro, "baseURL") ?? (env.NITRO_APP_BASE_URL || pathBase))
 }
 
 /**
