@@ -98,8 +98,8 @@ export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "form
 
 /**
  * How an `enum` or `enum-list` field shows its options. An `enum` field that always has a value, because it is required
- * or has a default, and that has at most 3 short options shows them all as a segmented control, which fits a 390px
- * screen. An `enum-list` field with at most 5 options shows a checkbox for each. Other fields use a select.
+ * or has a default, and that has at most 3 short options shows them all as a segmented control.
+ * An `enum-list` field with at most 5 options shows a checkbox for each. Other fields use a select.
  */
 export function consoleEnumControl(field: Pick<ConsoleSchemaField, "enum" | "kind" | "required" | "schema">): "checkboxes" | "segmented" | "select" {
   const options = field.enum ?? []
@@ -127,7 +127,7 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
     const itemTypes = items ? schemaTypes(items) : []
     const textFormat = items?.format === undefined || ["email", "uri", "url"].includes(String(items.format))
     if (items && itemTypes.length === 1 && itemTypes[0] === "string" && !items.enum && textFormat) return "string-list"
-    if (items && fieldKind(items) === "enum") return "enum-list"
+    if (schema.uniqueItems === true && items && fieldKind(items) === "enum") return "enum-list"
     return items && fieldKind(nonNullSchema(items)) !== "json" ? "list" : "json"
   }
   if (type === "object" && record(schema.properties)) return "object"
@@ -227,11 +227,9 @@ export function consoleValueParts(field: Pick<ConsoleSchemaField, "fields">, val
   })
 }
 
-/** The chosen values of an `enum-list` field in the order of its options. Stored values that are not options stay at the end. */
+/** The chosen options of an `enum-list` field in schema order. */
 export function consoleEnumListValue(field: Pick<ConsoleSchemaField, "enum">, values: unknown): Array<string | number> {
-  const chosen = Array.isArray(values) ? values.filter((entry): entry is string | number => String(entry) === entry || Number.isFinite(entry)) : []
-  const options = field.enum ?? []
-  return [...options.filter(option => chosen.includes(option)), ...chosen.filter(entry => !options.includes(entry))]
+  return Array.isArray(values) ? (field.enum ?? []).filter(option => values.includes(option)) : []
 }
 
 /** Initial values for a new document: each field's JSON Schema default, or nothing. */
