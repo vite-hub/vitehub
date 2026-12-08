@@ -29,8 +29,9 @@ const [readError, first] = await reader.read(keys[0]!)
 
 Every reader method returns a `[error, value]` tuple. The error is a
 Diagnostic with a `SOURCE_*` code. An operation that the loader does not
-support returns `SOURCE_OPERATION_UNSUPPORTED`. Call `reader.capabilities()`
-first to check `files`, `revision`, and `meta`. `list(prefix?, { cursor, limit })`
+support returns `SOURCE_OPERATION_UNSUPPORTED`. Read `reader.capabilities`
+first to check `files`, `revision`, and `meta`. Before a Source file loads, each flag
+is `false`: `await reader.loadCapabilities()` loads it and returns the real flags. `list(prefix?, { cursor, limit })`
 returns a page `{ items, cursor }`. Pass `cursor` back to read the next page.
 
 `useSource(definition, context?)` infers keys, items, and metadata from the

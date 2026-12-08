@@ -26,7 +26,7 @@ A loader reads one kind of origin, such as a GitHub repository. Use a built-in o
 
 In `include` and `ignore`, `glob()` treats `/` and `\` as separators, also before wildcards: `"docs\\*.md"` means `"docs/*.md"`. Backslashes never escape. To match a literal character, use brackets: `[*]`, `[?]`, or `[[]`. For example, `"docs/file[[]1].md"` matches `docs/file[1].md`. The same patterns find and filter files.
 
-A server build bundles a `glob()` with literal patterns as `files()`. The bundled Source has no metadata, so `reader.capabilities()` reports `meta: false` and `meta()` returns `SOURCE_OPERATION_UNSUPPORTED`.
+A server build bundles a `glob()` with literal patterns as `files()`. The bundled Source has no metadata, so `reader.capabilities` reports `meta: false` and `meta()` returns `SOURCE_OPERATION_UNSUPPORTED`.
 
 `glob()` caches its key list per reader. A new reader gets a new list without changing other readers. Content and metadata always come from the current disk. With `keyCache: false`, each listing refreshes the keys, and item reads refresh the list when the key is missing.
 

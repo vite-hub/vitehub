@@ -1,8 +1,8 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
-/** What a Source can do. `reader.capabilities()` returns it, and `vitehub inspect capabilities source` prints it. */
+/** What a Source can do. `reader.capabilities` returns it, and `vitehub inspect capabilities source` prints it. */
 export type SourceCapabilities = {
-  /** `read()` and `list()` return the content of each item. */
+  /** `read()` returns the content of an item. */
   readonly files: boolean
   /** `revision()` returns the revision that the reader reads, such as a commit SHA. */
   readonly revision: boolean

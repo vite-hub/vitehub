@@ -52,6 +52,6 @@ export function sourceResultError(error: unknown): ResultError<SourceErrorCode> 
 /** The data of a reader error: the details of the error, such as the `path` of `SOURCE_PATH_INVALID`. */
 export type SourceErrorData = Readonly<Record<string, unknown>>
 
-export function sourceUnsupported(capabilities: SourceCapabilities, operation: keyof SourceCapabilities & string): ResultError<"SOURCE_OPERATION_UNSUPPORTED"> {
-  return unsupportedOperation("SOURCE", capabilities, operation)
+export function sourceUnsupported(capabilities: SourceCapabilities, operation: keyof SourceCapabilities & string, reason?: string): ResultError<"SOURCE_OPERATION_UNSUPPORTED"> {
+  return unsupportedOperation("SOURCE", capabilities, operation, reason)
 }

@@ -109,7 +109,8 @@ describe("direct Source readers", () => {
 
   it("reports capabilities and returns SOURCE_OPERATION_UNSUPPORTED for the operations that a Source lacks", async () => {
     const reader = useSource(file({ workspacePath: "guide/start.md", content: "# Start" }))
-    await expect(reader.capabilities()).resolves.toEqual([undefined, { files: true, meta: false, revision: false }])
+    expect(reader.capabilities).toEqual({ files: true, meta: false, revision: false })
+    await expect(reader.loadCapabilities()).resolves.toEqual([undefined, { files: true, meta: false, revision: false }])
     await expect(reader.meta("guide/start.md")).resolves.toMatchObject([{ code: "SOURCE_OPERATION_UNSUPPORTED", data: { operation: "meta" } }, undefined])
     await expect(reader.revision()).resolves.toMatchObject([{
       code: "SOURCE_OPERATION_UNSUPPORTED",
@@ -121,7 +122,7 @@ describe("direct Source readers", () => {
       async getKeys() { return ["one"] },
       async getItem(key: string) { return { key, data: 1 } },
     }))
-    await expect(records.capabilities()).resolves.toEqual([undefined, { files: true, meta: false, revision: false }])
+    expect(records.capabilities).toEqual({ files: true, meta: false, revision: false })
     await expect(records.meta("one")).resolves.toMatchObject([{ code: "SOURCE_OPERATION_UNSUPPORTED", data: { driver: "records", operation: "meta" } }, undefined])
   })
 

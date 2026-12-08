@@ -32,8 +32,9 @@ Every method returns an `[error, value]` tuple. The error has a `SOURCE_*` code:
 
 | Method | Returns |
 | --- | --- |
-| `source.capabilities()` | `{ files, revision, meta }`. Each flag says if the operation works. Run `vitehub inspect capabilities source` to see them for the built-in loaders. |
-| `source.revision()` | The pinned revision, when supported. |
+| `source.capabilities` | `{ files, revision, meta }`. Each flag says if the operation works. It never throws, and it is right on the first read for a Source value and for a loaded Source file. Before a Source file loads, each flag is `false`. Run `vitehub inspect capabilities source` to see the flags of the built-in loaders. |
+| `source.loadCapabilities()` | `[error, capabilities]`. Loads the Source file and returns its real flags without reading an item. |
+| `source.revision()` | The pinned revision. A loader with no revision returns `SOURCE_OPERATION_UNSUPPORTED`. |
 | `source.keys()` | All Source keys. |
 | `source.get(key)` | The loader's typed item, with content, data, or both. |
 | `source.items()` | All items, from `getItems()` when set, else `getKeys()` and `getItem()`. |

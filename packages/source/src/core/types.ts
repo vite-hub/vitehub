@@ -144,8 +144,14 @@ interface SourceFileMethods<TKey extends string> {
  * `[error, data]`. An operation that the Source cannot run returns `SOURCE_OPERATION_UNSUPPORTED`.
  */
 export type SourceReader<TSource extends Source = Source> = {
-  capabilities(): Promise<SourceResult<SourceCapabilities>>
-  revision(): Promise<SourceResult<SourceRevision | undefined>>
+  /**
+   * What the loader can do. It never throws. It is right on the first read for a Source value and for a loaded Source
+   * file. Before a Source file loads, each flag is `false`: call `loadCapabilities()` to read the real flags.
+   */
+  readonly capabilities: SourceCapabilities
+  /** Loads the Source and returns its capabilities without reading an item. */
+  loadCapabilities(): Promise<SourceResult<SourceCapabilities>>
+  revision(): Promise<SourceResult<SourceRevision>>
   keys(): Promise<SourceResult<Awaited<ReturnType<TSource["getKeys"]>>>>
   get(key: SourceKey<TSource>): Promise<SourceResult<SourceEntry<TSource>>>
   items(): Promise<SourceResult<SourceEntries<TSource>>>
