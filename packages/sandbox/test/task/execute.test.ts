@@ -125,7 +125,7 @@ it("enforces max output bytes for marker-delivered stream output", async () => {
 })
 
 function cloudflareExecError(cause: Error) {
-  return sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox exec failed: ${cause.message}`, cause, retryable: undefined })
+  return sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox exec failed: ${cause.message}`, cause })
 }
 
 function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExecResult, holdExecution?: boolean, holdFileWrite?: boolean, holdInstall?: boolean, installDelay?: number, onExecute?: SandboxExecHook, provider?: "cloudflare" | "vercel" } = {}) {

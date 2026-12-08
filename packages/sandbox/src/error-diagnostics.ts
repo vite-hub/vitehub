@@ -54,9 +54,8 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_R0063: { ...dynamicError, fix: "Remove the NUL character from the value that the message names." },
     SANDBOX_R0064: { ...dynamicError, fix: "Set `checkout.sha` to the full commit id of 40 or 64 hex characters, for example the output of `git rev-parse HEAD`. A short sha does not work." },
     SANDBOX_R0088: {
-      why: ({ message }: { message: string; retryable: boolean | undefined }) => message,
-      data: ({ retryable }: { message: string; retryable: boolean | undefined }) => ({ retryable }),
-      fix: "Read `error.cause` for the Cloudflare error. If `error.data.retryable` is `true` and the call can safely run twice, retry it. Otherwise, check the Sandbox Durable Object binding and the Container logs in the Cloudflare dashboard.",
+      ...dynamicError,
+      fix: "Read `error.cause` for the Cloudflare error. If `error.retryable` is `true` and the call can safely run twice, retry it. Otherwise, check the Sandbox Durable Object binding and the Container logs in the Cloudflare dashboard.",
     },
     SANDBOX_R0090: { ...dynamicError, fix: "Check the Container logs in the Cloudflare dashboard to find why the Sandbox did not answer in time, then retry the call." },
     SANDBOX_R0091: { ...dynamicError, fix: "Add `cwd` or `checkout` to the Sandbox definition. The `crabbox` runtime needs a working directory." },
@@ -146,7 +145,7 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED: {
       why: ({ detail }: { detail: string }) => `[vitehub] The Sandbox Container failed to start: ${detail}`,
       fix: "Read the Container logs. In `wrangler dev`, Containers need a rootful Docker daemon: rootless Docker cannot bind the Container egress proxy. Use rootful Docker, or run `wrangler dev --enable-containers=false` to start the Worker without Sandbox. In production, check the Container image build and the Containers page of the Cloudflare dashboard. Calls to this Sandbox fail at once for 30 seconds after the failure.",
-      data: ({ detail }: { detail: string }) => ({ detail, retryable: false }),
+      data: ({ detail }: { detail: string }) => ({ detail }),
     },
     SANDBOX_CLOUDFLARE_LOG_STREAM_FAILED: {
       why: ({ detail }: { detail: string }) => `[vitehub] Cloudflare process log stream failed: ${detail}`,
@@ -211,3 +210,8 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
   },
 })
+
+export function withRetryable<T extends object>(error: T, retryable: boolean | undefined): T {
+  if (retryable !== undefined) Object.defineProperty(error, "retryable", { configurable: true, enumerable: false, value: retryable })
+  return error
+}

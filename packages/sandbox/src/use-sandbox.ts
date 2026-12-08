@@ -3,7 +3,7 @@ import { posix } from "node:path"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { parseDuration } from "@vite-hub/runtime/duration"
 
-import { sandboxErrors } from "./errors.ts"
+import { failed, sandboxErrors } from "./errors.ts"
 import { resolveSandbox } from "./internal/resolve.ts"
 import { resolveSandboxDriver } from "./internal/driver.ts"
 import { readFileStream, writeFileStream } from "./internal/file-stream.ts"
@@ -179,7 +179,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     }
     catch (cause) {
       resolving = undefined
-      return [sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name }), undefined]
+      return [failed(sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name })), undefined]
     }
   }
 
@@ -196,7 +196,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     }
     catch (cause) {
       opening = undefined
-      return [sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name }), undefined]
+      return [failed(sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name })), undefined]
     }
   }
 
@@ -207,7 +207,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       return await run(open)
     }
     catch (cause) {
-      return [sandboxErrors.SANDBOX_FILE_FAILED({ cause, operation, path }), undefined]
+      return [failed(sandboxErrors.SANDBOX_FILE_FAILED({ cause, operation, path })), undefined]
     }
   }
 
@@ -312,7 +312,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       return [undefined, await open.ports.expose(port, options)]
     }
     catch (cause) {
-      return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
+      return [failed(sandboxErrors.SANDBOX_PORT_FAILED({ cause, port })), undefined]
     }
   }
 
@@ -333,7 +333,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, { exitCode: result.code, stderr: result.stderr, stdout: result.stdout }]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_COMMAND_FAILED({ cause, command }), undefined]
+        return [failed(sandboxErrors.SANDBOX_COMMAND_FAILED({ cause, command })), undefined]
       }
     },
     async spawn(command: string, args: readonly string[] = [], options: SandboxProcessOptions = {}): SandboxResult<SandboxProcess> {
@@ -347,7 +347,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, await open.spawn(command, args, { ...rest, ...timeoutOf(timeout) })]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_PROCESS_FAILED({ cause, command }), undefined]
+        return [failed(sandboxErrors.SANDBOX_PROCESS_FAILED({ cause, command })), undefined]
       }
     },
     expose,
@@ -365,7 +365,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, await fetch(new Request(target, request), { headers, redirect: "manual" })]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
+        return [failed(sandboxErrors.SANDBOX_PORT_FAILED({ cause, port })), undefined]
       }
     },
     async status(): SandboxResult<SandboxStatus> {
@@ -383,7 +383,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, undefined]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "extend" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "extend" })), undefined]
       }
     },
     async setNetworkPolicy(policy: SandboxNetworkPolicy): SandboxResult<void> {
@@ -396,7 +396,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, undefined]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "setNetworkPolicy" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "setNetworkPolicy" })), undefined]
       }
     },
     async snapshot(options: { expiration?: Duration } = {}): SandboxResult<SandboxSnapshot> {
@@ -414,7 +414,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, saved]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "snapshot" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "snapshot" })), undefined]
       }
     },
     async destroy(): SandboxResult<void> {
@@ -427,7 +427,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [undefined, undefined]
       }
       catch (cause) {
-        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "destroy" }), undefined]
+        return [failed(sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "destroy" })), undefined]
       }
     },
     async plan(): SandboxResult<SandboxPlan> {

@@ -691,7 +691,7 @@ describe("remote Sandbox providers", () => {
     const result = operation === "exec"
       ? session.exec("probe")
       : session.fs.writeFile("/workspace/output", new TextEncoder().encode("data"));
-    const rejection = expect(result).rejects.toMatchObject({ cause: failure, data: { retryable: false } });
+    const rejection = expect(result).rejects.toMatchObject({ cause: failure, retryable: false });
     await vi.runAllTimersAsync();
     await rejection;
     expect(request).toHaveBeenCalledTimes(1);
@@ -747,7 +747,7 @@ describe("remote Sandbox providers", () => {
     const session = await sandbox.open();
 
     const result = session.exec("probe");
-    const rejection = expect(result).rejects.toMatchObject({ cause: lost, data: { retryable: true } });
+    const rejection = expect(result).rejects.toMatchObject({ cause: lost, retryable: true });
     await vi.runAllTimersAsync();
     await rejection;
     expect(calls).toBe(1);

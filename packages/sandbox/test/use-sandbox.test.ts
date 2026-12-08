@@ -6,6 +6,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
+import { failed, sandboxErrors } from "../src/errors.ts"
 import { useSandbox } from "../src/index.ts"
 import { setSandboxDriver } from "../src/internal/state.ts"
 import * as drivers from "../src/capabilities.ts"
@@ -33,6 +34,14 @@ describe("useSandbox", () => {
     expect(result).toEqual({ exitCode: 3, stderr: "", stdout: "hi" })
     expectTypeOf(result).toEqualTypeOf<CommandResult | undefined>()
     await sandbox.close()
+  })
+
+  it("keeps the retryable flag of the driver on error.retryable", () => {
+    const lost = Object.assign(new Error("Network connection lost."), { retryable: true })
+    const error = failed(sandboxErrors.SANDBOX_COMMAND_FAILED({ cause: new Error("wrapped", { cause: lost }), command: "true" }))
+    expect(error.retryable).toBe(true)
+    expect(error.data).toBeUndefined()
+    expect(failed(sandboxErrors.SANDBOX_COMMAND_FAILED({ cause: new Error("plain"), command: "true" })).retryable).toBeUndefined()
   })
 
   it("uses the file grammar of the runtime", async () => {
