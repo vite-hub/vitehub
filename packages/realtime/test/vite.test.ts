@@ -63,6 +63,30 @@ describe("hubRealtime", () => {
     expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
   })
 
+  it.each(["inline", "file"])("targets the resolved Cloudflare room route with a Nitro base set in %s", async (source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+    if (source === "file") await writeFile(join(root, "nitro.config.ts"), 'export default { baseURL: "/api/" }\n')
+
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime()
+    const assertRoute = { name: "assert-realtime-route", nitro: { setup(nitro) {
+      expect(nitro.options.baseURL).toBe("/api/")
+      expect(nitro.options.handlers).toEqual(expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/realtime/**" })]))
+    } } } satisfies import("vite").Plugin
+    await resolveConfig({
+      base: "https://cdn.example/assets/",
+      configFile: false,
+      root,
+      nitro: { preset: "cloudflare" },
+      plugins: [plugin, nitro(source === "inline" ? { baseURL: "/api/" } : {}), assertRoute],
+    }, "build")
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe('export default { available: true, noticeBase: "/api" }\n')
+  })
+
   it("filters the resolveId and load hooks to the availability module", async () => {
     const { hubRealtime } = await import("../src/vite.ts")
     const plugin = hubRealtime({ driver: "memory" })

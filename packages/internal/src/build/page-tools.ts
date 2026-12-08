@@ -76,6 +76,12 @@ function mountBelow(base: string, nitroBase: string): string {
   return nitroBase && (base === nitroBase || base.startsWith(`${nitroBase}/`)) ? base.slice(nitroBase.length) : base
 }
 
+/** The served path prefix for page tools, including the resolved Nitro base. */
+export function viteHubPageToolsServedBase(base: string, nitroBaseURL: string): string {
+  const nitroBase = viteHubBasePath(nitroBaseURL)
+  return `${nitroBase}${mountBelow(base, nitroBase)}`
+}
+
 interface NitroRouteBaseTarget {
   options: {
     baseURL: string

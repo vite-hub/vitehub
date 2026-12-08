@@ -5,7 +5,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
-import { addViteHubRouteBaseModule, viteHubNitroBase, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { addViteHubRouteBaseModule, viteHubNitroBase, viteHubPageToolsBase, viteHubPageToolsServedBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { cloneRecord as record } from "@vite-hub/internal/object"
@@ -352,10 +352,14 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         inspectionDriver = "memory"
       }
       nitro.features = { ...nitro.features, websocket: true }
-      if (build) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), configureNitro]
       const kit = createNitroServerKit(nitro)
-      const { mount } = viteHubPageToolsBase(config)
+      const { base, mount } = viteHubPageToolsBase(config)
       noticeBase = `${viteHubNitroBase(config)}${mount}`
+      const configureResolvedNitro: NitroModule["setup"] = async (nitro) => {
+        noticeBase = viteHubPageToolsServedBase(base, nitro.options.baseURL)
+        if (build) await configureNitro(nitro)
+      }
+      kit.config.modules = [...(Array.isArray(kit.config.modules) ? kit.config.modules : []), configureResolvedNitro]
       kit.addHandler({ handler: handlerFile, lazy: !nodeDriver, meta: { ...ownAccessRouteMeta }, route: `${mount}/_vitehub/realtime/**` })
       addViteHubRouteBaseModule(kit, config)
       if (durablePlugin) kit.addPlugin(durablePlugin)
