@@ -93,7 +93,9 @@ Select the **Open the preview in a new tab** button in the editor header. A new 
 
 The button needs `url` on the collection, so the document has a page. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
 
-The side browser with **Draft** and **Published** views, and click to edit, needed the Console that the app served, which is removed.
+When the Console runs on your app, or on the same origin as your app, the editor also has a **Preview the page** button. It opens a side browser with **Draft** and **Published** views, and you can click the page to edit a field. The collection needs a `url` on the app origin. The button is off for a new document and for a translation.
+
+A Console that shows an app on another origin, such as an `account` Console, has no side browser. The cookies and frames of that app do not work there. Use **Open the preview in a new tab** instead.
 
 ## Translations
 
