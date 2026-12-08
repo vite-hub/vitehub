@@ -1,4 +1,5 @@
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, ResultError } from "@vite-hub/runtime"
+import type { EmailCapabilities } from "./capabilities.ts"
 
 export type MaybePromise<T> = T | Promise<T>
 
@@ -154,6 +155,8 @@ export interface EmailDriverContext {
 
 export interface EmailDriver {
   readonly name: string
+  /** What the driver can do. A driver without it is treated as one that supports every option. */
+  readonly capabilities?: EmailCapabilities
   initialize?: () => MaybePromise<void>
   send: (message: EmailMessage, context: EmailDriverContext) => MaybePromise<EmailDriverResult>
 }
@@ -168,6 +171,8 @@ export interface EmailSendResult {
 
 export interface EmailDefinition {
   driver: EmailDriverSource
+  /** What a driver factory can do. Set it when `driver` is a function, because `email.capabilities` cannot call the factory. */
+  capabilities?: EmailCapabilities
 }
 
 /** Codes that `send()` returns in the `[error, data]` tuple. Config errors throw instead. */
@@ -175,16 +180,41 @@ export type EmailErrorCode =
   | "EMAIL_AUTHENTICATION"
   | "EMAIL_INVALID_MESSAGE"
   | "EMAIL_NETWORK"
+  | "EMAIL_OPERATION_UNSUPPORTED"
   | "EMAIL_PROVIDER_FAILED"
   | "EMAIL_RATE_LIMITED"
   | "EMAIL_TEMPLATE_RENDER_FAILED"
   | "EMAIL_TIMEOUT"
 
+/**
+ * The error of `send()`. `retryable` is `true` when the same send can work later without a duplicate: a rate limit, a
+ * timeout before the driver started to send, or a failure the driver knows is safe to retry. If retrying relies on
+ * provider deduplication, reuse the same key and payload within the provider's window (24 hours for Resend). An expired
+ * client deadline after delivery starts is not safe to retry automatically, even if the message has a key.
+ */
+export type EmailError = ResultError<EmailErrorCode> & { readonly retryable: boolean }
+
+/** What `send()` returns: `[error, data]`. */
+export type EmailResult<TData> =
+  | [error: EmailError, data: undefined]
+  | [error: undefined, data: TData]
+
+/** The options of `send()`. */
+export interface EmailSendOptions {
+  /** Stops the send when it aborts. `send()` returns `EMAIL_PROVIDER_FAILED`, and the provider can have accepted the message. */
+  signal?: AbortSignal
+  /** The longest time to wait for the provider, such as `"10s"`. `send()` returns `EMAIL_TIMEOUT` when it passes. */
+  timeout?: Duration
+}
+
 /** `createEmail()` clients take an `EmailMessage`. The `email` helper also takes an `EmailTemplateMessage`. */
 export interface EmailClient<TMessage = EmailMessage> {
+  /** What the driver can do. For a factory without declared capabilities, the flags are unknown until a send resolves it. */
+  readonly capabilities: EmailCapabilities
   /**
    * Sends one message and returns `[error, data]`. `data` tells that the provider accepted the message.
-   * `EMAIL_NOT_CONFIGURED` and an invalid driver throw, because the config must change.
+   * `EMAIL_NOT_CONFIGURED` and an invalid driver throw, because the config must change. A `timeout` that is not a
+   * duration throws `RUNTIME_DURATION_INVALID`.
    */
-  send: (message: TMessage) => Promise<Result<EmailSendResult, EmailErrorCode>>
+  send: (message: TMessage, options?: EmailSendOptions) => Promise<EmailResult<EmailSendResult>>
 }
