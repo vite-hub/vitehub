@@ -49,7 +49,7 @@ The Vite integration requires Vite 8. Configure build inputs, output options, an
 // server/agents/support/agent.ts
 import { defineAgent } from "@vite-hub/agent"
 import { workspaceShell } from "@vite-hub/agent/capabilities"
-import { webChat } from "@vite-hub/agent/channels"
+import { webChat } from "vite-hub/channels/adapters"
 import { file } from "@vite-hub/workspace"
 
 export default defineAgent({

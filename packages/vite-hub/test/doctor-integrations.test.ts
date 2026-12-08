@@ -792,6 +792,22 @@ describe("vitehub/no-removed-apis", () => {
     expect(JSON.stringify(result.diagnostics)).toContain("`github(options)`")
   })
 
+  it("reports the adapters that left the Agent channels entry", async () => {
+    const files = {
+      "server/channels/payments.ts": lines(
+        "import { stripe, type StripeEvent } from \"@vite-hub/agent/channels\"",
+        "import { slack } from \"@vite-hub/agent/channels\"",
+        "export default [stripe, slack]",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`stripe()` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("`StripeEvent` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("vite-hub/channels/adapters")
+    expect(text).not.toContain("slack()")
+  })
+
   it("reports the removed Workspace files entry and the abortSignal option", async () => {
     const files = {
       "server/api/files.ts": lines(
