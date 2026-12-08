@@ -38,7 +38,7 @@ Replace `fetch(url, { redirect: 'follow' })` with `publicFetch(url)`. Keep `fetc
 
 The URL parser turns decimal, octal, and hexadecimal forms such as `http://2130706433/`, `http://0177.0.0.1/`, and `http://0x7f.1/` into `127.0.0.1` before the check, so these forms are refused too.
 
-`publicFetch()` follows at most 10 redirects. It follows them itself with the rules of `fetch()`: a `303`, or a `301` or `302` after a `POST`, becomes a `GET` without a body, and a redirect to another origin drops the `Authorization`, `Cookie`, and `Proxy-Authorization` headers. `response.url` is the final URL and `response.redirected` is `true` after a redirect. With `redirect: 'manual'` it returns the redirect response, and with `redirect: 'error'` it throws on a redirect, as `fetch()` does.
+`publicFetch()` follows at most 10 redirects. It follows them itself with the rules of `fetch()`: a `303`, or a `301` or `302` after a `POST`, becomes a `GET` without a body, and a redirect to another origin drops the `Authorization`, `Cookie`, and `Proxy-Authorization` headers. `response.url` is the final URL and `response.redirected` is `true` after a redirect. With `redirect: 'manual'` it returns the redirect response, with `redirect: 'error'` it throws [`RUNTIME_FETCH_REDIRECT_REFUSED`](/docs/runtime/diagnostics/runtime_fetch_redirect_refused) on a redirect, and a chain of more than 10 throws [`RUNTIME_FETCH_TOO_MANY_REDIRECTS`](/docs/runtime/diagnostics/runtime_fetch_too_many_redirects).
 
 A refused request throws [`RUNTIME_FETCH_BLOCKED`](/docs/runtime/diagnostics/runtime_fetch_blocked) before it connects. Catch it as you catch a network error:
 

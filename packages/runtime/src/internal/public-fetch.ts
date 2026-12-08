@@ -58,8 +58,8 @@ export function createPublicFetch(transport: PublicFetchTransport): typeof fetch
       const location = response.headers.get("location")
       if (request.redirect === "manual" || !redirectStatuses.has(response.status) || location === null) return finalResponse(response, url, redirects)
       await response.body?.cancel()
-      if (request.redirect === "error") throw new TypeError(`${url.href} redirected, and the request sets \`redirect: "error"\`.`)
-      if (redirects === maxPublicFetchRedirects) throw new TypeError(`${request.url} redirected more than ${maxPublicFetchRedirects} times.`)
+      if (request.redirect === "error") throw runtimeErrorDiagnostics.RUNTIME_FETCH_REDIRECT_REFUSED({ url: url.href })
+      if (redirects === maxPublicFetchRedirects) throw runtimeErrorDiagnostics.RUNTIME_FETCH_TOO_MANY_REDIRECTS({ counter: String(maxPublicFetchRedirects), url: request.url })
       const next = new URL(location, url)
       if (next.origin !== url.origin) for (const name of credentialHeaders) headers.delete(name)
       if ((response.status === 303 && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {

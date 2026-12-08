@@ -113,7 +113,7 @@ describe("publicFetch() on Node.js", () => {
   it("stops after 10 redirects", async () => {
     dnsAnswers.set("public.test", "127.0.0.1")
     routes.set("/loop", () => ({ status: 302, headers: { location: "/loop" } }))
-    await expect(publicFetch(`http://public.test:${port}/loop`)).rejects.toThrow("redirected more than 10 times")
+    await expect(publicFetch(`http://public.test:${port}/loop`)).rejects.toMatchObject({ code: "RUNTIME_FETCH_TOO_MANY_REDIRECTS" })
     expect(seen).toHaveLength(11)
   })
 
