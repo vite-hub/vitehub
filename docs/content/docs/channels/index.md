@@ -98,7 +98,7 @@ export default defineConfig({
 
 ## Pick it when
 
-Pick Channels for stored webhooks and chat. Pick Webhooks to send events, `verifyWebhook()` to check signatures, or Email.
+Pick Channels for stored webhooks and chat. Pick Webhooks to send events, `verifyWebhook()` to check signatures, or Email. A Channel is not pub/sub: it connects one platform, so use [Realtime](/docs/realtime) to push live updates to many clients.
 
 ::product-features
   :::product-feature-item{title="Verify and deduplicate webhooks" icon="i-lucide-webhook" to="/docs/channels/server-api#receive-webhooks"}
@@ -123,6 +123,7 @@ Pick Channels for stored webhooks and chat. Pick Webhooks to send events, `verif
 - [Build a Channel](/docs/channels/get-started)
 - [Read the server API](/docs/channels/server-api)
 - [Add Agent tools](/docs/channels/agent-capability)
+- [Compare platforms](/docs/channels/hosts)
 
 ::agent-only
 A Channel is one connection to a platform, defined once in `server/channels/<name>.ts` with `defineChannel({ adapter, on })` from `vite-hub/channels`. Use it for both directions: inbound webhooks go to the `on` targets (a handler, a Queue or Workflow through a handler, or a `defineChannelTrigger()`), or to the Agent that lists the Channel in `defineAgent({ channels: ['name'] })`. Outbound messages go through `useChannel(name).send()` from any server code. `sendChannelTrigger(name, trigger, input)` starts a trigger from code, such as a Schedule, with the same delivery rules as a webhook.

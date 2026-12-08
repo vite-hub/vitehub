@@ -9,13 +9,14 @@ export default defineEventHandler(async (event) => {
   const { entries } = await inspectServerEnv(event)
   const env = useServerEnv(event)
   const agents = { assistant, labeller }
+  const [, google = "disconnected"] = await useConnection("google").status()
 
   return {
     model: env.ai.gatewayKey ? "gateway" : "emulator",
     keys: entries
       .filter(entry => entry.description)
       .map(entry => ({ name: entry.names?.at(-1) ?? entry.path ?? "", set: entry.status === "available" || entry.status === "defaulted", unlocks: entry.description! })),
-    google: await useConnection("google").status(),
+    google,
     connectGoogle: env.google.clientId && env.google.clientSecret && env.connections.key ? "/_vitehub/connections/connect/google?return=/setup" : undefined,
     pageHosts: env.browser.hosts?.split(",").map(host => host.trim()).filter(Boolean) ?? [],
     channels: [

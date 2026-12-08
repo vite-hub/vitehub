@@ -384,7 +384,7 @@ The server sets each person in the room from `identify` or the Auth session, and
 
 The overlay also joins `comments-notices` for its current subject. The server resolves the subject from the requested page and checks the same read policy before granting access. This room does not share presence; its notices only tell tabs to reload through the Comments API.
 
-`connectRealtimeRoom(definition, documentId, options?)` from `vite-hub/realtime/client` is the overlay's client. It joins one room for presence without editing the document. See [Realtime server API](/docs/realtime/server-api#presence-without-an-editor).
+`connectRealtimeRoom(definition, documentId, options?)` from `vite-hub/realtime/client` is the overlay's client. It joins one room for presence without editing the document. See [Realtime server API](/docs/realtime/presence#presence-without-an-editor).
 
 ## Generated output
 

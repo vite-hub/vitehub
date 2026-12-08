@@ -5,7 +5,8 @@ import type { Result, ViteHubContext } from "@vite-hub/runtime"
 import type {} from "@vite-hub/runtime/internal/h3"
 
 import type { RealtimeAuthorizeContext, RealtimeCheckpoint, RealtimeRequestContext, RealtimeRequestError, RealtimeRequestErrorCode, RealtimeRequestEvent, RealtimeRequestResult, RealtimeRoomRequestErrorCode, RealtimeSaved } from "../src/index.ts"
-import { requestRealtimeRoom } from "../src/server.ts"
+import { useRealtime } from "../src/server.ts"
+import type { RealtimeCapabilities, RealtimePerson, RealtimeRoomErrorCode } from "../src/server.ts"
 import type { RealtimeCaretUser } from "../src/vue.ts"
 import { defineRealtime } from "../src/index.ts"
 import { useRealtimeTiptap } from "../src/vue.ts"
@@ -55,7 +56,7 @@ describe("realtime client result types", () => {
 })
 
 describe("room request result types", () => {
-  it("types the codes that requestRealtimeRoom() returns", () => {
+  it("types the codes that the room handle returns", () => {
     expectTypeOf<RealtimeRoomRequestErrorCode>().toEqualTypeOf<
       | "REALTIME_ROOM_ABORTED"
       | "REALTIME_ROOM_CROWDED"
@@ -64,8 +65,16 @@ describe("room request result types", () => {
       | "REALTIME_ROOM_REFUSED"
       | "REALTIME_ROOM_REQUESTS_OFF"
       | "REALTIME_ROOM_TIMEOUT"
+      | "RUNTIME_DURATION_INVALID"
     >()
-    expectTypeOf(requestRealtimeRoom).returns.resolves.toEqualTypeOf<Result<unknown, RealtimeRoomRequestErrorCode>>()
+    const room = useRealtime("tabs").room("tab-1", { user: "ada" })
+    expectTypeOf(room.request).returns.resolves.toEqualTypeOf<Result<unknown, RealtimeRoomRequestErrorCode>>()
+    expectTypeOf(room.notify).returns.resolves.toEqualTypeOf<Result<{ delivered: number }, RealtimeRoomErrorCode>>()
+    expectTypeOf(room.refresh).returns.resolves.toEqualTypeOf<Result<{ reseeded: boolean }, RealtimeRoomErrorCode>>()
+    expectTypeOf(room.people).returns.resolves.toEqualTypeOf<Result<RealtimePerson[], RealtimeRoomErrorCode>>()
+    expectTypeOf(useRealtime("tabs").capabilities).toEqualTypeOf<RealtimeCapabilities>()
+    // @ts-expect-error A duration is a string such as "30s".
+    void room.request({}, { timeout: 30_000 })
   })
 })
 

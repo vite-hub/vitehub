@@ -178,7 +178,7 @@ export async function verifyMcpRequest(request: Pick<Request, "headers" | "url">
 const bearerToken = (headers: Pick<Headers, "get">): string | undefined => /^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1]
 
 /**
- * Check an MCP access token for `requireCaller()` on any route of the app. The token must name the `mcpOAuth()` resource
+ * Check an MCP access token for `checkCaller()` on any route of the app. The token must name the `mcpOAuth()` resource
  * of the origin with the longest matching path. At that path, prefer an exact query match, then a resource without a
  * query. If the path is outside every resource or the origin has just one resource, use the first resource of the origin.
  */

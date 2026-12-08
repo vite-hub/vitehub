@@ -43,5 +43,6 @@ export function createTestEmail(capabilities?: EmailCapabilities): TestEmailClie
     clear: driver.clear,
     messages: driver.messages,
     send: client.send,
+    sendBatch: client.sendBatch,
   }
 }

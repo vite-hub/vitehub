@@ -12,7 +12,7 @@ afterAll(() => server.close())
 
 defineEmailConformanceSuite({
   capabilities: smtpCapabilities,
-  client: () => createEmail({ driver: smtp({ host: "127.0.0.1", port: server.port }) }),
+  client: definition => createEmail({ ...definition, driver: smtp({ host: "127.0.0.1", port: server.port }) }),
   delivered: server.accepted,
   failure: { arm: server.failNext, code: "EMAIL_RATE_LIMITED", retryable: true },
   name: "smtp",
