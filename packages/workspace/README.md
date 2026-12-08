@@ -215,7 +215,7 @@ Commits publish the complete desired file set with an atomic head comparison.
 Catch `isWorkspaceConflict(error)` for a stale `ifHead`. Omitted paths disappear
 from the new revision; earlier versions retain their bytes. Read mode exposes
 `head`, `list`, `refs`, `open`, `diff`, and `usage`. Stores without retained history
-throw `WORKSPACE_R0069`. Existing checkpoint and rebase behavior is unchanged.
+throw `WORKSPACE_OPERATION_UNSUPPORTED`. Existing checkpoint and rebase behavior is unchanged.
 
 History has named refs. Calls without `ref` use `main`. Each ref has its own head
 and timeline, and revisions and bytes are shared across refs. A `changes` commit
@@ -302,7 +302,7 @@ vitehub workspace get content draft posts/hello.md
 ```
 
 Add `--json` for machine-readable output. A Store without retained history
-fails with `WORKSPACE_R0069`.
+fails with `WORKSPACE_OPERATION_UNSUPPORTED`.
 
 Work on one ref in a local folder, as with `git pull` and `git push`:
 

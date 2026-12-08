@@ -228,7 +228,7 @@ describe("workspace operations", { timeout: 30_000 }, () => {
     registerWorkspace("content", { store: { driver: "memory" } })
 
     for (const [name, input] of [["history", { workspace: "content" }], ["refs", { workspace: "content" }], ["show", { target: "main", workspace: "content" }]] as const) {
-      expect(await call(name, input)).toMatchObject({ code: "WORKSPACE_R0069", message: expect.stringContaining("Blob + Database Store"), ok: false, status: 409 })
+      expect(await call(name, input)).toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", message: expect.stringContaining("Blob + Database Store"), ok: false, status: 409 })
     }
   })
 

@@ -111,8 +111,8 @@ describe("createWorkspaceTools", () => {
       rm: async () => {},
     })
 
-    expect(() => createWorkspaceTools(assets, { operations: { write: { copyPath: true } } })).toThrow(/require a mutable Workspace/)
-    expect(() => createWorkspaceTools(assets, { operations: { write: { movePath: true } } })).toThrow(/require a mutable Workspace/)
+    expect(() => createWorkspaceTools(assets, { operations: { write: { copyFile: true } } })).toThrow(/require a mutable Workspace/)
+    expect(() => createWorkspaceTools(assets, { operations: { write: { rename: true } } })).toThrow(/require a mutable Workspace/)
     expect(writeFile).not.toHaveBeenCalled()
   })
 
@@ -642,7 +642,7 @@ describe("createWorkspaceTools", () => {
     })).toThrow("Write operations require a mutable Workspace")
   })
 
-  it.each(["writeFile", "appendFile", "deletePath", "makeDir", "copyPath", "movePath"] as const)("charges rejected %s paths before validation", async (operation) => {
+  it.each(["writeFile", "appendFile", "deletePath", "makeDir", "copyFile", "rename"] as const)("charges rejected %s paths before validation", async (operation) => {
     const budget = createExecutionBudget({ maxToolCalls: 1 })
     const tools = createWorkspaceTools(createMutableWorkspace(), {
       executionBudget: budget,
@@ -671,8 +671,8 @@ describe("createWorkspaceTools", () => {
     await tools.makeDir.execute!({ path: "docs", recursive: true }, { toolCallId: "test", messages: [] } as never)
     await tools.writeFile.execute!({ path: "docs/readme.md", content: "# Docs\n" }, { toolCallId: "test", messages: [] } as never)
     await tools.appendFile.execute!({ path: "docs/readme.md", content: "more\n" }, { toolCallId: "test", messages: [] } as never)
-    await tools.copyPath.execute!({ from: "docs/readme.md", to: "docs/copy.md" }, { toolCallId: "test", messages: [] } as never)
-    await tools.movePath.execute!({ from: "docs/copy.md", to: "docs/moved.md" }, { toolCallId: "test", messages: [] } as never)
+    await tools.copyFile.execute!({ from: "docs/readme.md", to: "docs/copy.md" }, { toolCallId: "test", messages: [] } as never)
+    await tools.rename.execute!({ from: "docs/copy.md", to: "docs/moved.md" }, { toolCallId: "test", messages: [] } as never)
     await tools.deletePath.execute!({ path: "docs/moved.md" }, { toolCallId: "test", messages: [] } as never)
 
     await expect(workspace.readFile("docs/readme.md")).resolves.toBe("# Docs\nmore\n")

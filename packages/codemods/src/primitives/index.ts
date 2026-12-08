@@ -140,6 +140,8 @@ function isWorkspaceHandle(path: NodePath, node: Node): boolean {
 function workspaceOptionCall(path: NodePath, callee: Node): string | undefined {
   if (callee.type !== "MemberExpression" || callee.computed || callee.property.type !== "Identifier") return
   if (isWorkspaceHandle(path, callee.object)) return `workspace.${callee.property.name}`
+  if (callee.object.type === "MemberExpression" && !callee.object.computed && callee.object.property.type === "Identifier"
+    && callee.object.property.name === "tools" && isWorkspaceHandle(path, callee.object.object)) return `workspace.tools.${callee.property.name}`
   if (callee.object.type !== "Identifier") return
   const binding = path.scope.getBinding(callee.object.name)
   if (!binding?.constant || !binding.path.isVariableDeclarator()) return
@@ -258,6 +260,10 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       for (const property of options.properties) {
         const key = propertyKey(property)
         if (row.kind === "renamed-option" && key === row.from && property.type !== "SpreadElement") {
+          if (row.call === "workspace.tools.write" && (property.computed || options.properties.some(option => propertyKey(option) === row.to || propertyKey(option) === undefined))) {
+            followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. Keep the tool disabled if either option is false.` })
+            continue
+          }
           output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
           changed = true
         }

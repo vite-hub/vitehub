@@ -1,3 +1,4 @@
+import { githubStoreCapabilities } from "../../core/capabilities.ts"
 import { posix } from "node:path";
 
 import { assertWorkspaceDigest, isWorkspaceConflict, workspaceConflict, workspaceError } from "../../core/errors.ts";
@@ -212,6 +213,7 @@ async function waitForGitHubOperation<T>(read: Promise<T>, signal?: AbortSignal)
 }
 
 class GitHubWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = githubStoreCapabilities
   #sessionArchive: { revision: string; read: Promise<Uint8Array> } | undefined;
   #baseline: WorkspaceSnapshot | undefined;
   #baselineRefSha: string | undefined;
