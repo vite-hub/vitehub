@@ -6,7 +6,7 @@ export const mcpConsentClaim = "vitehub_consent_id"
 /**
  * The resources of MCP OAuth: the Better Auth `oauthProvider()` with `resources` and JWT access tokens of `jwt()`, from
  * `mcpOAuth()` or added by hand. Empty when the Auth has no MCP OAuth, also with `disableJwtPlugin`, whose access tokens
- * are opaque. `verifyMcpRequest()` and `requireCaller()` both use this one rule.
+ * are opaque. `verifyMcpRequest()` and `checkCaller()` both use this one rule.
  */
 export function mcpOAuthResources(plugins: ReadonlyArray<{ id?: string, options?: unknown }> = []): string[] {
   const provider = plugins.find(plugin => plugin.id === "oauth-provider")?.options

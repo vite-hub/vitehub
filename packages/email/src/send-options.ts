@@ -15,10 +15,11 @@ export async function runWithSendOptions<T>(
   timeout: number | undefined,
   driver: () => string,
   retryable: () => boolean,
-  run: (signal: AbortSignal | undefined) => Promise<T>,
+  run: (signal: AbortSignal | undefined, checkDeadline: () => void) => Promise<T>,
 ): Promise<T> {
-  if (options?.signal === undefined && timeout === undefined) return await run(undefined)
+  if (options?.signal === undefined && timeout === undefined) return await run(undefined, () => undefined)
   const controller = new AbortController()
+  const start = performance.now()
   let timer: ReturnType<typeof setTimeout> | undefined
   let expired = false
   const forward = () => controller.abort(options?.signal?.reason)
@@ -29,12 +30,20 @@ export async function runWithSendOptions<T>(
     forward()
     throw failure()
   }
+  const expire = () => {
+    expired = true
+    controller.abort(new DOMException("The send timed out.", "TimeoutError"))
+  }
+  const checkDeadline = () => {
+    if (!controller.signal.aborted && timeout !== undefined && performance.now() - start >= timeout) expire()
+    if (controller.signal.aborted) throw failure()
+  }
+  checkDeadline()
   const aborted = new Promise<never>((_resolve, reject) => {
     controller.signal.addEventListener("abort", () => reject(failure()), { once: true })
   })
   options?.signal?.addEventListener("abort", forward, { once: true })
   if (timeout !== undefined) {
-    const start = performance.now()
     const schedule = (remaining: number) => {
       timer = setTimeout(() => {
         const left = timeout - (performance.now() - start)
@@ -42,14 +51,13 @@ export async function runWithSendOptions<T>(
           schedule(left)
           return
         }
-        expired = true
-        controller.abort(new DOMException("The send timed out.", "TimeoutError"))
+        expire()
       }, Math.min(maxTimer, Math.ceil(remaining)))
     }
     schedule(timeout)
   }
   try {
-    const running = run(controller.signal)
+    const running = run(controller.signal, checkDeadline)
     running.catch(() => undefined)
     return await Promise.race([running, aborted])
   }

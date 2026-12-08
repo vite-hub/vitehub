@@ -367,8 +367,8 @@ describe("pull()", () => {
     expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED" })
   })
 
-  it("returns CHANNEL_INVALID_RECEIVE for an adapter without pull()", async () => {
+  it("returns CHANNEL_OPERATION_UNSUPPORTED for an adapter without pull()", async () => {
     const [error] = await createChannel("plain", defineChannel({ adapter: { kind: "plain" } })).pull()
-    expect(error).toMatchObject({ code: "CHANNEL_INVALID_RECEIVE" })
+    expect(error).toMatchObject({ code: "CHANNEL_OPERATION_UNSUPPORTED", data: { operation: "pull" } })
   })
 })

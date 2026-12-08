@@ -72,6 +72,15 @@ function validateWebhookVerification(kind: string, webhook: Record<string, unkno
   }
 }
 
+function validateWebhookAckTimeout(kind: string, webhook: Record<string, unknown>): void {
+  if ("ackTimeoutMs" in webhook) {
+    throw channelsErrorDiagnostics.CHANNELS_C0011({ message: `The "${kind}" webhook adapter sets \`ackTimeoutMs\`, which is now \`ackTimeout\`. Set \`ackTimeout\` to a duration, such as \`ackTimeout: '5s'\`, or to \`false\`.` })
+  }
+  const { ackTimeout } = webhook
+  // SAFETY: parseDuration checks the value and throws RUNTIME_DURATION_INVALID for one that is not a duration.
+  if (ackTimeout !== undefined && ackTimeout !== false) parseDuration(ackTimeout as Duration, "ackTimeout")
+}
+
 export function validateChannelDefinition(value: unknown): asserts value is ChannelDefinitionOptions {
   if (!isRecord(value)) {
     throw channelsErrorDiagnostics.CHANNELS_C0001({ message: "`defineChannel()` expects an object with an `adapter`." })
@@ -80,12 +89,15 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
   if (!isRecord(adapter) || typeof adapter.kind !== "string" || !adapter.kind.trim()) {
     throw channelsErrorDiagnostics.CHANNELS_C0007({ message: "`defineChannel()` needs an `adapter` with a non-empty `kind`, such as `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or `{ kind, send }`." })
   }
-  for (const method of ["send", "receive"] as const) {
+  for (const method of ["send", "receive", "pull", "update", "delete", "react"] as const) {
     if (adapter[method] !== undefined && typeof adapter[method] !== "function") {
       throw channelsErrorDiagnostics.CHANNELS_C0008({ message: `The "${adapter.kind}" adapter \`${method}\` must be a function.` })
     }
   }
-  if (isWebhookChannelAdapter(adapter)) validateWebhookVerification(adapter.kind, adapter.webhook)
+  if (isWebhookChannelAdapter(adapter)) {
+    validateWebhookVerification(adapter.kind, adapter.webhook)
+    validateWebhookAckTimeout(adapter.kind, adapter.webhook)
+  }
   if (value.on === undefined) return
   if (!isRecord(value.on)) {
     throw channelsErrorDiagnostics.CHANNELS_C0009({ message: "`defineChannel({ on })` expects an object of targets by event name." })

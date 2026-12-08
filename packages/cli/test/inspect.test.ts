@@ -776,9 +776,9 @@ describe("vitehub inspect capabilities", () => {
     const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
     const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
     expect(Object.keys(byDriver).sort()).toEqual(["cloudflare", "log", "resend", "smtp"])
-    expect(byDriver.cloudflare.flags).toMatchObject({ multipleRecipients: false, scheduledAt: false })
-    expect(byDriver.cloudflare.reasons.multipleRecipients).toContain("one envelope recipient")
-    expect(byDriver.resend.flags).toMatchObject({ idempotencyKey: true, scheduledAt: true })
+    expect(byDriver.cloudflare.flags).toMatchObject({ multipleRecipients: true, delay: false })
+    expect(byDriver.cloudflare.reasons.delay).toContain("no delayed delivery")
+    expect(byDriver.resend.flags).toMatchObject({ idempotencyKey: true, delay: true })
     for (const report of reports) {
       for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
     }
@@ -849,6 +849,6 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: blob, browser, database, email, kv, queue, rate-limit, sandbox, sandbox-task, schedule, shell, workflow, workspace")
+    expect(result.stderr).toContain("Available primitives: blob, browser, channels, database, email, kv, queue, rate-limit, sandbox, sandbox-task, schedule, shell, workflow, workspace")
   })
 })
