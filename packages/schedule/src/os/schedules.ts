@@ -125,9 +125,17 @@ function readSpec(platform: OsSchedulePlatform, name: string, schedule: unknown,
   for (const [option, path] of [["cwd", cwd], ["logDir", logDir]] as const) {
     if (path !== undefined && (!isString(path) || !isAbsolute(platform, path))) return invalid(`\`${option}\` must be an absolute path.`)
   }
-  // SAFETY: parseDuration() checks the value at runtime and throws RUNTIME_DURATION_INVALID for a wrong one.
-  const randomDelaySeconds = randomDelay === undefined ? undefined : parseDuration(randomDelay as Duration, "randomDelay") / 1000
-  if (randomDelaySeconds !== undefined && !Number.isInteger(randomDelaySeconds)) return invalid("`randomDelay` must be a whole number of seconds, such as \"5m\".")
+  let randomDelaySeconds: number | undefined
+  if (randomDelay !== undefined) {
+    try {
+      // SAFETY: parseDuration() checks the value at runtime and throws RUNTIME_DURATION_INVALID for a wrong one.
+      randomDelaySeconds = parseDuration(randomDelay as Duration, "randomDelay") / 1000
+    }
+    catch {
+      return invalid("`randomDelay` must be a duration such as \"5m\". A bare number is not a duration.")
+    }
+    if (!Number.isInteger(randomDelaySeconds)) return invalid("`randomDelay` must be a whole number of seconds, such as \"5m\".")
+  }
   if (!isString(description)) return invalid("`description` must be a string.")
   const spec = {
     name,

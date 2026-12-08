@@ -64,4 +64,17 @@ describe("primitives: schedule", () => {
       "",
     ].join("\n"))
   })
+
+  it("renames the nested runtime duration options of hubSchedule", () => {
+    const code = [
+      "import { hubSchedule } from \"vite-hub/schedule/vite\"",
+      "export default [hubSchedule({ runtime: { driver: \"process\", catchUpMs: 0, intervalMs: 1000, leaseTtlMs: 30000 } })]",
+      "",
+    ].join("\n")
+    expect(planRenames("vite.config.ts", code, renames)?.after).toBe([
+      "import { hubSchedule } from \"vite-hub/schedule/vite\"",
+      "export default [hubSchedule({ runtime: { driver: \"process\", catchUp: \"0s\", interval: \"1s\", leaseTtl: \"30s\" } })]",
+      "",
+    ].join("\n"))
+  })
 })

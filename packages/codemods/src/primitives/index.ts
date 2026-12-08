@@ -38,6 +38,14 @@ function propertyKey(node: Node): string | undefined {
   return undefined
 }
 
+function findOption(node: Node | undefined, path: string): Node | undefined {
+  const [head = "", ...rest] = path.split(".")
+  if (node?.type !== "ObjectExpression") return undefined
+  const property = node.properties.findLast(entry => propertyKey(entry) === head)
+  if (!rest.length) return property
+  return property?.type === "ObjectProperty" ? findOption(property.value, rest.join(".")) : undefined
+}
+
 function importedFunction(path: NodePath, callee: Node, module: string, name: string): boolean {
   const [exported, member] = name.split(".")
   if (member !== undefined) {
@@ -244,16 +252,14 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         const member = memberCall(node)
         if (!member ? !importedFunction(path, node.callee, row.module, row.call) : !matchesMemberCall(path, row, member)) continue
         const argument = node.arguments[row.argument]
-        const values = row.option && argument?.type === "ObjectExpression"
-          ? argument.properties.flatMap((property) => {
-              if (property.type !== "ObjectProperty") return []
-              const key = propertyKey(property)
-              const renamed = present.some(entry => entry.kind === "renamed-option"
-                && entry.module === row.module && entry.call === row.call && (entry.argument ?? 0) === row.argument
-                && entry.from === key && entry.to === row.option)
-              return key === row.option || renamed ? [property.value] : []
+        const paths = [row.option, ...present.flatMap(entry => entry.kind === "renamed-option"
+          && entry.module === row.module && entry.call === row.call && (entry.argument ?? 0) === row.argument && entry.to === row.option ? [entry.from] : [])]
+        const values = row.option
+          ? paths.flatMap((path) => {
+              const property = path ? findOption(argument, path) : undefined
+              return property?.type === "ObjectProperty" ? [property.value] : []
             })
-          : row.option ? [] : [argument]
+          : [argument]
         for (const value of values) {
           if (value?.type !== "NumericLiteral") continue
           const text = quoteString(durationText(value.value, row.unit), style)
@@ -267,6 +273,15 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         && (row.kind !== "renamed-option" || row.module !== "workspace" || workspaceOptionCall(path, callee) !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue
+      if (row.kind === "renamed-option" && row.from.includes(".")) {
+        const property = findOption(options, row.from)
+        if (property?.type === "ObjectProperty" && !property.computed) {
+          const to = row.to.split(".").at(-1) ?? row.to
+          output.overwrite(start(property.key), end(property.key), property.shorthand ? `${to}: ${row.from.split(".").at(-1)}` : to)
+          changed = true
+        }
+        continue
+      }
       for (const property of options.properties) {
         const key = propertyKey(property)
         if (row.kind === "renamed-option" && key === row.from && property.type !== "SpreadElement") {

@@ -65,7 +65,7 @@ The function returns `[error, unit]`. It does not throw when the OS cannot run t
 
 Set `scope: 'system'` to run the command when nobody is signed in. System scope needs root or an Administrator.
 
-`catchUp` is `true` by default. When the computer is off or asleep at a time, the OS runs the command once after it starts or wakes. launchd runs a missed time only after sleep, not after the Mac was off, and you cannot turn it off: `catchUp: false` is rejected on macOS. `randomDelay` is a duration in whole seconds, such as `"5m"`. It starts each run up to that long late on Linux and Windows. A bare number fails with `RUNTIME_DURATION_INVALID`.
+`catchUp` is `true` by default. When the computer is off or asleep at a time, the OS runs the command once after it starts or wakes. launchd runs a missed time only after sleep, not after the Mac was off, and you cannot turn it off: `catchUp: false` is rejected on macOS. `randomDelay` is a duration in whole seconds, such as `"5m"`. It starts each run up to that long late on Linux and Windows. A bare number or a negative value returns `SCHEDULE_OS_INVALID_OPTIONS`.
 
 ### Keep a Linux timer running after you sign out
 

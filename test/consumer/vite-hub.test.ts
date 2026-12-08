@@ -882,7 +882,7 @@ export default {
               progressSummary({ execute: () => {
                 console.log("PROGRESS_TICK")
                 return "Checking inventory"
-              }, interval: "50ms" }),
+              }, intervalMs: 50 }),
             ],
             channels: { web: webChat() },
             driver: { run: () => new HybridResult() },

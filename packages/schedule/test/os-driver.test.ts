@@ -617,13 +617,11 @@ describe("options", () => {
     ["skync", { cron: "0 * * * *" }, { command, env: { TOKEN: "a\nExecStartPre=/bin/false" } }, "one line"],
     ["skync", { cron: "0 * * * *" }, { command, cwd: "srv" }, "`cwd` must be an absolute path"],
     ["skync", { cron: "0 * * * *" }, { command, randomDelay: "1500ms" }, "randomDelay"],
+    ["skync", { cron: "0 * * * *" }, { command, randomDelay: "-1s" }, "randomDelay"],
+    ["skync", { cron: "0 * * * *" }, { command, randomDelay: 30 as never }, "randomDelay"],
   ])("rejects %j %j %j", async (name, schedule, options, problem) => {
     const [error] = await install(name, schedule, options)
     expect(osScheduleErrors.SCHEDULE_OS_INVALID_OPTIONS.is(error) && error.data.problem).toContain(problem)
-  })
-
-  it("rejects a bare number for randomDelay", async () => {
-    await expect(install("skync", { cron: "0 * * * *" }, { command, randomDelay: 30 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
   })
 
   it("accepts a Windows path on Windows only", async () => {

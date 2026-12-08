@@ -59,4 +59,14 @@ describe("vitehub/no-removed-apis: schedule", () => {
     expect(text).toContain("`installProcessScheduleRuntime()` no longer takes the number 1000")
     expect(text).toContain("`installOsSchedule()` no longer takes the number 30")
   })
+
+  it("reports the nested runtime duration options of hubSchedule", async () => {
+    const files = {
+      "vite.config.ts": lines(
+        "import { hubSchedule } from \"vite-hub/schedule/vite\"",
+        "export default [hubSchedule({ runtime: { driver: \"process\", catchUpMs: 0, intervalMs: 1000, leaseTtlMs: 30000 } })]",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(3).fill("VHUB0033"))
+  })
 })
