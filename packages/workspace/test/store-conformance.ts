@@ -30,7 +30,7 @@ export function defineStoreConformance({ capabilities, create, skip = false, tit
       resetWorkspaceRegistry()
     })
 
-    it("returns the capabilities that the Store declares", async () => {
+    it("returns the capabilities that the Store declares", () => {
       const actual = workspace.capabilities
       expect(actual).toEqual(capabilities)
     })

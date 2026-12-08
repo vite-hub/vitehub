@@ -897,7 +897,7 @@ describe("hubWorkspace", () => {
     it("installs the database Store only for a definition that selects it, and writes its static Store into the registry", async () => {
       const root = await createViteRoot()
       const pluginSource = await buildPlugin({
-        notes: `import { defineWorkspace } from "@vite-hub/workspace"\nexport default defineWorkspace({ store: { driver: "database", database: "history" } })\n`,
+        notes: `import { defineWorkspace as workspace } from "@vite-hub/workspace"\nexport default workspace({ store: { driver: "database" as const, database: "history" } })\n`,
       }, root)
 
       expect(pluginSource).toContain(`import { installHostedDatabaseWorkspaceStore } from ${JSON.stringify(ownModule(import.meta.url, "hosted-database"))}`)
@@ -1900,35 +1900,24 @@ describe("hubWorkspace", () => {
   it("does not inspect source during Provider Output when Definitions load", async () => {
     const root = await createViteRoot()
     await writeFile(join(root, "src", "docs.workspace.ts"), `export default { store: { driver: "memory" } }\n`)
-    const assets = await import("../src/build/assets.ts")
-    const createLoader = assets.createWorkspaceDefinitionLoader
-    const transform = vi.fn()
-    const createLoaderSpy = vi.spyOn(assets, "createWorkspaceDefinitionLoader").mockImplementation((...args) => {
-      const loader = createLoader(...args)
-      const originalTransform = loader.transform
-      loader.transform = (options) => {
-        transform(options.filename)
-        return originalTransform(options)
-      }
-      return loader
-    })
+    const scanner = await import("@vite-hub/internal/build/scan-module")
+    const scan = vi.spyOn(scanner, "scanModuleText")
     try {
       const { hubWorkspace } = await import("../src/vite.ts")
       const plugin = hubWorkspace({ assets: false })
       const config = await mergedConfigHook(plugin.config)({ root, plugins: [{ name: "nitro:main" }] }, { command: "build", mode: "production" })
       const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
       const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
-      expect(transform).toHaveBeenCalled()
-      transform.mockClear()
-
       await configResolved({ ...config, command: "build", root })
+      expect(scan).toHaveBeenCalled()
       await prepareWorkspaceProviderOutput(plugin)
+      scan.mockClear()
       await closeBundle.handler()
 
-      expect(transform).not.toHaveBeenCalled()
+      expect(scan).not.toHaveBeenCalled()
     }
     finally {
-      createLoaderSpy.mockRestore()
+      scan.mockRestore()
     }
   })
 

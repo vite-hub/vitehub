@@ -37,6 +37,7 @@ import type { ResolvedWorkspaceModuleOptions, WorkspaceDefinitionInput, Workspac
 import type { WorkspaceDevTokenOptions } from "../../server.ts"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
+import type { Expression, ScannedModule } from "@vite-hub/internal/build/scan-module"
 import { workspaceErrorDiagnostics } from "../../error-diagnostics.ts"
 import { isObject } from "@vite-hub/internal/object"
 
@@ -77,28 +78,6 @@ async function readSourceModule(file: string): Promise<{ file: string, source: s
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     }
   }
-}
-
-interface BabelNode {
-  arguments?: BabelNode[]
-  callee?: BabelNode
-  computed?: boolean
-  declaration?: BabelNode
-  expression?: BabelNode
-  imported?: BabelNode
-  key?: { name?: unknown, type?: string, value?: unknown }
-  kind?: string
-  name?: string
-  properties?: BabelNode[]
-  source?: BabelNode
-  type?: string
-  value?: BabelNode | unknown
-}
-
-interface BabelNodePath {
-  node: BabelNode
-  parentPath?: BabelNodePath
-  scope: { getBinding: (name: string) => { path: BabelNodePath } | undefined }
 }
 
 function vercelFunctionRuntimePackages() {
@@ -146,94 +125,61 @@ function resolveOwnedCloudflareArtifacts(
   })
 }
 
-function unwrapBabelExpression(node: BabelNode | undefined): BabelNode | undefined {
-  if (node?.type === "TSAsExpression" || node?.type === "TSSatisfiesExpression" || node?.type === "TSTypeAssertion") {
-    return unwrapBabelExpression(node.expression)
-  }
-  return node
-}
-
-function babelCallsWorkspaceImport(node: BabelNode | undefined, path: BabelNodePath, name: string, entry = ""): boolean {
-  if (node?.type !== "CallExpression" || node.callee?.type !== "Identifier" || !node.callee.name) return false
-  const binding = path.scope.getBinding(node.callee.name)?.path
-  return binding?.node.type === "ImportSpecifier"
-    && binding.node.imported?.name === name
-    && [
-      `@vite-hub/workspace${entry}`,
-      `vite-hub/workspace${entry}`,
-    ].includes(String(binding.parentPath?.node.source?.value))
-}
-
-function babelStaticObjectProperties(node: BabelNode | undefined): BabelNode[] | undefined {
-  if (node?.type !== "ObjectExpression") return
-  if (node.properties?.some(property => property.type === "SpreadElement" || property.computed || (property.key?.name ?? property.key?.value) === "__proto__")) return
-  return node.properties
+function callsWorkspaceImport(node: Expression | undefined, module: ScannedModule, name: string, entry = ""): boolean {
+  if (node?.type !== "CallExpression" || node.callee.type !== "Identifier") return false
+  const localName = node.callee.name
+  return module.program.body.some(statement => statement.type === "ImportDeclaration"
+    && statement.importKind !== "type"
+    && (statement.source.value === `@vite-hub/workspace${entry}` || statement.source.value === `vite-hub/workspace${entry}`)
+    && statement.specifiers.some(specifier => specifier.type === "ImportSpecifier"
+      && specifier.importKind !== "type"
+      && specifier.imported.type === "Identifier"
+      && specifier.imported.name === name
+      && specifier.local.name === localName))
 }
 
 type StaticWorkspaceStoreSource = { driver?: string, usage?: "default" | "implicit" }
 
-const staticWorkspaceStoreCache = new Map<string, { source: string, store: StaticWorkspaceStoreSource | undefined }>()
-
 async function readStaticWorkspaceStore(
   file: string,
-  loader: ReturnType<typeof createWorkspaceDefinitionLoader>,
   exportedName = "default",
 ): Promise<StaticWorkspaceStoreSource | undefined> {
   if (exportedName !== "default") return
   const loaded = await readSourceModule(file)
   if (!loaded) return
-  const cached = staticWorkspaceStoreCache.get(loaded.file)
-  if (cached?.source === loaded.source) return cached.store
-  let staticStore: StaticWorkspaceStoreSource | undefined
-  loader.transform({
-    filename: loaded.file,
-    jsx: extname(loaded.file).endsWith("x"),
-    source: loaded.source,
-    ts: /\.[cm]?tsx?$/.test(loaded.file),
-    babel: {
-      plugins: [() => ({
-        visitor: {
-          ExportDefaultDeclaration(path: BabelNodePath) {
-            let definition = unwrapBabelExpression(path.node.declaration)
-            if (babelCallsWorkspaceImport(definition, path, "defineWorkspace") && definition?.arguments?.length === 1) {
-              definition = unwrapBabelExpression(definition.arguments[0])
-            }
-            const properties = babelStaticObjectProperties(definition)
-            if (!properties) return
-            const storeProperty = properties.findLast(property => (property.key?.name ?? property.key?.value) === "store")
-            if (!storeProperty) {
-              staticStore = { usage: "default" }
-              return
-            }
-            if (storeProperty.type !== "ObjectProperty") return
-            // SAFETY: An ObjectProperty's value is an expression node.
-            const store = unwrapBabelExpression(storeProperty.value as BabelNode)
-            if (babelCallsWorkspaceImport(store, path, "createBlobDatabaseWorkspaceStore", "/blob-database")) {
-              staticStore = {}
-              return
-            }
-            const storeProperties = babelStaticObjectProperties(store)
-            if (!storeProperties) return
-            if (storeProperties.length === 0) {
-              staticStore = { usage: "implicit" }
-              return
-            }
-            const readFile = storeProperties.findLast(property => (property.key?.name ?? property.key?.value) === "readFile")
-            if (readFile) {
-              if (readFile.type === "ObjectMethod" && readFile.kind === "method") staticStore = {}
-              return
-            }
-            const driver = storeProperties.findLast(property => (property.key?.name ?? property.key?.value) === "driver")
-            // SAFETY: An ObjectProperty's value is an expression node.
-            const driverValue = driver?.type === "ObjectProperty" ? unwrapBabelExpression(driver.value as BabelNode) : undefined
-            if (driverValue?.type === "StringLiteral" && typeof driverValue.value === "string") staticStore = { driver: driverValue.value }
-          },
-        },
-      })],
-    },
-  })
-  staticWorkspaceStoreCache.set(loaded.file, { source: loaded.source, store: staticStore })
-  return staticStore
+  const { argumentExpression, defaultExportExpression, objectProperties, scanModuleText } = await import("@vite-hub/internal/build/scan-module")
+  const module = scanModuleText(loaded.source, loaded.file)
+  if (module.errors.length) return
+
+  function staticProperties(node: Expression | undefined) {
+    if (node?.type !== "ObjectExpression") return
+    const properties = objectProperties(node)
+    if (properties.some(({ key, computed }) => key === undefined || computed || key === "__proto__")) return
+    return properties
+  }
+
+  let definition = defaultExportExpression(module)
+  if (definition?.type === "CallExpression" && definition.arguments.length === 1 && callsWorkspaceImport(definition, module, "defineWorkspace")) {
+    definition = argumentExpression(definition.arguments[0])
+  }
+  const properties = staticProperties(definition)
+  if (!properties) return
+  const storeProperty = properties.findLast(({ key }) => key === "store")
+  if (!storeProperty) return { usage: "default" }
+  if (storeProperty.node.type !== "Property" || storeProperty.node.kind !== "init" || storeProperty.node.method) return
+
+  const store = storeProperty.value
+  if (callsWorkspaceImport(store, module, "createBlobDatabaseWorkspaceStore", "/blob-database")) return {}
+  const storeProperties = staticProperties(store)
+  if (!storeProperties) return
+  if (!storeProperties.length) return { usage: "implicit" }
+  const readFileProperty = storeProperties.findLast(({ key }) => key === "readFile")
+  if (readFileProperty) {
+    if (readFileProperty.node.type === "Property" && readFileProperty.node.method) return {}
+    return
+  }
+  const driver = storeProperties.findLast(({ key }) => key === "driver")?.value
+  if (driver?.type === "Literal" && typeof driver.value === "string") return { driver: driver.value }
 }
 
 async function readStaticWorkspaceStores(
@@ -249,7 +195,7 @@ async function readStaticWorkspaceStores(
       stores.set(definition.name, { driver: override.store.driver })
       continue
     }
-    const store = await readStaticWorkspaceStore(resolveWorkspaceDefinitionModule(loader, definition, rootDir), loader, definition.export)
+    const store = await readStaticWorkspaceStore(resolveWorkspaceDefinitionModule(loader, definition, rootDir), definition.export)
     if (store?.usage === "default") stores.set(definition.name, null)
     else if (store?.usage === "implicit") stores.set(definition.name, {})
     else if (store?.driver) stores.set(definition.name, { driver: store.driver })
@@ -279,7 +225,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       loaded = commonJsLoaded.default ?? loaded
     }
     catch (error) {
-      const store = await readStaticWorkspaceStore(definitionFile, loader, definition.export)
+      const store = await readStaticWorkspaceStore(definitionFile, definition.export)
       if (!store || store.driver === "cloudflare") {
         throw workspaceErrorDiagnostics.WORKSPACE_B0005({
           cause: error,
@@ -291,7 +237,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
       if (store.driver === "github" || store.driver === "database") options.storeUsage?.add(store.driver)
       continue
     }
-    if (options.storeUsage && !await readStaticWorkspaceStore(definitionFile, loader, definition.export)) {
+    if (options.storeUsage && !await readStaticWorkspaceStore(definitionFile, definition.export)) {
       options.storeUsage.add("unknown")
     }
     const workspace = normalizeWorkspaceDefinition(definition.name, loaded)

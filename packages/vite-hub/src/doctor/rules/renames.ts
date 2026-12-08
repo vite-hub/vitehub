@@ -50,6 +50,13 @@ export function checkRemovedCall(ctx: RuleContext, r: Resolver, node: unknown): 
 
 function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, property: unknown): void {
   if (row.kind === "renamed-option") {
+    if (row.call === "workspace.tools.write") {
+      ctx.report(diagnostics.VHUB0033({
+        why: `\`${row.call}()\` uses \`${row.to}\` in place of the old \`${row.from}\` option.`,
+        fix: `Use \`${row.to}\` only. If both options are present, keep the tool disabled if either option is false.`,
+      }), { range: ctx.range(property) })
+      return
+    }
     ctx.report(diagnostics.VHUB0033({
       why: `\`${row.call}()\` no longer reads \`${row.from}\`. ViteHub ignores it.`,
       fix: `Rename \`${row.from}\` to \`${row.to}\`.`,

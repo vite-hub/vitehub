@@ -1,6 +1,6 @@
 {
   "packages/workspace/src/core/types.ts": 1200,
-  "packages/workspace/src/hosts/vite/plugin.ts": 1400,
+  "packages/workspace/src/hosts/vite/plugin.ts": 1300,
   "packages/workspace/src/providers/github/history.ts": 1200,
   "packages/workspace/src/session/host.ts": 1400,
   "packages/workspace/src/sources/materialization.ts": 1700,
