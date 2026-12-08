@@ -45,4 +45,21 @@ describe("primitives: browser", () => {
       "",
     ].join("\n"))
   })
+
+  it("rewrites a number idleTimeout in a Browser driver call", () => {
+    const code = [
+      "import { createBrowser } from \"vite-hub/browser\"",
+      "export const open = (driver) => driver.open({ idleTimeout: 120000 })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { createBrowser } from \"vite-hub/browser\"",
+      "export const open = (driver) => driver.open({ idleTimeout: \"2m\" })",
+      "",
+    ].join("\n"))
+  })
+
+  it("lists the provider to driver rename of the session info", () => {
+    expect(renames).toContainEqual(expect.objectContaining({ kind: "renamed-result-field", module: "browser", from: "provider", to: "driver" }))
+  })
 })

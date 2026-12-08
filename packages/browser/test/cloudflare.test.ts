@@ -25,7 +25,7 @@ describe("cloudflareBrowser", () => {
   })
 
   it.each([
-    ["an idle timeout", { idleTimeoutMs: 120_000 }],
+    ["an idle timeout", { idleTimeout: "2m" }],
     ["live handoff", { require: ["liveHandoff"] }],
     ["a screenshot scale", { require: ["scale"] }],
     ["a viewport wider than 2560 pixels", { viewport: { width: 3000, height: 1000 } }],
@@ -205,7 +205,7 @@ describe("cloudflareBrowser", () => {
     }
     const provider = cloudflareBrowser({ binding, driver })
 
-    await provider.open({ idleTimeoutMs: 120_000 })
+    await provider.open({ idleTimeout: "2m" })
 
     expect(driver.acquire).toHaveBeenCalledWith(binding, { keep_alive: 120_000 })
   })

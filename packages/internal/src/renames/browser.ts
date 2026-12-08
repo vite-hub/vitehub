@@ -17,6 +17,8 @@ export const browserRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "browser", name: "BrowserDefinitionHandler", fix: "Use `BrowserDefinitionRun`." },
   { kind: "renamed-error-code", module: "browser", from: "BROWSER_LIVE_HANDOFF_UNSUPPORTED", to: ["BROWSER_OPERATION_UNSUPPORTED"] },
   { kind: "renamed-error-code", module: "browser", from: "BROWSER_EXTENSIONS_UNSUPPORTED", to: ["BROWSER_OPERATION_UNSUPPORTED"] },
+  { kind: "number-duration", module: "browser", call: "driver.open", argument: 0, option: "idleTimeout", unit: "ms" },
+  { kind: "renamed-result-field", module: "browser", use: "createBrowser", calls: ["inspect"], from: "provider", to: "driver" },
   { kind: "tuple-result", module: "browser", use: "createBrowser", receiver: "", methods: ["claim", "open"] },
   { kind: "tuple-result", module: "browser", use: "createBrowser", receiver: "open()", methods: ["attach", "handoff"] },
   { kind: "tuple-result", module: "browser", use: "createBrowser", receiver: "claim()", methods: ["attach", "handoff"] },

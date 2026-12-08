@@ -1,3 +1,5 @@
+import { parseDuration } from "@vite-hub/runtime/duration"
+
 import { runtimeBinding } from "./runtime-binding.ts"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
@@ -30,8 +32,8 @@ export interface CloudflareBrowserOptions {
 
 export type LoadCloudflarePlaywright = () => Promise<CloudflarePlaywrightDriver>
 
-function fitsKitesurf({ idleTimeoutMs, require = [], viewport }: BrowserDriverOpenOptions): boolean {
-  return idleTimeoutMs === undefined && require.length === 0 && (!viewport || fitsKitesurfViewport(viewport))
+function fitsKitesurf({ idleTimeout, require = [], viewport }: BrowserDriverOpenOptions): boolean {
+  return idleTimeout === undefined && require.length === 0 && (!viewport || fitsKitesurfViewport(viewport))
 }
 
 export function createCloudflareBrowser(
@@ -71,8 +73,8 @@ export function createCloudflareBrowser(
       const driver = options.driver || await loadCloudflarePlaywright()
       let acquired: { sessionId: string }
       try {
-        acquired = openOptions.idleTimeoutMs
-          ? await driver.acquire(binding, { keep_alive: openOptions.idleTimeoutMs })
+        acquired = openOptions.idleTimeout !== undefined
+          ? await driver.acquire(binding, { keep_alive: parseDuration(openOptions.idleTimeout, "idleTimeout") })
           : await driver.acquire(binding)
       }
       catch (error) {

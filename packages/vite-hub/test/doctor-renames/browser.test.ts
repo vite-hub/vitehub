@@ -46,7 +46,7 @@ describe("vitehub/no-removed-apis: browser", () => {
         "import { createBrowser, runBrowser } from \"vite-hub/browser\"",
         "import { localBrowser } from \"vite-hub/browser/drivers/local\"",
         "export const a = () => runBrowser(\"page\", {})",
-        "export const b = async () => {",
+        "export const a = async () => {",
         "  const browser = createBrowser({ driver: localBrowser() })",
         "  const opened = await browser.open()",
         "  const [, session] = await browser.open()",
@@ -91,5 +91,16 @@ describe("vitehub/no-removed-apis: browser", () => {
     expect(text).toContain("`browser.open()` of `vite-hub/browser` returns `[error, data]`")
     expect(text).toContain("`session.handoff()` of `vite-hub/browser` returns `[error, data]`")
     expect(["page.ts", "alias.ts", "context.ts", "renamed.ts"].every(file => removedRun.some(message => message.includes(file)))).toBe(true)
+  })
+
+  it("reports a number idleTimeout on a Browser driver call", async () => {
+    const files = {
+      "server/api/open.ts": lines(
+        "import { createBrowser } from \"vite-hub/browser\"",
+        "export const a = (driver: { open(options: object): unknown }) => driver.open({ idleTimeout: 120000 })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("`driver.open()` no longer takes the number 120000")
   })
 })

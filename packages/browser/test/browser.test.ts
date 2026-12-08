@@ -268,7 +268,7 @@ describe("Browser Sessions", () => {
     const { provider } = fixture()
     const open = vi.spyOn(provider, "open")
     const session = await ok(createBrowser({ driver: provider, policy: { idleTimeout: "2m" } }).open())
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ idleTimeoutMs: 120_000 }))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ idleTimeout: "2m" }))
     await session.close()
   })
 
@@ -504,6 +504,8 @@ describe("Browser Sessions", () => {
       "browser.session.claim",
       "browser.session.close",
     ])
+    expect(trace.mock.calls[0]?.[0].attributes).toMatchObject({ "browser.driver": expect.any(String) })
+    expect(JSON.stringify(trace.mock.calls)).not.toContain("browser.provider")
     const serialized = JSON.stringify(trace.mock.calls)
     expect(serialized).not.toContain("secretEndpoint")
     expect(serialized).not.toContain("provider-secret-session-id")

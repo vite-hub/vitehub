@@ -143,7 +143,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
     isolation: "provider",
     name: "cdp",
     async open(openOptions = {}) {
-      if (openOptions.idleTimeoutMs !== undefined) {
+      if (openOptions.idleTimeout !== undefined) {
         throw browserProviderError("cdp", "configure an idle timeout for a remote CDP browser")
       }
       const id = `cdp:${++nextSession}`
