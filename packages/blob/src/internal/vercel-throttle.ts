@@ -4,7 +4,7 @@ export default function throttle<TThis, TArgs extends unknown[]>(
   wait: number,
 ) {
   if (typeof callback !== "function") {
-    throw blobErrorDiagnostics.BLOB_R0015({ message: `Expected the first argument to be a \`function\`, got \`${typeof callback}\`.` })
+    throw blobErrorDiagnostics.BLOB_VERCEL_THROTTLE_CALLBACK_INVALID({ message: `Expected the first argument to be a \`function\`, got \`${typeof callback}\`.` })
   }
   let lastCallTime = 0
   let timeout: ReturnType<typeof setTimeout> | undefined

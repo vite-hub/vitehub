@@ -58,7 +58,7 @@ Each driver declares a `capabilities` object. A flag is `false` only with a reas
 ## Timeouts
 
 - A timeout limits one attempt after the provider starts. It covers staging and execution. Queueing, Sandbox startup, and retry delays can make the full `run()` call take longer.
-- The package install of a task with a `package.json` does not count against the timeout. It has its own limit of 5 minutes. An install that reaches it returns HTTP 504 with `SANDBOX_TASK_PREPARATION_TIMEOUT`. A later run of the same project can reuse its installed packages only in the same Sandbox, for example with a named Cloudflare `sandboxId`.
+- The package install of a task with a `package.json` does not count against the timeout. It has its own limit of 5 minutes. An install that reaches it returns HTTP 504 with `SANDBOX_TASK_PREPARATION_TIMEOUT`. A later run of the same project reuses its installed packages in the same Sandbox, with `sandboxId`, or in a Sandbox from a snapshot, with `snapshot`. See [Reuse a Sandbox and start warm](/docs/sandbox/tasks#reuse-a-sandbox-and-start-warm).
 - A task without a `timeout` stops after 5 minutes (`300_000` milliseconds) on Vercel and on Cloudflare.
 - A run that reaches its timeout returns HTTP 504 with `SANDBOX_TASK_TIMEOUT` on every provider.
 - On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. For tasks that install packages, ViteHub asks for 5 more minutes. If the plan does not allow that extra time, ViteHub retries with less time for the install without lowering the task timeout. The plan limit can still end the session before the task finishes.
@@ -73,9 +73,9 @@ Each driver declares a `capabilities` object. A flag is `false` only with a reas
 
 - To cancel a run, pass an `AbortSignal` to `useSandboxTask(name).run()`. Cancellation stops provider work that can stop and keeps your abort reason. The task timeout still applies to each attempt on its own.
 - The payload, context, and result of a run have size and depth limits. A run that exceeds one fails with `SANDBOX_TASK_TRANSFER_LIMIT` in `error.code`. To change the limits, set [`transfer`](/docs/sandbox/configure#transfer-limits) on the Definition.
-- Vercel closes each Sandbox session after success or failure. Cloudflare creates and closes a new Sandbox for each run unless you set `sandboxId`.
-- A Cloudflare `sandboxId` shares one Sandbox. ViteHub deletes the run's files after each attempt, caches prepared projects by digest, and runs calls with the same ID one at a time in one isolate. Separate Worker isolates can still enter the Sandbox at the same time.
-- ViteHub does not stop a shared Sandbox. After a success, a failure, a timeout, or an abort, the Sandbox stays until it is idle for `sleepAfter`. A timeout or an abort stops only the command of that run, so other runs in the Sandbox continue. A new run does not delete the files that other runs keep in `HOME` or `/workspace`.
+- Vercel and Cloudflare create and close a new Sandbox for each run unless you set `sandboxId`. With `sandboxId`, Vercel stops the named Sandbox after the run and resumes it on the next run.
+- A `sandboxId` shares one Sandbox. ViteHub deletes the run's files after each attempt, caches prepared projects by digest, and runs calls with the same ID one at a time in one isolate. Separate Worker isolates can still enter the Sandbox at the same time.
+- ViteHub does not stop a shared Cloudflare Sandbox. After a success, a failure, a timeout, or an abort, the Sandbox stays until it is idle for `sleepAfter`. A timeout or an abort stops only the command of that run, so other runs in the Sandbox continue. A new run does not delete the files that other runs keep in `HOME` or `/workspace`.
 
 ## SANDBOX_R0165
 

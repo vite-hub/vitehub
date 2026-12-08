@@ -1,5 +1,5 @@
 import type { ResolvedSandboxTaskOptions, VercelSandboxTaskDriverOptions } from '../../module-types'
-import { vercelCapabilities } from '../../../capabilities.ts'
+import { vercelTaskCapabilities } from '../../capabilities.ts'
 import { resolveVercelSandbox } from '../../../internal/vercel.ts'
 import { loadVercelSandbox, type VercelSandboxCreateOptions, type VercelSandboxInstance } from '../../../vercel.ts'
 import { resolveVercelSandboxTaskVcpus } from '../../size.ts'
@@ -54,16 +54,14 @@ function resolveCredentials(provider: VercelSandboxTaskDriverOptions) {
 export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
   const credentials = resolveCredentials(options.provider)
   const sandboxOptions = {
-    runtime: options.provider.runtime,
     timeout: (options.local.timeout ?? DEFAULT_SANDBOX_TASK_TIMEOUT_MS) + VERCEL_TASK_SANDBOX_HEADROOM_MS,
     cpu: resolveVercelSandboxTaskVcpus(options.provider),
     ports: options.provider.ports,
-    source: options.provider.source,
     networkPolicy: options.provider.networkPolicy,
     ...credentials,
   }
   return {
-    capabilities: vercelCapabilities,
+    capabilities: vercelTaskCapabilities,
     check: async () => {
       await loadVercelSandbox()
       if (!credentials) {
@@ -76,13 +74,15 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
       }
     },
     provider: 'vercel' as const,
-    resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
-      {
+    async resolveSandbox(requirements: readonly string[], snapshot?: string) {
+      const source = snapshot === undefined ? options.provider.source : { type: 'snapshot' as const, snapshotId: snapshot }
+      return await resolveVercelSandbox({
         ...sandboxOptions,
+        runtime: source?.type === 'snapshot' ? undefined : options.provider.runtime,
+        source,
         create: withVercelTaskErrors(await loadVercelSandbox(), requirements.some(requirement => requirement !== 'node')),
-      },
-      requirements,
-    ),
+      }, requirements)
+    },
   }
 }
 

@@ -202,6 +202,11 @@
       "import": "./dist/blob/nuxt-image.js",
       "default": "./dist/blob/nuxt-image.js"
     },
+    "./blob/types": {
+      "types": "./dist/blob/types.d.ts",
+      "import": "./dist/blob/types.js",
+      "default": "./dist/blob/types.js"
+    },
     "./blob/vue": {
       "types": "./dist/blob/vue.d.ts",
       "import": "./dist/blob/vue.js",
@@ -776,21 +781,6 @@
       "types": "./dist/schedule/os.d.ts",
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
-    },
-    "./schedule/runtime": {
-      "types": "./dist/schedule/runtime.d.ts",
-      "import": "./dist/schedule/runtime.js",
-      "default": "./dist/schedule/runtime.js"
-    },
-    "./schedule/runtime/kv": {
-      "types": "./dist/schedule/runtime/kv.d.ts",
-      "import": "./dist/schedule/runtime/kv.js",
-      "default": "./dist/schedule/runtime/kv.js"
-    },
-    "./schedule/runtime/process": {
-      "types": "./dist/schedule/runtime/process.d.ts",
-      "import": "./dist/schedule/runtime/process.js",
-      "default": "./dist/schedule/runtime/process.js"
     },
     "./shell": {
       "types": "./dist/shell.d.ts",

@@ -28,7 +28,7 @@ describe("Cloudflare cron runs in a Default Database", () => {
   it("lists one run for one scheduled event", async () => {
     let calls = 0
     const registry: ScheduleDefinitionRegistry = {
-      cleanup: async () => ({ cron: "0 4 * * *", handler: async () => { calls++; return "done" } }),
+      cleanup: async () => ({ cron: "0 4 * * *", run: async () => { calls++; return "done" } }),
     }
 
     await executeCloudflareStaticSchedules({ cron: "0 4 * * *", scheduledTime }, { registry, run: executeStaticSchedule })
@@ -36,13 +36,13 @@ describe("Cloudflare cron runs in a Default Database", () => {
     const runs = await getScheduleRunStore().listRuns()
     expect(calls).toBe(1)
     expect(runs).toHaveLength(1)
-    expect(runs[0]).toMatchObject({ scheduleId: "cleanup", status: "succeeded", target: "cleanup" })
+    expect(runs[0]).toMatchObject({ scheduleId: "cleanup", status: "completed", target: "cleanup" })
     expect(runs[0]!.scheduledAt.getTime()).toBe(scheduledTime)
   })
 
   it("keeps the run after the Worker restarts", async () => {
     const registry: ScheduleDefinitionRegistry = {
-      cleanup: async () => ({ cron: "0 4 * * *", handler: async () => {} }),
+      cleanup: async () => ({ cron: "0 4 * * *", run: async () => {} }),
     }
     await executeCloudflareStaticSchedules({ cron: "0 4 * * *", scheduledTime: scheduledTime + 86_400_000 }, { registry, run: executeStaticSchedule })
 
@@ -53,7 +53,7 @@ describe("Cloudflare cron runs in a Default Database", () => {
 
   it("records a failed run and still throws the failure", async () => {
     const registry: ScheduleDefinitionRegistry = {
-      broken: async () => ({ cron: "0 5 * * *", handler: async () => { throw new Error("boom") } }),
+      broken: async () => ({ cron: "0 5 * * *", run: async () => { throw new Error("boom") } }),
     }
 
     await expect(executeCloudflareStaticSchedules({ cron: "0 5 * * *", scheduledTime }, { registry, run: executeStaticSchedule })).rejects.toThrow("boom")
@@ -68,8 +68,8 @@ describe("Cloudflare cron runs in a Default Database", () => {
     const scheduledTime = Date.UTC(2026, 6, 1, 6)
     const handler = async () => "done"
     const registry: ScheduleDefinitionRegistry = {
-      first: async () => ({ cron, handler }),
-      second: async () => ({ cron, handler }),
+      first: async () => ({ cron, run: handler }),
+      second: async () => ({ cron, run: handler }),
     }
     const options = { registry, run: executeStaticSchedule }
     await executeCloudflareStaticSchedules({ cron, scheduledTime }, options)
@@ -86,8 +86,8 @@ describe("Cloudflare cron runs in a Default Database", () => {
     expect(queries).toBeLessThanOrEqual(42)
     for (const scheduleId of ["first", "second"]) {
       const runs = await restarted.listRuns({ scheduleId })
-      expect(runs.map(run => run.status)).toEqual(["succeeded", "succeeded"])
-      expect(await restarted.listAttempts(runs[0]!.id)).toMatchObject([{ status: "succeeded" }])
+      expect(runs.map(run => run.status)).toEqual(["completed", "completed"])
+      expect(await restarted.listAttempts(runs[0]!.id)).toMatchObject([{ status: "completed" }])
     }
   })
 })

@@ -1,10 +1,11 @@
 import { expect, it } from "vitest"
 
 import { scheduleErrorDiagnostics } from "../src/error-diagnostics.ts"
+import { runScheduleErrors } from "../src/run-errors.ts"
 import { runScheduleNow } from "../src/runtime/operations.ts"
 
 const codes = {
-  SCHEDULE_DEFINITION_NOT_FOUND: scheduleErrorDiagnostics.SCHEDULE_DEFINITION_NOT_FOUND(),
+  SCHEDULE_DEFINITION_NOT_FOUND: runScheduleErrors.SCHEDULE_DEFINITION_NOT_FOUND({ name: "report" }),
   SCHEDULE_OPERATION_FAILED: scheduleErrorDiagnostics.SCHEDULE_OPERATION_FAILED(),
   SCHEDULE_RUN_NOT_FOUND: scheduleErrorDiagnostics.SCHEDULE_RUN_NOT_FOUND(),
 }

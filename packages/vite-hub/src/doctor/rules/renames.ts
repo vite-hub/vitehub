@@ -1,5 +1,5 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { NumberDuration, RemovedExport, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
+import type { ContextField, NumberDuration, RemovedExport, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, parentOf, propertyName, unwrap } from "../ast.ts"
@@ -14,7 +14,9 @@ const removedExports = rowsOf("removed-export")
 const optionRows = [...rowsOf("removed-option"), ...rowsOf("renamed-option")]
 const durationRows = rowsOf("number-duration")
 const resultFieldRows = rowsOf("renamed-result-field")
+const errorCodeRows = new Map(rowsOf("renamed-error-code").map(row => [row.from, row]))
 const methodRows = rowsOf("renamed-method")
+const contextFieldRows = rowsOf("context-field")
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -58,9 +60,10 @@ function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, prop
   }), { range: ctx.range(property) })
 }
 
-export function checkOptions(ctx: RuleContext, module: string, call: string, options: unknown): void {
+export function checkOptions(ctx: RuleContext, module: string, call: string, args: unknown[]): void {
   for (const row of optionRows) {
     if (row.module !== module || row.call !== call) continue
+    const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
     const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
     if (property) reportOption(ctx, row, property)
   }
@@ -74,19 +77,61 @@ function reportDuration(ctx: RuleContext, row: NumberDuration, node: unknown, va
   }), { range: ctx.range(node) })
 }
 
+function optionCall(resolver: Resolver, handler: unknown, keys: readonly string[]): { module: string, name: string } | undefined {
+  const property = parentOf(handler)
+  if (property?.type !== "Property" || !keys.includes(propertyName(property) ?? "") || property.value !== handler) return undefined
+  const options = parentOf(property)
+  const call = parentOf(options)
+  if (!isNodeType(options, "ObjectExpression") || callArguments(call)[0] !== options) return undefined
+  const entry = resolver.callee(call)
+  return entry && entry.path.length === 0 ? entry : undefined
+}
+
 function isWorkflowStep(resolver: Resolver, receiver: unknown): boolean {
   const binding = resolver.binding(receiver)
   const handler = binding?.declaration
   if (!handler || !Array.isArray(handler.params)) return false
   const parameter = handler.params[1]
   if (!isIdentifier(parameter) || resolver.binding(parameter) !== binding) return false
-  const property = parentOf(handler)
-  if (property?.type !== "Property" || propertyName(property) !== "run" || property.value !== handler) return false
-  const options = parentOf(property)
-  const call = parentOf(options)
-  if (!isNodeType(options, "ObjectExpression") || callArguments(call)[0] !== options) return false
-  const entry = resolver.callee(call)
-  return entry?.module === "workflow" && entry.name === "defineWorkflow" && entry.path.length === 0
+  const entry = optionCall(resolver, handler, ["run"])
+  return entry?.module === "workflow" && entry.name === "defineWorkflow"
+}
+
+function contextRows(resolver: Resolver, handler: unknown): ContextField[] {
+  return contextFieldRows.filter((row) => {
+    const keys = [row.option, ...optionRows.flatMap(entry => entry.kind === "renamed-option" && entry.module === row.module && entry.call === row.call && entry.to === row.option ? [entry.from] : [])]
+    const entry = optionCall(resolver, handler, keys)
+    return entry?.module === row.module && entry.name === row.call
+  })
+}
+
+function reportContextField(ctx: RuleContext, row: ContextField, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `The context of \`${row.call}({ ${row.option} })\` in \`vite-hub/${row.module}\` no longer has \`${row.from}\`.`,
+    fix: row.fix,
+  }), { range: ctx.range(node) })
+}
+
+export function contextFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
+  return {
+    MemberExpression(node) {
+      if (!isNodeType(node, "MemberExpression") || node.computed === true || !isIdentifier(node.object) || !isIdentifier(node.property)) return
+      const binding = r.binding(node.object)
+      const handler = binding?.declaration
+      const parameter = Array.isArray(handler?.params) ? handler.params[0] : undefined
+      if (!isIdentifier(parameter) || r.binding(parameter) !== binding) return
+      const property = node.property.name
+      const row = contextRows(r, handler).find(entry => entry.from === property)
+      if (row) reportContextField(ctx, row, node.property)
+    },
+    Property(node) {
+      const pattern = parentOf(node)
+      const handler = parentOf(pattern)
+      if (!isNodeType(pattern, "ObjectPattern") || !Array.isArray(handler?.params) || handler.params[0] !== pattern) return
+      const row = contextRows(r, handler).find(entry => entry.from === propertyName(node))
+      if (row && isNode(node)) reportContextField(ctx, row, node.key)
+    },
+  }
 }
 
 function checkImportedFunctionDuration(ctx: RuleContext, resolver: Resolver, node: unknown): void {
@@ -113,6 +158,17 @@ export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, impor
     const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
     if (value !== undefined) reportDuration(ctx, row, argument, value)
   }
+}
+
+export function checkErrorCode(ctx: RuleContext, node: unknown): void {
+  if (!isNodeType(node, "Literal") || typeof node.value !== "string") return
+  const row = errorCodeRows.get(node.value)
+  if (!row) return
+  const codes = row.to.map(code => `\`${code}\``).join(", ")
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`vite-hub/${row.module}\` no longer returns or throws \`${row.from}\`.`,
+    fix: row.to.length === 1 ? `Compare with ${codes}.` : `Compare with the code for this case: ${codes}.`,
+  }), { range: ctx.range(node) })
 }
 
 function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {

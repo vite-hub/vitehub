@@ -24,7 +24,7 @@ describe("Schedule waitUntil", () => {
       cron: "0 10 * * *",
       definition: {
         cron: "0 10 * * *",
-        handler: async ({ waitUntil }) => {
+        run: async ({ waitUntil }) => {
           waitUntil(new Promise<void>((resolve) => {
             releaseDeferred = () => {
               deferredCompleted = true
@@ -45,7 +45,7 @@ describe("Schedule waitUntil", () => {
 
     releaseDeferred!()
 
-    await expect(execution).resolves.toMatchObject({ status: "succeeded" })
+    await expect(execution).resolves.toMatchObject({ status: "completed" })
     expect(deferredCompleted).toBe(true)
   })
 
@@ -54,7 +54,7 @@ describe("Schedule waitUntil", () => {
       cron: "0 9 * * *",
       definition: {
         cron: "0 9 * * *",
-        handler: async ({ waitUntil }) => {
+        run: async ({ waitUntil }) => {
           waitUntil(Promise.reject(new TypeError("deferred failed")))
         },
       },
@@ -81,7 +81,7 @@ describe("Schedule waitUntil", () => {
       cron: "0 10 * * *",
       definition: {
         cron: "0 10 * * *",
-        handler: async ({ waitUntil }) => {
+        run: async ({ waitUntil }) => {
           waitUntil(new Promise<void>((resolve) => {
             releaseDeferred = () => {
               deferredCompleted = true
@@ -129,7 +129,7 @@ describe("Schedule waitUntil", () => {
       registry: {
         "static-report": async () => ({
           cron: "0 9 * * *",
-          handler: async ({ waitUntil }) => {
+          run: async ({ waitUntil }) => {
             waitUntil(defer("static"))
             waitUntil(Promise.reject(new Error("deferred process failure")))
           },
@@ -164,7 +164,7 @@ describe("Schedule waitUntil", () => {
       registry: {
         report: async () => ({
           cron: "0 9 * * *",
-          handler: async ({ waitUntil }) => {
+          run: async ({ waitUntil }) => {
             await new Promise<void>(resolve => { releaseHandler = resolve })
             waitUntil(new Promise<void>(resolve => { releaseDeferred = resolve }))
           },
@@ -196,7 +196,7 @@ describe.each([
       cron: "0 10 * * *",
       definition: {
         cron: "0 10 * * *",
-        handler({ waitUntil }) {
+        run({ waitUntil }) {
           waitUntil(Promise.resolve().then(() => {
             completed.push("parent")
             waitUntil(Promise.resolve().then(() => { completed.push("child") }))
@@ -217,7 +217,7 @@ describe.each([
       cron: "0 10 * * *",
       definition: {
         cron: "0 10 * * *",
-        handler({ waitUntil }) {
+        run({ waitUntil }) {
           waitUntil(Promise.reject(new Error("deferred failure")))
           throw handlerError
         },
@@ -234,7 +234,7 @@ describe.each([
     const hostWaitUntil = vi.fn()
     await execute({
       cron: "0 10 * * *",
-      definition: { cron: "0 10 * * *", handler({ waitUntil }) { waitUntil(deferred) } },
+      definition: { cron: "0 10 * * *", run({ waitUntil }) { waitUntil(deferred) } },
       name: "host-deferred",
       waitUntil: hostWaitUntil,
     })

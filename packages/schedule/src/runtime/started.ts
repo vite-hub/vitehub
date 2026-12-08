@@ -4,6 +4,7 @@ import { isScheduleDue } from "./due.ts"
 import { executeSchedule, toRunId } from "./execute.ts"
 import { getScheduleOccurrenceClaims, getStartedScheduleRuntime, setStartedScheduleRuntime } from "./state.ts"
 import { joinKey, keySegments } from "./store.ts"
+import { checkSchedulePayload } from "../payload.ts"
 import { startedScheduleErrors } from "../started-errors.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
@@ -25,7 +26,7 @@ export interface InstallStartedSchedulesOptions {
   store: StartedScheduleStore
 }
 
-/** Installs the store and the Definitions that `startSchedule()` and the tick use. The generated Nitro plugin calls it. */
+/** Installs the store and the Definitions that `useSchedule(name).start()` and the tick use. The generated Nitro plugin calls it. */
 export function installStartedSchedules(options: InstallStartedSchedulesOptions): void {
   setStartedScheduleRuntime({ catchUpMs: options.catchUpMs ?? 0, registry: options.registry, store: options.store })
 }
@@ -134,7 +135,7 @@ export function createKVStartedScheduleStore(options: KVStartedScheduleStoreOpti
 
 function unwrapStartableDefinition(loaded: unknown): ScheduleDefinition | undefined {
   const candidate = isRecord(loaded) && Object.hasOwn(loaded, "default") ? loaded.default : loaded
-  return isRecord(candidate) && typeof candidate.handler === "function" && !Object.hasOwn(candidate, "cron")
+  return isRecord(candidate) && typeof candidate.run === "function" && !Object.hasOwn(candidate, "cron")
     // SAFETY: The checks above prove the fields that the tick reads.
     ? candidate as unknown as ScheduleDefinition
     : undefined
@@ -151,12 +152,24 @@ function dueMinutes(schedule: StartedSchedule, first: number, last: number): Dat
   return due
 }
 
+export async function loadStartableDefinition(runtime: StartedScheduleRuntime, name: string): Promise<ScheduleDefinition | undefined> {
+  const load = Object.hasOwn(runtime.registry, name) ? runtime.registry[name] : undefined
+  return unwrapStartableDefinition(await load?.())
+}
+
 async function runOccurrence(runtime: StartedScheduleRuntime, schedule: StartedSchedule, scheduledAt: Date, waitUntil: ScheduleRunContext["waitUntil"]): Promise<boolean> {
-  const load = Object.hasOwn(runtime.registry, schedule.name) ? runtime.registry[schedule.name] : undefined
-  const definition = unwrapStartableDefinition(await load?.())
+  const definition = await loadStartableDefinition(runtime, schedule.name)
   if (!definition) {
     if (schedule.at) await runtime.store.delete(schedule.id)
     throw startedScheduleErrors.SCHEDULE_NOT_STARTABLE({ name: schedule.name })
+  }
+  const [payloadError, payload] = await checkSchedulePayload(schedule.name, definition, schedule.payload)
+  if (payloadError) {
+    if (schedule.at) await runtime.store.delete(schedule.id)
+    logFailure({ field: "schedule", fields: { op: "started", name: schedule.name, id: schedule.id }, level: "error", message: "Started Schedule payload rejected by its schema", error: payloadError, waitUntil: promise => waitUntil(promise) }, () => {
+      console.error(`[vitehub:schedule] Started Schedule "${schedule.id}" of "${schedule.name}" has a payload that its schema rejects.`, normalizeRuntimeDiagnosticError(payloadError, { includeStack: true }))
+    })
+    return true
   }
   const claims = getScheduleOccurrenceClaims()
   const run = async (markFinal?: () => void) => {
@@ -165,8 +178,9 @@ async function runOccurrence(runtime: StartedScheduleRuntime, schedule: StartedS
       await executeSchedule({
         captureHandlerFailure: true,
         ...(claims ? { claimed: true } : {}),
-        definition: { handler: context => definition.handler({ ...context, payload: schedule.payload }) },
+        definition,
         oneShot: schedule.at !== undefined,
+        payload,
         onExecution() {
           final = true
           markFinal?.()
@@ -194,7 +208,7 @@ async function runOccurrence(runtime: StartedScheduleRuntime, schedule: StartedS
  * `vitehub/started-schedules` Schedule, which the host wakes each minute. A handler failure is recorded in the run of
  * that started Schedule and logged; it does not fail the tick.
  */
-export async function runStartedSchedules(context: ScheduleRunContext): Promise<void> {
+export async function runStartedSchedules(context: Pick<ScheduleRunContext, "scheduledAt" | "waitUntil">): Promise<void> {
   const runtime = getStartedScheduleRuntime()
   if (!runtime) throw startedScheduleErrors.SCHEDULE_STORE_MISSING()
   const minute = Math.floor(context.scheduledAt.getTime() / minuteMs) * minuteMs

@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { defineSchedule } from "@vite-hub/schedule"
 import { scheduleOperations } from "../../schedule/dist/operations.js"
-import { createMemoryScheduleRunStore, resetScheduleRuntime } from "@vite-hub/schedule/runtime"
+import { createMemoryScheduleRunStore, resetScheduleRuntime } from "@vite-hub/schedule/internal/runtime"
 import { readScheduleConsoleRecords } from "../../schedule/dist/runtime/console.js"
-import { installProcessScheduleRuntime } from "@vite-hub/schedule/runtime/process"
+import { installProcessScheduleRuntime } from "@vite-hub/schedule/internal/runtime/process"
 
 import { consoleSchedulesKey, consoleStateKey } from "../src/console/internal.ts"
 import { discoverConsoleBuildCatalog } from "../src/console/build.ts"
@@ -59,7 +59,7 @@ function installSchedules(handler: (context: { scheduledAt: Date }) => unknown =
   installConsoleSections("/schedule-run", ["schedules"])
   installConsoleDefinitions("/schedule-run", { schedules: { definitions: [scheduleSummary("sync"), scheduleSummary("nightly")], kind: "definition-catalog" } })
   installConsoleSchedules("/schedule-run", {
-    sync: async () => ({ default: defineSchedule({ cron: "*/5 * * * *", manual: true, handler }) }),
+    sync: async () => ({ default: defineSchedule({ cron: "*/5 * * * *", manual: true, run: handler }) }),
   })
 }
 
@@ -106,7 +106,7 @@ describe("Console Schedule runs", () => {
     const root = await temporaryRoot("vitehub-console-schedule-dev-")
     await writeFile(join(root, "package.json"), "{}\n")
     await mkdir(join(root, "server/schedules"), { recursive: true })
-    await writeFile(join(root, "server/schedules/daily-report.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 8 * * *', manual: true, handler() {} })\n")
+    await writeFile(join(root, "server/schedules/daily-report.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 8 * * *', manual: true, run() {} })\n")
     const plugin = vitehub({ host: "node", schedule: true }).flat()
       .find((option): option is Plugin => option !== null && typeof option === "object" && "name" in option && option.name === "vite-hub/console")
     const hook = plugin?.config
@@ -122,10 +122,10 @@ describe("Console Schedule runs", () => {
   it("discovers Static Schedule Definitions without manual: false for the Console", async () => {
     const root = await temporaryRoot("vitehub-console-schedule-catalog-")
     await mkdir(join(root, "server/schedules"), { recursive: true })
-    await writeFile(join(root, "server/schedules/sync.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '*/5 * * * *', manual: true, handler() {} })\n")
-    await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 8 * * *', handler() {} })\n")
-    await writeFile(join(root, "server/schedules/nightly.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 3 * * *', manual: false, handler() {} })\n")
-    await writeFile(join(root, "server/schedules/reminder.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ handler() {} })\n")
+    await writeFile(join(root, "server/schedules/sync.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '*/5 * * * *', manual: true, run() {} })\n")
+    await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 8 * * *', run() {} })\n")
+    await writeFile(join(root, "server/schedules/nightly.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 3 * * *', manual: false, run() {} })\n")
+    await writeFile(join(root, "server/schedules/reminder.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ run() {} })\n")
 
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["schedules"] })
 
@@ -141,10 +141,10 @@ describe("Console Schedule runs", () => {
     const directory = join(root, "server/schedules")
     const plugin = join(root, "console.mjs")
     const scheduleModule = JSON.stringify(new URL("../../schedule/dist/index.js", import.meta.url).href)
-    const aliased = (options: string) => `import { defineSchedule as defineJob } from ${scheduleModule};\nexport default defineJob({ handler() {}, ${options} })`
+    const aliased = (options: string) => `import { defineSchedule as defineJob } from ${scheduleModule};\nexport default defineJob({ run() {}, ${options} })`
     await mkdir(directory, { recursive: true })
     await writeFile(join(directory, "alias.mjs"), aliased("cron: '0 8 * * *'"))
-    await writeFile(join(directory, "plain.mjs"), "export default { cron: '0 8 * * *', handler() {} }")
+    await writeFile(join(directory, "plain.mjs"), "export default { cron: '0 8 * * *', run() {} }")
     await writeFile(join(directory, "disabled.mjs"), aliased("cron: '0 8 * * *', manual: false"))
     await writeFile(join(directory, "cronless.mjs"), aliased(""))
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["schedules"] })
@@ -159,7 +159,7 @@ describe("Console Schedule runs", () => {
     installConsoleDefinitions(root, catalog.content, [], { schedules: readScheduleConsoleRecords })
 
     for (const name of ["alias", "plain"]) {
-      expect(await call("schedule.run", { name })).toMatchObject({ ok: true, value: { run: { scheduleId: name, status: "succeeded" } } })
+      expect(await call("schedule.run", { name })).toMatchObject({ ok: true, value: { run: { scheduleId: name, status: "completed" } } })
     }
     expect(await call("schedule.run", { name: "disabled" })).toMatchObject({ ok: false, code: "SCHEDULE_MANUAL_RUN_DISABLED" })
     expect(await call("schedule.run", { name: "cronless" })).toMatchObject({ ok: false, code: "SCHEDULE_DEFINITION_NOT_FOUND" })
@@ -175,7 +175,7 @@ describe("Console Schedule runs", () => {
     const root = await temporaryRoot("vitehub-console-schedule-time-zone-")
     const plugin = join(root, "console.mjs")
     await mkdir(join(root, "server/schedules"), { recursive: true })
-    await writeFile(join(root, "server/schedules/brief.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nconst COPENHAGEN = 'Europe/Copenhagen'\nexport default defineSchedule({ cron: '0 14 * * 1', timeZone: COPENHAGEN, handler() {} })\n")
+    await writeFile(join(root, "server/schedules/brief.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nconst COPENHAGEN = 'Europe/Copenhagen'\nexport default defineSchedule({ cron: '0 14 * * 1', timeZone: COPENHAGEN, run() {} })\n")
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["schedules"] })
     await writeConsoleAppModule({ file: plugin, projectRoot: root, sections: ["schedules"], catalog, blobStores: [] })
     const generated = await readFile(plugin, "utf8")
@@ -190,7 +190,7 @@ describe("Console Schedule runs", () => {
 
     const zone = "Europe/Copenhagen"
     const runtime = await installProcessScheduleRuntime({
-      registry: { brief: async () => ({ default: defineSchedule({ cron: "0 14 * * 1", handler() {}, timeZone: zone }) }) },
+      registry: { brief: async () => ({ default: defineSchedule({ cron: "0 14 * * 1", run() {}, timeZone: zone }) }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
     try {
@@ -243,13 +243,13 @@ describe("Console Schedule runs", () => {
           scheduleId: "sync",
           scheduledAt: expect.any(String),
           startedAt: expect.any(String),
-          status: "succeeded",
+          status: "completed",
         },
       },
     })
     expect(unavailable).toMatchObject({
       code: "SCHEDULE_DEFINITION_NOT_FOUND",
-      message: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
+      message: "No Schedule Definition is named \"nightly\".",
       ok: false,
       status: 404,
     })
@@ -292,9 +292,9 @@ describe("Console Schedule runs", () => {
     installSchedules()
     await call("schedule.run", { name: "sync" })
     const runs = await call("schedule.runs", { id: "sync" }) as { ok: true, value: { runs: Array<{ id: string }> } }
-    expect(runs).toMatchObject({ ok: true, value: { runs: [{ scheduleId: "sync", status: "succeeded" }] } })
+    expect(runs).toMatchObject({ ok: true, value: { runs: [{ scheduleId: "sync", status: "completed" }] } })
     const attempts = await call("schedule.attempts", { id: runs.value.runs[0]!.id })
-    expect(attempts).toMatchObject({ ok: true, value: { attempts: [{ status: "succeeded" }], run: { id: runs.value.runs[0]!.id } } })
+    expect(attempts).toMatchObject({ ok: true, value: { attempts: [{ status: "completed" }], run: { id: runs.value.runs[0]!.id } } })
     expect(await call("schedule.attempts", { id: "srun_missing" })).toMatchObject({ code: "SCHEDULE_RUN_NOT_FOUND", ok: false, status: 404 })
   })
 })

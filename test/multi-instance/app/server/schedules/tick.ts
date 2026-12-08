@@ -4,7 +4,7 @@ import { record } from "../oracle"
 
 export default defineSchedule({
   cron: "* * * * *",
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     await record("schedule", scheduledAt.toISOString())
   },
 })

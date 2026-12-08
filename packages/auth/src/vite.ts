@@ -5,7 +5,6 @@ import { createImportPath, ownModule } from "@vite-hub/internal/build/paths"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
-import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 
 import { assertNoCachedAccessRoutes } from "./access-route-cache.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
@@ -93,6 +92,7 @@ export interface AuthDatabaseContribution {
 export type AuthVitePlugin = Plugin & {
   api: AuthVitePluginAPI
   vitehub: ViteHubInspectionPluginMetadata & ViteHubCliPluginMetadata & {
+    databaseTablesOnly: true
     databases: (context: AuthDatabaseContributionContext) => Promise<AuthDatabaseContribution[]>
   }
 }
@@ -139,8 +139,7 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, existin
 async function readTargetDatabase(context: AuthDatabaseContributionContext, database: string): Promise<{ dialect: "postgresql" | "sqlite", migrationsDir: string }> {
   const { discoverDatabaseDefinitions, getDefaultMigrationsDir, readDatabaseDefinitionDialect } = await import("@vite-hub/database/config")
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== AUTH_VITE_PLUGIN_NAME)
-  const contributions = await collectDatabaseContributions(plugins, { ...context, plugins })
+  const contributions = await collectDatabaseContributions(context.plugins, context, { skipTableFactories: true })
   const serverDirs = context.serverDirs?.slice()
   const target = discoverDatabaseDefinitions(context.rootDir, { contributions, serverDirs }).find(definition => definition.name === database)
   if (!target) return { dialect: "sqlite", migrationsDir: resolve(serverDirs?.[0] ?? resolve(context.rootDir, "server"), "databases", database, "migrations") }
@@ -486,6 +485,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       refresh: refreshRuntimeConfig,
     },
     vitehub: {
+      databaseTablesOnly: true,
       cli: async () => options === false ? undefined : (await import("./cli.ts")).createAuthCliContributor(),
       async databases(context) {
         const authOptions = options

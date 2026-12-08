@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
 import { withStdoutOnStderr } from "@vite-hub/internal/cli"
+import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
 import { isRecord } from "@vite-hub/internal/object"
@@ -167,13 +168,18 @@ function supportedHost(host: string): DeployHost {
 async function configuredDeployHost(project: SetupProject, env: NodeJS.ProcessEnv): Promise<string> {
   const status = readSetupHost(project, env)
   if (status.name !== "unknown" || !project.viteHubConfigRoot) return status.name
+  const aboveFile = project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : project.config
+  if (aboveFile && (!aboveFile.ok || aboveFile.site.layers.some(layer => layer.keys.host || (layer.spread && !layer.passthrough?.has("host"))))) return status.name
+  const config = project.vitehubConfig?.config
+  if (config?.ok && config.site.layers.some(layer => layer.keys.host?.kind === "literal")) return status.name
   const root = project.viteHubConfigRoot
   return withStdoutOnStderr(async () => {
     const require = createRequire(join(project.root, "package.json"))
     const framework: unknown = await import(pathToFileURL(require.resolve("vite-hub")).href)
     if (!isRecord(framework) || typeof framework.loadVitehubConfig !== "function") return status.name
     const loaded: unknown = await framework.loadVitehubConfig(root)
-    return isRecord(loaded) && isRecord(loaded.options) ? readSetupHost(project, env, loaded.options).name : status.name
+    if (!isRecord(loaded) || !isRecord(loaded.options)) return status.name
+    return readSetupHost({ ...project, config: undefined }, env, loaded.options).name
   })
 }
 

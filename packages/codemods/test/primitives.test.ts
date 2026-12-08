@@ -96,6 +96,51 @@ describe("primitives", () => {
     ])
   })
 
+  it("renames the Blob error codes and lists the codes that split", () => {
+    const code = [
+      "export function status(error: { code: string }) {",
+      "  if (error.code === \"BLOB_R0027\") return 404",
+      "  if (error.code === \"BLOB_PUT_CONDITION_UNSUPPORTED\") return 501",
+      "  if (error.code === \"BLOB_R0034\") return 400",
+      "}",
+      "",
+    ].join("\n")
+    const planned = planRenames("server/utils/status.ts", code, renames)
+    expect(planned?.after).toContain("error.code === \"BLOB_STORE_NOT_FOUND\"")
+    expect(planned?.after).toContain("error.code === \"BLOB_OPERATION_UNSUPPORTED\"")
+    expect(planned?.after).toContain("error.code === \"BLOB_R0034\"")
+    expect(planned?.followUps).toEqual([{ line: 4, message: expect.stringContaining("`BLOB_PATHNAME_INVALID`, `BLOB_LIST_LIMIT_INVALID`") }])
+  })
+
+  it("renames the Blob put option and lists the renamed result fields", () => {
+    const code = [
+      "import { blob } from \"vite-hub/blob\"",
+      "export async function save() {",
+      "  const [error, object] = await blob.put(\"a.txt\", \"a\", { customMetadata: { a: \"b\" } })",
+      "  const [listError, page] = await blob.list()",
+      "  return [object?.httpEtag, page?.blobs]",
+      "}",
+      "",
+    ].join("\n")
+    const planned = planRenames("server/utils/save.ts", code, renames)
+    expect(planned?.after).toContain("{ metadata: { a: \"b\" } }")
+    expect(planned?.followUps.map(followUp => followUp.message)).toEqual([
+      "The result of `blob()` no longer has `httpEtag`. Read `etag` instead.",
+      "The result of `blob()` no longer has `blobs`. Read `items` instead.",
+    ])
+  })
+
+  it("lists the media helpers that left the Blob root and accepts the media subpath", () => {
+    const code = [
+      "import { blob, responsiveImage } from \"vite-hub/blob\"",
+      "import { parseImageVariant } from \"vite-hub/blob/media\"",
+      "export const sources = [blob, responsiveImage, parseImageVariant]",
+      "",
+    ].join("\n")
+    const planned = planRenames("server/utils/media.ts", code, renames)
+    expect(planned?.followUps).toEqual([{ line: 1, message: expect.stringContaining("`responsiveImage` no longer exists in `vite-hub/blob`. Import it from `vite-hub/blob/media`.") }])
+  })
+
   it("applies the Sandbox table", async () => {
     const cwd = await createApp({
       "server/api/build.ts": [
@@ -123,6 +168,43 @@ describe("primitives", () => {
     const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
     expect(messages).toContain("`createShellRuntime` no longer exists in `vite-hub/shell`")
     expect(messages).toContain("`dispose()` is `close()`")
+  })
+
+  it("applies the Schedule table", async () => {
+    const cwd = await createApp({
+      "server/api/report.ts": [
+        "import { runSchedule } from \"vite-hub/schedule\"",
+        "export const run = () => runSchedule(\"report\")",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`runSchedule` no longer exists in `vite-hub/schedule`")
+  })
+
+  it("renames handler and the removed context fields of the Schedule table", () => {
+    const code = [
+      "import { defineSchedule } from \"vite-hub/schedule\"",
+      "export const a = defineSchedule({ cron: \"0 0 * * *\", async handler(context) { send(context.idempotencyKey, context.runId, context.scheduledAt, context.target) } })",
+      "export const b = defineSchedule({ handler: ({ idempotencyKey, attemptId: attempt }) => idempotencyKey })",
+      "export const c = (context) => context.runId",
+      "",
+    ].join("\n")
+    const result = planRenames("a.ts", code, renames)
+    expect(result?.after).toBe([
+      "import { defineSchedule } from \"vite-hub/schedule\"",
+      "export const a = defineSchedule({ cron: \"0 0 * * *\", async run(context) { send(context.idempotencyKey, context.id, context.scheduledAt, context.target) } })",
+      "export const b = defineSchedule({ run: ({ idempotencyKey, attemptId: attempt }) => idempotencyKey })",
+      "export const c = (context) => context.runId",
+      "",
+    ].join("\n"))
+    const idempotencyKey = "The context of `defineSchedule({ run })` no longer has `idempotencyKey`. To keep the same dedupe key, build it from the Schedule name and `scheduledAt`, such as `` `schedule:report:${scheduledAt.toISOString()}` ``. `id` is the run ID, and each manual run gets a new one."
+    expect(result?.followUps.map(followUp => followUp.message)).toEqual([
+      idempotencyKey,
+      "The context of `defineSchedule({ run })` no longer has `target`. Use the Schedule name, the file name under `server/schedules/`.",
+      idempotencyKey,
+      "The context of `defineSchedule({ run })` no longer has `attemptId`. Read `id` for the run and `attempt` for the attempt number, which starts at `1`.",
+    ])
   })
 
   it("does nothing for an app that is already current", async () => {

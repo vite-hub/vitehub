@@ -206,7 +206,7 @@ const serverPrimitives: SupportMatrixGroup = {
     ), "sandbox"),
     featureRow("schedule", "Static schedules and schedules that code starts", cell(
       "available",
-      "Nitro Provider Wake, or the process runtime on a long-lived host. `startSchedule()` needs KV.",
+      "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
     featureRow("workflow", "Durable execution", cell(

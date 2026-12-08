@@ -1,7 +1,8 @@
 export { defineSchedule } from "./definition.ts"
-export { runSchedule } from "./run.ts"
+export { useSchedule } from "./schedule.ts"
+export type { ScheduleClient, ScheduleResultErrorCode } from "./schedule.ts"
+export type { ScheduleCapabilities, ScheduleDriver } from "./internal/capabilities.ts"
 export type { RunScheduleErrorCode, RunScheduleOptions } from "./run.ts"
-export { cancelSchedule, getSchedule, listSchedules, startSchedule } from "./started.ts"
 export type { StartedScheduleErrorCode } from "./started-errors.ts"
 
 export type {
@@ -25,8 +26,9 @@ export type {
   ScheduleDefinition,
   ScheduleDefinitionInput,
   ScheduleDefinitionRegistry,
-  ScheduleHandler,
+  ScheduleRunFunction,
   ScheduleName,
+  SchedulePayload,
   ScheduleRegistry,
   ScheduleRegistryState,
   ScheduleRegistryDefinition,
@@ -37,8 +39,6 @@ export type {
   ScheduleRunStatus,
   ScheduleRunListOptions,
   ScheduleRunStore,
-  StartableScheduleName,
-  StartableScheduleRegistry,
   StartedSchedule,
   StartedScheduleStore,
   StartScheduleOptions,
