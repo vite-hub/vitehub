@@ -3,7 +3,8 @@ import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
-import { memberBodyLabel, readTrimmedString, sealedMemberBodyPrefix, serverEnv, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
+import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
+import { readTrimmedString, serverEnv } from "./server-env.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
 
 import type { LookupAddress } from "node:dns"
