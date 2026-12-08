@@ -1,3 +1,4 @@
+import { resendCapabilities } from "../capabilities.ts";
 import { emailProviderError, isEmailProviderError } from "../provider.ts";
 import {
   addresses,
@@ -225,6 +226,8 @@ function payload(message: EmailMessage): Record<string, unknown> {
   };
 }
 
+export { resendCapabilities as capabilities } from "../capabilities.ts"
+
 export default function resendEmailDriver(options: ResendEmailDriverOptions): EmailDriver {
   const record = options !== null && typeof options === "object" ? options : undefined;
   const apiKey = record && Object.hasOwn(record, "apiKey") ? record.apiKey : undefined;
@@ -265,6 +268,7 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
     throw emailProviderError("resend", "NOT_CONFIGURED", "endpoint must be a valid HTTP or HTTPS URL.");
   const endpoint = url.href.replace(/\/+$/, "");
   return {
+    capabilities: resendCapabilities,
     name: "resend",
     async send(message, context) {
       let body: string;

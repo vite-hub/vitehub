@@ -62,7 +62,7 @@ const asUser = (role: (typeof roles)[number] | "outside") => ({ origin: "https:/
 const asKey = (key: string) => ({ authorization: `Bearer ${key}` })
 
 async function send(name: string, body: unknown, headers: Record<string, string>) {
-  const response = await runOperation.fetch(new Request(`https://console.test/api/operations/${name}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" }))
+  const response = await runOperation.fetch(new Request(`https://console.test/api/operations/${name}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin: "https://console.test", ...headers }, method: "POST" }))
   return { json: await response.json() as { code?: string, ok: boolean, value?: Record<string, unknown> }, status: response.status }
 }
 

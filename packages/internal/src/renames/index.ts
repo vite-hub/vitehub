@@ -2,6 +2,7 @@ import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { channelsRenames } from "./channels.ts"
 import { databaseRenames } from "./database.ts"
+import { emailRenames } from "./email.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { rateLimitRenames } from "./rate-limit.ts"
@@ -30,6 +31,7 @@ export const renames: readonly RenameRow[] = [
   ...rateLimitRenames,
   ...browserRenames,
   ...channelsRenames,
+  ...emailRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

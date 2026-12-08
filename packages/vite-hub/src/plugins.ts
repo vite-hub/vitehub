@@ -1876,7 +1876,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       hosting: plan.nitroPreset,
       importBase: "vite-hub/email",
       runtimeEnvImport: envServerRuntimeImport,
-      workflowDriver: options.workflow && options.workflow !== true ? options.workflow.driver : undefined,
     } as EmailOptions))
   }
   else if (emailVite) plugins.push(emailVite.hubEmailOptionalPeerResolver())

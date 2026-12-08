@@ -241,6 +241,21 @@ describe("the member and invitation operations", () => {
       expect(JSON.stringify(listed)).not.toContain("invitee@example.com")
     })
 
+    it("lists an expired GitHub invitation on request so a manager can resend it", async () => {
+      stubGitHub({ invitee: 583231 })
+      const { invitation: created } = await run("invitations.create", { github: "invitee", projectIds: [] }, "owner") as { invitation: { id: string } }
+      const expiresAt = new Date("2020-01-01T00:00:00Z")
+      await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, created.id))
+      expect(await run("invitations.list", {}, "admin")).toMatchObject({ invitations: [] })
+      const listed = await run("invitations.list", { includeExpired: true }, "admin")
+      expect(listed).toMatchObject({ invitations: [{ id: created.id, invitee: "@invitee", expiresAt: expiresAt.toISOString(), projectIds: [] }] })
+      expect(JSON.stringify(listed)).not.toContain("invitee@example.com")
+      expect((await refusal(run("invitations.accept", { id: created.id }, "invitee")))?.code).toBe("CONSOLE_INVITATION_NOT_FOUND")
+      await run("invitations.resend", { id: created.id }, "admin")
+      expect(await run("invitations.list", {}, "admin")).toMatchObject({ invitations: [{ id: created.id, invitee: "@invitee", projectIds: [] }] })
+      expect(await run("invitations.accept", { id: created.id }, "invitee")).toMatchObject({ member: { userId: "invitee", projectIds: [] } })
+    })
+
     it("keeps email and GitHub links separate when they address the same recipient", async () => {
       stubGitHub({ invitee: 583231 })
       const emailId = await invite("invitee@example.com")

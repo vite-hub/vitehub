@@ -1,6 +1,7 @@
 export { createEmail } from "./client.ts"
 export { email } from "./runtime/email.ts"
-export { outboxRuntimeId as emailOutboxRuntimeId } from "#vitehub/email/definition"
+
+export type { EmailCapabilities } from "./capabilities.ts"
 
 export type {
   EmailAddress,
@@ -12,8 +13,11 @@ export type {
   EmailDriverFactory,
   EmailDriverSource,
   EmailEnvelope,
+  EmailError,
   EmailErrorCode,
   EmailMessage,
+  EmailResult,
+  EmailSendOptions,
   EmailSendMessage,
   EmailSendResult,
   EmailTemplateMessage,
