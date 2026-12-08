@@ -1,10 +1,13 @@
 import * as decoding from "lib0/decoding"
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { describe, expect, it } from "vitest"
 
 import type { RealtimePresenceDefinition } from "../src/types.ts"
 import { decodeRealtimeRequestFramePayload, encodeRealtimeRequestFrame, messageRealtimeRequest } from "../src/protocol.ts"
-import { requestRealtimeRoom } from "../src/server.ts"
-import { FakeSql, createTestServer, settle } from "./harness.ts"
+import { useRealtime } from "../src/server.ts"
+import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
+import { cloudflareCapabilities } from "../src/capabilities.ts"
+import { FakeSql, createTestServer, sendAwareness, settle } from "./harness.ts"
 import type { TestClient } from "./harness.ts"
 
 const pages: RealtimePresenceDefinition = { access: "public", document: false, requests: true }
@@ -16,7 +19,7 @@ function answer(client: TestClient, value: { ok: true, body: unknown } | { ok: f
   hooks.message(peer, { uint8Array: () => encodeRealtimeRequestFrame({ kind: "answer", id: request.id, ...value }) })
 }
 
-describe("requestRealtimeRoom()", () => {
+describe("room.request()", () => {
   it("encodes request and answer frames, and reads nothing else as one", () => {
     const frame = encodeRealtimeRequestFrame({ kind: "request", id: "r1", body: { method: "snapshot" } })
     const decoder = decoding.createDecoder(frame)
@@ -27,11 +30,21 @@ describe("requestRealtimeRoom()", () => {
     expect(decodeRealtimeRequestFramePayload(bad)).toBeUndefined()
   })
 
+  it("returns RUNTIME_DURATION_INVALID in the tuple for a wrong timeout or wait", async () => {
+    createTestServer(pages)
+    const room = useRealtime("docs").room("page-1")
+    const [timeoutError, timeoutAnswer] = await room.request({}, { timeout: "-1s" })
+    expect(timeoutError?.code).toBe("RUNTIME_DURATION_INVALID")
+    expect(timeoutAnswer).toBeUndefined()
+    const [waitError] = await room.request({}, { wait: "1e3ms" as "1s" })
+    expect(waitError?.code).toBe("RUNTIME_DURATION_INVALID")
+  })
+
   it("asks the one browser in the room and resolves its answer", async () => {
     const server = createTestServer(pages)
     const page = await server.connect("page-1")
     await settle()
-    const pending = requestRealtimeRoom("docs", "page-1", { method: "snapshot" }, { wait: 0 })
+    const pending = useRealtime("docs").room("page-1").request({ method: "snapshot" }, { wait: "0ms" })
     await settle()
     expect(page.requests).toEqual([{ kind: "request", id: expect.any(String), body: { method: "snapshot" } }])
     answer(page, { ok: true, body: [{ ref: "c1", component: "select" }] })
@@ -41,23 +54,23 @@ describe("requestRealtimeRoom()", () => {
 
   it("names why a request found nobody to answer", async () => {
     const server = createTestServer(pages)
-    const [empty] = await requestRealtimeRoom("docs", "page-1", {}, { wait: 0 })
+    const [empty] = await useRealtime("docs").room("page-1").request({}, { wait: "0ms" })
     expect(empty?.code).toBe("REALTIME_ROOM_EMPTY")
 
     await server.connect("page-1")
     await server.connect("page-1")
     await settle()
-    const [crowded] = await requestRealtimeRoom("docs", "page-1", {}, { wait: 0 })
+    const [crowded] = await useRealtime("docs").room("page-1").request({}, { wait: "0ms" })
     expect(crowded).toMatchObject({ code: "REALTIME_ROOM_CROWDED", why: "2 browsers are in the room, and a request goes to one browser only." })
 
     createTestServer({ access: "public", document: false })
-    const [off] = await requestRealtimeRoom("docs", "page-1", {}, { wait: 0 })
+    const [off] = await useRealtime("docs").room("page-1").request({}, { wait: "0ms" })
     expect(off?.code).toBe("REALTIME_ROOM_REQUESTS_OFF")
   })
 
   it("waits for a browser to join, such as after a reload", async () => {
     const server = createTestServer(pages)
-    const pending = requestRealtimeRoom("docs", "page-1", {}, { wait: 2_000 })
+    const pending = useRealtime("docs").room("page-1").request({}, { wait: "2000ms" })
     const page = await server.connect("page-1")
     await expect.poll(() => page.requests.length).toBe(1)
     answer(page, { ok: true, body: "joined" })
@@ -69,7 +82,7 @@ describe("requestRealtimeRoom()", () => {
     const page = await server.connect("page-1")
     const other = await server.connect("page-2")
     await settle()
-    const pending = requestRealtimeRoom("docs", "page-1", {}, { wait: 0, timeout: 200 })
+    const pending = useRealtime("docs").room("page-1").request({}, { wait: "0ms", timeout: "200ms" })
     await settle()
     answer(page, { ok: true, body: "forged" }, other.peer)
 
@@ -81,20 +94,20 @@ describe("requestRealtimeRoom()", () => {
     const server = createTestServer(pages)
     const page = await server.connect("page-1")
     await settle()
-    const leaving = requestRealtimeRoom("docs", "page-1", {}, { wait: 0 })
+    const leaving = useRealtime("docs").room("page-1").request({}, { wait: "0ms" })
     await settle()
     page.close()
     expect((await leaving)[0]?.code).toBe("REALTIME_ROOM_EMPTY")
 
     const again = await server.connect("page-1")
     await settle()
-    const refused = requestRealtimeRoom("docs", "page-1", {}, { wait: 0 })
+    const refused = useRealtime("docs").room("page-1").request({}, { wait: "0ms" })
     await settle()
     answer(again, { ok: false, why: "This page does not answer requests." })
     expect((await refused)[0]).toMatchObject({ code: "REALTIME_ROOM_REFUSED", why: "The browser could not answer: This page does not answer requests." })
 
     const controller = new AbortController()
-    const aborted = requestRealtimeRoom("docs", "page-1", {}, { wait: 0, signal: controller.signal })
+    const aborted = useRealtime("docs").room("page-1").request({}, { wait: "0ms", signal: controller.signal })
     await settle()
     controller.abort()
     expect((await aborted)[0]?.code).toBe("REALTIME_ROOM_ABORTED")
@@ -116,12 +129,12 @@ describe("requestRealtimeRoom()", () => {
         },
       }),
     }
-    const pending = requestRealtimeRoom("docs", "page-1", { method: "query" }, { durableObjects, wait: 0 })
+    const pending = runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page-1").request({ method: "query" }, { wait: "0ms" }))
     await expect.poll(() => page.requests.length).toBe(1)
     answer(page, { ok: true, body: { items: [] } })
     await expect(pending).resolves.toEqual([undefined, { items: [] }])
 
-    const [crowded] = await requestRealtimeRoom("docs", "page-2", {}, { durableObjects, wait: 0 })
+    const [crowded] = await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page-2").request({}, { wait: "0ms" }))
     expect(crowded?.code).toBe("REALTIME_ROOM_EMPTY")
   })
 
@@ -130,12 +143,24 @@ describe("requestRealtimeRoom()", () => {
     const server = createTestServer(pages, { durable: sql })
     const page = await server.connect("page-1")
     await settle()
-    const pending = requestRealtimeRoom("docs", "page-1", {}, { wait: 0 })
+    const pending = useRealtime("docs").room("page-1").request({}, { wait: "0ms" })
     await settle()
     const restored = await server.handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page-1")) as Response & { crossws?: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }
     const request = page.requests.at(-1)!
     restored.crossws!.message(page.peer, { uint8Array: () => encodeRealtimeRequestFrame({ kind: "answer", id: request.id, ok: true, body: "after hibernation" }) })
     await expect(pending).resolves.toEqual([undefined, "after hibernation"])
+  })
+
+  it("lists no person for a socket that outlived hibernation until the browser reconnects", async () => {
+    const before = createTestServer(pages)
+    const page = await before.connect("page-1")
+    await settle()
+    const woken = createTestServer(pages)
+    const restored = await woken.handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page-1")) as Response
+    sendAwareness({ ...page, response: restored }, { user: { id: "ada", name: "Ada", color: "#0af" } })
+    await settle()
+    await expect(useRealtime("docs").room("page-1").people()).resolves.toEqual([undefined, []])
+    expect(inspectCapabilities(cloudflareCapabilities)?.reasons.people).toContain("until the browser reconnects")
   })
 
   it("ignores an answer that no request waits for", async () => {
@@ -166,18 +191,18 @@ describe("a Definition with scope: \"user\"", () => {
     const ada = await server.connect("page-1", { headers: { "x-person": "ada" } })
     const grace = await server.connect("page-1", { headers: { "x-person": "grace" } })
     await settle()
-    const pending = requestRealtimeRoom("docs", "page-1", { method: "snapshot" }, { wait: 0, user: "ada" })
+    const pending = useRealtime("docs").room("page-1", { user: "ada" }).request({ method: "snapshot" }, { wait: "0ms" })
     await settle()
     expect(ada.requests).toHaveLength(1)
     expect(grace.requests).toHaveLength(0)
     answer(ada, { ok: true, body: "ada's page" })
     await expect(pending).resolves.toEqual([undefined, "ada's page"])
 
-    const forged = requestRealtimeRoom("docs", "page-1", {}, { wait: 0, timeout: 200, user: "ada" })
+    const forged = useRealtime("docs").room("page-1", { user: "ada" }).request({}, { wait: "0ms", timeout: "200ms" })
     await settle()
     answer(ada, { ok: true, body: "late" }, grace.peer)
     expect((await forged)[0]?.code).toBe("REALTIME_ROOM_TIMEOUT")
-    const [empty] = await requestRealtimeRoom("docs", "page-1", {}, { wait: 0, user: "edsger" })
+    const [empty] = await useRealtime("docs").room("page-1", { user: "edsger" }).request({}, { wait: "0ms" })
     expect(empty?.code).toBe("REALTIME_ROOM_EMPTY")
   })
 
@@ -185,12 +210,12 @@ describe("a Definition with scope: \"user\"", () => {
     const server = createTestServer(perPerson)
     const visitor = await server.connect("page-1")
     await settle()
-    const pending = requestRealtimeRoom("docs", "page-1", {}, { wait: 0, user: null })
+    const pending = useRealtime("docs").room("page-1", { user: null }).request({}, { wait: "0ms" })
     await settle()
     expect(visitor.requests).toHaveLength(1)
     answer(visitor, { ok: true, body: "anonymous" })
     await expect(pending).resolves.toEqual([undefined, "anonymous"])
-    const [signedIn] = await requestRealtimeRoom("docs", "page-1", {}, { wait: 0, user: "ada" })
+    const [signedIn] = await useRealtime("docs").room("page-1", { user: "ada" }).request({}, { wait: "0ms" })
     expect(signedIn?.code).toBe("REALTIME_ROOM_EMPTY")
   })
 
@@ -198,7 +223,7 @@ describe("a Definition with scope: \"user\"", () => {
     const server = createTestServer(perPerson)
     await server.connect("page-1", { headers: { "x-person": "ada" } })
     await settle()
-    const [error] = await requestRealtimeRoom("docs", "page-1", {}, { wait: 0 })
+    const [error] = await useRealtime("docs").room("page-1").request({}, { wait: "0ms" })
     expect(error).toMatchObject({ code: "REALTIME_ROOM_REFUSED" })
     expect(error?.why).toContain("{ user }")
   })
@@ -208,7 +233,7 @@ describe("a Definition with scope: \"user\"", () => {
     const ada = await server.connect("page-1", { headers: { "x-person": "ada" } })
     const visitor = await server.connect(encodeURIComponent("user:ada") + "/page-1")
     await settle()
-    const pending = requestRealtimeRoom("docs", "page-1", {}, { wait: 0, user: "ada" })
+    const pending = useRealtime("docs").room("page-1", { user: "ada" }).request({}, { wait: "0ms" })
     await settle()
     expect(visitor.requests).toHaveLength(0)
     answer(ada, { ok: true, body: "ada" })

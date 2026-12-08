@@ -133,17 +133,24 @@ const codes = {
     fix: "Pass `actor` as `user:<id>` or `service:<id>` from server code. Agents get their actor from the Agent runtime.",
   },
   CONNECTIONS_INVALID_CONFIG: {
-    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "path" | "segment" | "slash" | "type" }): string => {
+    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
       if (problem === "database") return `connections.database must be a Database name, such as "users". Got ${JSON.stringify(name)}.`
-      if (problem === "activity-retention") return `Connections activityRetention.${name} must be a positive integer, or set activityRetention to false to keep all activity.`
+      if (problem === "activity-retention") return `Connections activityRetention.${name} must be positive, or set activityRetention to false to keep all activity.`
+      if (problem === "legacy-activity-retention") return "Connections activityRetention.maxAgeMs has been renamed to activityRetention.maxAge."
       if (problem === "type") return "Connections basePath must be a string."
       if (problem === "slash") return "Connections basePath must start with `/`."
       if (problem === "path") return "Connections basePath must be a pathname without a query or fragment."
       return "Connections basePath must include a route segment."
     },
-    fix: ({ problem }: { problem: "activity-retention" | "database" | "path" | "segment" | "slash" | "type" }): string => {
+    fix: ({ maxAgeMs, problem }: { maxAgeMs?: unknown, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
       if (problem === "database") return "Set `connections.database` to the name of a Database that the app defines, such as `\"default\"`."
-      if (problem === "activity-retention") return "Set `maxAgeMs` and `maxRecords` of `activityRetention` to positive integers, such as `activityRetention: { maxAgeMs: 1_209_600_000, maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
+      if (problem === "activity-retention") return "Set `maxAge` of `activityRetention` to a Duration and `maxRecords` to a positive integer, such as `activityRetention: { maxAge: \"14d\", maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
+      if (problem === "legacy-activity-retention") {
+        if (typeof maxAgeMs !== "number" || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1) return "Replace `maxAgeMs` with `maxAge` and set it to a positive Duration string."
+        const day = 86_400_000
+        const duration = maxAgeMs % day === 0 ? `${maxAgeMs / day}d` : `${maxAgeMs}ms`
+        return `Replace \`maxAgeMs\` with \`maxAge: "${duration}"\` in \`activityRetention\`.`
+      }
       return "Set `basePath` to a pathname with a route segment and no query or fragment, such as `\"/_vitehub/connections\"`."
     },
   },
