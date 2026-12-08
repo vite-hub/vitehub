@@ -6,8 +6,10 @@ import { defineSchedule } from "../../src/definition.ts"
 import { getScheduleRunStore } from "../../src/runtime/state.ts"
 import { useSchedule } from "../../src/schedule.ts"
 
+import { resetTimerWorkflow } from "./workflow-fakes.ts"
+
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { ScheduleDefinition, ScheduleRunContext, ScheduleRunRecord } from "../../src/types.ts"
+import type { ScheduleDefinition, ScheduleRunContext, ScheduleRunRecord, StartedSchedule } from "../../src/types.ts"
 import type { ScheduleConformanceHost } from "./host.ts"
 
 const contextFields = ["attempt", "id", "payload", "scheduledAt", "signal", "waitUntil"]
@@ -109,6 +111,11 @@ export function defineScheduleConformanceSuite(host: ScheduleConformanceHost): v
     await settle()
   }
 
+  async function advanceTo(at: Date): Promise<void> {
+    await vi.advanceTimersByTimeAsync(Math.max(0, at.getTime() - Date.now()))
+    await settle()
+  }
+
   async function runsOf(scheduleId: string): Promise<ScheduleRunRecord[]> {
     return await getScheduleRunStore().listRuns({ scheduleId })
   }
@@ -120,15 +127,17 @@ export function defineScheduleConformanceSuite(host: ScheduleConformanceHost): v
     })
     afterAll(async () => {
       await host.teardown()
+      resetTimerWorkflow()
       vi.useRealTimers()
     })
 
     defineCapabilityConformance({
       capabilities: host.capabilities,
       operations: {
+        list: async () => await useSchedule("flags").list(),
         start: async () => await useSchedule("flags").start({ at: new Date(Date.now() + 3_600_000) }),
       },
-      facts: ["catchUp", "history"],
+      facts: ["catchUp", "details", "history"],
       primitive: "SCHEDULE",
     })
 
@@ -283,25 +292,44 @@ export function defineScheduleConformanceSuite(host: ScheduleConformanceHost): v
     })
 
     describe.runIf(host.capabilities.start)("start", () => {
-      it("starts, reads, pages and cancels the Schedules of one Definition", async () => {
+      it("starts, reads and cancels the Schedules of one Definition", async () => {
         const reminder = useSchedule("reminder")
         const at = new Date(slot + 60 * minuteMs)
-        const started = []
+        const started: StartedSchedule[] = []
         for (const index of [1, 2, 3]) {
           const [error, schedule] = await reminder.start({ at: new Date(at.getTime() + index * minuteMs), payload: { email: `a${index}@example.com` } })
           expect(error).toBeUndefined()
           started.push(schedule!)
         }
-        expect(await reminder.get(started[0]!.id)).toEqual([undefined, started[0]])
+        const shape = (schedule: StartedSchedule) => host.capabilities.details ? schedule : { createdAt: schedule.createdAt, id: schedule.id, name: schedule.name }
+        expect(await reminder.get(started[0]!.id)).toEqual([undefined, shape(started[0]!)])
+        expect(await reminder.cancel(started[1]!.id)).toEqual([undefined, shape(started[1]!)])
+        expect((await reminder.get(started[1]!.id))[0]).toMatchObject({ code: "SCHEDULE_NOT_FOUND" })
+        expect((await useSchedule("ticker").get(started[0]!.id))[0]).toMatchObject({ code: "SCHEDULE_NOT_FOUND" })
+        for (const schedule of [started[0]!, started[2]!]) await reminder.cancel(schedule.id)
+      })
+
+      it.runIf(host.capabilities.list)("pages the started Schedules of one Definition", async () => {
+        const reminder = useSchedule("reminder")
+        const at = new Date(slot + 60 * minuteMs)
+        const started: StartedSchedule[] = []
+        for (const index of [1, 2, 3]) started.push((await reminder.start({ at: new Date(at.getTime() + index * minuteMs), payload: { email: `p${index}@example.com` } }))[1]!)
         const [, first] = await reminder.list({ limit: 2 })
         expect(first?.items).toHaveLength(2)
         const [, second] = await reminder.list({ cursor: first!.cursor!, limit: 2 })
         expect(second?.cursor).toBeNull()
         expect([...first!.items, ...second!.items].map(schedule => schedule.id).sort()).toEqual(started.map(schedule => schedule.id).sort())
-        expect(await reminder.cancel(started[1]!.id)).toEqual([undefined, started[1]])
-        expect((await reminder.get(started[1]!.id))[0]).toMatchObject({ code: "SCHEDULE_NOT_FOUND" })
-        expect((await useSchedule("ticker").get(started[0]!.id))[0]).toMatchObject({ code: "SCHEDULE_NOT_FOUND" })
-        for (const schedule of [started[0]!, started[2]!]) await reminder.cancel(schedule.id)
+        for (const schedule of started) await reminder.cancel(schedule.id)
+      })
+
+      it(`returns ${host.capabilities.details ? "the full record" : "only id, name and createdAt"} from get(), as capabilities.details says`, async () => {
+        const reminder = useSchedule("reminder")
+        const [, schedule] = await reminder.start({ at: new Date(slot + 120 * minuteMs), payload: { email: "d@example.com" } })
+        const [error, found] = await reminder.get(schedule!.id)
+        expect(error).toBeUndefined()
+        expect(found).toEqual(host.capabilities.details ? schedule : { createdAt: schedule!.createdAt, id: schedule!.id, name: "reminder" })
+        expect(Object.hasOwn(found!, "at")).toBe(host.capabilities.details)
+        await reminder.cancel(schedule!.id)
       })
 
       it("returns SCHEDULE_PAYLOAD_INVALID and starts nothing when the schema rejects the payload", async () => {
@@ -316,8 +344,7 @@ export function defineScheduleConformanceSuite(host: ScheduleConformanceHost): v
         vi.setSystemTime(at)
         const [error, schedule] = await useSchedule("reminder").start({ at: runAt, payload: { email: "ada@example.com", extra: true } })
         expect(error).toBeUndefined()
-        await wake(runAt)
-        await wake(new Date(runAt.getTime() + minuteMs))
+        await advanceTo(new Date(runAt.getTime() + minuteMs))
         const found = callsOf("reminder").filter(call => call.context.scheduledAt.getTime() === runAt.getTime())
         expect(found).toHaveLength(1)
         const { context } = found[0]!
@@ -337,7 +364,7 @@ export function defineScheduleConformanceSuite(host: ScheduleConformanceHost): v
         const before = callsOf("reminder").length
         const [, schedule] = await useSchedule("reminder").start({ at: runAt, payload: { email: "grace@example.com" } })
         expect((await useSchedule("reminder").cancel(schedule!.id))[0]).toBeUndefined()
-        await wake(runAt)
+        await advanceTo(new Date(runAt.getTime() + minuteMs))
         expect(callsOf("reminder")).toHaveLength(before)
       })
     })

@@ -1,14 +1,15 @@
 import { vi } from "vitest"
 
 import { isScheduleDue } from "../../src/runtime/due.ts"
-import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../../src/runtime/started.ts"
-import { startedSchedulesTickName } from "../../src/runtime/started-name.ts"
+import { installStartedSchedules } from "../../src/runtime/started.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../../src/runtime/state.ts"
 import { createMemoryScheduleRunStore } from "../../src/runtime/store.ts"
 import { unwrapScheduleDefinition } from "../../src/runtime/static.ts"
+import { installTimerWorkflow } from "./workflow-fakes.ts"
 
 import type { ScheduleCapabilities, ScheduleDriver } from "../../src/internal/capabilities.ts"
 import type { ScheduleDefinition, ScheduleDefinitionRegistry } from "../../src/types.ts"
+import type { TimerWorkflowDriver } from "./workflow-fakes.ts"
 
 export interface ScheduleConformanceHost {
   name: ScheduleDriver
@@ -19,12 +20,15 @@ export interface ScheduleConformanceHost {
   teardown: () => Promise<void>
 }
 
-export function prepareHostRuntime(definitions: Record<string, ScheduleDefinition>, capabilities: ScheduleCapabilities): ScheduleDefinitionRegistry {
+const timerDrivers: Partial<Record<ScheduleDriver, TimerWorkflowDriver>> = { cloudflare: "cloudflare", process: "inline", vercel: "vercel" }
+
+export function prepareHostRuntime(definitions: Record<string, ScheduleDefinition>, driver: ScheduleDriver): ScheduleDefinitionRegistry {
   resetScheduleRuntime()
   setScheduleRunStore(createMemoryScheduleRunStore())
   const registry: ScheduleDefinitionRegistry = Object.fromEntries(Object.entries(definitions).map(([name, definition]) => [name, async () => ({ default: definition })]))
-  installStartedSchedules({ registry, store: createMemoryStartedScheduleStore() })
-  if (capabilities.start) registry[startedSchedulesTickName] = async () => ({ default: { cron: "* * * * *", run: runStartedSchedules } })
+  const timers = timerDrivers[driver]
+  if (timers) installTimerWorkflow(timers, registry)
+  else installStartedSchedules({ registry })
   return registry
 }
 

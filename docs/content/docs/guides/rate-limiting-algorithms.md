@@ -161,19 +161,19 @@ import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
-  const [error, decision] = await checkRateLimit(event, 'search', {
+  const [error] = await checkRateLimit(event, 'search', {
     limit: 30,
     window: '1m',
   })
-  if (error) throw error
-  if (!decision.allowed) {
-    return { results: [], limited: true, retryAfter: decision.retryAfter }
+  if (error?.code === 'RATE_LIMIT_LIMITED') {
+    return { results: [], limited: true, retryAfter: error.data.retryAfter }
   }
+  if (error) throw error
   return { results: [], limited: false }
 })
 ```
 
-On the memory provider, `decision.remaining`, `decision.used`, and `decision.resetAt` are also set. On Cloudflare only `allowed` is, so do not build billing or UI on the others.
+On the memory provider, `remaining`, `used`, and `resetAt` are also set. On Cloudflare only `limit` and `windowMs` are, so do not build billing or UI on the others.
 
 Read one key's counter while the dev server runs. `peek` uses no token:
 

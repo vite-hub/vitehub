@@ -48,9 +48,9 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`useSchedule(name).start(options)` stores the Schedule and returns it. The `run` of `name` runs:
+`useSchedule(name).start(options)` starts a Workflow instance for the Schedule and returns it. The `run` of `name` runs:
 
-- once, at the first minute at or after `at`, when you pass `at`: a `Date` or an ISO 8601 date-time with `Z` or an offset;
+- once, at `at`, when you pass `at`: a `Date` or an ISO 8601 date-time with `Z` or an offset;
 - on each occurrence of `cron` in `timeZone` (UTC by default), when you pass `cron`, until you cancel it.
 
 `useSchedule()` takes a `ScheduleName` from `.vitehub/schedule.d.ts`, so a typo fails typecheck. A `string` that your code reads at runtime still type-checks.
@@ -64,20 +64,18 @@ Pass `at` or `cron`, not both. `payload` is a JSON value that `run` gets as `con
 | `list({ cursor, limit })` | `Result<Page<StartedSchedule>>`, oldest first. `limit` is 1 to 100, 20 by default. Pass the `cursor` of a page to read the next one. |
 | `cancel(id)` | `Result<StartedSchedule>`, the Schedule that it removed. A run that already started finishes. |
 
-Each method returns `[error, data]` and does not throw. A one-time Schedule leaves the store after its run, also when `run` fails. Its run stays in the run history: `vitehub schedule runs list <id>` lists it.
+Each method returns `[error, data]` and does not throw. A one-time Schedule ends after its run, also when `run` fails, and `get(id)` then returns `SCHEDULE_NOT_FOUND`. Its run stays in the run history: `vitehub schedule runs list <id>` lists it.
 
 ### How started Schedules run
 
-When a Definition has no `cron`, the build adds one more Schedule, `vitehub/started-schedules`, with the cron `* * * * *`. The host wakes it like any Static Schedule: a Cron Trigger on Cloudflare, the Process Runtime on Node. Each wake reads the started Schedules from the store and runs the due ones. On Node with KV off, the Process Runtime keeps started Schedules in memory, so they are lost on restart. Host cron needs `kv`.
+When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`. Each started Schedule is one instance of it, on the [Workflow](/docs/workflows) driver of the host. Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`. Without it, a build that has a Definition without `cron` fails with `SCHEDULE_WORKFLOW_MISSING`.
 
-- With KV, the store uses one key for each Schedule under `vitehub:schedule/started-schedules/`, or under the `runtime.prefix` that you set. Use persistent KV to keep these keys across restarts and deploys.
-- With the Process Runtime and persistent KV, the first wake after a restart runs the cron minutes that no process checked, within `catchUpMs` (one hour by default). A one-time Schedule whose `at` passed while the process was down runs at the first wake.
-- On Cloudflare, each wake checks its own minute only, because the run history is in memory there. A Cron Trigger that does not fire skips that minute for cron Schedules.
-- Each occurrence has the run id `srun_started_<id>_<time>`. The same Process Runtime does not run an occurrence twice. On Cloudflare, KV is eventually consistent, so a one-time Schedule can run twice when two wakes see it. Use `context.id` as an idempotency key for side effects that must happen once.
-- The `vitehub/started-schedules` wake records no run of its own. It has a `cron`, so `vitehub schedule run vitehub/started-schedules` and the Console run action check for due Schedules now.
-- On Cloudflare, each wake lists the KV keys of started Schedules once a minute. That is about 43,200 list operations a month, more than the 1,000 a day of the Workers Free plan.
-
-Only the Process Runtime on Node and Nitro builds on Cloudflare are tested. Vercel Hobby runs cron jobs at most once a day, so the minute wake fails its deploy.
+- A one-time Schedule sleeps until `at`, runs once, and then ends.
+- A cron Schedule runs the cron minutes of a 6-hour window, then starts the instance of the next window, `<id>-<window>`. `cancel(id)` stops the instance of the current window.
+- Each occurrence is one Workflow step with the run id `srun_started_<id>_<time>`. When the run history cannot be written, the step tries again 5 times, one minute apart. A `run` that throws fails its run, and the Schedule goes on.
+- When the Definition fails to load, the occurrence is skipped and logged once for each cause.
+- The id holds a tag of the Definition name, so `get(id)` and `vitehub schedule cancel <id>` find the Definition without a name.
+- `useSchedule(name).capabilities.details` tells if `get()` and `list()` return `at`, `cron`, `timeZone`, and `payload`. On Cloudflare and Vercel they return only `id`, `name`, and `createdAt`. `capabilities.list` is `false` on Cloudflare. [Hosts](/docs/schedule/hosts) has the table.
 
 ### Errors
 
@@ -99,11 +97,11 @@ No started Schedule has that id. It ran its last time, someone cancelled it, or 
 
 #### `SCHEDULE_STORE_MISSING`
 
-The server has no store for started Schedules. The generated Nitro plugin installs it when a Definition has no `cron`. Check that the app builds with Nitro and enables `kv`.
+This server cannot run started Schedules. They run on the `vitehub/schedule-timers` Workflow, and this build has no such Workflow. Add a Definition without `cron`, enable `workflow` in `vitehub()`, and build with Nitro.
 
 #### `SCHEDULE_STORE_FAILED`
 
-KV failed. `error.cause` has the KV error.
+The Workflow that runs started Schedules failed. `error.cause` has the Workflow error.
 
 #### `SCHEDULE_OPERATION_UNSUPPORTED`
 
@@ -159,7 +157,7 @@ A run has no request, so it has no request fields:
 | `scheduledAt`, `ms` | The time of the occurrence, and how long `run` ran. |
 | `outcome` | `success`, or `failure` with level `error` and the error in the event's `error` field. |
 
-A Schedule with the cron `* * * * *` makes 1,440 `info` events a day. To keep fewer, sample them with evlog's `sampling: { rates: { info: 10 } }`. evlog keeps every `error`. The tick that runs started Schedules each minute gets no event. A failure of the runtime itself, such as a lost lease store, is an event with `schedule: { op: "runtime" }`, or `{ op: "started", name, id }` for a started Schedule that could not run. A started Schedule that fails at each tick logs once, until the cause changes. When `run` finishes but the run store fails, the run event says `success` and a second event says `{ op: "record-run" }`. Without evlog, Schedule logs failures to the server console as before, and successful runs only in the run history.
+A Schedule with the cron `* * * * *` makes 1,440 `info` events a day. To keep fewer, sample them with evlog's `sampling: { rates: { info: 10 } }`. evlog keeps every `error`. A failure of the runtime itself, such as a lost lease store, is an event with `schedule: { op: "runtime" }`, or `{ op: "started", name, id }` for a started Schedule that could not run. A started Schedule whose Definition keeps failing to load logs once, until the cause changes. When `run` finishes but the run store fails, the run event says `success` and a second event says `{ op: "record-run" }`. Without evlog, Schedule logs failures to the server console as before, and successful runs only in the run history.
 
 ## Read Schedule Runs
 

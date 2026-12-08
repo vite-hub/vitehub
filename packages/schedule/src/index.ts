@@ -40,7 +40,6 @@ export type {
   ScheduleRunListOptions,
   ScheduleRunStore,
   StartedSchedule,
-  StartedScheduleStore,
   StartScheduleOptions,
   StartScheduleTiming,
 } from "./types.ts"

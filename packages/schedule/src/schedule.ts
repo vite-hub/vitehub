@@ -22,7 +22,7 @@ type ScheduleCallResult<T> = Promise<Result<T, ScheduleResultErrorCode>>
 export interface ScheduleClient<TPayload = unknown> {
   /** What the host of the Schedules can do. */
   readonly capabilities: ScheduleCapabilities
-  /** Removes a started Schedule of this Definition, so it does not run again. A run that already started finishes. */
+  /** Stops a started Schedule of this Definition, so it does not run again. A run that already started finishes. */
   cancel: (id: string) => ScheduleCallResult<StartedSchedule>
   /** Reads a started Schedule of this Definition. */
   get: (id: string) => ScheduleCallResult<StartedSchedule>
@@ -64,11 +64,6 @@ function pageOf(schedules: StartedSchedule[], options: PageOptions): Result<Page
   return [undefined, { cursor: last && start + limit < ordered.length ? cursorOf(last) : null, items }]
 }
 
-function ofName<T extends StartedSchedule>(name: string, id: string, result: Result<T, StartedScheduleErrorCode>): Result<T, StartedScheduleErrorCode> {
-  const [error, schedule] = result
-  if (error) return [error, undefined]
-  return schedule.name === name ? [undefined, schedule] : [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id: String(id) }), undefined]
-}
 
 function createScheduleClient(name: string): ScheduleClient {
   const unsupported = (operation: keyof ScheduleCapabilities) => {
@@ -82,15 +77,14 @@ function createScheduleClient(name: string): ScheduleClient {
     async cancel(id) {
       const error = unsupported("start")
       if (error) return [error, undefined]
-      const [missing] = ofName(name, id, await getStartedSchedule(id))
-      return missing ? [missing, undefined] : await cancelStartedSchedule(id)
+      return await cancelStartedSchedule(id, name)
     },
     async get(id) {
       const error = unsupported("start")
-      return error ? [error, undefined] : ofName(name, id, await getStartedSchedule(id))
+      return error ? [error, undefined] : await getStartedSchedule(id, name)
     },
     async list(options = {}) {
-      const error = unsupported("start")
+      const error = unsupported("list") ?? unsupported("start")
       if (error) return [error, undefined]
       const [storeError, schedules] = await listStartedSchedules({ name })
       return storeError ? [storeError, undefined] : pageOf(schedules, options)

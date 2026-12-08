@@ -46,10 +46,6 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Set a larger `maxEntries` in `memoryRateLimitDriver()`, or use the `kv` driver, which keeps its counters out of process memory.",
     },
-    RATE_LIMIT_R0009: {
-      ...dynamicError,
-      fix: "Build the app for the Cloudflare host, so that the build adds the `VITEHUB_RATE_LIMIT` Durable Object binding, or the Rate Limiting bindings of the `cloudflare-binding` driver, to the Wrangler config. Then deploy the Worker with that config.",
-    },
     RATE_LIMIT_R0010: {
       ...dynamicError,
       fix: "Pass a non-empty static string ID, such as `\"image-upload\"`, as the second argument of `requireRateLimit()` or `checkRateLimit()`.",
@@ -61,10 +57,6 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     RATE_LIMIT_R0012: {
       ...dynamicError,
       fix: "Pass `key` as a non-empty string, such as the user ID, or remove `key` to limit by the client address.",
-    },
-    RATE_LIMIT_R0013: {
-      ...dynamicError,
-      fix: "Pass `key`, such as the user or tenant ID, to `requireRateLimit()` or `checkRateLimit()` when the request has no client address.",
     },
     RATE_LIMIT_R0015: {
       ...dynamicError,

@@ -531,6 +531,19 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(2).fill("VHUB0033"))
   })
 
+  it("reports the removed Rate Limit result types and error codes", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/limited.ts": lines(
+        "import { checkRateLimit, type CheckRateLimitErrorCode, type RateLimitPeekResult } from \"vite-hub/rate-limit\"",
+        "export const limited = async (request: Request) => {",
+        "  const [error] = await checkRateLimit(request, \"api\", { key: \"a\", limit: 1, window: \"1m\" })",
+        "  return error?.code === \"RATE_LIMIT_R0013\" || error?.code === \"RATE_LIMIT_LIMITED\"",
+        "}",
+        "export type { CheckRateLimitErrorCode, RateLimitPeekResult }",
+      ),
+    })).toEqual(Array(3).fill("VHUB0033"))
+  })
+
   it("reports Database exports that moved and number durations", async () => {
     expect(await codes(noRemovedApis, {
       "server/utils/a.ts": lines(

@@ -86,7 +86,7 @@ if (lease) {
 
 `useScheduleStorage()` from `@vite-hub/database/schedule-storage` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
 
-`useDatabaseRateLimit()` from `@vite-hub/database` counts fixed-window request budgets in the table `vitehub_rate_limit` of the default or only Database, which the first call creates. Every instance shares the counts, including each Cloudflare Worker isolate. It has the shape of `checkRateLimit()`: `const [error, decision] = await useDatabaseRateLimit()(request, "signup", { key: address, limit: 5, window: "1m" })`. Forms uses it when the app has a Database.
+`useDatabaseRateLimit()` from `@vite-hub/database` counts fixed-window request budgets in the table `vitehub_rate_limit` of the default or only Database, which the first call creates. Every instance shares the counts, including each Cloudflare Worker isolate. It has the shape of `checkRateLimit()`: `const [error] = await useDatabaseRateLimit()(request, "signup", { key: address, limit: 5, window: "1m" })`, and a refused request has `error.code` `RATE_LIMIT_LIMITED` with `retryAfter` in `error.data`. Forms uses it when the app has a Database.
 
 ## Vite Integration
 

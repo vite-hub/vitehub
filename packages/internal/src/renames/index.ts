@@ -3,6 +3,7 @@ import { browserRenames } from "./browser.ts"
 import { databaseRenames } from "./database.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
+import { rateLimitRenames } from "./rate-limit.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
@@ -25,6 +26,7 @@ export const renames: readonly RenameRow[] = [
   ...databaseRenames,
   ...workspaceRenames,
   ...scheduleRenames,
+  ...rateLimitRenames,
   ...browserRenames,
 ]
 

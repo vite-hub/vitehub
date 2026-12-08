@@ -132,7 +132,6 @@ describe("Console Schedule runs", () => {
     expect(catalog.manualSchedules).toEqual([
       { handler: join(root, "server/schedules/daily.ts"), name: "daily" },
       { handler: join(root, "server/schedules/sync.ts"), name: "sync" },
-      { handler: join(root, ".vitehub/schedule-started/tick.mjs"), name: "vitehub/started-schedules" },
     ])
   })
 
