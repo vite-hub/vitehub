@@ -71,4 +71,4 @@ const sandboxTaskReader: CapabilityReader = {
 }
 
 /** Each primitive that reports its capabilities adds one reader here. */
-export const capabilityReaders: readonly CapabilityReader[] = [kvReader, packageReader("database"), packageReader("queue"), packageReader("blob"), packageReader("workflow"), sandboxReader, sandboxTaskReader]
+export const capabilityReaders: readonly CapabilityReader[] = [kvReader, packageReader("database"), packageReader("queue"), packageReader("blob"), packageReader("schedule"), packageReader("workflow"), sandboxReader, sandboxTaskReader]

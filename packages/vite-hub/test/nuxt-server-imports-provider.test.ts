@@ -26,7 +26,7 @@ describe("Nuxt Definition imports outside Nitro", () => {
       await writeFile(handlerFile, [
         bindings !== "none" ? "import { defineSchedule } from 'vite-hub/schedule'" : "",
         bindings === "all" ? "import { kv } from 'vite-hub/kv'" : "",
-        "export default defineSchedule({ cron: '0 0 * * *', handler: () => {",
+        "export default defineSchedule({ cron: '0 0 * * *', run: () => {",
         "  if (typeof kv.store('reports').get !== 'function') throw new Error('Missing KV helper')",
         "} })",
       ].join("\n"))

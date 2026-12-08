@@ -66,7 +66,7 @@ A define function takes one object with its function and the options. The file d
 | Definition | Form |
 | --- | --- |
 | Queue | `defineQueue({ run, concurrency })` |
-| Schedule | `defineSchedule({ cron, handler, manual, timeZone })` |
+| Schedule | `defineSchedule({ cron, run, schema, manual, timeZone })` |
 | Sandbox Task | `defineSandboxTask({ run, timeout, env, transfer, project })` |
 | Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
 | Content | `export default defineContent({ ... })` |

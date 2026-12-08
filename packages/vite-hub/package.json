@@ -782,21 +782,6 @@
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
     },
-    "./schedule/runtime": {
-      "types": "./dist/schedule/runtime.d.ts",
-      "import": "./dist/schedule/runtime.js",
-      "default": "./dist/schedule/runtime.js"
-    },
-    "./schedule/runtime/kv": {
-      "types": "./dist/schedule/runtime/kv.d.ts",
-      "import": "./dist/schedule/runtime/kv.js",
-      "default": "./dist/schedule/runtime/kv.js"
-    },
-    "./schedule/runtime/process": {
-      "types": "./dist/schedule/runtime/process.d.ts",
-      "import": "./dist/schedule/runtime/process.js",
-      "default": "./dist/schedule/runtime/process.js"
-    },
     "./shell": {
       "types": "./dist/shell.d.ts",
       "import": "./dist/shell.js",

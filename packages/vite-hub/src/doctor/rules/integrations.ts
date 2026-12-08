@@ -6,7 +6,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
@@ -505,7 +505,8 @@ const removedPaths = new Map([
   ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ...["vite-hub/content/presets/cms", "@vite-hub/content/presets/cms", "vite-hub/cms", "@vite-hub/cms"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles", note: "The `cms` Content preset was removed. Content keeps its collections in the default store without `extends`." }]),
-  ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
+  ["vite-hub/schedule/runtime/driver", { replacement: "`useSchedule(name).start()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `useSchedule(name).start()`." }],
+  ...["vite-hub/schedule/runtime", "vite-hub/schedule/runtime/kv", "vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime", "@vite-hub/schedule/runtime/kv", "@vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime/static"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useSchedule(name)` from `vite-hub/schedule`", note: "The Schedule runtime wiring is internal. Run and start Schedules through `useSchedule(name)`, and let ViteHub pick the run store." }]),
   ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
@@ -565,7 +566,7 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
   },
   {
     modules: module => module === "schedule" || module === "schedule/runtime",
-    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "startSchedule"]]),
+    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "useSchedule"]]),
   },
 ]
 
@@ -598,12 +599,20 @@ export const noRemovedApis: DoctorRule = createRule({
     const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
     const importsModule = (module: string): boolean => imported.has(module)
     const methods = renamedMethodVisitors(ctx, importsModule)
+    const fields = resultFieldVisitors(ctx, r)
+    const context = contextFieldVisitors(ctx, r)
     return {
-      ...resultFieldVisitors(ctx, r),
+      MemberExpression(node) {
+        fields.MemberExpression?.(node)
+        context.MemberExpression?.(node)
+      },
       Literal(node) {
         checkErrorCode(ctx, node)
       },
-      Property: methods.Property,
+      Property(node) {
+        methods.Property?.(node)
+        context.Property?.(node)
+      },
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
         if (removed) {

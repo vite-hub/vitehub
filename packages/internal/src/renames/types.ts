@@ -59,4 +59,14 @@ export interface RenamedMethod {
   to: string
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod
+export interface ContextField {
+  kind: "context-field"
+  module: string
+  call: string
+  option: string
+  from: string
+  to?: string
+  fix: string
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | ContextField

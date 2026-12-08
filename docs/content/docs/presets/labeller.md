@@ -76,7 +76,7 @@ import inbox from '../agents/inbox'
 
 export default defineSchedule({
   cron: '*/5 * * * *',
-  async handler() {
+  async run() {
     await pollGmailChannel(inbox.channels.gmail)
   },
 })
@@ -110,7 +110,7 @@ import inbox from '../agents/inbox'
 
 export default defineSchedule({
   cron: '0 4 * * *',
-  async handler() {
+  async run() {
     await cleanupLabeller(inbox, { apply: true })
   },
 })

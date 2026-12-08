@@ -9,10 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
 import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions } from "../src/discovery.ts"
-import { scheduleIdempotencyKey } from "../src/runtime/date.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
 import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
-import { cancelSchedule, getSchedule, listSchedules, startSchedule } from "../src/started.ts"
+import { useSchedule } from "../src/schedule.ts"
 
 import type { ScheduleRunContext } from "../src/types.ts"
 
@@ -31,25 +30,25 @@ async function createTempDir(prefix: string) {
 }
 
 function tick(scheduledAt: Date): Promise<void> {
-  return runStartedSchedules({ id: "tick", idempotencyKey: scheduleIdempotencyKey("vitehub/started-schedules", scheduledAt), scheduledAt, waitUntil: () => {} })
+  return runStartedSchedules({ scheduledAt, waitUntil: () => {} })
 }
 
 function installReminder() {
   const calls: ScheduleRunContext[] = []
-  const reminder = defineSchedule({ handler: (context) => { calls.push(context) } })
+  const reminder = defineSchedule({ run: (context) => { calls.push(context) } })
   installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
   return calls
 }
 
 describe("defineSchedule without cron", () => {
-  it("returns a Definition that only startSchedule() runs", () => {
-    const definition = defineSchedule({ handler: () => {}, manual: true })
+  it("returns a Definition that only start() runs", () => {
+    const definition = defineSchedule({ run: () => {}, manual: true })
     expect(Object.hasOwn(definition, "cron")).toBe(false)
     expect(definition.options).toEqual({ manual: true })
   })
 
-  it("rejects timeZone, which belongs to startSchedule() then", () => {
-    expect(() => defineSchedule({ handler: () => {}, timeZone: "Europe/Madrid" })).toThrow(/timeZone needs a cron/)
+  it("rejects timeZone, which belongs to start() then", () => {
+    expect(() => defineSchedule({ run: () => {}, timeZone: "Europe/Madrid" })).toThrow(/timeZone needs a cron/)
   })
 })
 
@@ -57,15 +56,15 @@ describe("discovery of Definitions without cron", () => {
   it("lists them apart and adds the tick Schedule that wakes them each minute", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-")
     await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
-    await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ handler: () => {} })\n")
-    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', handler: () => {} })\n")
+    await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n")
+    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
 
     const definitions = discoverScheduleDefinitions({ rootDir })
     expect(definitions.map(definition => definition.name)).toEqual(["daily", "vitehub/started-schedules"])
     const tickFile = definitions[1]!.handler
     expect(tickFile).toBe(join(rootDir, ".vitehub", "schedule-started", "tick.mjs"))
     expect(definitions[1]).toMatchObject({ contributor: "@vite-hub/schedule", manual: true, source: "vite-plugin-contribution" })
-    expect(await readFile(tickFile, "utf8")).toContain("export default defineSchedule({ cron: \"* * * * *\", handler: runStartedSchedules })")
+    expect(await readFile(tickFile, "utf8")).toContain("export default defineSchedule({ cron: \"* * * * *\", run: runStartedSchedules })")
 
     expect(discoverStartableScheduleDefinitions({ rootDir })).toMatchObject([{ name: "reminder", startable: true }])
   })
@@ -73,23 +72,23 @@ describe("discovery of Definitions without cron", () => {
   it("adds no tick when every Definition has a cron", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-none-")
     await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
-    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', handler: () => {} })\n")
+    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
 
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toEqual([])
   })
 })
 
-describe("startSchedule()", () => {
+describe("useSchedule(name).start()", () => {
   it("waits for the first Process Runtime before writing a started Schedule", async () => {
     installReminder()
     let finishInstall!: () => void
     setProcessScheduleRuntimeInstallation(new Promise<void>(resolve => { finishInstall = resolve }))
-    const started = startSchedule("reminder", { at: new Date() })
-    const beforeInstall = await listSchedules()
+    const started = useSchedule("reminder").start({ at: new Date() })
+    const [, beforeInstall] = await useSchedule("reminder").list()
     finishInstall()
 
-    expect(beforeInstall).toEqual([undefined, []])
+    expect(beforeInstall?.items).toEqual([])
     expect(await started).toMatchObject([undefined, { name: "reminder" }])
   })
 
@@ -98,25 +97,25 @@ describe("startSchedule()", () => {
     const cause = new Error("runtime did not install")
     setProcessScheduleRuntimeInstallation(Promise.reject(cause))
 
-    expect(await startSchedule("reminder", { at: new Date() })).toMatchObject([{ cause, code: "SCHEDULE_RUNTIME_INSTALL_FAILED" }, undefined])
-    expect(await listSchedules()).toEqual([undefined, []])
+    expect(await useSchedule("reminder").start({ at: new Date() })).toMatchObject([{ cause, code: "SCHEDULE_RUNTIME_INSTALL_FAILED" }, undefined])
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
   })
 
   it("returns SCHEDULE_STORE_MISSING when the server installed no store", async () => {
-    const [error] = await startSchedule("reminder", { at: new Date() })
+    const [error] = await useSchedule("reminder").start({ at: new Date() })
     expect(error?.code).toBe("SCHEDULE_STORE_MISSING")
   })
 
   it("returns an error for a name without a Definition and for invalid options", async () => {
     installReminder()
-    expect((await startSchedule("daily", { at: new Date() }))[0]?.code).toBe("SCHEDULE_NOT_STARTABLE")
+    expect((await useSchedule("daily").start({ at: new Date() }))[0]?.code).toBe("SCHEDULE_NOT_STARTABLE")
     // @ts-expect-error at and cron are exclusive.
-    expect((await startSchedule("reminder", { at: new Date(), cron: "* * * * *" }))[0]?.why).toMatch(/not both/)
-    expect((await startSchedule("reminder", { cron: "* * *" }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
-    expect((await startSchedule("reminder", { cron: "0 9 * * *", timeZone: "+01:00" }))[0]?.why).toMatch(/IANA/)
-    expect((await startSchedule("reminder", { at: "2026-11-08T09:00:00" }))[0]?.why).toMatch(/time zone/)
-    expect((await startSchedule("reminder", { at: new Date(), payload: 1n }))[0]?.why).toMatch(/JSON/)
-    expect((await listSchedules())[1]).toEqual([])
+    expect((await useSchedule("reminder").start({ at: new Date(), cron: "* * * * *" }))[0]?.why).toMatch(/not both/)
+    expect((await useSchedule("reminder").start({ cron: "* * *" }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+    expect((await useSchedule("reminder").start({ cron: "0 9 * * *", timeZone: "+01:00" }))[0]?.why).toMatch(/IANA/)
+    expect((await useSchedule("reminder").start({ at: "2026-11-08T09:00:00" }))[0]?.why).toMatch(/time zone/)
+    expect((await useSchedule("reminder").start({ at: new Date(), payload: 1n }))[0]?.why).toMatch(/JSON/)
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
   })
 
   it.each([
@@ -125,32 +124,32 @@ describe("startSchedule()", () => {
     [undefined], Array(1), new Date(), new Map(), new Set(), 1n, NaN, Infinity,
   ].map(payload => ({ payload })))("rejects non-JSON payload %# without storing it", async ({ payload }) => {
     installReminder()
-    const [error] = await startSchedule("reminder", { at: new Date(), payload })
+    const [error] = await useSchedule("reminder").start({ at: new Date(), payload })
     expect(error?.code).toBe("SCHEDULE_INVALID_OPTIONS")
-    expect((await listSchedules())[1]).toEqual([])
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
   })
 
   it("accepts nested JSON and shared values, but rejects cycles", async () => {
     installReminder()
     const shared = { value: [null, true, false, 1, "text"] }
     const payload = { left: shared, right: shared }
-    const [error, schedule] = await startSchedule("reminder", { at: new Date(), payload })
+    const [error, schedule] = await useSchedule("reminder").start({ at: new Date(), payload })
     expect(error).toBeUndefined()
     expect(schedule?.payload).toEqual(payload)
     expect(schedule?.payload).not.toBe(payload)
     const cycle: Record<string, unknown> = {}
     cycle.self = cycle
-    expect((await startSchedule("reminder", { at: new Date(), payload: cycle }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+    expect((await useSchedule("reminder").start({ at: new Date(), payload: cycle }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
   })
 
   it.each(["list", "load"] as const)("catches up a minute after a transient %s failure without repeating successful runs", async (failure) => {
     const calls: string[] = []
     const store = createMemoryStartedScheduleStore()
-    const reminder = defineSchedule({ handler: ({ scheduledAt }) => { calls.push(scheduledAt.toISOString()) } })
+    const reminder = defineSchedule({ run: ({ scheduledAt }) => { calls.push(scheduledAt.toISOString()) } })
     const load = vi.fn(async () => reminder)
     installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: load }, store })
     vi.useFakeTimers({ now: new Date("2026-11-08T08:58:00Z"), toFake: ["Date"] })
-    await startSchedule("reminder", { cron: "0 9 * * *" })
+    await useSchedule("reminder").start({ cron: "0 9 * * *" })
     vi.useRealTimers()
     await tick(new Date("2026-11-08T08:59:00Z"))
     const error = new Error("temporary failure")
@@ -167,7 +166,7 @@ describe("startSchedule()", () => {
 
   it("runs a one-time Schedule once at `at` with its payload, then removes it", async () => {
     const calls = installReminder()
-    const [error, schedule] = await startSchedule("reminder", { at: "2026-11-08T09:00:00Z", payload: { text: "Call Ana" } })
+    const [error, schedule] = await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z", payload: { text: "Call Ana" } })
     expect(error).toBeUndefined()
     expect(schedule).toMatchObject({ at: new Date("2026-11-08T09:00:00Z"), payload: { text: "Call Ana" }, name: "reminder" })
 
@@ -176,35 +175,35 @@ describe("startSchedule()", () => {
     await tick(new Date("2026-11-08T09:00:00Z"))
     await tick(new Date("2026-11-08T09:01:00Z"))
     expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ idempotencyKey: `schedule:${schedule!.id}:2026-11-08T09:00:00.000Z`, payload: { text: "Call Ana" }, scheduleId: schedule!.id, scheduledAt: new Date("2026-11-08T09:00:00Z"), target: "reminder" })
+    expect(calls[0]).toMatchObject({ attempt: 1, id: `srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, payload: { text: "Call Ana" }, scheduledAt: new Date("2026-11-08T09:00:00Z") })
 
-    expect((await getSchedule(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
+    expect((await useSchedule("reminder").get(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
     const runs = await getScheduleRunStore().listRuns({ scheduleId: schedule!.id })
-    expect(runs.map(run => [run.id, run.status])).toEqual([[`srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, "succeeded"]])
+    expect(runs.map(run => [run.id, run.status])).toEqual([[`srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, "completed"]])
   })
 
   it("runs a cron Schedule in its time zone until it is cancelled", async () => {
     const calls = installReminder()
     vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z"), toFake: ["Date"] })
-    const [, schedule] = await startSchedule("reminder", { cron: "0 9 * * *", timeZone: "Europe/Madrid" })
+    const [, schedule] = await useSchedule("reminder").start({ cron: "0 9 * * *", timeZone: "Europe/Madrid" })
     vi.useRealTimers()
 
     await tick(new Date("2026-07-15T06:00:00Z"))
     await tick(new Date("2026-07-15T07:00:00Z"))
     expect(calls.map(call => call.scheduledAt.toISOString())).toEqual(["2026-07-15T07:00:00.000Z"])
 
-    const [, cancelled] = await cancelSchedule(schedule!.id)
+    const [, cancelled] = await useSchedule("reminder").cancel(schedule!.id)
     expect(cancelled?.id).toBe(schedule!.id)
     await tick(new Date("2026-07-16T07:00:00Z"))
     expect(calls).toHaveLength(1)
-    expect((await cancelSchedule(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
+    expect((await useSchedule("reminder").cancel(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
   })
 
   it("records a failed handler as a failed run and does not fail the tick", async () => {
-    const failing = defineSchedule({ handler: () => { throw new Error("boom") } })
+    const failing = defineSchedule({ run: () => { throw new Error("boom") } })
     installStartedSchedules({ registry: { failing: async () => failing }, store: createMemoryStartedScheduleStore() })
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
-    const [, schedule] = await startSchedule("failing", { at: "2026-11-08T09:00:00Z" })
+    const [, schedule] = await useSchedule("failing").start({ at: "2026-11-08T09:00:00Z" })
 
     await expect(tick(new Date("2026-11-08T09:00:00Z"))).resolves.toBeUndefined()
     const [run] = await getScheduleRunStore().listRuns({ scheduleId: schedule!.id })
@@ -235,21 +234,55 @@ const kvStore = {
 }
 await mkdir(storeDir, { recursive: true })
 const ran = []
-const reminder = root.defineSchedule({ handler: context => { ran.push({ payload: context.payload, scheduledAt: context.scheduledAt.toISOString() }) } })
+const reminder = root.defineSchedule({ run: context => { ran.push({ payload: context.payload, scheduledAt: context.scheduledAt.toISOString() }) } })
 runtime.setScheduleRunStore(runtime.createKVScheduleRunStore({ kvStore }))
 runtime.installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: async () => reminder }, store: runtime.createKVStartedScheduleStore({ kvStore }) })
 if (phase === "start") {
-  const [error, once] = await root.startSchedule("reminder", { at: new Date(Date.parse(now) + 60_000), payload: "once" })
-  const [error2, every] = await root.startSchedule("reminder", { cron: "* * * * *", payload: "every minute" })
+  const [error, once] = await root.useSchedule("reminder").start({ at: new Date(Date.parse(now) + 60_000), payload: "once" })
+  const [error2, every] = await root.useSchedule("reminder").start({ cron: "* * * * *", payload: "every minute" })
   if (error || error2) throw error ?? error2
   console.log(JSON.stringify({ every: every.id, once: once.id }))
 }
 else {
-  await runtime.runStartedSchedules({ id: "tick", idempotencyKey: "schedule:vitehub/started-schedules:" + new Date(now).toISOString(), scheduledAt: new Date(now), waitUntil: () => {} })
-  const [, left] = await root.listSchedules()
-  console.log(JSON.stringify({ left: left.map(schedule => schedule.payload), ran }))
+  await runtime.runStartedSchedules({ scheduledAt: new Date(now), waitUntil: () => {} })
+  const [, left] = await root.useSchedule("reminder").list()
+  console.log(JSON.stringify({ left: left.items.map(schedule => schedule.payload), ran }))
 }
 `
+
+describe("a stored payload that a tighter schema rejects", () => {
+  it("fails once per occurrence and does not replay earlier minutes on the next wake", async () => {
+    let accept = true
+    let checks = 0
+    const schema = {
+      "~standard": {
+        validate(value: unknown) {
+          checks++
+          return accept ? { value } : { issues: [{ message: "rejected" }] }
+        },
+        vendor: "test",
+        version: 1 as const,
+      },
+    }
+    const calls: unknown[] = []
+    const reminder = defineSchedule({ run: (context) => { calls.push(context.payload) }, schema })
+    installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z"), toFake: ["Date"] })
+    await useSchedule("reminder").start({ cron: "* * * * *", payload: { ok: true } })
+    vi.useRealTimers()
+    accept = false
+
+    for (const minute of ["12:01", "12:02", "12:03"]) {
+      checks = 0
+      await tick(new Date(`2026-07-14T${minute}:00Z`))
+      expect(checks).toBe(1)
+    }
+    accept = true
+    await tick(new Date("2026-07-14T12:04:00Z"))
+    expect(calls).toHaveLength(1)
+  })
+})
 
 describe("started Schedules across a process restart", () => {
   it("keep their store, run when due in the next process, and catch up minutes that no process checked", async () => {

@@ -2,13 +2,12 @@ import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
-import { scheduleIdempotencyKey } from "../src/runtime/date.ts"
 import { resetScheduleRuntime } from "../src/runtime/state.ts"
 import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { executeSchedule } from "../src/runtime/execute.ts"
 import { executeMatchingStaticSchedules, logScheduleRuntimeError, markLoggedScheduleError, normalizeScheduleRuntimeError } from "../src/runtime/static.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
-import { startSchedule } from "../src/started.ts"
+import { useSchedule } from "../src/schedule.ts"
 
 import type { ScheduleDefinitionRegistry } from "../src/types.ts"
 
@@ -44,8 +43,8 @@ describe("Schedule runs in logs", () => {
     const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => {})
     const failure = new Error("Gmail returned 502")
     const registry: ScheduleDefinitionRegistry = {
-      "digest": async () => ({ cron: "0 8 * * *", handler: async () => {} }),
-      "sync-inbox": async () => ({ cron: "0 8 * * *", handler: async () => { throw failure } }),
+      "digest": async () => ({ cron: "0 8 * * *", run: async () => {} }),
+      "sync-inbox": async () => ({ cron: "0 8 * * *", run: async () => { throw failure } }),
     }
 
     await expect(executeMatchingStaticSchedules({ cron: "0 8 * * *", registry, scheduledAt: new Date("2026-11-17T08:00:00Z") })).rejects.toBe(failure)
@@ -78,12 +77,12 @@ describe("Schedule runs in logs", () => {
 
   it("emits an event for a started Schedule run that fails, which the run history also records", async () => {
     const events = evlogStub()
-    const failing = defineSchedule({ handler: () => { throw new Error("boom") } })
+    const failing = defineSchedule({ run: () => { throw new Error("boom") } })
     installStartedSchedules({ registry: { reminder: async () => failing }, store: createMemoryStartedScheduleStore() })
-    const [, schedule] = await startSchedule("reminder", { at: "2026-11-08T09:00:00Z" })
+    const [, schedule] = await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z" })
     const scheduledAt = new Date("2026-11-08T09:00:00Z")
 
-    await runStartedSchedules({ id: "tick", idempotencyKey: scheduleIdempotencyKey("vitehub/started-schedules", scheduledAt), scheduledAt, waitUntil: () => {} })
+    await runStartedSchedules({ scheduledAt, waitUntil: () => {} })
 
     expect(events).toHaveLength(1)
     expect(events[0]!.fields).toEqual({
@@ -107,8 +106,8 @@ describe("Schedule runs in logs", () => {
     const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => {})
     const finished: string[] = []
     const registry: ScheduleDefinitionRegistry = {
-      digest: async () => ({ cron: "0 8 * * *", handler: async () => { finished.push("digest") } }),
-      broken: async () => ({ cron: "0 8 * * *", handler: async () => { throw new Error("sync failed") } }),
+      digest: async () => ({ cron: "0 8 * * *", run: async () => { finished.push("digest") } }),
+      broken: async () => ({ cron: "0 8 * * *", run: async () => { throw new Error("sync failed") } }),
     }
 
     await expect(executeMatchingStaticSchedules({ cron: "0 8 * * *", registry })).rejects.toThrow("sync failed")
@@ -124,7 +123,7 @@ describe("Schedule runs in logs", () => {
     const kept: unknown[] = []
     const registry: ScheduleDefinitionRegistry = {
       // eslint-disable-next-line no-throw-literal -- An app can throw a string, and it must be logged once.
-      broken: async () => ({ cron: "0 8 * * *", handler: async () => { throw "quota exceeded" } }),
+      broken: async () => ({ cron: "0 8 * * *", run: async () => { throw "quota exceeded" } }),
     }
 
     await expect(executeMatchingStaticSchedules({ cron: "0 8 * * *", registry, waitUntil: promise => kept.push(promise) })).rejects.toBe("quota exceeded")
@@ -140,11 +139,11 @@ describe("Schedule runs in logs", () => {
     const store = createMemoryScheduleRunStore()
     const updateRun = store.updateRun.bind(store)
     vi.spyOn(store, "updateRun").mockImplementation(async (id, patch) => {
-      if (patch.status === "succeeded") throw Object.assign(new Error("KV write to srun_direct_digest failed"), { code: "KV_OPERATION_FAILED" })
+      if (patch.status === "completed") throw Object.assign(new Error("KV write to srun_direct_digest failed"), { code: "KV_OPERATION_FAILED" })
       return updateRun(id, patch)
     })
 
-    await expect(executeSchedule({ captureHandlerFailure: true, definition: { handler: () => "sent" }, runStore: store, scheduleId: "digest", scheduledAt: new Date("2026-11-17T08:00:00Z"), target: "digest" })).rejects.toMatchObject({ code: "KV_OPERATION_FAILED" })
+    await expect(executeSchedule({ captureHandlerFailure: true, definition: { run: () => "sent" }, runStore: store, scheduleId: "digest", scheduledAt: new Date("2026-11-17T08:00:00Z"), target: "digest" })).rejects.toMatchObject({ code: "KV_OPERATION_FAILED" })
     expect(events.map(event => event.fields)).toEqual([
       { action: "schedule", message: "Schedule run succeeded", schedule: expect.objectContaining({ name: "digest", outcome: "success" }) },
       { action: "schedule", message: "Schedule could not record a finished run", schedule: { op: "record-run", name: "digest", runId: expect.any(String), code: "KV_OPERATION_FAILED" } },
@@ -163,7 +162,7 @@ describe("Schedule runs in logs", () => {
       return updateRun(id, patch)
     })
 
-    await expect(executeSchedule({ definition: { handler: () => { throw failure } }, onRunLogged, runStore: store, scheduleId: "digest", target: "digest" })).rejects.toBe(storeError)
+    await expect(executeSchedule({ definition: { run: () => { throw failure } }, onRunLogged, runStore: store, scheduleId: "digest", target: "digest" })).rejects.toBe(storeError)
     expect(onRunLogged).not.toHaveBeenCalled()
     expect(events[0]?.error).toEqual([failure])
     expect(events[1]?.fields.schedule).toMatchObject({ op: "record-run", code: "DB_WRITE_FAILED" })
@@ -171,13 +170,13 @@ describe("Schedule runs in logs", () => {
 
   it("logs a started Schedule that keeps failing at each tick once, until the cause changes", async () => {
     const events = evlogStub()
-    let load: ScheduleDefinitionRegistry[string] = async () => defineSchedule({ handler: () => {} })
+    let load: ScheduleDefinitionRegistry[string] = async () => defineSchedule({ run: () => {} })
     installStartedSchedules({ registry: { reminder: () => load() }, store: createMemoryStartedScheduleStore() })
-    await startSchedule("reminder", { at: "2026-11-08T09:00:00Z" })
+    await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z" })
     load = async () => { throw Object.assign(new Error("The module failed to load."), { code: "ERR_MODULE_NOT_FOUND" }) }
     const tick = (minute: number) => {
       const scheduledAt = new Date(Date.UTC(2026, 10, 8, 9, minute))
-      return runStartedSchedules({ id: "tick", idempotencyKey: scheduleIdempotencyKey("vitehub/started-schedules", scheduledAt), scheduledAt, waitUntil: () => {} })
+      return runStartedSchedules({ scheduledAt, waitUntil: () => {} })
     }
 
     for (const minute of [0, 1, 2]) await tick(minute)

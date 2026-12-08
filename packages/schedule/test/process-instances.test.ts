@@ -79,8 +79,8 @@ describe("Process Runtime on more than one process", () => {
     const slow = vi.fn(() => new Promise<void>(resolve => { finishSlow = resolve }))
     const target = vi.fn()
     const registry = {
-      slow: async () => defineSchedule({ cron: "0 8 * * *", handler: slow }),
-      target: async () => defineSchedule({ cron: "0 8 * * *", handler: target }),
+      slow: async () => defineSchedule({ cron: "0 8 * * *", run: slow }),
+      target: async () => defineSchedule({ cron: "0 8 * * *", run: target }),
     }
     try {
       await install(await startProcess(), { leases, now: () => new Date(), registry })
@@ -103,7 +103,7 @@ describe("Process Runtime on more than one process", () => {
   it("isolates apps that share leases and use different prefixes", async () => {
     const leases = createMemoryLeaseStore()
     const handler = vi.fn()
-    const registry = { daily: async () => defineSchedule({ cron: "* * * * *", handler }) }
+    const registry = { daily: async () => defineSchedule({ cron: "* * * * *", run: handler }) }
     const now = () => minute("2026-11-09T08:00:10.000Z")
 
     await install(await startProcess(), { leases, now, prefix: "app-a:schedule", registry })
@@ -111,6 +111,19 @@ describe("Process Runtime on more than one process", () => {
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2))
     expect((await leases.get("app-a:schedule/schedule/srun_static_daily_2026-11-09T08:00:00.000Z/done"))[1]).not.toBeNull()
     expect((await leases.get("app-b:schedule/schedule/srun_static_daily_2026-11-09T08:00:00.000Z/done"))[1]).not.toBeNull()
+  })
+
+  it("gives the run the same ID as its stored record and its lease", async () => {
+    const leases = createMemoryLeaseStore()
+    const scheduleRunStore = createMemoryScheduleRunStore()
+    const ids: string[] = []
+    const registry = { tick: async () => defineSchedule({ cron: "* * * * *", run: ({ id }) => { ids.push(id) } }) }
+    await install(await startProcess(), { leases, now: () => minute("2026-11-09T08:00:10.000Z"), registry, scheduleRunStore })
+    await vi.waitFor(async () => expect((await scheduleRunStore.listRuns({ scheduleId: "tick" }))[0]?.status).toBe("completed"))
+    const [stored] = await scheduleRunStore.listRuns({ scheduleId: "tick" })
+    expect(ids).toEqual([stored!.id])
+    expect(await scheduleRunStore.getRun(ids[0]!)).toMatchObject({ id: ids[0], scheduleId: "tick" })
+    expect((await leases.get(`vitehub:schedule/schedule/${ids[0]}/done`))[1]).not.toBeNull()
   })
 
   it.each([1, 2])("retries a Static Schedule after a lease outage within its catch-up window (minutes late: %s)", async (minutesLate) => {
@@ -127,7 +140,7 @@ describe("Process Runtime on more than one process", () => {
       leases,
       now: time.now,
       onError,
-      registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", handler }) },
+      registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
     })
     await vi.waitFor(() => expect(onError).toHaveBeenCalled())
 
@@ -150,7 +163,7 @@ describe("Process Runtime on more than one process", () => {
     const registry = (process: string) => ({
       daily: async () => defineSchedule({
         cron: "* * * * *",
-        handler: async ({ scheduledAt }) => {
+        run: async ({ scheduledAt }) => {
           calls.push({ at: scheduledAt.toISOString(), process })
           await sleep(20)
         },
@@ -177,9 +190,9 @@ describe("Process Runtime on more than one process", () => {
     const leases = createMemoryLeaseStore()
     const scheduleRunStore = createMemoryScheduleRunStore()
     const previous = minute("2026-10-16T14:50:00.000Z")
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "succeeded", target: "reconcile", updatedAt: previous })
+    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "completed", target: "reconcile", updatedAt: previous })
     const handler = vi.fn(async () => sleep(20))
-    const registry = { reconcile: async () => defineSchedule({ cron: "*/10 * * * *", handler }) }
+    const registry = { reconcile: async () => defineSchedule({ cron: "*/10 * * * *", run: handler }) }
     const now = () => minute("2026-10-16T15:01:20.000Z")
 
     await Promise.all([
@@ -208,13 +221,13 @@ describe("Process Runtime on more than one process", () => {
     await install(await startProcess(), {
       leases,
       now: () => minute("2026-11-09T08:00:10.000Z"),
-      registry: { daily: async () => defineSchedule({ cron: "* * * * *", handler }) },
+      registry: { daily: async () => defineSchedule({ cron: "* * * * *", run: handler }) },
       scheduleRunStore,
     })
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1), { timeout: 2000 })
 
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(250)
-    expect(await scheduleRunStore.getRun(runId)).toEqual(expect.objectContaining({ attemptCount: 2, status: "succeeded" }))
+    expect(await scheduleRunStore.getRun(runId)).toEqual(expect.objectContaining({ attemptCount: 2, status: "completed" }))
     expect(await scheduleRunStore.getAttempt("satt_crashed")).toEqual(expect.objectContaining({
       error: expect.objectContaining({ name: "ScheduleAttemptStopped" }),
       status: "failed",
@@ -240,7 +253,7 @@ describe("Process Runtime on more than one process", () => {
       catchUpMs,
       leases,
       now: time.now,
-      registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", handler }) },
+      registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
       scheduleRunStore,
     })
     await sleep(50)
@@ -248,7 +261,7 @@ describe("Process Runtime on more than one process", () => {
     await sleep(500)
 
     expect(handler).toHaveBeenCalledTimes(runs)
-    if (runs) expect(await scheduleRunStore.getRun(runId)).toEqual(expect.objectContaining({ attemptCount: 2, status: "succeeded" }))
+    if (runs) expect(await scheduleRunStore.getRun(runId)).toEqual(expect.objectContaining({ attemptCount: 2, status: "completed" }))
   })
 
   it("keeps the failover of a crashed process after one lease store error", async () => {
@@ -276,7 +289,7 @@ describe("Process Runtime on more than one process", () => {
       leases,
       now: time.now,
       onError: vi.fn(),
-      registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", handler }) },
+      registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
       scheduleRunStore,
     })
     await sleep(50)
@@ -300,7 +313,7 @@ describe("Process Runtime on more than one process", () => {
     const registry = {
       daily: async () => defineSchedule({
         cron: "* * * * *",
-        handler: async (context: ScheduleRunContext) => {
+        run: async (context: ScheduleRunContext) => {
           calls.push(context.scheduledAt.toISOString())
           await sleep(20)
         },
@@ -315,7 +328,7 @@ describe("Process Runtime on more than one process", () => {
     await sleep(300)
 
     expect(calls.toSorted()).toEqual(["2026-11-09T08:00:00.000Z", "2026-11-09T08:01:00.000Z", "2026-11-09T08:02:00.000Z"])
-    expect(await scheduleRunStore.getRun(runId)).toEqual(expect.objectContaining({ attemptCount: 2, status: "succeeded" }))
+    expect(await scheduleRunStore.getRun(runId)).toEqual(expect.objectContaining({ attemptCount: 2, status: "completed" }))
   })
 
   it("does not run an occurrence again when the crashed process finished it", async () => {
@@ -328,7 +341,7 @@ describe("Process Runtime on more than one process", () => {
     await install(await startProcess(), {
       leases,
       now: () => minute("2026-11-09T08:00:10.000Z"),
-      registry: { daily: async () => defineSchedule({ cron: "* * * * *", handler }) },
+      registry: { daily: async () => defineSchedule({ cron: "* * * * *", run: handler }) },
     })
     await sleep(400)
 
@@ -343,7 +356,7 @@ describe("Process Runtime on more than one process", () => {
     const calls: Array<{ at: string, payload: unknown }> = []
     const startedRegistry = {
       report: async () => defineSchedule({
-        handler: async (context: ScheduleRunContext & { payload?: unknown }) => {
+        run: async (context: ScheduleRunContext & { payload?: unknown }) => {
           calls.push({ at: context.scheduledAt.toISOString(), payload: context.payload })
           await sleep(20)
         },
@@ -354,7 +367,7 @@ describe("Process Runtime on more than one process", () => {
       await install(server, {
         leases,
         now: time.now,
-        registry: { "vitehub/started-schedules": async () => defineSchedule({ cron: "* * * * *", handler: server.started.runStartedSchedules }) },
+        registry: { "vitehub/started-schedules": async () => defineSchedule({ cron: "* * * * *", run: server.started.runStartedSchedules }) },
         startedRegistry,
         startedStore,
       })
@@ -375,7 +388,7 @@ describe("Process Runtime on more than one process", () => {
   it("runs a manual run once, on the process that gets it", async () => {
     const leases = createMemoryLeaseStore()
     const handler = vi.fn()
-    const registry = { report: async () => defineSchedule({ cron: "0 0 1 1 *", handler, manual: true }) }
+    const registry = { report: async () => defineSchedule({ cron: "0 0 1 1 *", run: handler, manual: true }) }
     const now = () => minute("2026-11-09T08:00:10.000Z")
     const first = await startProcess()
     await install(first, { leases, now, registry })
@@ -384,7 +397,7 @@ describe("Process Runtime on more than one process", () => {
     const run = await first.execute.runScheduleFrom(registry, "report")
     await sleep(100)
 
-    expect(run.status).toBe("succeeded")
+    expect(run.status).toBe("completed")
     expect(handler).toHaveBeenCalledTimes(1)
   })
 })

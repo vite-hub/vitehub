@@ -424,7 +424,7 @@ Tools accept JSON Schema, Valibot, and Zod schemas directly. Valibot converts to
 
 ### Use host values in a standalone call
 
-A standalone call inside a running host gets the runtime values that generated Agent routes give Agents: Connections, KV, Blob, Database, Console, and Schedules, as configured. A Schedule handler in `server/schedules/` need not import the Connections registry. To replace one value for one run, pass it in `runtimeContext`: `runAgent(agent, { prompt }, { schedule, runtimeContext: { capabilities: { connections } } })`. Other host values stay.
+A standalone call inside a running host gets the runtime values that generated Agent routes give Agents: Connections, KV, Blob, Database, Console, and Schedules, as configured. A Schedule `run` in `server/schedules/` need not import the Connections registry. To replace one value for one run, pass it in `runtimeContext`: `runAgent(agent, { prompt }, { schedule, runtimeContext: { capabilities: { connections } } })`. Other host values stay.
 
 The generated Agent route module registers these values when it loads. Nitro loads it on the first request. A Schedule that runs before any request loads it first. The generated Deno server and Netlify function are that module. In each case, the values are ready before a Schedule runs. Code without the host server, such as a unit test or plain Node script, gets only what it passes.
 
