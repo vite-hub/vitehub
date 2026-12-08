@@ -42,7 +42,7 @@ export function checkRemovedImports(ctx: RuleContext, module: string, specifiers
 export function checkRemovedCall(ctx: RuleContext, r: Resolver, node: unknown): boolean {
   const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
   if (!isIdentifier(callee) || r.binding(callee)) return false
-  const row = removedExports.find(entry => entry.name === callee.name)
+  const row = removedExports.find(entry => !entry.importOnly && entry.name === callee.name)
   if (!row) return false
   reportRemovedExport(ctx, row, node)
   return true

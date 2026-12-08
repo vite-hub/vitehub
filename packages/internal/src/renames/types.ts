@@ -5,6 +5,7 @@ export interface RemovedExport {
   module: string
   name: string
   fix: string
+  importOnly?: boolean
 }
 
 export interface RemovedOption {
