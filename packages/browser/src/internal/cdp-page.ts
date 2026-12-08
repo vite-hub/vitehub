@@ -11,6 +11,7 @@ import { withBrowserTimeout } from "./timeout.ts"
 import type { CDPClient } from "../controllers/cdp.ts"
 import type { LocatorSpec } from "./cdp-locator.injected.ts"
 import type {
+  BrowserCookie,
   BrowserLocator,
   BrowserLocatorOptions,
   BrowserLocatorWaitOptions,
@@ -24,6 +25,18 @@ const DEFAULT_TIMEOUT_MS = 30_000
 interface AttachedPage {
   page: BrowserPage
   send<TResult = unknown>(method: string, params?: object): Promise<TResult>
+}
+
+interface CDPCookie {
+  domain: string
+  expires: number
+  httpOnly: boolean
+  name: string
+  path: string
+  sameSite?: "Lax" | "None" | "Strict"
+  secure: boolean
+  session: boolean
+  value: string
 }
 
 interface QueuedPageOperation<TResult> {
@@ -189,6 +202,10 @@ class CDPBrowserLocator implements BrowserLocator {
     await this.clickLocator(this.locator)
   }
 
+  async attribute(name: string): Promise<string | null> {
+    return await this.evaluate<string | null>("attribute", name)
+  }
+
   async count(): Promise<number> {
     return await this.evaluate<number>("count")
   }
@@ -197,8 +214,21 @@ class CDPBrowserLocator implements BrowserLocator {
     await this.evaluate("fill", value)
   }
 
+  async hover(): Promise<void> {
+    const point = await this.evaluate<{ x: number, y: number }>("hover")
+    await this.queuePageOperation(() => this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })).promise
+  }
+
   async inputValue(): Promise<string> {
     return await this.evaluate<string>("inputValue")
+  }
+
+  async select(value: string): Promise<void> {
+    await this.evaluate("select", value)
+  }
+
+  async text(): Promise<string> {
+    return await this.evaluate<string>("text")
   }
 
   async waitFor(options: BrowserLocatorWaitOptions = {}): Promise<void> {
@@ -536,6 +566,38 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
     async setCookies(cookies) {
       await runQueued("set browser cookies", () => send("Network.setCookies", { cookies }))
+    },
+    async cookies() {
+      const { cookies } = await runQueued("read browser cookies", async () => {
+        const { result } = await send<{ result?: { value?: string } }>("Runtime.evaluate", { expression: "location.href", returnByValue: true })
+        return await send<{ cookies: CDPCookie[] }>("Network.getCookies", { urls: [result?.value ?? ""] })
+      })
+      return cookies.map(({ expires, name, value, domain, path, httpOnly, sameSite, secure, session }): BrowserCookie => ({
+        domain,
+        name,
+        path,
+        value,
+        ...(session ? {} : { expires }),
+        httpOnly,
+        ...(sameSite ? { sameSite } : {}),
+        secure,
+      }))
+    },
+    async pdf() {
+      const { data } = await runQueued("print the page to PDF", () => send<{ data: string }>("Page.printToPDF", { printBackground: true }))
+      return decodeBase64(data)
+    },
+    async url() {
+      return await evaluatePageText("location.href", "read the page URL")
+    },
+    async waitForLoad(options = {}) {
+      const deadline = Date.now() + timeoutOf(options)
+      const operation = "wait for the page to load"
+      do {
+        if (await evaluatePage("document.readyState", operation) === "complete") return
+        await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))))
+      } while (Date.now() < deadline)
+      throw browserProviderError("cdp", operation)
     },
     async content() {
       const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""

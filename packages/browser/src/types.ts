@@ -247,10 +247,18 @@ export interface BrowserLocatorWaitOptions {
 }
 
 export interface BrowserLocator {
+  /** Returns the value of an attribute of the first match, or `null` when it has none. */
+  attribute(name: string): Promise<string | null>
   click(): Promise<void>
   count(): Promise<number>
   fill(value: string): Promise<void>
+  /** Moves the pointer over the first match. */
+  hover(): Promise<void>
   inputValue(): Promise<string>
+  /** Picks the option of a `<select>` by its value. */
+  select(value: string): Promise<void>
+  /** Returns the text content of the first match. */
+  text(): Promise<string>
   waitFor(options?: BrowserLocatorWaitOptions): Promise<void>
 }
 
@@ -292,6 +300,8 @@ export interface BrowserPage {
   addStyle(css: string): Promise<void>
   /** Returns the HTML of the page, with the changes that its scripts made. */
   content(): Promise<string>
+  /** Returns the cookies that the browser sends to the URL of the current page. */
+  cookies(): Promise<BrowserCookie[]>
   /**
    * Runs a function or an expression in the page and returns its JSON value. The function cannot use variables from
    * the server code: pass them as `arg`, which must be JSON.
@@ -301,12 +311,18 @@ export interface BrowserPage {
   evaluate<TArg, TResult>(fn: (arg: TArg) => TResult, arg: TArg): Promise<Awaited<TResult>>
   goto(url: string, options?: BrowserPageGotoOptions): Promise<void>
   locator(selector: string, options?: BrowserLocatorOptions): BrowserLocator
+  /** Returns the page as a PDF, with its backgrounds. */
+  pdf(): Promise<Uint8Array<ArrayBuffer>>
   press(key: string): Promise<void>
   /** Returns the image bytes. Without `fullPage`, the image has the size of the viewport times `scale`. */
   screenshot(options?: BrowserScreenshotOptions): Promise<Uint8Array<ArrayBuffer>>
   /** Sets cookies in the browser. Requests that match a cookie send it, from the next request. */
   setCookies(cookies: BrowserCookie[]): Promise<void>
   title(): Promise<string>
+  /** Returns the URL of the current page, after redirects. */
+  url(): Promise<string>
+  /** Waits until the document has loaded, which a click that starts a navigation can leave pending. */
+  waitForLoad(options?: BrowserPageGotoOptions): Promise<void>
 }
 
 export interface BrowserPageSession {

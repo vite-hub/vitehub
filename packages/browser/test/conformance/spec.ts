@@ -42,6 +42,7 @@ const pages: Record<string, string> = {
 <p id="out"></p>
 <select id="pick"><option value="a">A</option><option value="b">B</option></select>
 <a id="link" href="/next" data-kind="nav">Next</a>
+<button id="hover" type="button" onmouseover="document.getElementById('out').textContent = 'hovered'">Hover</button>
 <div style="height:2400px"></div>
 </body></html>`,
   "/init": `<!doctype html>
@@ -247,6 +248,42 @@ export function defineBrowserConformance(host: BrowserConformanceHost): void {
       await page.goto(`${origin}/form`)
       expect(pngSize(await page.screenshot({ scale: 0.5 }))).toEqual({ height: 300, width: 400 })
     }, { viewport: { height: 600, width: 800 } }))
+
+    it("reads the URL and waits for the load after a click that navigates", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/form`)
+      expect(await page.url()).toBe(`${origin}/form`)
+      await page.locator("#link").click()
+      await page.waitForLoad()
+      expect(await page.url()).toBe(`${origin}/next`)
+      expect(await page.evaluate("document.readyState")).toBe("complete")
+    }))
+
+    it("reads the text and attributes of an element", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/form`)
+      expect(await page.locator("#link").text()).toBe("Next")
+      expect(await page.locator("#link").attribute("data-kind")).toBe("nav")
+      expect(await page.locator("#link").attribute("missing")).toBeNull()
+    }))
+
+    it("hovers an element and selects an option", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/form`)
+      await page.locator("#hover").hover()
+      expect(await page.locator("#out").text()).toBe("hovered")
+      await page.locator("#pick").select("b")
+      expect(await page.locator("#pick").inputValue()).toBe("b")
+      await expect(page.locator("#pick").select("missing")).rejects.toBeInstanceOf(Error)
+    }))
+
+    it.skipIf(!supports("pdf"))("returns the page as PDF bytes", () => withPage(async ({ page }) => {
+      await page.goto(`${origin}/`)
+      expect(new TextDecoder().decode((await page.pdf()).subarray(0, 5))).toBe("%PDF-")
+    }))
+
+    it("reads the cookies that the page sends", () => withPage(async ({ page }) => {
+      await page.setCookies([{ name: "consent", value: "yes", url: origin }])
+      await page.goto(`${origin}/`)
+      expect(await page.cookies()).toEqual([expect.objectContaining({ domain: "127.0.0.1", name: "consent", path: "/", value: "yes" })])
+    }))
 
     it("sends a cookie from setCookies with the next request", () => withPage(async ({ page }) => {
       await page.setCookies([{ name: "consent", value: "yes", url: origin }])
