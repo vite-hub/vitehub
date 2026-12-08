@@ -4,7 +4,6 @@ import runtimeConfig from "#vitehub/browser/runtime"
 
 import { browserActionsUnavailableError, browserUnavailableError } from "./availability.ts"
 import { activeBrowserDriver, isCloudflareBrowserHost } from "./internal/host-provider.ts"
-export { isBrowserAvailable } from "./availability.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import { createBrowserActions } from "./internal/browser-actions.ts"
 import { cdpBrowserCapabilities, cloudflareBrowserCapabilities, localBrowserCapabilities } from "./internal/capabilities.ts"
@@ -45,7 +44,7 @@ async function connect(): Promise<BrowserActionTarget> {
     : { client: await resolveHostClient(), kind: "page" }
 }
 
-const browserHandle: BrowserHandle = createBrowserActions({
+export const browserHandle: BrowserHandle = createBrowserActions({
   get capabilities() {
     const driver = activeBrowserDriver()
     return availability.available && driver && Object.hasOwn(driverCapabilities, driver) ? driverCapabilities[driver] : undefined
@@ -53,22 +52,7 @@ const browserHandle: BrowserHandle = createBrowserActions({
   connect,
 })
 
-/**
- * The Browser of this build. Each action loads one page and returns `[error, data]`: bytes for `screenshot` and `pdf`,
- * text for `content` and `markdown`, and JSON data for the others. Every driver runs the actions in `capabilities.actions`:
- * Browser Run runs them as quick actions, and local Chromium and CDP load the page in a session. A failure returns
- * `BROWSER_CONTENT_FAILED` with the provider error in `error.cause`. An action that `capabilities.actions` lacks, such
- * as `json` off Cloudflare, returns `BROWSER_OPERATION_UNSUPPORTED`.
- */
-export function useBrowser(): BrowserHandle {
-  return browserHandle
-}
-
-/**
- * Read a page as HTML, or as Markdown with `{ format: "markdown" }`, on any Browser driver.
- * A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider diagnostics or underlying error.
- */
-export async function runBrowserContent(
+export async function readBrowserContent(
   input: BrowserActionInput,
   options: BrowserContentOptions = {},
 ): Promise<Result<string, BrowserActionErrorCode>> {
