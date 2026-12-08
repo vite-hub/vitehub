@@ -625,6 +625,11 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     async goto(url, options = {}) {
       assertPageUsable()
       const timeoutMs = timeoutOf(options)
+      const { waitUntil = "load" } = options
+      if (waitUntil !== "load" && waitUntil !== "networkidle") {
+        throw browserErrorDiagnostics.BROWSER_GOTO_OPTIONS_INVALID({ reason: `\`waitUntil\` must be "load" or "networkidle", not ${JSON.stringify(waitUntil)}.` })
+      }
+      const lifecycleEvents = waitUntil === "networkidle" ? ["load", "networkIdle"] : ["load"]
       const operation = `navigate to ${JSON.stringify(url)}`
       let expired = false
       let started = false
@@ -635,7 +640,8 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
         assertPageUsable()
         started = true
         let navigationLoaderId: string | undefined
-        const loadedLoaderIds = new Set<string>()
+        const seen = new Map<string, Set<string>>()
+        const reached = (loaderId: string) => lifecycleEvents.every(name => seen.get(loaderId)?.has(name))
         let resolveLoad = () => {}
         let rejectLoad: ((error: unknown) => void) | undefined
         let waitingForLoad = false
@@ -648,9 +654,10 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
         }
         const stopLoad = client.on("Page.lifecycleEvent", (params, eventSessionId) => {
           const event = params as { loaderId?: unknown, name?: unknown }
-          if (eventSessionId !== sessionId || event.name !== "load" || typeof event.loaderId !== "string") return
-          loadedLoaderIds.add(event.loaderId)
-          if (event.loaderId === navigationLoaderId) resolveLoad()
+          if (eventSessionId !== sessionId || typeof event.name !== "string" || !lifecycleEvents.includes(event.name) || typeof event.loaderId !== "string") return
+          const names = seen.get(event.loaderId) ?? new Set()
+          seen.set(event.loaderId, names.add(event.name))
+          if (event.loaderId === navigationLoaderId && reached(event.loaderId)) resolveLoad()
         })
         signal.addEventListener("abort", abortLoad, { once: true })
         try {
@@ -659,7 +666,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId
-          if (navigationLoaderId && !loadedLoaderIds.has(navigationLoaderId)) {
+          if (navigationLoaderId && !reached(navigationLoaderId)) {
             if (signal.aborted) throw signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
             waitingForLoad = true
             try {

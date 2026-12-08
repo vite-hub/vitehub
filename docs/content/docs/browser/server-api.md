@@ -31,7 +31,7 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 | `defineBrowser({ run, viewport?, userAgent?, extensions? })` | Defines one browser task. `run` gets `(input, { browser })`. `viewport`, `userAgent`, and `extensions` apply to each page that `browser.open()` opens. |
 | `browser.content(input, options?)` | Returns `[error, text]` with the rendered HTML, or Markdown with `{ format: 'markdown' }` on Browser Run. |
 | `browser.open(options?)` | Opens a page session for this run and returns `[error, session]`. ViteHub closes it for you. `session.inspect().features.extensions` tells if the session loaded the extensions. |
-| `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. |
+| `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. With `{ waitUntil: 'networkidle' }`, it also waits until the page has had no network request for 500 ms. |
 | `session.page.locator(selector, options?)` | Creates a locator with `click()`, `hover()`, `fill()`, `select(value)`, `count()`, `text()`, `attribute(name)`, `inputValue()`, and `waitFor()`. |
 | `session.page.url()` | Returns the URL of the current page, after redirects. |
 | `session.page.waitForLoad(options?)` | Waits until the document has loaded. Use it after a click that starts a navigation. |
@@ -127,7 +127,7 @@ export default defineBrowser({
     const { page } = session
     await page.setCookies([{ name: 'cookie_consent', value: 'accepted', url: input.url }])
     await page.addInitScript(() => localStorage.setItem('cookie_consent', 'accepted'))
-    await page.goto(input.url, { timeout: '30s' })
+    await page.goto(input.url, { timeout: '30s', waitUntil: 'networkidle' })
     await page.addStyle('[id*="cookie" i], [class*="consent" i] { display: none !important }')
     return {
       image: await page.screenshot({ type: 'jpeg', quality: 80 }),
@@ -140,6 +140,7 @@ export default defineBrowser({
 - `viewport` sets the page size in CSS pixels. A screenshot without `fullPage` has this size, here 1280 by 800.
 - `scale: 0.5` gives half the width and half the height, here 640 by 400.
 - `quality` is an integer from 0 to 100, for JPEG and WebP only. The default `type` is `'png'`.
+- `waitUntil: 'networkidle'` waits for the requests that scripts start after the load event, such as a cookie banner or late content. A page that never stops its requests, such as one with polling, reaches the `timeout`. Kitesurf stops waiting for an idle network 5 seconds after load.
 - `addInitScript()` runs in each document that loads after the call, before the scripts of the page. It does not run in the current document, so call it before `goto()`.
 - `addStyle()` changes the current document only. A `Content-Security-Policy` of the page does not block it.
 - `evaluate()` and `addInitScript()` send the function source to the page. The function cannot use server variables: pass a JSON value as the second argument, as in `page.evaluate(selector => document.querySelectorAll(selector).length, 'img')`.
@@ -149,7 +150,7 @@ A Browser Run session without `require` uses Kitesurf. Kitesurf takes unscaled s
 
 On Kitesurf, the requested viewport takes effect on the first navigation. Wait for `page.goto()` before you measure the viewport. Before navigation, `innerWidth` and `innerHeight` can still give the default size.
 
-Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). Times such as `timeout` of `page.goto()` and `locator.waitFor()` are duration strings, such as `'30s'`. A bare number fails with `RUNTIME_DURATION_INVALID`.
+Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). A `waitUntil` other than `'load'` or `'networkidle'` fails with [`BROWSER_GOTO_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_goto_options_invalid). Times such as `timeout` of `page.goto()` and `locator.waitFor()` are duration strings, such as `'30s'`. A bare number fails with `RUNTIME_DURATION_INVALID`.
 
 ## Load extensions
 

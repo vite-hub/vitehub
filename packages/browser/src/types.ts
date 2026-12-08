@@ -286,8 +286,16 @@ export interface BrowserLocator {
   waitFor(options?: BrowserLocatorWaitOptions): Promise<void>
 }
 
-export interface BrowserPageGotoOptions {
+export interface BrowserPageWaitOptions {
   timeout?: Duration
+}
+
+export interface BrowserPageGotoOptions extends BrowserPageWaitOptions {
+  /**
+   * When `goto()` returns. `"load"`, the default, waits for the load event. `"networkidle"` also waits until the page
+   * has had no network request for 500 ms. Kitesurf stops waiting for an idle network 5 seconds after load.
+   */
+  waitUntil?: "load" | "networkidle"
 }
 
 export interface BrowserScreenshotOptions {
@@ -346,7 +354,7 @@ export interface BrowserPage {
   /** Returns the URL of the current page, after redirects. */
   url(): Promise<string>
   /** Waits until the document has loaded, which a click that starts a navigation can leave pending. */
-  waitForLoad(options?: BrowserPageGotoOptions): Promise<void>
+  waitForLoad(options?: BrowserPageWaitOptions): Promise<void>
 }
 
 export interface BrowserPageSession {

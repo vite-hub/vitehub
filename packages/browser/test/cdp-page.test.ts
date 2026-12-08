@@ -337,6 +337,47 @@ describe("CDP page", () => {
     await second
   })
 
+  it("waits for load and network idle of the navigation with waitUntil networkidle", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    let done = false
+
+    const navigation = page.goto("https://example.com/", { waitUntil: "networkidle" }).then(() => {
+      done = true
+    })
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", { url: "https://example.com/" }, "page-session"))
+    fake.emit("Page.lifecycleEvent", { loaderId: "older-loader", name: "networkIdle" })
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "load" })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(done).toBe(false)
+
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "networkIdle" })
+    await navigation
+    expect(fake.listenerCount("Page.lifecycleEvent")).toBe(0)
+  })
+
+  it("accepts network idle before load, as Chromium can send them in either order", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    const navigation = page.goto("https://example.com/", { waitUntil: "networkidle" })
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", { url: "https://example.com/" }, "page-session"))
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "networkIdle" })
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "load" })
+    await navigation
+  })
+
+  it("rejects an unknown waitUntil before it navigates", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockClear()
+
+    await expect(page.goto("https://example.com/", { waitUntil: "networkidle0" } as Parameters<typeof page.goto>[1])).rejects.toMatchObject({
+      code: "BROWSER_GOTO_OPTIONS_INVALID",
+    })
+    expect(fake.send).not.toHaveBeenCalledWith("Page.navigate", expect.anything(), expect.anything())
+  })
+
   it("serializes locator clicks behind explicit navigation", async () => {
     const fake = fakeClient()
     const { page } = await attachCDPPage(fake.client)

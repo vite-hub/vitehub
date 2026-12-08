@@ -45,6 +45,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ reason }: { reason: string }) => reason,
       fix: "Pass `extensions: { paths: [\"./extensions/my-extension\"] }`. Each path is a folder with the `manifest.json` of an unpacked extension, absolute or relative to the working directory. `required` is a boolean.",
     },
+    BROWSER_GOTO_OPTIONS_INVALID: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Set `waitUntil` of `page.goto()` to `\"load\"` or `\"networkidle\"`, or remove it to wait for the load event.",
+    },
     BROWSER_MINIFLARE_REQUIRES_REMOTE: {
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
       fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
