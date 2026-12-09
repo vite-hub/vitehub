@@ -3,6 +3,7 @@ import { browserProviderError, browserSessionStateError, settleBrowserSession } 
 import { cdp } from "../controllers/cdp.ts"
 import { attachCDPPage } from "./cdp-page.ts"
 import { withBrowserTimeout } from "./timeout.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { Result } from "@vite-hub/runtime"
 import type { CDPClient } from "../controllers/cdp.ts"
@@ -24,6 +25,7 @@ import type {
   BrowserSessionResult,
 } from "../types.ts"
 import type { PlaywrightBrowserConnection } from "./connections.ts"
+import type { BrowserCapabilities } from "./capabilities.ts"
 
 const ATTACH_TIMEOUT_MS = 30_000
 
@@ -87,6 +89,7 @@ class ManagedBrowserPageSession<TConnection> implements BrowserPageSession {
 
 /** Where a Definition run opens its sessions and reads `browser.content()`. */
 export interface DefinitionRunTarget {
+  readonly capabilities?: BrowserCapabilities | undefined
   client: () => Promise<BrowserClient<PlaywrightBrowserConnection>>
   content: (input: BrowserActionInput, options?: BrowserContentOptions) => Promise<Result<string, BrowserActionErrorCode>>
   controller?: BrowserController<CDPClient, PlaywrightBrowserConnection>
@@ -103,6 +106,10 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   ) {}
 
   content(input: BrowserActionInput, options?: BrowserContentOptions) {
+    if (this.pageOptions.network === "public") {
+      const error = unsupportedOperation("BROWSER", this.options.capabilities ?? { actions: [] }, "actions", "`browser.content()` loads the page outside the Browser Session, so it cannot enforce `network: \"public\"`. Use `browser.open()` and `page.goto(url)`.")
+      return Promise.resolve<Result<string, BrowserActionErrorCode>>([error, undefined])
+    }
     return this.options.content(input, options)
   }
 
@@ -113,7 +120,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   private async openSession(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
     const viewport = options?.viewport ?? this.pageOptions.viewport
-    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options }
+    const require = this.pageOptions.network === "public" ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
+    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options, ...(require ? { require } : {}) }
     const [openError, providerSession] = await (await this.options.client()).open(openOptions)
     if (openError) throw openError
     let control: BrowserControl<CDPClient> | undefined
@@ -181,7 +189,7 @@ export async function runDefinition<TInput, TResult>(
 ): Promise<TResult> {
   const browser = new BrowserDefinitionBrowserImpl(
     options,
-    { viewport: definition.viewport, userAgent: definition.userAgent },
+    { network: definition.network, userAgent: definition.userAgent, viewport: definition.viewport },
     definition.extensions,
   )
   let result: TResult
