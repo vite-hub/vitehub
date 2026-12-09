@@ -81,6 +81,10 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
     return Object.hasOwn(options.daemons, name) ? options.daemons[name] : undefined
   }
 
+  async function runs(definition: DaemonDefinition | undefined): Promise<boolean> {
+    return definition?.instances !== 0 && !await runWithActiveCloudflareEnv(env, () => definition?.disabled?.())
+  }
+
   async function start(name: string): Promise<DaemonHost> {
     if (host) return host
     const definition = findDefinition(name)
@@ -92,7 +96,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
 
   return {
     async ensure(name) {
-      if (findDefinition(name)?.instances === 0) return
+      if (!await runs(findDefinition(name))) return
       await start(name)
       if (await state.storage.getAlarm() === null) await state.storage.setAlarm(Date.now() + alarmMs)
     },
@@ -100,7 +104,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
       const name = await state.storage.get("name")
       if (typeof name !== "string") return
       const definition = findDefinition(name)
-      if (!definition || definition.instances === 0) return
+      if (!definition || !await runs(definition)) return
       await start(name)
       await state.storage.setAlarm(Date.now() + alarmMs)
     },

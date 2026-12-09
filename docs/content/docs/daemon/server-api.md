@@ -83,7 +83,7 @@ export default defineDaemon({
 })
 ```
 
-On Cloudflare, the Worker calls `disabled()` at its first event and does not start the Daemon object.
+On Cloudflare, the Worker calls `disabled()` at its first event and does not start the Daemon object. An alarm from an earlier deployment does not wake the object again. On Vercel, the server Function calls `disabled()` when it answers `vitehub daemon list` or `vitehub daemon get`, so give the Function and the Daemon container the same variables.
 
 Other ViteHub packages can add Daemons too. A `discord()` Channel with an `on.mention` handler adds `discord-gateway/<channel>`, which keeps the Discord Gateway open. See [Keep the Discord Gateway open](/docs/channels/server-api#keep-the-discord-gateway-open). Added Daemons run, show, and restart like your files. A file with the same name fails with `DAEMON_DEFINITION_INVALID`.
 

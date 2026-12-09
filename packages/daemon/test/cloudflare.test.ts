@@ -36,6 +36,22 @@ it("does not schedule alarms for a disabled Daemon, even after an earlier deploy
   expect(run).not.toHaveBeenCalled()
 })
 
+it("does not run or wake again a Daemon object whose Daemon is now off", async () => {
+  const run = vi.fn()
+  const daemons = { reader: { disabled: () => "Set READER_TOKEN to turn it on.", run } }
+  const storage = {
+    get: async (key: string) => key === "name" ? "reader" : undefined,
+    put: vi.fn(async () => {}),
+    getAlarm: async () => null,
+    setAlarm: vi.fn(async () => {}),
+  }
+  const object = createDaemonObject({ id: { toString: () => "reader-id" }, storage }, { daemons })
+  await object.alarm()
+  await object.ensure("reader")
+  expect(storage.setAlarm).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
+
 it("does not start the object of a Daemon that is off, and shows why", async () => {
   const info = vi.spyOn(console, "info").mockImplementation(() => {})
   const run = vi.fn()

@@ -424,7 +424,7 @@ export interface DaemonInfo {
 
 const iso = (time: number | undefined) => time === undefined ? undefined : new Date(time).toISOString()
 
-function toInfo(host: DaemonHost, record: DaemonRecord | undefined): DaemonInfo {
+async function toInfo(host: DaemonHost, record: DaemonRecord | undefined): Promise<DaemonInfo> {
   const stale = record?.heartbeatAt === undefined || Date.now() - record.heartbeatAt > 3 * host.heartbeatMs
   const status = host.definition.instances === 0 || !record || (record.status !== "stopped" && stale) ? "stopped" : record.status
   return {
@@ -436,7 +436,7 @@ function toInfo(host: DaemonHost, record: DaemonRecord | undefined): DaemonInfo 
     restarts: record?.restarts ?? 0,
     lastError: record?.lastError ? { message: record.lastError.message, at: new Date(record.lastError.at).toISOString() } : undefined,
     state: record?.state === undefined ? undefined : JSON.parse(record.state),
-    disabled: host.disabled(),
+    disabled: host.disabled() ?? (host.role() === "off" ? await host.definition.disabled?.() : undefined),
     gracefulStop: host.gracefulStop,
     shutdownTimeout: host.definition.shutdownTimeout ?? defaultDaemonShutdownTimeout,
     memory: host.definition.memory,
@@ -453,7 +453,7 @@ function hostOf(name: string): DaemonHost {
 /** Every Daemon of this server, without its state. */
 export async function listDaemons(): Promise<Omit<DaemonInfo, "state">[]> {
   return await Promise.all([...registry().values()].map(async (host) => {
-    const { state: _state, ...info } = toInfo(host, await host.read())
+    const { state: _state, ...info } = await toInfo(host, await host.read())
     return info
   }))
 }
@@ -461,7 +461,7 @@ export async function listDaemons(): Promise<Omit<DaemonInfo, "state">[]> {
 /** One Daemon with its state. Throws `DAEMON_NOT_FOUND`. */
 export async function getDaemon(name: string): Promise<DaemonInfo> {
   const host = hostOf(name)
-  return toInfo(host, await host.read())
+  return await toInfo(host, await host.read())
 }
 
 /** Restarts a Daemon: now when this server holds it, else at the next heartbeat of the holder. */

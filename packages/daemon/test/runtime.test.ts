@@ -351,6 +351,13 @@ describe("startVercelDaemons", () => {
     expect(await getDaemon("reader")).toMatchObject({ server: { role: "off" } })
   })
 
+  it("shows in the server Function why a Daemon is off", async () => {
+    vi.stubEnv("VITEHUB_DAEMON", "")
+    hosts.push(...startVercelDaemons(app(), { daemons: { reader: defineDaemon({ disabled: () => "Set READER_TOKEN to turn it on.", run: vi.fn() }) }, database: () => ({ store, leases }), timing }))
+    expect(await getDaemon("reader")).toMatchObject({ disabled: "Set READER_TOKEN to turn it on.", server: { role: "off" } })
+    expect(await listDaemons()).toEqual([expect.objectContaining({ name: "reader", disabled: "Set READER_TOKEN to turn it on." })])
+  })
+
   it("runs only the named Daemon in its container and stops it on SIGTERM", async () => {
     vi.stubEnv("VITEHUB_DAEMON", "reader")
     const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never)
