@@ -53,7 +53,6 @@ describe("blob.get with maxBytes", () => {
       get: async () => { throw new Error("get() must not read the whole object") },
       getArrayBuffer: async () => { throw new Error("getArrayBuffer() must not read the whole object") },
       getStream: async () => ({
-        // The driver reports no useful size, so the byte count must stop the read.
         body: new ReadableStream({
           pull(controller) {
             pulled()
