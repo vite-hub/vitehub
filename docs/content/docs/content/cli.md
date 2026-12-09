@@ -1,6 +1,6 @@
 ---
 title: Content CLI
-description: List, read, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, or infer collection fields from existing files.
+description: List, read, edit, rename, delete, restore, publish, and schedule Content documents. Infer collection fields and import drafts from existing files.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square
@@ -47,8 +47,9 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content advance [source]` | Move the head to the latest commit of the branch when every document parses and `check` finds no error. |
 | `vitehub content pin <sha> [source]` | Serve one commit until `unpin`, for example to roll back. |
 | `vitehub content unpin [source]` | Remove the pin and move to the latest valid commit. |
-| `vitehub content check [source]` | Check frontmatter, links, titles, and descriptions. With `--dir`, check a folder without an app. |
+| `vitehub content check [source]` | Check frontmatter, links, titles, and descriptions, and each collection document against its fields. With `--dir`, check a folder without an app. |
 | `vitehub content infer <pattern>` | Read existing files and print the `documents()` call that describes their fields. It needs no app and writes no file. |
+| `vitehub content import <collection> <dir>` | Save every file of a folder as a draft. It skips files that the draft already holds. |
 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
@@ -77,7 +78,7 @@ posts  documents  markdown
   Title field: title
 ```
 
-`--json` prints `{ name, label, kind, format, path, paths, titleField?, url?, locales?, fields, schema }`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
+A [reference](/docs/content/configure#references) field ends with `references <collection>`. `--json` prints `{ name, label, kind, format, path, paths, titleField?, url?, locales?, fields, schema }`, and a reference field has `references`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
 
 ## List and show
 
@@ -96,7 +97,7 @@ posts/broken has 1 field issue on draft:
   title: Too small: expected string to have >=1 characters
 ```
 
-`--json` prints `{ collection, id, path, ref, text, digest, issues?, status }`. Pass the `digest` to `edit --if-digest`.
+`--json` prints `{ collection, id, path, ref, text, digest, issues?, status, references?, usedIn? }`. Pass the `digest` to `edit --if-digest`. `references` lists the documents that this document [references](/docs/content/configure#references), each with `missing`. `usedIn` lists the documents that reference this one. Both read the same ref as `get`.
 
 ## Edit
 
@@ -174,6 +175,12 @@ deleted    posts/old
 
 Each line is a [`status()` state](/docs/content/server-api#status), `collection/id`, the draft's field issue count, and its schedule. `--json` prints `{ "documents": [{ "collection", "id", "state", "draft", "published", "issues"?, "schedule"? }] }`, where `draft` and `published` are the digests on each ref, or `null`. A document on neither ref fails with `CONTENT_NOT_FOUND`.
 
+A [reference](/docs/content/configure#references) to a document that does not exist on the draft is a warning, not a field issue. `status` prints one line for each, and `--json` adds `warnings: [{ collection, id, field, target: { collection, id } }]`:
+
+```txt [Output]
+warning  posts/hello  author: authors/grace does not exist on draft
+```
+
 ## Diff
 
 ```txt [Output]
@@ -223,7 +230,7 @@ Published 2 documents in revision 3f1c…:
   update  posts/2026/launch
 ```
 
-Without `--collection`, `publish` publishes every collection and singleton. `--id` picks documents of `--collection` and is repeatable. The command lists each change with the first 12 characters of its draft digest (`deleted` for a deletion), asks you to confirm, then calls [`content.publish({ expect })`](/docs/content/server-api#publish-what-was-reviewed) with those digests. Without an interactive terminal, it fails with `CONTENT_PUBLISH_UNCONFIRMED` unless you pass `--yes`. `--dry-run` only lists changes. `--json` prints `{ "dryRun", "revision", "documents" }`. In a dry run, each document has its full draft `digest` and `issues` count.
+Without `--collection`, `publish` publishes every collection and singleton. `--id` picks documents of `--collection` and is repeatable. The command lists each change with the first 12 characters of its draft digest (`deleted` for a deletion), asks you to confirm, then calls [`content.publish({ expect })`](/docs/content/server-api#publish-what-was-reviewed) with those digests. Without an interactive terminal, it fails with `CONTENT_PUBLISH_UNCONFIRMED` unless you pass `--yes`. `--dry-run` only lists changes. `--json` prints `{ "dryRun", "revision", "documents" }`. In a dry run, each document has its full draft `digest` and `issues` count. When a deleted document is still [referenced](/docs/content/configure#references) on the draft, the line ends with `(still used by posts/hello)`, and `--json` adds `usedIn` to the document.
 
 `publish` includes translations of the selected ids. To publish a rename with `--id`, pass both the old and new ids. If you select only one, the plan shows an add or a deletion. `schedule` still includes only the source locale.
 
@@ -360,22 +367,53 @@ documents({
 
 A field takes the most common non-null type. A key that some files lack is `.optional()`. An explicit `null` makes a field `.nullable()`, or `z.null()` if all its values are null. Empty lists do not count as evidence for a list of strings. `titleField` is set when a string `title`, `name`, `label`, or `heading` key exists. On stderr, the command names each field whose files disagree on a type, and each file that does not parse. `--json` prints the fields, the `block`, the files for each conflicting type, and the skipped files.
 
+## Import a folder
+
+```bash [Terminal]
+pnpm vitehub content import posts ./posts --dry-run
+pnpm vitehub content import posts ./posts
+```
+
+```txt [Output]
+  new       guide/setup
+  new       hello
+  new       draft  1 field issue
+      title: Too small: expected string to have >=1 characters
+
+Saved 3 drafts of posts, 0 unchanged, 0 failed.
+```
+
+`import` saves each Markdown, JSON, or YAML file of the folder, below sub folders too, as a draft of the collection, through the same operation as `edit --file`. The id is the path of the file below the folder, without the extension, so `./posts/guide/setup.md` becomes `guide/setup`. A file with field issues is still saved as a draft, and its line lists the issues, because publishing refuses it until you fix them. A file whose content equals the stored draft is skipped, so a second run changes nothing.
+
+`--dry-run` lists what would be saved and reports files that cannot be read or parsed. It writes nothing. `--publish` publishes the saved drafts in one revision when the import succeeds. With `publish: 'pr'`, it opens a pull request and the drafts go live when it merges. The command exits 1 if it cannot find the collection or read the folder, if a file fails to import, or if publishing fails. `--json` prints each file with its outcome and issues, and includes the pull request number and URL when publishing opens one. To import files from a repository for good, follow [Import existing Markdown](/docs/cms/configure#import-existing-markdown).
+
 ## Check
 
 ```bash [Terminal]
 pnpm vitehub content check
 pnpm vitehub content check docs --sha 9d1c4e2a7b3f5c8d0e6a1b4f7c2d9e3a5b8f0c1d
+pnpm vitehub content check --ref draft
 pnpm vitehub content check --dir content --site https://acme.dev --ignore "/learn" --title-template "%s · Acme"
 ```
 
 ```txt [Output]
 docs/kv/configure.md:41  error  CONTENT_R0062  /docs/kv/configure links to /docs/kv/drivers, which is no page of Source "docs". Fix the link, or add the path to `check.ignoreLinks` when another route serves it.
 docs/kv/index.md:2  warning  CONTENT_R0065  /docs/kv has a title of 2 characters, "KV". Keep it between 10 and 60, with `seo.title` when the heading must stay.
+posts/launch.md:3  error  CONTENT_DOCUMENT_FIELDS_INVALID  date: Invalid input: expected date, received string
+posts/hello.md:4  warning  CONTENT_REFERENCE_MISSING  author: no authors document has the id "ghost". Create it, or change the reference.
 
-357 pages in docs: 1 error, 1 warning.
+357 pages in docs, 24 documents in posts on published, 3 documents in authors on published: 2 errors, 2 warnings.
 ```
 
 `check` reads the parsed documents, not built HTML, and makes no network calls. A `github()` Source is checked at `--sha`, or at the latest commit of its branch. The head does not move. `advance` runs the same error rules before it moves a head.
+
+Without a Source name, `check` also reads each collection of `defineContent({ collections })` on `published` and validates every document against the `fields` of its collection. `--ref draft` checks the drafts instead. A document that does not validate is an error, so a change of `fields` that breaks published documents fails the check. A `reference()` value whose target does not exist is a warning: the document stays valid. The path of a collection finding is the Workspace path of the file.
+
+On the [GitHub store](/docs/cms/configure#github-store), when the app has no `github()` Source, `--sha` checks the collections at one commit. A CI step can then fail on a content pull request before it merges:
+
+```bash [Terminal]
+pnpm vitehub content check --sha "$GITHUB_SHA" --url https://acme.dev
+```
 
 Links can target pages and headings in any configured Source. A check of one Source and a head change use the published heads of the other Sources, or their branch commits when no head exists. A check of all Sources uses their checked commits. Pages removed from a checked commit cannot resolve against its previous head.
 
@@ -390,6 +428,8 @@ Links can target pages and headings in any configured Source. A check of one Sou
 | [`CONTENT_R0066`](/docs/content/diagnostics/content_r0066) | warning | No description, or one outside 70 to 160 characters. |
 | [`CONTENT_R0067`](/docs/content/diagnostics/content_r0067) | warning | Pages with the same title or description. |
 | [`CONTENT_R0068`](/docs/content/diagnostics/content_r0068) | warning | A heading that skips a level. |
+| [`CONTENT_DOCUMENT_FIELDS_INVALID`](/docs/content/diagnostics/content_document_fields_invalid) | error | A collection document that does not match the `fields` of its collection. |
+| [`CONTENT_REFERENCE_MISSING`](/docs/content/diagnostics/content_reference_missing) | warning | A `reference()` value whose target document does not exist. |
 
 Warnings do not hold a head back. Errors do, and `check` exits with status 1 on them. Against the app, the options come from [`defineContent({ check })`](https://github.com/vite-hub/vitehub/tree/main/packages/content#check-documents). With `--dir`, `check` needs no app, so a CI step can run it on a content pull request. It parses the folder as one Source with the default Content Markdown, and these options replace the app config:
 
@@ -401,7 +441,7 @@ Warnings do not hold a head back. Errors do, and `check` exits with status 1 on 
 | `--ignore <path>` | A link target that another route serves: a path or a glob such as `/docs/*/diagnostics/**`. Repeatable. |
 | `--title-template <pattern>` | The `<title>` pattern, such as `%s · Acme`, for the title length rule. |
 
-`--json` prints `{ ok, errors, warnings, sources, findings }`. Each finding has `source`, `path`, `url`, `line`, `rule`, `code`, `severity`, and `message`. `check` against the app needs `content:read`.
+`--json` prints `{ ok, errors, warnings, sources, collections, findings }`. Each finding has `source`, `path`, `url`, `line`, `rule`, `code`, `severity`, and `message`. A finding of a collection document also has `collection`, and its `source` is the collection name. `check` against the app needs `content:read`.
 
 ## How it reaches storage
 

@@ -4,6 +4,8 @@ import { documents as defineDocuments, singleton as defineSingleton, withDocumen
 import type { ContentFields, DocumentsDefinition, DocumentsOptions, SingletonDefinition, SingletonOptions } from "./documents.ts"
 
 export { optional } from "./documents.ts"
+export { reference } from "./reference.ts"
+export type { ContentReferenceField, ContentReferenceHint, ContentReferenceOptions } from "./reference.ts"
 export type * from "./collections-types.ts"
 
 /**

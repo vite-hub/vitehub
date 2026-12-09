@@ -144,8 +144,9 @@ Available namespaces:
 | `vitehub content advance` | Available | Content Package | Move the head of a `github()` Source to the latest commit of its branch when every document parses and `content check` finds no error. Exits 1 when the head is held back. |
 | `vitehub content pin` | Available | Content Package | Serve one commit of a `github()` Source until `unpin`, for example to roll back. |
 | `vitehub content unpin` | Available | Content Package | Remove the pin of a `github()` Source and move to the latest valid commit. |
-| `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents. With `--dir`, check a folder without an app. Exits 1 on errors. |
+| `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents, and each collection document against its fields. With `--dir`, check a folder without an app. Exits 1 on errors. |
 | `vitehub content infer` | Available | Content Package | Read the frontmatter of existing files and print the `documents()` call that describes them. Writes no file and needs no running app. |
+| `vitehub content import` | Available | Content Package | Save each Markdown, JSON, or YAML file of a folder as a draft of one collection. Skips files that the draft already holds. Exits 1 when a write fails. |
 | `vitehub daemon list` | Available | Daemon Package | List the Daemons with their status, holder, last heartbeat, restarts, and last error. |
 | `vitehub daemon get` | Available | Daemon Package | Show one Daemon with its stored state, and the role of the server that answered. |
 | `vitehub daemon restart` | Available | Daemon Package | Stop a Daemon and start it again. When another server holds it, the holder restarts it at its next heartbeat. |
