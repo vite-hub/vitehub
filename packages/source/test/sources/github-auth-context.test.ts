@@ -15,7 +15,7 @@ describe.each([false, true])("GitHub Source reader credentials with cache=%s", (
       ref: "main",
       repo: `acme/auth-${operation}-${cached}`,
     })
-    const anonymous = useSource(source, { abortSignal: new AbortController().signal })
+    const anonymous = useSource(source, { signal: new AbortController().signal })
     await anonymous.revision()
 
     token = "another-reader-token"
@@ -47,7 +47,7 @@ describe.each([false, true])("GitHub Source reader credentials with cache=%s", (
       repo: `acme/pinned-auth-${operation}-${cached}`,
     })
     const revision = { id: "pinned-commit", immutable: true }
-    const anonymous = useSource(source, { revision, abortSignal: new AbortController().signal })
+    const anonymous = useSource(source, { revision, signal: new AbortController().signal })
     await anonymous.meta("other.md")
 
     token = "another-reader-token"

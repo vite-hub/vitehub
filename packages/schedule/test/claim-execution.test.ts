@@ -38,8 +38,8 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
       }
       vi.spyOn(store, operation).mockRejectedValueOnce(failure)
       controllers.push(await installProcessScheduleRuntime({
-        catchUpMs: 60_000,
-        intervalMs: 60_000,
+        catchUp: "1m",
+        interval: "1m",
         leases,
         onError,
         registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
@@ -83,8 +83,8 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
     const onError = vi.fn()
     if (source === "static") {
       controllers.push(await installProcessScheduleRuntime({
-        catchUpMs: 60_000,
-        intervalMs: 60_000,
+        catchUp: "1m",
+        interval: "1m",
         leases,
         onError,
         registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },

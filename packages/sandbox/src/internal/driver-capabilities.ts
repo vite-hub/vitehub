@@ -1,3 +1,5 @@
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
 import type { SandboxCapabilities } from "../capabilities.ts"
 
 const remoteHome = "The Sandbox runs on another machine and starts with no files of the host."
@@ -118,4 +120,8 @@ export const vercelReasons = {
   hostCwd: remoteHome,
   homeState: "A new Vercel Sandbox starts with no files, so Home folders are not kept.",
   pty: "Vercel opens a terminal through a WebSocket URL and a token. ViteHub has no bridge from it to a process yet.",
+}
+
+export function stdinUnsupported(driver: string, reason: string) {
+  return unsupportedOperation("SANDBOX", defineDriverCapabilities(driver, { execStdin: false }, { execStdin: reason }), "execStdin")
 }
