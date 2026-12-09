@@ -2144,11 +2144,8 @@ const menuItems = computed(() => [[
                 :aria-invalid="idError ? 'true' : undefined"
                 :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
                 @update:model-value="idEdited = true"
-              >
-                <template #trailing>
-                  <span id="field-id-hint" class="text-xs text-dimmed">{{ idEdited ? `${folders[folderIndex]?.folder ?? ''}${newId || '…'}${fileExtension}` : "From the title" }}</span>
-                </template>
-              </ConsoleInput>
+              />
+              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
             </ConsolePropertyRow>
             <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File">
               <span class="flex h-8 min-w-0 items-center px-2.5 font-mono text-xs text-muted" :title="base.path">

@@ -86,15 +86,9 @@ const cdpReasons = {
 }
 
 /** A remote Chromium at a Chrome DevTools Protocol URL. */
-export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", { ...cdpFlags, publicNetwork: [] }, {
+export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", { ...cdpFlags, publicNetwork: ["requests"] }, {
   ...cdpReasons,
-  publicNetwork: "ViteHub did not start the remote browser and cannot see its network, so it cannot check each connection. If the browser has no route to private networks, set `BROWSER_CDP_PUBLIC_NETWORK=requests` or `cdpBrowser({ url, publicNetwork: \"requests\" })` to check request URLs only. Or use `localBrowser()`.",
-})
-
-/** A remote Chromium at a Chrome DevTools Protocol URL, with `publicNetwork: "requests"`. */
-export const cdpRequestCheckBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", { ...cdpFlags, publicNetwork: ["requests"] }, {
-  ...cdpReasons,
-  publicNetwork: "The remote browser opens its own connections, so ViteHub checks the URL of each request only. It does not see DNS rebinding, WebSockets, service workers, or new windows.",
+  publicNetwork: "ViteHub did not start the remote browser and cannot see its network, so it checks the URL of each request only. It does not see DNS rebinding, WebSockets, service workers, or new windows.",
 })
 
 const noDriver = "This build has no Browser driver. Enable `browser` in `vitehub()` and build for a host with a Browser driver."
