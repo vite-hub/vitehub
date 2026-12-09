@@ -143,7 +143,7 @@ A warning, printed once per database when it opens. The Database Definition has 
 
 ### DATABASE_PGLITE_NOT_INSTALLED
 
-A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when `driver` is unset and there is no Hyperdrive binding, `connection.url`, or PG* variable. Install PGlite with `pnpm add -D @electric-sql/pglite`, or remove `driver: "pglite"` and set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
+A Postgres Database runs on PGlite in development or in an app test, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, when `driver` is unset and there is no Hyperdrive binding, `connection.url`, or PG* variable, and always in an app test with `vite-hub/test`. Install PGlite with `pnpm add -D @electric-sql/pglite`, or remove `driver: "pglite"` and set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
 
 ### DATABASE_NOT_FOUND
 

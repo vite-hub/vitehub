@@ -178,6 +178,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
 
     // Config errors. ViteHub throws them when code first uses the database, because the code or the deployment must change.
+    DATABASE_CONNECTION_URL_ON_PGLITE: {
+      why: ({ database }: { database: string }) => `The database "${database}" runs on PGlite in this process, so it has no connection URL that another Postgres client can open.`,
+      fix: "Query it through `useDatabase().db` in this process. App tests run every Postgres Database on an in-memory PGlite, so a package that opens its own client needs its own test setup.",
+    },
     DATABASE_DISABLED: {
       why: "Database is not configured in this runtime.",
       fix: "If the app has only Named Databases, read one with `useDatabase('<name>')`, or add a Default Database. Otherwise, set `database` in `vitehub()`. With `@vite-hub/database` alone, add `hubDatabase()` to the Vite plugins and do not pass `false` to it.",
@@ -211,10 +215,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Import `useDatabaseBinding` from `vite-hub/database/cloudflare` and call it where the Database runs on a D1 binding, such as a Cloudflare Worker. On other hosts and over D1 HTTP, query it with `useDatabase(name).db`.",
     },
     DATABASE_PGLITE_NOT_INSTALLED: {
-      why: ({ database, reason }: { database: string, reason: "driver" | "no-connection" }) => reason === "driver"
-        ? `The database "${database}" sets \`driver: "pglite"\`, but the app cannot load \`@electric-sql/pglite\`.`
-        : `The database "${database}" has no \`connection.url\` or PG* variables, so development runs it on PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
-      fix: "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. To use a Postgres server instead, set `connection.url` and remove `driver: \"pglite\"`.",
+      why: ({ database, reason }: { database: string, reason: "driver" | "no-connection" | "test" }) => ({
+        "driver": `The database "${database}" sets \`driver: "pglite"\`, but the app cannot load \`@electric-sql/pglite\`.`,
+        "no-connection": `The database "${database}" has no \`connection.url\` or PG* variables, so development runs it on PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
+        "test": `The database "${database}" is Postgres, and app tests run it on an in-memory PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
+      })[reason],
+      fix: ({ reason }: { reason: "driver" | "no-connection" | "test" }) => reason === "test"
+        ? "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. App tests never connect to the configured Postgres server."
+        : "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. To use a Postgres server instead, set `connection.url` and remove `driver: \"pglite\"`.",
     },
     DATABASE_NOT_FOUND: {
       why: ({ choices, database }: { choices?: readonly string[], database: string }) => `The database "${database}" is not configured.${choices ? ` Database Definitions: ${choices.length ? quoteList(choices) : "none"}.` : ""}`,
