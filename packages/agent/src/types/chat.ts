@@ -368,7 +368,9 @@ export type AgentChannelDefinitionOf<
 type AgentChannelInputKind<TName extends string> =
   TName extends "webChat" ? "web-chat" : TName extends "discord" | "github" | "http" | "slack" | "teams" | "telegram" ? TName : string
 
-export type AgentChannelFromAdapter<TInput> = TInput extends GmailChannelAdapter ? GmailChannel : TInput
+export type AgentChannelFromAdapter<TInput> = TInput extends GmailChannelAdapter
+  ? GmailChannel
+  : TInput extends { readonly "~channel"?: infer TDefinition } ? unknown extends TDefinition ? TInput : Exclude<TDefinition, undefined> : TInput
 
 type AgentChannelMessageDefinitionOf<TInput, TChannel = AgentChannelFromAdapter<TInput>> = TChannel extends { message?: infer TMessage } ? NonNullable<TMessage> : never
 

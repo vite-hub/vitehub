@@ -98,7 +98,7 @@ vitehub channels sync --stage <name> --url <https-origin> --channel <id> --apply
 
 The plan shows the current and desired URL, and each repository's hook ID, events, and active state. It lists each create or update. Events follow the pull request and activity features you turn on. Forge event groups can also send related issue events, which the Channel ignores.
 
-Sync errors carry `CHANNEL_FORGE_SYNC_*` codes, such as `CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING` for a missing token or webhook secret and `CHANNEL_FORGE_SYNC_PERMISSION_MISSING` for a token that cannot manage webhooks. A bad `baseUrl` throws `CHANNEL_FORGE_BASE_URL_INVALID`.
+Sync errors carry `CHANNEL_FORGE_SYNC_*` codes, such as `CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING` for a missing token or webhook secret, `CHANNEL_FORGE_SYNC_PERMISSION_MISSING` when the Forge client cannot manage webhooks, and `CHANNEL_FORGE_SYNC_FAILED` with the HTTP status when the Forge rejects a request, such as a token without the webhook scope (HTTP 403). A bad `baseUrl` throws `CHANNEL_FORGE_BASE_URL_INVALID`.
 
 The plan never shows tokens or secrets. It lists `webhookSecret` as unverifiable, because Forges do not return it. `--force` resends the secret to existing hooks. Sync never deletes hooks and leaves hooks with other URLs alone. It fails if a repository has duplicate hooks at the desired URL, so remove them first.
 

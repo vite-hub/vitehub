@@ -186,6 +186,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
   async function request<T>(run: () => Promise<T>): Promise<T> {
     try { return await run() }
     catch (error) {
+      if (channelErrors.CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS.is(error)) throw error
       const status = forgeErrorStatus(error)
       const message = redact(error instanceof Error ? error.message : "Unknown request error.", options).replace(/\bforges?\b/gi, "Forge")
       throw channelErrors.CHANNEL_FORGE_SYNC_FAILED({ message, status })

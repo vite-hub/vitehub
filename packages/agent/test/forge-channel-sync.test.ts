@@ -181,7 +181,7 @@ for (const host of hosts) describe(`${host} webhook sync`, () => {
     const hook = factory.store.webhooks[0]!
     await factory.webhooks.create(hook.ref.target, { url, events })
     const previous = JSON.stringify(factory.store.webhooks)
-    await expect(provider.plan(planInput())).rejects.toThrow("duplicate hooks")
+    await expect(provider.plan(planInput())).rejects.toMatchObject({ code: "CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS" })
     expect(JSON.stringify(factory.store.webhooks)).toBe(previous)
   })
 

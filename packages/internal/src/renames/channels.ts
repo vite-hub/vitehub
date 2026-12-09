@@ -91,7 +91,7 @@ export const channelsRenames: readonly RenameRow[] = [
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0991", to: ["CHANNEL_FORGE_SYNC_REPOSITORIES_INVALID"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0992", to: ["CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0993", to: ["CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING"] },
-  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0994", to: ["CHANNEL_FORGE_SYNC_PERMISSION_MISSING"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0994", to: ["CHANNEL_FORGE_SYNC_PERMISSION_MISSING", "CHANNEL_FORGE_SYNC_FAILED"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0995", to: ["CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0996", to: ["CHANNEL_FORGE_SYNC_FAILED"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0997", to: ["CHANNEL_FORGE_BASE_URL_INVALID", "CHANNEL_FORGE_SYNC_PLAN_INVALID"] },
