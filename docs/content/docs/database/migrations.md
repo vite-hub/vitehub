@@ -114,6 +114,8 @@ pnpm vitehub database generate --hints '[{"type":"rename","kind":"column","from"
 
 ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the threads of [Comments](/docs/comments/server-api). When the migration history has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The migration history still records the table. To remove such a table, use `generate --custom --schema-snapshot`, then write the `DROP TABLE` in the migration. `--schema-snapshot` records the current Definitions without automatic table protection, so keep every table you intend to retain in those Definitions for this command.
 
+If a Postgres SQL-only migration creates a contributed table, such as an Agent journal table, `generate` stops when the snapshot does not record that table. Run `vitehub database generate --custom --schema-snapshot --name baseline` to record the current Definitions. In the baseline SQL, add any tables, columns, or indexes that the existing migrations do not create. Do not recreate existing tables or edit applied migrations. Leave the baseline SQL empty only if the existing migrations already match the snapshot. Test the full history on a fresh Database before applying the baseline to an existing Database.
+
 ### Upgrade to Drizzle 1.0
 
 Install `drizzle-orm@1.0.0-rc.6` and `drizzle-kit@1.0.0-rc.6`. Four things change:
