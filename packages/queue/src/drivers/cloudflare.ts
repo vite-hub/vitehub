@@ -136,7 +136,7 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       const [optionsError, sendOptions] = toSendOptions(normalized.options)
       if (optionsError) return [optionsError, undefined]
       const key = normalized.options.idempotencyKey
-      if (key === undefined && normalized.options.dedupeFor !== undefined) return [queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY(), undefined]
+      if (!key && normalized.options.dedupeFor !== undefined) return [queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY(), undefined]
       const { idempotency } = provider
       if (key !== undefined && !idempotency) return [queueErrorDiagnostics.QUEUE_IDEMPOTENCY_NEEDS_DATABASE(), undefined]
       const { body, messageId } = wrapCloudflareQueueBody(normalized.id, normalized.payload, sendOptions.contentType)

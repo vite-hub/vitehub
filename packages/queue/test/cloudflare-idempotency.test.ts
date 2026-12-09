@@ -31,6 +31,15 @@ const databases: [string, () => Promise<IdempotencyDatabase>][] = [
   }],
 ]
 
+it.each([{}, { idempotencyKey: "" }])("rejects dedupeFor without a non-empty key (%j)", async (options) => {
+  const send = vi.fn(async () => {})
+  const claim = vi.fn(idempotency)
+  const client = createCloudflareQueueClient({ binding: { send, sendBatch: vi.fn(async () => {}) }, driver: "cloudflare", idempotency: claim })
+  expect(await client.send({}, { ...options, dedupeFor: "1h" })).toMatchObject([{ code: "QUEUE_DEDUPE_NEEDS_KEY" }, undefined])
+  expect(claim).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+})
+
 describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => {
   beforeAll(async () => { registry.db = await connect() })
 
@@ -64,7 +73,6 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => 
     await client.send({ id: 1 }, options)
     expect(send).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenLastCalledWith(expect.anything(), {})
-    expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
   })
 
   it("does not report acceptance while another send holds the key and then fails", async () => {

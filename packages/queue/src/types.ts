@@ -400,7 +400,8 @@ export interface QueueEnqueueOptions {
   delay?: DelayInput
   /**
    * How long `idempotencyKey` stays taken after the send, even when the job has run, such as `"24h"`. A send with
-   * the same key in that time sends nothing and returns the first job. Needs `idempotencyKey`, else `QUEUE_DEDUPE_NEEDS_KEY`.
+   * the same key in that time sends nothing. The driver may return the accepted job's ID. A missing or empty
+   * `idempotencyKey` returns `QUEUE_DEDUPE_NEEDS_KEY`.
    * Without it, a key lasts as long as the driver keeps it: see the Queue hosts page.
    */
   dedupeFor?: Duration
