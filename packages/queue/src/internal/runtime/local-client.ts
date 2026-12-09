@@ -1,10 +1,10 @@
 import { resolve } from "pathe"
 
 import { defaultLocalQueueBase } from "../../config.ts"
-import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../providers/local.ts"
+import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../drivers/local.ts"
 import { loadQueueDefinition, missingQueueDefinitionError } from "./state.ts"
 
-import type { LocalQueueEngine, LocalQueueStatus } from "../../providers/local.ts"
+import type { LocalQueueEngine, LocalQueueStatus } from "../../drivers/local.ts"
 import type { LocalQueueRules, QueueClient } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"

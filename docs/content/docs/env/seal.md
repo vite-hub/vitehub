@@ -112,7 +112,7 @@ export default defineEventHandler(async (event) => {
 
 - **Atomic.** Each read takes one use with one conditional `UPDATE`. Of two reads of the last use, on any instances, one gets the value and the other gets `ENV_SEAL_USED_UP`.
 - **No values in the database.** The token holds the encrypted value. The `vitehub_env_seal_uses` table holds only a random id, the uses left, and the expiry.
-- **Database.** `db` is a SQLite, libSQL, or D1 Drizzle database, such as `db` from `vite-hub/database`. KV cannot take a use atomically, so it does not work here.
+- **Database.** `db` is a SQLite, libSQL, D1, or Postgres Drizzle database, such as `db` from `vite-hub/database`. KV cannot take a use atomically, so it does not work here.
 - **Failed reads keep their uses.** A value that does not open, has expired, or does not match `schema` keeps its uses. `unseal()` without `db` throws `ENV_SEAL_ARGUMENT_INVALID` for a value sealed with `uses`.
 
 ## Values that you store

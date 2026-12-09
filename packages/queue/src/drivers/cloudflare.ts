@@ -24,7 +24,7 @@ interface CloudflareSendOptions {
 
 const cloudflareBindingName = /^[A-Z_]\w{0,127}$/i
 
-function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
+function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_OPERATION_UNSUPPORTED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
   const error = queueUnsupportedOptionsError(options, "cloudflare", queueCapabilities("cloudflare"))
   if (error) return [error, undefined]
   const [timeError, times] = readQueueTimes(options, "ceil")
@@ -42,7 +42,7 @@ function retryWithDelay(message: CloudflareQueueMessage, retries: QueueRetryPoli
 
 function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry", retries: QueueRetryPolicy) {
   if (action && typeof action === "object" && !Array.isArray(action) && Object.hasOwn(action, "retry")) {
-    const removed = queueRemovedOptionsError("cloudflare", action.retry)
+    const removed = queueRemovedOptionsError(queueCapabilities("cloudflare"), action.retry)
     if (removed) throw removed
     const delay = action.retry?.delay
     message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDelay(delay, { legacyUnit: "s", option: "delay" }) / 1000) })
@@ -128,7 +128,7 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
   }
 
   return {
-    provider: "cloudflare",
+    driver: "cloudflare",
     native: binding,
     binding,
     async send(payload, options) {

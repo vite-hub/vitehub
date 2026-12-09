@@ -8,11 +8,12 @@ import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Headers as ForeignHeaders, Request as ForeignRequest } from "undici"
 
-import { createCloudflareQueueBatchHandler, createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
-import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
+import { createCloudflareQueueBatchHandler, createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
+import { unsupportedQueueOperation } from "../src/errors.ts"
+import { queueCapabilities } from "../src/internal/capabilities.ts"
 import { getCloudflareQueueBindingName } from "../src/integrations/cloudflare.ts"
 import { getCloudflareQueueName } from "../src/internal/cloudflare-resource-name.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { handleHostedVercelQueueCallback, hostedVercelWaitUntil } from "../src/runtime/hosted.ts"
 import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
 import { createQueueCloudflareWorker } from "../src/internal/runtime/cloudflare-vite.ts"
@@ -328,7 +329,7 @@ describe("cloudflare queue runtime", () => {
       onError: () => action,
       onMessage: async () => {
         throw nonRetryable
-          ? queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`region`", provider: "cloudflare" })
+          ? unsupportedQueueOperation(queueCapabilities("cloudflare"), "region")
           : new Error("handler failed")
       },
     })
@@ -376,7 +377,7 @@ describe("cloudflare queue runtime", () => {
       onMessage: async () => { throw new Error("handler failed") },
     })
     await batchHandler({ ackAll: vi.fn(), messages: [message], queue: "queue--666f6f", retryAll: vi.fn() })
-    expect(report).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ error: expect.objectContaining({ code: "QUEUE_UNSUPPORTED_OPTION" }) }))
+    expect(report).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ error: expect.objectContaining({ code: "QUEUE_OPERATION_UNSUPPORTED" }) }))
     expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 10 })
   })
 
@@ -408,7 +409,7 @@ describe("cloudflare queue runtime", () => {
     const batchHandler = createCloudflareQueueBatchHandler({
       onError,
       onMessage: async () => {
-        throw queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`region`", provider: "cloudflare" })
+        throw unsupportedQueueOperation(queueCapabilities("cloudflare"), "region")
       },
     })
 
@@ -437,7 +438,7 @@ describe("cloudflare queue runtime", () => {
       onError,
       onMessage: async () => {
         throw nonRetryable
-          ? queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`region`", provider: "cloudflare" })
+          ? unsupportedQueueOperation(queueCapabilities("cloudflare"), "region")
           : new Error("boom")
       },
     })

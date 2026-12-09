@@ -14055,11 +14055,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cli/src/setup/status.ts",
-      "fingerprint": "ee896b5109b84ba9518f9ed317b205ffa21c4419c8655e18806c11c96f1be50a"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/cms/src/options.ts",
       "fingerprint": "5afdb7360cc4dcd3eeac7f67561d196bc17e20ca63059310dddafd48a4deb765"
     },
@@ -16145,43 +16140,43 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/local.ts",
-      "fingerprint": "ab5d552500cb7a1675f0f2099e84d8578418aedcfe7f2ea4ac7e842a2ddc94f0"
+      "file": "packages/queue/src/drivers/local.ts",
+      "fingerprint": "74fcc6c2eccc99ff4102682e5ddef9ae2c8af439d7cd227594f3a72ba57d73ac"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
-      "fingerprint": "1a487ca5c4760acd4d8389c21ee234756dbb816cf15f7d197ad5791dfdca4b6a"
+      "file": "packages/queue/src/drivers/vercel.ts",
+      "fingerprint": "1716b5b2a95be8b7bb7451b529845cfbccb180f4042e611186cf38d9a41b11dc"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
-      "fingerprint": "43da8847427774671495f247634c20a381fdf2827cdfaacd2acce277843fc1ab"
+      "file": "packages/queue/src/drivers/vercel.ts",
+      "fingerprint": "4fe2b3b3e6e183540663228da9e1e3fdc7fba6625328461a7c00a8d6118592ea"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
-      "fingerprint": "49b57331e0d69e01ac55621c8103a430df72c89bd06f4afa18313fb823cdcc2d"
+      "file": "packages/queue/src/drivers/vercel.ts",
+      "fingerprint": "74a1f34d90189db47d7d7628258806f2e7b8c9e2484cb6b1b0140a015a0a4768"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
-      "fingerprint": "8a75319cc9d53498403d121457ccee16e5145341714f085c446614f10ffb473b"
+      "file": "packages/queue/src/drivers/vercel.ts",
+      "fingerprint": "765e6c138902008bd6b8758ec59ee479030d122e62c38f18ef5ead01e257579b"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
-      "fingerprint": "c18d2dd9a77e6ef6114d3ad122844d80ed9e5e86a324e0119711514d01e773b8"
+      "file": "packages/queue/src/drivers/vercel.ts",
+      "fingerprint": "7a0fbae1321c084cab53d75059ab832c991e3f166e7079f8bd75be4cca5661a7"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
-      "fingerprint": "d112ddaf1ccc854b5b4291ab122cc426315acbbe994f63435150752aec7abcc7"
+      "file": "packages/queue/src/drivers/vercel.ts",
+      "fingerprint": "9545a1a86a3d3d4fc3d738e3d7ba696f984cf90f800e9ffa73fc0c644bb6ec6a"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/queue/src/providers/vercel.ts",
-      "fingerprint": "df7ab65d40fc7c146125d437d6caad45f56e2b1d70b513f4dd0afdbb5e19a571"
+      "file": "packages/queue/src/drivers/vercel.ts",
+      "fingerprint": "ee72a4ad7f619e124c775bb161470eee9ec096a43b262e797a8356b57c53a0a9"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",

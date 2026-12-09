@@ -3,7 +3,7 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncre
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
-import { consoleFieldValueIssue, consoleValueParts, consoleValueSummary } from "../client/schema-form";
+import { consoleFieldValueIssue, consoleLabelInSentence, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
@@ -73,7 +73,7 @@ const level = computed(() => props.depth ?? 0);
 
 const blurValidated = computed(() => ["integer", "number", "string", "string-list", "text"].includes(props.field.kind));
 const blurIssue = ref<string>();
-const labelled = computed(() => (props.parentLabel ? { ...props.field, label: `${props.parentLabel} ${props.field.label.toLowerCase()}` } : props.field));
+const labelled = computed(() => (props.parentLabel ? { ...props.field, label: `${props.parentLabel} ${consoleLabelInSentence(props.field.label)}` } : props.field));
 
 function validate(): void {
   if (!blurValidated.value) return;

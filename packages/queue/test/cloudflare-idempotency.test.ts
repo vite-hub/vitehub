@@ -5,7 +5,7 @@ import { Miniflare } from "miniflare"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { runIdempotent } from "../../database/src/runtime/idempotency.ts"
-import { createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
+import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
 
 import type { IdempotencyDatabase } from "../../database/src/runtime/idempotency.ts"
 import type { CloudflareQueueIdempotency } from "../src/types.ts"

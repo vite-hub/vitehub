@@ -3,7 +3,7 @@ description: "Fix BROWSER_UNAVAILABLE in ViteHub. The build does not turn on Bro
 seo.title: "BROWSER_UNAVAILABLE: no Browser on this host"
 ---
 
-`runBrowser()` returns `BROWSER_UNAVAILABLE` with status `503` when the build does not turn on Browser, or when the host has no Browser driver. `error.data` has the `host`, the `reason`, and the `fix`.
+`useBrowser(name).run()` returns `BROWSER_UNAVAILABLE` with status `503` when the build does not turn on Browser, or when the host has no Browser driver. `error.data` has the `host`, the `reason`, and the `fix`.
 
 ## Why it happens
 
@@ -11,7 +11,7 @@ seo.title: "BROWSER_UNAVAILABLE: no Browser on this host"
 - On Cloudflare, the Worker has no Browser Run binding.
 - On Vercel, or with the `cdp` driver, `BROWSER_CDP_URL` is not set.
 
-`useBrowser()` and `runBrowserContent()` return `BROWSER_CONTENT_FAILED` with this error in `error.cause`.
+The actions of `useBrowser()` return `BROWSER_CONTENT_FAILED` with this error in `error.cause`.
 
 ## Fix it
 
