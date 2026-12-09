@@ -317,6 +317,8 @@ await content.missingReferences({ collection: 'posts' })
 - `usedIn(collection, id)` lists the documents that reference this one. The id must match exactly.
 - `missingReferences({ collection? })` lists the references whose target does not exist, in all collections or in one.
 
+`usedIn()` and `missingReferences()` scan stored translations as well as source versions. A result from a localized collection includes the referring version's `locale`; fallbacks aren't counted again. A target id exists if it has a readable stored version in any locale on the selected ref.
+
 Content keeps no index of references. `usedIn()` lists every document of each collection that has a reference to the target collection, one page of 1,000 at a time, so its cost grows with the size of those collections. `missingReferences()` lists the target collections too. Content caches file texts by digest, so a later call reads fewer files from the store. `status`, `get`, and `publish --dry-run` in the CLI call these methods.
 
 The `published` ref leaves out documents with field issues, so on `published`, `usedIn()` does not see them.
