@@ -85,6 +85,7 @@ describe("hubRealtime", () => {
     }, "build")
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
     expect(hookHandler(plugin.load)(id)).toBe('import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject, routeBase: "/api" }\n')
+    expect(hookHandler(plugin.load).call({ environment: { config: { consumer: "client" } } }, id)).toMatch(/^export default \{"available":false,/)
   })
 
   it("clears generated types when the last definition is deleted", async () => {
@@ -402,6 +403,7 @@ describe("hubRealtime", () => {
     expect(config.nitro).toMatchObject({ plugins: [busPlugin], features: { websocket: true }, handlers: [expect.objectContaining({ lazy: false })] })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
     expect(hookHandler(plugin.load)(id)).toContain("resolveRealtimeNodeDriver(")
+    expect(hookHandler(plugin.load).call({ environment: { config: { consumer: "client" } } }, id)).toMatch(/^export default \{"available":false,/)
   })
 
   it.each([

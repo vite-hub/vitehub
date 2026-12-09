@@ -1296,7 +1296,7 @@ describe("agent channels", () => {
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
       const resolved = await channel.adapter({} as never)
       expect(resolved).toBe(adapter)
-      expect(createDiscordAdapter).toHaveBeenCalledWith({ botToken: "bot-token" })
+      expect(createDiscordAdapter).toHaveBeenCalledWith({ botToken: "bot-token", webhookVerifier: expect.any(Function) })
       expect(Reflect.get(resolved, Symbol.for("vitehub.discord.longContent.mode"))).toBe("split")
     }
     finally {

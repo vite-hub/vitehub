@@ -3,6 +3,12 @@ export type CloudflareWorkerEnv = Record<string, unknown>
 /** The key of the AsyncLocalStorage store on `globalThis`. Every bundled copy of this module shares the store. */
 export const activeEnvStorageKey: unique symbol = Symbol.for("vitehub.cloudflare.env-storage")
 
+/**
+ * The key on `globalThis` of the Worker env that `cloudflare:workers` exports. The Nitro plugin of
+ * `renderCloudflareWorkerEnvPlugin()` sets it when a Cloudflare Worker loads.
+ */
+export const workerEnvKey: unique symbol = Symbol.for("vitehub.cloudflare.worker-env")
+
 interface ActiveEnvStore {
   getStore(): { env: CloudflareWorkerEnv | undefined } | undefined
 }
@@ -29,7 +35,9 @@ export function getActiveCloudflareEnv(): CloudflareWorkerEnv | undefined {
   const scoped = getScopedCloudflareEnv()
   if (scoped) return scoped.env
   const host = globalThis as { __env__?: CloudflareWorkerEnv }
-  return Object.hasOwn(host, "__env__") && host.__env__ !== undefined ? host.__env__ : activeEnv
+  if (Object.hasOwn(host, "__env__") && host.__env__ !== undefined) return host.__env__
+  // SAFETY: Only the generated Worker env plugin writes this key, with the env of `cloudflare:workers`.
+  return activeEnv ?? (globalThis as typeof globalThis & Record<symbol, CloudflareWorkerEnv | undefined>)[workerEnvKey]
 }
 
 export function ownValue(value: unknown, key: PropertyKey): unknown {

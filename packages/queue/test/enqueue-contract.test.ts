@@ -64,13 +64,13 @@ it("sends valid Vercel batch items despite bad item timing or region, and reject
   setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send: vi.fn(), sendBatch, handleCallback: vi.fn() } }))
   setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
   const queue = namedQueueHandle("audit")
-  const items = [{ payload: "ok", idempotencyKey: "stable" }, { payload: "retention", retention: 50 as never }, { payload: "region", region: "iad1" } as never]
-  for (const [options, code] of [[{ idempotencyKey: "batch" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ region: "iad1" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ retention: 50 }, "RUNTIME_DURATION_INVALID"]] as const) {
+  const items = [{ payload: "ok", idempotencyKey: "stable" }, { payload: "retention", retention: 50 as never }, { payload: "region", region: "iad1" } as never, { payload: "dedupe", dedupeFor: "1h" } as never]
+  for (const [options, code] of [[{ idempotencyKey: "batch" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ region: "iad1" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ dedupeFor: "1h" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ retention: 50 }, "RUNTIME_DURATION_INVALID"]] as const) {
     expect(await queue.sendBatch(items, options as never)).toMatchObject([{ code }, undefined])
   }
   expect(sendBatch).not.toHaveBeenCalled()
   expect(await queue.sendBatch(items, { retention: "1h" })).toMatchObject([undefined, {
-    errors: [{ code: "RUNTIME_DURATION_INVALID", index: 1 }, { code: "QUEUE_OPERATION_UNSUPPORTED", index: 2 }],
+    errors: [{ code: "RUNTIME_DURATION_INVALID", index: 1 }, { code: "QUEUE_OPERATION_UNSUPPORTED", index: 2 }, { code: "QUEUE_OPERATION_UNSUPPORTED", index: 3 }],
     sent: [{ index: 0, messageId: "provider-id" }],
   }])
   expect(sendBatch).toHaveBeenCalledExactlyOnceWith("audit", [{ payload: "ok", idempotencyKey: "stable", retentionSeconds: 3600 }])
@@ -96,6 +96,10 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
         fix: expect.stringContaining(key === "delaySeconds" ? '{ delay: "60s" }' : '{ retention: "1h" }'),
       }, undefined])
     }
+  }
+  const window = { dedupeFor: "1h" }
+  for (const result of [await client.sendBatch([{ payload: {}, ...window } as never]), await client.sendBatch([{ payload: {} }], window as never)]) {
+    expect(result).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", why: expect.stringContaining("`dedupeFor`") }, undefined])
   }
   const item = { body: {}, transaction }
   const options = { delay: "1m", transaction }

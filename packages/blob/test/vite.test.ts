@@ -1109,6 +1109,63 @@ describe("hubBlob", () => {
     expect(handler).toContain("blob.store(storeName).serve(request, pathname, options)")
   })
 
+  it.each([undefined, "https://cdn.example.com/mount/"])("links to the mounted Blob route with public base %s", async (publicBaseUrl) => {
+    const { nitro } = await import("nitro/vite")
+    const root = await temporaryDirectory("vitehub-blob-mounted-url-")
+    await writeFile(join(root, "package.json"), "{}")
+    let close: (() => Promise<void>) | undefined
+    try {
+      await resolveViteConfig({
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          hubBlob({ driver: "fs", base: join(root, "files"), images: false, serve: { access: "public", route: "/assets", publicBaseUrl } }),
+          nitro({ baseURL: "/app/" }),
+          { name: "close-nitro", nitro: { setup(instance) { close = () => instance.close() } } },
+        ],
+        root,
+      }, "serve")
+
+      const artifactFile = join(root, "mounted.mjs")
+      await bundle({
+        bundle: true,
+        stdin: {
+          contents: [
+            "export { blob } from './.vitehub/nitro/blob/runtime.mjs'",
+            "export { default as handler } from './.vitehub/blob/serve-route.ts'",
+          ].join("\n"),
+          resolveDir: root,
+        },
+        alias: { "@vite-hub/blob": join(root, ".vitehub/nitro/blob/runtime.mjs"), "@vite-hub/blob/media": join(workspaceRoot, "packages/blob/src/media/variant.ts") },
+        format: "esm",
+        nodePaths: [join(workspaceRoot, "node_modules")],
+        outfile: artifactFile,
+        platform: "node",
+      })
+
+      const { blob, handler } = await import(pathToFileURL(artifactFile).href) as {
+        blob: import("../src/types.ts").BlobStorage
+        handler: { fetch: (request: Request) => Promise<Response> }
+      }
+      const [putError, object] = await blob.put("cover image.png", "cover")
+      expect(putError).toBeUndefined()
+      const [error, url] = await blob.url("cover image.png")
+      expect(error).toBeUndefined()
+      expect(url).toBe(`${publicBaseUrl ? "https://cdn.example.com/mount" : "/app"}/assets/cover%20image.png`)
+      expect(object?.url).toBe(url)
+      if (!publicBaseUrl) {
+        const app = new H3({ onRequest: event => installStandardContext(event) })
+        app.all("/app/assets/**", handler)
+        const response = await app.fetch(new Request(new URL(url!, "http://localhost")))
+        expect(response.status).toBe(200)
+        expect(await response.text()).toBe("cover")
+      }
+    }
+    finally {
+      await close?.()
+    }
+  })
+
   const serveCacheCases: Array<{ baseURL?: string, expectedCacheControl: string, headers?: Record<string, string>, name: string, requestRoute?: string, route?: string }> = [
     {
       expectedCacheControl: "public, max-age=0, s-maxage=0",
