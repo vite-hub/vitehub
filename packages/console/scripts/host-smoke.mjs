@@ -312,13 +312,16 @@ async function upgradeFromRelease(server) {
   let stopServer = await server.start({}, { from: release, volume })
   await server.sql(`INSERT INTO "user" ("created_at", "email", "email_verified", "id", "name", "updated_at") VALUES (${now}, '${id}@smoke.invalid', 1, '${id}', 'Smoke upgrade', ${now});`)
   await stopServer()
+  const upgradeOutputStart = output.length
   try {
     stopServer = await server.start({}, { volume })
   }
   catch (error) {
-    const logs = Buffer.concat(output.map(chunk => Buffer.from(chunk))).toString()
+    const logs = Buffer.concat(output.slice(upgradeOutputStart).map(chunk => Buffer.from(chunk))).toString()
     const hint = logs.includes("DATABASE_MIGRATION_DATA_LOSS") ? " The log shows DATABASE_MIGRATION_DATA_LOSS: a migration drops data and `migrateOnStart.allowDataLoss` does not approve it." : ""
-    return [`The image under test does not start on the data of ${release}: ${error.message}.${hint}`]
+    const message = `The image under test does not start on the data of ${release}: ${error.message}.${hint}`
+    printError(message)
+    return [message]
   }
   const failures = await runChecks([
     ["answers the health route on the data of the latest release", async (base) => {
@@ -350,7 +353,7 @@ if (!Object.hasOwn(hosts, host)) {
   process.exit(2)
 }
 
-let failures = []
+const failures = []
 try {
   print(`Console on ${host} at ${base}`)
   const server = await hosts[host]()
@@ -359,7 +362,7 @@ try {
     failures.push(...await upgradeFromRelease(server))
   }
   let stopServer = await server.start({})
-  failures = await smoke(base, print)
+  failures.push(...await smoke(base, print))
   failures.push(...await runChecks([githubSignIn(false)], [base], print))
   failures.push(...await runChecks(server.extra, [], print))
   const ctx = await seedOwner(server.sql)
