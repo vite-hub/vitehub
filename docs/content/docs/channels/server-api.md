@@ -314,6 +314,8 @@ Anyone can mention a public account. Set `replyTo: { dids }` and the adapter ref
 
 `receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once.
 
+A post without a mention facet is skipped before the adapter reads the Connection, so a Daemon can give it every firehose post. While the Connection has no account, firehose mentions are `ignored` too, and the adapter warns once with the fix: `vitehub connections set-key <name>`. After you set the key, the adapter can still ignore firehose mentions for up to 30 seconds. It does not replay the events it ignored.
+
 ```ts [server/daemons/firehose.ts] fragment
 await useChannel('bluesky').receive(event)
 ```
@@ -583,7 +585,7 @@ if (flags.send) {
 }
 ```
 
-Read `channel.capabilities` synchronously once `channel.capabilitiesLoaded` is `true`. Before that, the flags are placeholders, not a report of what the configured adapter supports.
+`channel.capabilities` reports flags on the first read if the default export is an object literal or a direct `defineChannel()` call with an object literal, and its adapter is a direct call to `webhook()`, `stripe()`, or `bluesky()`. If the build cannot tell which adapter the Channel uses, each flag is `false` with a reason until the Channel loads. `channel.capabilitiesLoaded` is `false` while the flags are that placeholder. `loadCapabilities()` loads the Channel and returns the adapter's flags.
 
 ### CHANNEL_PULL_FAILED
 

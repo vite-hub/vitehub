@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { defineDriverCapabilities, inspectCapabilities, unsupportedOperation } from "../src/capabilities.ts"
+import { defineDriverCapabilities, inspectCapabilities, unavailableCapabilities, unsupportedOperation } from "../src/capabilities.ts"
 import { toResponse } from "../src/response.ts"
 
 const capabilities = defineDriverCapabilities("vercel", { delay: { max: "7d" }, list: true, pause: false }, {
@@ -50,5 +50,18 @@ describe("unsupportedOperation()", () => {
     const response = toResponse(unsupportedOperation("RATE_LIMIT", capabilities, "pause"))
     expect(response.status).toBe(501)
     expect(await response.json()).toMatchObject({ code: "RATE_LIMIT_OPERATION_UNSUPPORTED" })
+  })
+})
+
+describe("unavailableCapabilities()", () => {
+  const placeholder = unavailableCapabilities({ backoffs: [], delay: { max: false }, list: false }, "Workflow is disabled.")
+
+  it("keeps the flags and gives each one the reason", () => {
+    expect(placeholder).toEqual({ backoffs: [], delay: { max: false }, list: false })
+    expect(inspectCapabilities(placeholder)?.reasons).toEqual({ backoffs: "Workflow is disabled.", delay: "Workflow is disabled.", list: "Workflow is disabled." })
+  })
+
+  it("feeds the unsupported error with the reason", () => {
+    expect(unsupportedOperation("WORKFLOW", placeholder, "list").data.reason).toBe("Workflow is disabled.")
   })
 })
