@@ -77,6 +77,7 @@
     "test": "vp run --cache -t @vite-hub/channels#build && vp test"
   },
   "dependencies": {
+    "@chat-adapter/telegram": "catalog:chat",
     "@vite-hub/runtime": "workspace:*",
     "@vite-hub/webhooks": "workspace:*",
     "chat": "catalog:chat",
@@ -87,7 +88,6 @@
     "@atproto/api": "^0.33.1",
     "@chat-adapter/discord": "catalog:chat",
     "@chat-adapter/teams": "catalog:chat",
-    "@chat-adapter/telegram": "catalog:chat",
     "@libsql/client": "catalog:database",
     "@types/node": "catalog:tooling",
     "@vite-hub/connections": "workspace:*",
@@ -104,7 +104,6 @@
   "peerDependencies": {
     "@chat-adapter/discord": "^4.45.0",
     "@chat-adapter/teams": "^4.45.0",
-    "@chat-adapter/telegram": "^4.45.0",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "vite": "catalog:vite-compat"
@@ -114,9 +113,6 @@
       "optional": true
     },
     "@chat-adapter/teams": {
-      "optional": true
-    },
-    "@chat-adapter/telegram": {
       "optional": true
     },
     "@vite-hub/connections": {

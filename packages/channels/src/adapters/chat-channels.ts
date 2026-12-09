@@ -1,7 +1,6 @@
 import type { TelegramAdapterConfig } from "@chat-adapter/telegram"
 import { isRecord } from "@vite-hub/internal/object"
 import { serverVariable } from "@vite-hub/webhooks/verify"
-import type { Adapter } from "chat"
 
 import { discordCapabilities, slackCapabilities, teamsCapabilities, telegramCapabilities } from "../capabilities.ts"
 import { channelEnvValue } from "../env/channel-env.ts"
@@ -23,6 +22,7 @@ import {
   withChatSend,
   type ChatChannelAdapter,
   type ChatConnectorAdapter,
+  type ChatPlatformAdapter,
   type DiscordAdapterOptions,
   type TeamsChatMessage,
   type TeamsConnectorAdapterOptions,
@@ -38,7 +38,7 @@ export interface ChatAdapterContext {}
 export type ChatAdapterValue<T> = T | ((context: ChatAdapterContext) => MaybePromise<T>) | { resolve: (context: ChatAdapterContext) => MaybePromise<T> }
 
 /** Your own Chat SDK adapter, or a function of the context that returns it. */
-export type ChatAdapterInput = ChatAdapterValue<Adapter>
+export type ChatAdapterInput = ChatAdapterValue<ChatPlatformAdapter>
 
 /** Options of the chat adapters that another package adds, such as `message` and `triggers` from `vite-hub/agent`. */
 export interface ChatAdapterExtensionOptions<TKind extends string, TData, TMethods, THistoryItem> {}

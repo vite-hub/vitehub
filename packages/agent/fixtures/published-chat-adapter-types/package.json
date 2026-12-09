@@ -4,7 +4,6 @@
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "dependencies": {
-    "@chat-adapter/telegram": "4.45.0",
     "@vite-hub/agent": "file:./vite-hub-agent-0.0.1.tgz",
     "@vite-hub/channels": "file:./vite-hub-channels-0.0.1.tgz",
     "@libsql/client": "0.18.0",
