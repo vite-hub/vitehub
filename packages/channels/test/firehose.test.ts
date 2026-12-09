@@ -130,6 +130,51 @@ describe("firehose()", () => {
     expect(dropping.closed()).toBe(2)
   })
 
+  it.each(["opening", "reading"])("reconnects after a synchronous failure while %s the adapter", async (phase) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const store = cursorStore()
+    const controller = new AbortController()
+    const opened: Array<string | undefined> = []
+    const close = vi.fn(async () => ({ done: true as const, value: undefined }))
+    const adapter = {
+      kind: "ticker",
+      firehose({ cursor }: ChannelFirehoseConnectOptions): AsyncIterable<ChannelFirehoseItem<Tick>> {
+        opened.push(cursor)
+        const first = opened.length === 1
+        if (first && phase === "opening") throw new Error("open failed")
+        let next = Number(cursor ?? 0)
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next() {
+                if (first && next === 1) throw new Error("read failed")
+                if (next === 3) return Promise.resolve({ done: true as const, value: undefined })
+                next++
+                return Promise.resolve({ done: false as const, value: { cursor: String(next), event: { n: next } } })
+              },
+              return: close,
+            }
+          },
+        }
+      },
+    }
+    const handled: number[] = []
+    const done = createChannel("ticks", defineChannel({ adapter }), { store }).firehose({
+      collections: ["ticks"],
+      batchSize: 1,
+      signal: controller.signal,
+      onEvents: (events) => {
+        handled.push(...events.map(event => event.n))
+        if (handled.length === 2) controller.abort()
+      },
+    })
+    const [outcome] = await Promise.all([done, vi.advanceTimersByTimeAsync(1_000)])
+    expect(outcome).toEqual([undefined, { channel: "ticks", cursor: "2" }])
+    expect(opened).toEqual([undefined, phase === "opening" ? undefined : "1"])
+    expect(handled).toEqual([1, 2])
+    expect(close).toHaveBeenCalledTimes(phase === "opening" ? 1 : 2)
+  })
+
   it("returns the handler failure even if closing the iterator fails", async () => {
     const store = cursorStore()
     const close = vi.fn(() => { throw new Error("socket close failed") })
@@ -261,5 +306,30 @@ describe("bluesky().firehose()", () => {
     const old = await connect("1 did:plc:alice/app.bsky.feed.post/a", "30m")
     await old.stop()
     expect(Date.now() * 1000 - Number(old.url.searchParams.get("cursor"))).toBeLessThanOrEqual(30 * 60 * 1_000_000 + 5_000_000)
+  })
+
+  it("closes the socket when a full-batch handler fails with another event queued", async () => {
+    FakeSocket.opened = []
+    vi.stubGlobal("WebSocket", FakeSocket)
+    const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe" })
+    const store = cursorStore()
+    const failure = Promise.withResolvers<void>()
+    const onEvents = vi.fn(() => failure.promise)
+    const done = createChannel("posts", defineChannel({ adapter }), { store }).firehose({
+      collections: ["app.bsky.feed.post"],
+      batchSize: 1,
+      onEvents,
+    })
+    await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1))
+    const socket = FakeSocket.opened[0]!
+    const at = Number(new URL(socket.url).searchParams.get("cursor"))
+    socket.emit(post(at + 1))
+    socket.emit(post(at + 2))
+    await vi.waitFor(() => expect(onEvents).toHaveBeenCalledExactlyOnceWith([post(at + 1)]))
+    failure.reject(new Error("database down"))
+
+    expect((await done)[0]?.code).toBe("CHANNEL_FIREHOSE_HANDLER_FAILED")
+    expect(socket.closed).toBe(true)
+    expect([...store.values.values()]).toEqual([String(at)])
   })
 })

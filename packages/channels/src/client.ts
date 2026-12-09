@@ -6,7 +6,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
 import type { ChannelCapabilities } from "./capabilities.ts"
-import type { ChannelAdapter, ChannelClient, ChannelClientFor, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelFirehoseOptions, ChannelFirehoseOutcome, ChannelHandler, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelAdapter, ChannelClient, ChannelClientFor, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelFirehoseItem, ChannelFirehoseOptions, ChannelFirehoseOutcome, ChannelHandler, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
 import { isReceiveData } from "./receive-data.ts"
 
@@ -396,7 +396,7 @@ export function createChannel(
         const connection = new AbortController()
         const close = () => connection.abort()
         signal.addEventListener("abort", close, { once: true })
-        const iterator = firehose.call(adapter, { collections, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
+        let iterator: AsyncIterator<ChannelFirehoseItem> | undefined
         let batch: Array<{ cursor: string, event: unknown }> = []
         const keep = async (next: string): Promise<ChannelFirehoseOutcome | undefined> => {
           try {
@@ -420,13 +420,22 @@ export function createChannel(
           }
           return await keep(last.cursor)
         }
-        const read = () => iterator.next().then(step => ({ step }), (error: unknown) => ({ error, step: undefined }))
+        const read = async () => {
+          try {
+            iterator ??= firehose.call(adapter, { collections, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
+            return { step: await iterator.next() }
+          }
+          catch (error) {
+            return { error, step: undefined }
+          }
+        }
         let dropped: unknown
         try {
           let next = read()
           let due: Promise<undefined> | undefined
-          for (;;) {
+          while (!signal.aborted) {
             const result = due ? await Promise.race([next, due]) : await next
+            if (signal.aborted) break
             if (result === undefined) {
               due = undefined
               const failed = await flush()
@@ -461,7 +470,7 @@ export function createChannel(
           signal.removeEventListener("abort", close)
           connection.abort()
           try {
-            await iterator.return?.()
+            await iterator?.return?.()
           }
           catch (cause) {
             console.warn(`[vitehub] Could not close the firehose iterator of Channel "${name}".`, cause)
