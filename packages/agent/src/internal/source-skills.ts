@@ -61,7 +61,7 @@ export function withSourceSkills(sources: Record<string, WorkspaceSourceInput>):
     if (result === sources) result = { ...sources }
     for (const root of sourceSkillRoots) {
       result[`${skillsKey}:${root}`] = {
-        source: skillDirectorySource(source, root),
+        source: skillDirectorySource(source, root, metadata.source.fingerprint),
         mount: [metadata.mountPath, root].filter(Boolean).join("/"),
         materialize: "startup",
         ...(metadata.cache ? { cache: metadata.cache } : {}),
@@ -71,11 +71,11 @@ export function withSourceSkills(sources: Record<string, WorkspaceSourceInput>):
   return result
 }
 
-function skillDirectorySource(source: WorkspaceSource, root: string): WorkspaceSource {
+function skillDirectorySource(source: WorkspaceSource, root: string, parentFingerprint: WorkspaceSource["fingerprint"]): WorkspaceSource {
   const prefix = `${root}/`
   return {
     name: source.name,
-    fingerprint: { source: source.fingerprint, root },
+    fingerprint: { source: source.fingerprint, root, parent: parentFingerprint },
     prepare: source.prepare ? ctx => source.prepare!(ctx) : undefined,
     resolveRevision: source.resolveRevision ? ctx => source.resolveRevision!(ctx) : undefined,
     async getKeys(ctx) {
