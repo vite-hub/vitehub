@@ -218,6 +218,10 @@ class MemoryWorkspaceStore implements WorkspaceStore {
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
+    if (value === undefined) {
+      this.#meta.delete(key)
+      return
+    }
     try {
       this.#meta.set(key, structuredClone(value))
     }

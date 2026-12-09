@@ -11,7 +11,7 @@ import { z } from "zod"
 
 import { isWorkspaceConflict, registerWorkspacePlugin } from "@vite-hub/workspace"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
 
@@ -19,6 +19,7 @@ import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { file as blobFile, image as blobImage } from "@vite-hub/blob"
 import { documents, optional, singleton } from "../src/collections.ts"
+import { editMarkdownFile } from "../src/frontmatter.ts"
 import { defineContent, file, image, renderContentHtml, seo } from "../src/index.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -112,6 +113,72 @@ describe("document collections", { timeout: 30_000 }, () => {
     const head = await history.head({ ref: "draft" })
     await history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "notes/later.md": "---\n---\nIntro\n---\nMore\n" } } })
     expect((await notes.get("later", { ref: "draft" }))!.body).toBe("Intro\n---\nMore\n")
+  })
+
+  it("keeps the untouched frontmatter lines of a hand-written file on save", async () => {
+    const { posts, workspace } = await setup()
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    const text = "---\n# Written by hand\ndate: 2026-10-14\ntitle: 'Hello'\ntags: [vue, \"nuxt\"]\n---\n\nFirst post.\n"
+    await history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/hello.md": text } } })
+    const data = { date: "2026-10-14", title: "Hello world", tags: ["vue", "nuxt"] }
+    const saved = await posts.save("hello", { data, body: "First post.\n" })
+    expect((await posts.raw("hello", { ref: "draft" }))!.text).toBe(text.replace("title: 'Hello'", "title: 'Hello world'"))
+    expect((await posts.save("hello", { data, body: "First post.\n" })).digest).toBe(saved.digest)
+    const read = (await posts.get("hello", { ref: "draft" }))!
+    expect(read.data.date).toBeInstanceOf(Date)
+    await posts.save("hello", { data: { ...read.data, summary: "Short", tags: [] }, body: read.body }, { ifDigest: read.digest })
+    expect((await posts.raw("hello", { ref: "draft" }))!.text).toBe("---\n# Written by hand\ndate: 2026-10-14\ntitle: 'Hello world'\ntags: []\nsummary: Short\n---\n\nFirst post.\n")
+  })
+
+  it("keeps the canonical render of a data file on save", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { authors: documents({ path: "authors/*.yaml", fields: { name: z.string(), role: optional(v.string()) } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    await history.commit({ ref: "draft", ifHead: null, changes: { put: { "authors/ada.yaml": "# Written by hand\nrole: 'Founder'\nname: Ada\n" } } })
+    await content.collection("authors").save("ada", { data: { name: "Ada Lovelace", role: "Founder" } })
+    expect((await content.collection("authors").raw("ada", { ref: "draft" }))!.text).toBe("name: Ada Lovelace\nrole: Founder\n")
+  })
+
+  it.each(["\nBody\n", "\n\nBody\n", ""])("keeps the Markdown separator on save (%j)", async (suffix) => {
+    const { posts, workspace } = await setup()
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    const text = `---\ntitle: 'Old'\ndate: 2026-10-14\ntags: []\n---  ${suffix}`
+    await history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/separator.md": text } } })
+    const read = (await posts.get("separator", { ref: "draft" }))!
+    expect((await posts.save("separator", { data: read.data, body: read.body })).digest).toBe(read.digest)
+    await posts.save("separator", { data: { ...read.data, title: "New" }, body: read.body })
+    expect((await posts.raw("separator", { ref: "draft" }))!.text).toBe(text.replace("'Old'", "'New'"))
+  })
+
+  it.each([
+    { key: "count" as const, data: { count: 2, tags: ["old"] }, expected: 2n },
+    { key: "tags" as const, data: { count: 1, tags: ["new"] }, expected: new Set(["new"]) },
+  ])("saves a changed field with a $key transform", async ({ key, data, expected }) => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { notes: documents({
+      path: "notes/*.md",
+      fields: { count: z.coerce.bigint(), tags: z.array(z.string()).transform(tags => new Set(tags)) },
+    }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const notes = content.collection("notes")
+    await notes.save("outputs", { data: { count: 1, tags: ["old"] } })
+    await notes.save("outputs", { data })
+    expect((await notes.get("outputs", { ref: "draft" }))!.data[key]).toEqual(expected)
+  })
+
+  it("saves the intended fields over YAML aliases", async () => {
+    const { posts, workspace } = await setup()
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    const text = "---\ntitle: &text Old\nsummary: *text\ndate: 2026-10-14\n---\nBody\n"
+    await history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/aliases.md": text } } })
+    const saved = await posts.save("aliases", { data: { title: "New", summary: "Old", date: "2026-10-14" }, body: "Body\n" })
+    expect((await posts.get("aliases", { ref: "draft" }))!.data).toEqual(saved.data)
+    expect(saved.data.summary).toBe("Old")
+  })
+
+  it("renders a replacement for Markdown with an unresolved YAML alias", () => {
+    expect(editMarkdownFile("---\ntitle: *missing\n---\n", { title: "New" }, "")).toBe("---\ntitle: New\n---\n")
   })
 
   it("renders a body that starts with --- with only the author's thematic break", async () => {

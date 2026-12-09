@@ -43,6 +43,9 @@ describe("queue operations", () => {
       { invoke: undefined, kind: "read", name: "queue.jobs-show", section: "queues" },
       { invoke: true, kind: "write", name: "queue.jobs-retry", section: "queues" },
       { invoke: undefined, kind: "destructive", name: "queue.jobs-clear", section: "queues" },
+      { invoke: undefined, kind: "read", name: "queue.outbox-list", section: "queues" },
+      { invoke: true, kind: "write", name: "queue.outbox-sweep", section: "queues" },
+      { invoke: true, kind: "write", name: "queue.outbox-retry", section: "queues" },
     ])
   })
 
@@ -54,6 +57,9 @@ describe("queue operations", () => {
       { command: "jobs get", namespace: "queue" },
       { command: "jobs retry", namespace: "queue" },
       { command: "jobs clear", namespace: "queue" },
+      { command: "outbox list", namespace: "queue" },
+      { command: "outbox sweep", namespace: "queue" },
+      { command: "outbox retry", namespace: "queue" },
     ])
   })
 

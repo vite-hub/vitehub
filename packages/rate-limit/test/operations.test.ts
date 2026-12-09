@@ -11,7 +11,7 @@ import { rateLimitOperations } from "../src/operations.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
-const resetAt = Date.parse("2026-05-22T09:01:00.000Z")
+const resetAt = new Date("2026-05-22T09:01:00.000Z")
 const cloudflareReason = "The Cloudflare Rate Limiting binding of the cloudflare-binding driver exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location, so calls can pass the limit. Remove rateLimit.driver to count in the durable-object driver, which can."
 const registry = createOperationRegistry([{ operations: rateLimitOperations }])
 
@@ -40,14 +40,14 @@ describe("rate-limit operations", () => {
         counters: [{ limit: 5, remaining: 4, resetAt, used: 1, window: "1m", windowMs: 60_000 }],
         key: "192.0.2.10",
         name: "op-login",
-        provider: "memory",
+        driver: "memory",
         scope: "process",
         status: "known",
       },
     })
     expect(await call("rate-limit.peek", peek)).toMatchObject({ ok: true, value: { counters: [{ used: 1 }] } })
 
-    expect(await call("rate-limit.reset", peek)).toEqual({ ok: true, value: { key: "192.0.2.10", name: "op-login", provider: "memory", scope: "process", status: "reset" } })
+    expect(await call("rate-limit.reset", peek)).toEqual({ ok: true, value: { key: "192.0.2.10", name: "op-login", driver: "memory", scope: "process", status: "reset" } })
     expect(await call("rate-limit.peek", peek)).toMatchObject({ ok: true, value: { counters: [{ remaining: 5, used: 0 }] } })
   })
 
@@ -73,12 +73,12 @@ describe("rate-limit operations", () => {
         value: {
           counters: [{ limit: 5, remaining: 3, resetAt, used: 2, window: "1m", windowMs: 60_000 }],
           ...target,
-          provider: "durable-object",
+          driver: "durable-object",
           scope: "global",
           status: "known",
         },
       })
-      expect(await call("rate-limit.reset", target)).toEqual({ ok: true, value: { ...target, provider: "durable-object", scope: "global", status: "reset" } })
+      expect(await call("rate-limit.reset", target)).toEqual({ ok: true, value: { ...target, driver: "durable-object", scope: "global", status: "reset" } })
       expect(await call("rate-limit.peek", target)).toMatchObject({ ok: true, value: { counters: [], status: "known" } })
     })
   })
@@ -87,7 +87,7 @@ describe("rate-limit operations", () => {
     setRateLimitRuntimeConfig({ driver: "durable-object" })
     expect(await call("rate-limit.peek", { key: "192.0.2.1", name: "login" })).toMatchObject({
       ok: true,
-      value: { provider: "durable-object", reason: expect.stringContaining("VITEHUB_RATE_LIMIT"), status: "unavailable" },
+      value: { driver: "durable-object", reason: expect.stringContaining("VITEHUB_RATE_LIMIT"), status: "unavailable" },
     })
   })
 
@@ -96,7 +96,7 @@ describe("rate-limit operations", () => {
     for (const operation of ["rate-limit.peek", "rate-limit.reset"]) {
       expect(await call(operation, { key: "192.0.2.1", name: "login" })).toEqual({
         ok: true,
-        value: { key: "192.0.2.1", name: "login", provider: "cloudflare-binding", reason: cloudflareReason, status: "unsupported" },
+        value: { key: "192.0.2.1", name: "login", driver: "cloudflare-binding", reason: cloudflareReason, status: "unsupported" },
       })
     }
   })
