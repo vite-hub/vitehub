@@ -1,3 +1,4 @@
+import { invariant } from "@vite-hub/internal/invariant"
 import { isRecord } from "@vite-hub/internal/object"
 import { leaseTable } from "@vite-hub/runtime"
 import { sql } from "drizzle-orm"
@@ -67,11 +68,23 @@ function toColumns(patch: DaemonRecordPatch): Map<string, string | number | null
 
 const numericColumns = new Set(["started_at", "heartbeat_at", "restarts", "last_error_at", "restart_requested_at"])
 
+export interface DatabaseDaemonStoreOptions {
+  /**
+   * Throws unless `tx` is an open transaction of `db`. With it, `state.set(value, { transaction: tx })` writes in `tx`.
+   * The generated plugin passes `joinTransaction` of `@vite-hub/database`.
+   */
+  joinTransaction?: (db: object, tx: unknown) => void
+}
+
+function isDaemonDatabase(value: unknown): value is DaemonDatabase {
+  return isRecord(value) && (typeof value.execute === "function" || typeof value.all === "function")
+}
+
 /**
  * Daemon records in the `vitehub_daemons` table of a Drizzle database, on Postgres and SQLite. Each write is one
  * upsert of the changed columns, so a restart request from another server does not overwrite the holder's heartbeat.
  */
-export function createDatabaseDaemonStore(database: () => DaemonDatabase): DaemonStore {
+export function createDatabaseDaemonStore(database: () => DaemonDatabase, options: DatabaseDaemonStoreOptions = {}): DaemonStore {
   let ready: Promise<void> | undefined
   function open(): Promise<DaemonDatabase> {
     const db = database()
@@ -83,10 +96,10 @@ export function createDatabaseDaemonStore(database: () => DaemonDatabase): Daemo
     })
     return ready.then(() => db)
   }
-  async function write(name: string, patch: DaemonRecordPatch, lease?: LeaseRecord): Promise<boolean> {
+  async function write(name: string, patch: DaemonRecordPatch, lease?: LeaseRecord, tx?: DaemonDatabase): Promise<boolean> {
     const changed = toColumns(patch)
     if (!changed.size) return true
-    const db = await open()
+    const db = tx ?? await open()
     const inserted = new Map<string, string | number | null>([["status", "stopped"], ["restarts", 0], ...changed])
     const names = sql.raw(["name", ...inserted.keys()].join(", "))
     const values = sql.join([sql`cast(${name} as text)`, ...Array.from(inserted, ([column, value]) => {
@@ -102,14 +115,29 @@ export function createDatabaseDaemonStore(database: () => DaemonDatabase): Daemo
     const written = await rows(db, sql`${lock} insert into ${sql.raw(daemonTable)} (${names}) ${source} on conflict (name) do update set ${updates} returning name`)
     return written.length !== 0
   }
+  async function read(name: string): Promise<DaemonRecord | undefined> {
+    const [row] = await rows(await open(), sql`select * from ${sql.raw(daemonTable)} where name = ${name}`)
+    return row ? toRecord(row) : undefined
+  }
+  const { joinTransaction } = options
   return {
-    async read(name) {
-      const [row] = await rows(await open(), sql`select * from ${sql.raw(daemonTable)} where name = ${name}`)
-      return row ? toRecord(row) : undefined
-    },
+    read,
     async write(name, patch) {
       await write(name, patch)
     },
-    writeHeld: write,
+    writeHeld: (name, patch, lease) => write(name, patch, lease),
+    ...joinTransaction && {
+      inTransaction(tx) {
+        joinTransaction(database(), tx)
+        invariant(isDaemonDatabase(tx), "a transaction of a Drizzle database runs SQL with execute() or all()")
+        return {
+          read,
+          async write(name, patch) {
+            await write(name, patch, undefined, tx)
+          },
+          writeHeld: (name, patch, lease) => write(name, patch, lease, tx),
+        }
+      },
+    },
   }
 }

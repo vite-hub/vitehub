@@ -129,16 +129,21 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   let stopping = false
   let restartSeenAt = 0
 
-  async function writeHeld(patch: Parameters<DaemonStore["write"]>[1]): Promise<boolean> {
+  async function writeHeld(patch: Parameters<DaemonStore["write"]>[1], target = store): Promise<boolean> {
     const lease = loop?.current()
     if (!lease) return false
-    if (store.writeHeld) return await store.writeHeld(name, patch, lease)
-    await store.write(name, patch)
+    if (target.writeHeld) return await target.writeHeld(name, patch, lease)
+    await target.write(name, patch)
     return true
   }
 
   async function write(patch: Parameters<DaemonStore["write"]>[1]): Promise<void> {
     if (active) await writeHeld(patch).catch(report)
+  }
+
+  function storeIn(transaction: unknown): DaemonStore {
+    if (!store.inTransaction) throw daemonErrors.DAEMON_STATE_TRANSACTION_UNSUPPORTED({ name })
+    return store.inTransaction(transaction)
   }
 
   function stateOf(current: Attempt): DaemonState<unknown> {
@@ -149,8 +154,9 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
         })
         return record?.state === undefined ? undefined : JSON.parse(record.state)
       },
-      async set(value) {
+      async set(value, options) {
         if (!current.acceptsState) throw daemonErrors.DAEMON_STATE_CLOSED({ name })
+        const target = options?.transaction === undefined ? store : storeIn(options.transaction)
         let text: string | undefined
         try {
           text = JSON.stringify(value)
@@ -161,7 +167,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
         if (text === undefined) throw daemonErrors.DAEMON_STATE_INVALID({ name })
         const bytes = Buffer.byteLength(text)
         if (bytes > daemonStateLimit) throw daemonErrors.DAEMON_STATE_TOO_LARGE({ name, bytes })
-        const written = await writeHeld({ state: text }).catch((cause: unknown) => {
+        const written = await writeHeld({ state: text }, target).catch((cause: unknown) => {
           throw daemonErrors.DAEMON_STORE_FAILED({ name, cause })
         })
         if (!written) throw daemonErrors.DAEMON_STATE_CLOSED({ name })

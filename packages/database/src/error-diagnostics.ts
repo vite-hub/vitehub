@@ -129,8 +129,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Call `afterCommit(tx, hook)` inside `db.transaction(async (tx) => ...)` of a ViteHub Database, with that `tx`. On Cloudflare D1, which has no interactive transaction, put the work in one `db.batch([...])`.",
     },
     DATABASE_AFTER_COMMIT_WRONG_DATABASE: {
-      why: "The transaction belongs to a different Database than the outbox. ViteHub saved nothing.",
-      fix: "Pass a transaction from the Database that owns this outbox.",
+      why: "The transaction belongs to another Database than the one that ViteHub writes to, such as the Database of the outbox or of Daemon state. ViteHub saved nothing.",
+      fix: "Pass a transaction of the Database that ViteHub writes to. The outbox and Daemon state use the Default Database.",
     },
     DATABASE_CHUNK_INVALID_COUNT: {
       why: ({ min, name, value }: { min: number, name: string, value: number }) => `chunkParameters() needs \`${name}\` to be an integer of ${min} or more, not ${value}.`,

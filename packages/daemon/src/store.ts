@@ -47,6 +47,8 @@ export interface DaemonStore {
   write(name: string, patch: DaemonRecordPatch): Promise<void>
   /** Writes only if the given Lease still owns the record. Returns false if ownership was lost. */
   writeHeld?(name: string, patch: DaemonRecordPatch, lease: LeaseRecord): Promise<boolean>
+  /** The store that writes in `tx`, a transaction of the Database of this store. Only a Database store has it. */
+  inTransaction?(tx: unknown): DaemonStore
 }
 
 export function applyDaemonPatch(record: DaemonRecord | undefined, patch: DaemonRecordPatch): DaemonRecord {

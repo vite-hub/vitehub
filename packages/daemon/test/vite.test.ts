@@ -117,7 +117,7 @@ describe("hubDaemon", () => {
     const source = readFileSync(generated, "utf8")
     expect(source).toContain("startDaemons(nitroApp, {")
     expect(source).toContain("\"reader\": daemon0")
-    expect(source).toContain("store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases()")
+    expect(source).toContain("store: createDatabaseDaemonStore(() => useDatabase().db, { joinTransaction }), leases: useLeases()")
     const inspector = plugin.vitehub.inspect()?.definitions?.[0]
     expect(inspector?.kind).toBe("daemon")
     expect(await inspector?.list()).toEqual([{ name: "reader", file: "server/daemons/reader.ts", source: "server-daemons", fields: [{ label: "Shutdown timeout", value: "25s" }, { label: "Memory", value: "512MB" }] }])

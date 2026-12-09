@@ -90,6 +90,8 @@ if (lease) {
 
 `afterCommit(tx, hook)` from `@vite-hub/database` runs `hook` after the outermost transaction of `tx` commits, and `await db.transaction()` resolves after the hooks. A rollback drops the hooks. A hook of a nested transaction runs when the outermost one commits. Outside an open ViteHub transaction it throws `DATABASE_AFTER_COMMIT_NO_TRANSACTION` or `DATABASE_TRANSACTION_ENDED`. A failed hook does not undo the commit: the call logs the error and does not reject.
 
+`joinTransaction(db, tx)` throws unless `tx` is an open transaction of `db`, or one nested in it: `DATABASE_AFTER_COMMIT_NO_TRANSACTION`, `DATABASE_TRANSACTION_ENDED`, or `DATABASE_AFTER_COMMIT_WRONG_DATABASE`. A primitive that writes in the transaction of the caller, such as Daemon state, calls it first.
+
 `useOutbox()` from `@vite-hub/database` is the transactional outbox of the Default Database, in the table `vitehub_outbox`, which the first call creates. Queue uses it for `send(payload, { transaction: tx })` on drivers that keep jobs outside the Database. See the Queue README. You do not need to call it.
 
 ## Vite Integration

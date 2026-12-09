@@ -8,7 +8,7 @@ import postgres from "postgres"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import { afterAll, describe, expect, it } from "vitest"
 
-import { afterCommit } from "../src/runtime/after-commit.ts"
+import { afterCommit, joinTransaction } from "../src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { createLibsqlDrizzle } from "../src/runtime/libsql-drizzle.ts"
 import { createOutbox, defaultOutboxMaxAttempts } from "../src/runtime/outbox.ts"
@@ -99,6 +99,17 @@ describe.each(databases)("afterCommit on %s", (_, open) => {
     let kept: object | undefined
     await db.transaction(async (tx) => { kept = tx })
     expect(() => afterCommit(kept!, () => {})).toThrow(expect.objectContaining({ code: "DATABASE_TRANSACTION_ENDED" }))
+  })
+
+  it("joins an open transaction of its Database only", async () => {
+    const db = await open()
+    const other = sqlite()
+    await db.transaction(async (tx) => {
+      expect(() => joinTransaction(db, tx)).not.toThrow()
+      await tx.transaction(async nested => expect(() => joinTransaction(db, nested)).not.toThrow())
+      expect(() => joinTransaction(other, tx)).toThrow(expect.objectContaining({ code: "DATABASE_AFTER_COMMIT_WRONG_DATABASE" }))
+    })
+    expect(() => joinTransaction(db, db)).toThrow(expect.objectContaining({ code: "DATABASE_AFTER_COMMIT_NO_TRANSACTION" }))
   })
 })
 

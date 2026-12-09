@@ -2370,6 +2370,9 @@ importers:
         specifier: catalog:runtime
         version: 1.5.0(typescript@6.0.3)
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: catalog:database
+        version: 0.5.17
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.2

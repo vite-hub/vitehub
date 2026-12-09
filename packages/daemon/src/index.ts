@@ -10,8 +10,19 @@ export { daemonErrors }
 export interface DaemonState<State> {
   /** The value that `set()` stored last, or `undefined` before the first `set()`. */
   get(): Promise<State | undefined>
-  /** Stores `value`. Resolves when the value is stored. */
-  set(value: State): Promise<void>
+  /**
+   * Stores `value`. Resolves when the value is stored. With `transaction`, it writes in that `tx` of `db.transaction()`
+   * on the Default Database, so the state commits or rolls back with the rows of the transaction.
+   */
+  set(value: State, options?: DaemonStateSetOptions): Promise<void>
+}
+
+export interface DaemonStateSetOptions {
+  /**
+   * The `tx` of a `db.transaction()` callback on the Default Database. It works only where Daemon state lives in that
+   * Database; elsewhere `set()` throws `DAEMON_STATE_TRANSACTION_UNSUPPORTED`.
+   */
+  transaction?: unknown
 }
 
 /** What `run()` gets. */

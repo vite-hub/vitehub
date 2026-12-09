@@ -3,7 +3,7 @@ import { createOutbox } from "./runtime/outbox.ts"
 
 import type { Outbox } from "./runtime/outbox.ts"
 
-export { afterCommit } from "./runtime/after-commit.ts"
+export { afterCommit, joinTransaction } from "./runtime/after-commit.ts"
 export type { Outbox, OutboxClaimOptions, OutboxEntry, OutboxListFilter, OutboxMessage, OutboxSettleOptions } from "./runtime/outbox.ts"
 
 const outboxes = new WeakMap<object, Outbox>()
