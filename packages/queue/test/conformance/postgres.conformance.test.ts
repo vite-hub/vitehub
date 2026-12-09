@@ -18,7 +18,7 @@ const db = url ? createPostgresDatabase(definition, { binding: "DB" }) : undefin
 describe.skipIf(!db)("postgres", () => {
   const database = db!
   defineQueueConformanceSuite({
-    behavior: { enqueuedAt: true, stableId: true },
+    behavior: { enqueuedAt: true, repeatedKey: "duplicate", stableId: true },
     capabilities: postgresQueueCapabilities,
     async deliver() {},
     name: "postgres",

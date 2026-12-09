@@ -28,8 +28,8 @@ export type BuiltInChannelEnv = {
 
 export const builtInChannelEnv: BuiltInChannelEnv = {
   discord: {
-    applicationId: { names: ["DISCORD_APPLICATION_ID"], requiredUnless: ["adapter", "adapter.applicationId"], description: "Discord application ID of the bot." },
-    botToken: { names: ["DISCORD_BOT_TOKEN"], requiredUnless: ["adapter", "adapter.botToken"], secret: true, description: "Discord bot token that reads and sends messages as the bot." },
+    applicationId: { names: ["DISCORD_APPLICATION_ID"], description: "Discord application ID of the bot." },
+    botToken: { names: ["DISCORD_BOT_TOKEN"], secret: true, description: "Discord bot token that reads and sends messages; without it, the Channel is off." },
     publicKey: { names: ["DISCORD_PUBLIC_KEY"], secret: true, description: "Discord public key required to verify HTTP interaction requests, but not Gateway messages." },
   },
   github: forgeEnv.github,
