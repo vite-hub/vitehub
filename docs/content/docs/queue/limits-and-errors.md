@@ -46,6 +46,8 @@ export default defineEventHandler(async (event) => {
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
+`stage()` and transactional sends that use the outbox return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that cannot round-trip as JSON or for the Cloudflare `bytes` and `v8` content types.
+
 `JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`. It drops `cause` and `stack`, because provider errors can hold credentials or private data. Log `cause` only on the server.
 
 Config errors throw instead, such as an unknown queue name or a missing Cloudflare binding. The code or the deployment must change, so a retry cannot help. A handle from `useQueue()` throws them from its first `send()` or `sendBatch()`. `useQueue(name).defer()` returns nothing: it logs a failure and passes it to `onDispatchError`.

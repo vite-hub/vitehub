@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
 import { defineQueue } from "../src/definition.ts"
+import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
 import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeOutbox, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { namedQueueHandle, useQueueOutbox } from "../src/runtime/client.ts"
@@ -135,6 +136,34 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
     await db.transaction(async (tx) => {
       expect(await audit.send({}, { contentType: "json", transaction: tx })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
     })
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+  })
+
+  it("rejects a transaction from another Database before writing", async () => {
+    const billing = new PGlite()
+    try {
+      const named = tracked(drizzlePglite({ client: billing }))
+      const outbox = createOutbox(named)
+      await outbox.list()
+      await named.transaction(async (tx) => {
+        expect(await audit.send({}, { transaction: tx })).toMatchObject([{ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") }, undefined])
+      })
+      expect(await outbox.list()).toEqual([])
+      expect(send).not.toHaveBeenCalled()
+    }
+    finally {
+      await billing.close()
+    }
+  })
+
+  it("rejects Cloudflare binary and v8 payloads on both outbox paths", async () => {
+    setQueueRuntimeConfig({ driver: "cloudflare" }, async () => createCloudflareQueueClient({ binding: { send: vi.fn(), sendBatch: vi.fn() }, driver: "cloudflare" }))
+    for (const [contentType, payload] of [["bytes", new Uint8Array([1, 2])], ["v8", new Map([["key", 1]])], ["json", { value: undefined }]] as const) {
+      await db.transaction(async (tx) => {
+        expect(await audit.send(payload, { contentType, transaction: tx })).toMatchObject([{ code: "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" }, undefined])
+      })
+      expect(await audit.stage(payload, { contentType })).toMatchObject([{ code: "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" }, undefined])
+    }
     expect(await useQueueOutbox().list()).toEqual([undefined, []])
   })
 })

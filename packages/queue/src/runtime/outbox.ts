@@ -9,7 +9,7 @@
  * driver, so a driver with `capabilities.idempotency` drops a second copy. After 10 failed sends a job is `failed`
  * until `retry()`.
  */
-import { isRecord } from "@vite-hub/internal/object"
+import { isPlainRecord, isRecord } from "@vite-hub/internal/object"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import { toResultError } from "@vite-hub/runtime"
 
@@ -34,12 +34,45 @@ let lastSweep = 0
 function transactionError(error: unknown): ResultError<"QUEUE_TRANSACTION_DATABASE_MISMATCH"> | undefined {
   const code = isRecord(error) ? error.code : undefined
   if (code === "DATABASE_AFTER_COMMIT_NO_TRANSACTION") return toResultError(queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" }))
+  if (code === "DATABASE_AFTER_COMMIT_WRONG_DATABASE") return toResultError(queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" }))
   if (code === "DATABASE_TRANSACTION_ENDED") return toResultError(queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "scope" }))
 }
 
-function outboxMessage(name: string, payload: unknown, options: QueueEnqueueOptions): Result<QueueOutboxMessage, "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
+function isJsonPayload(value: unknown, ancestors: Set<object>): boolean {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true
+  if (typeof value === "number") return Number.isFinite(value) && !Object.is(value, -0)
+  const array = Array.isArray(value)
+  if (!array && !isPlainRecord(value)) return false
+  if (ancestors.has(value)) return false
+  ancestors.add(value)
+  try {
+    const keys = Reflect.ownKeys(value)
+    if (array && (keys.length !== value.length + 1 || typeof Reflect.get(value, "toJSON") === "function")) return false
+    return keys.every((key) => {
+      if (array && key === "length") return true
+      if (typeof key !== "string" || (array && (String(Number(key)) !== key || !Number.isInteger(Number(key)) || Number(key) < 0 || Number(key) >= value.length))) return false
+      const property = Object.getOwnPropertyDescriptor(value, key)
+      return property?.enumerable === true && "value" in property && isJsonPayload(property.value, ancestors)
+    })
+  }
+  finally {
+    ancestors.delete(value)
+  }
+}
+
+function outboxMessage(name: string, payload: unknown, options: QueueEnqueueOptions): Result<QueueOutboxMessage, "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
   const [timeError, times] = readQueueTimes(options)
   if (timeError) return [timeError, undefined]
+  const invalid = () => toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED())
+  if (options.contentType === "bytes" || options.contentType === "v8") return [invalid(), undefined]
+  let snapshot: unknown
+  try {
+    if (!isJsonPayload(payload, new Set())) return [invalid(), undefined]
+    snapshot = JSON.parse(JSON.stringify(payload))
+  }
+  catch {
+    return [invalid(), undefined]
+  }
   const stored = {
     ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
     ...(times.delaySeconds ? { deliverAt: Date.now() + times.delaySeconds * 1000 } : {}),
@@ -49,7 +82,7 @@ function outboxMessage(name: string, payload: unknown, options: QueueEnqueueOpti
   return [undefined, {
     ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
     ...(Object.keys(stored).length ? { options: stored } : {}),
-    payload,
+    payload: snapshot,
     topic: name,
   }]
 }
@@ -67,7 +100,7 @@ function sendOptions(entry: QueueOutboxEntry, capabilities: QueueCapabilities, n
   }
 }
 
-async function sendEntry(store: QueueOutboxStore, sender: QueueOutboxSender, entry: QueueOutboxEntry): Promise<QueueOutboxEntry["state"]> {
+async function sendEntry(store: QueueOutboxStore, sender: QueueOutboxSender, entry: QueueOutboxEntry): Promise<QueueOutboxEntry["state"] | undefined> {
   let error: string | undefined
   try {
     const [sendError] = await (await sender.client(entry.topic)).send(entry.payload, sendOptions(entry, sender.capabilities(), Date.now()))
@@ -93,7 +126,10 @@ async function sendAfterCommit(store: QueueOutboxStore, sender: QueueOutboxSende
 export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOutboxSender, limit = 50): Promise<QueueOutboxSweepResult> {
   lastSweep = Date.now()
   const result: QueueOutboxSweepResult = { failed: 0, pending: 0, pruned: 0, sent: 0 }
-  for (const entry of await store.claim({ limit })) result[await sendEntry(store, sender, entry)]++
+  for (const entry of await store.claim({ limit })) {
+    const state = await sendEntry(store, sender, entry)
+    if (state) result[state]++
+  }
   result.pruned = await store.prune(Date.now() - sentRetentionMs)
   return result
 }

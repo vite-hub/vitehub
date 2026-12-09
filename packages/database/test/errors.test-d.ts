@@ -13,6 +13,7 @@ describe("Database error types", () => {
   it("keeps one closed set of named codes", () => {
     expectTypeOf<DatabaseCatalogCode>().toEqualTypeOf<
       | "DATABASE_AFTER_COMMIT_NO_TRANSACTION"
+      | "DATABASE_AFTER_COMMIT_WRONG_DATABASE"
       | "DATABASE_BINDING_CONFLICT"
       | "DATABASE_CHUNK_INVALID_COUNT"
       | "DATABASE_CHUNK_VALUE_TOO_LARGE"

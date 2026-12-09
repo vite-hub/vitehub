@@ -22,6 +22,12 @@ interface TransactionState {
 }
 
 const stateKey: unique symbol = Symbol.for("vitehub.database.after-commit")
+export const transactionDatabaseKey: unique symbol = Symbol.for("vitehub.database.transaction-database")
+
+export function transactionDatabase(db: object): object {
+  const instance: unknown = Reflect.get(db, transactionDatabaseKey)
+  return typeof instance === "object" && instance !== null ? instance : db
+}
 
 function readState(value: unknown): TransactionState | undefined {
   const state: unknown = value !== null && (typeof value === "object" || typeof value === "function") ? Reflect.get(value, stateKey) : undefined
@@ -79,13 +85,14 @@ async function runHooks(hooks: readonly CommitHook[]): Promise<void> {
  * which it calls with the `tx` of the callback before user code runs. A nested transaction hands its hooks to its
  * parent when it commits. The outermost one runs them after its commit.
  */
-export async function runTransactionWithCommitHooks<T>(owner: TransactionOwner, run: (mark: (tx: TransactionOwner) => void) => Promise<T>): Promise<T> {
+export async function runTransactionWithCommitHooks<T>(owner: TransactionOwner, run: (mark: (tx: TransactionOwner) => CommitHook[]) => Promise<T>): Promise<T> {
   const parent = readState(owner)
-  const state: TransactionState = { hooks: [], open: true, root: parent?.root ?? owner }
+  const state: TransactionState = { hooks: [], open: true, root: parent?.root ?? transactionDatabase(owner) }
   let result: T
   try {
     result = await run((tx) => {
       Object.defineProperty(tx, stateKey, { configurable: true, value: state })
+      return state.hooks
     })
   }
   finally {

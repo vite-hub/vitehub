@@ -2,7 +2,7 @@ import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflar
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 
 import { resolveConfigValue } from "../config-value.ts"
-import { runBatchWithCommitHooks, withCommitHooks } from "./after-commit.ts"
+import { runBatchWithCommitHooks, transactionDatabaseKey, withCommitHooks } from "./after-commit.ts"
 import type { TransactionOwner } from "./after-commit.ts"
 import { d1DatabaseCapabilities, d1HttpDatabaseCapabilities, databaseCapabilitiesKey, libsqlDatabaseCapabilities, sqliteDatabaseCapabilities, unsupportedDatabaseOperation } from "./capabilities.ts"
 import { createCloudflareD1HttpResolver } from "./d1-http.ts"
@@ -172,6 +172,7 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
         if (!active.transaction) return async () => { throw unsupportedDatabaseOperation(active, "transaction") }
       }
       const instance = getDb()
+      if (prop === transactionDatabaseKey) return instance
       if (prop === "transaction") return commitTrackedTransaction(instance)
       if (prop === "batch") return (statements: readonly unknown[]) => runBatchWithCommitHooks(statements, () => Reflect.apply(Reflect.get(instance, "batch"), instance, [statements]))
       const value = instance[prop as keyof RuntimeDrizzleDatabase<TSchema, TRelations>]

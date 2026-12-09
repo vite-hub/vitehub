@@ -309,6 +309,7 @@ A job in the outbox is sent at least once:
 - After 10 failed sends the job is `failed`, and the sweep stops. `useQueueOutbox().retry(id)` or `vitehub queue outbox retry <id>` makes it pending again.
 - The outbox passes an idempotency key to the driver: the `idempotencyKey` of the send, or the outbox ID. Cloudflare, Vercel, Postgres, and local drop a second copy of a job. Netlify has no idempotency key, so a job sent again can run twice there.
 - A second send with the same `idempotencyKey` and queue returns the `outboxId` of the first job and saves nothing.
+- The outbox accepts only JSON values. Payloads that would change when stored as JSON and the Cloudflare `bytes` and `v8` content types return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` before the outbox saves the job.
 - The sweep runs after an outbox send, at most once a minute in each process. An app that sends few jobs can also run it from a Schedule:
 
 ```ts [server/schedules/queue-outbox.ts]
@@ -334,7 +335,7 @@ if (error) throw error
 await db.batch([db.insert(schema.orders).values({ id: orderId, status: 'paid' }), staged.statement])
 ```
 
-The job is sent after the batch commits. `stage()` takes the options of `defer()`. `sendBatch()` and `defer()` reject `transaction` on every driver. `defer()` sends after the response, when the transaction has ended.
+The job is sent after the batch commits. `stage()` takes the options of `defer()`, subject to the same JSON limits as transactional `send()`. Its `outboxId` is provisional: if a row already has the same queue and idempotency key at commit, the existing row keeps its ID. `sendBatch()` and `defer()` reject `transaction` on every driver. `defer()` sends after the response, when the transaction has ended.
 
 ## Runtime helpers
 

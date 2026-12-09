@@ -105,6 +105,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The job is running now.",
       fix: "Wait for the attempt to end, then run `vitehub queue jobs get` for its state.",
     },
+    QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED: {
+      why: "The Queue outbox stores only JSON payloads and does not support `bytes` or `v8` content types. ViteHub saved nothing.",
+      fix: "Pass a JSON value to `stage()` or transactional `send()`. To send bytes or a v8 payload, use `send()` outside a transaction.",
+    },
     QUEUE_OUTBOX_UNAVAILABLE: {
       why: "The app has no Default Database, so it has no Queue outbox.",
       fix: "Add a Default Database to the app. Sends with `transaction` on a driver other than postgres keep their jobs in its outbox.",

@@ -1,7 +1,9 @@
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
+import { drizzle as drizzleNodePostgres } from "drizzle-orm/node-postgres"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
+import pg from "pg"
 import postgres from "postgres"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import { afterAll, describe, expect, it } from "vitest"
@@ -30,9 +32,11 @@ interface TestTransaction {
 const pglite = new PGlite()
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const server = url ? postgres(url, { onnotice: () => {} }) : undefined
+const pool = url ? new pg.Pool({ connectionString: url }) : undefined
 afterAll(async () => {
   await pglite.close()
   await server?.end()
+  await pool?.end()
 })
 
 function sqlite(): TestDatabase {
@@ -95,6 +99,25 @@ describe.each(databases)("afterCommit on %s", (_, open) => {
     let kept: object | undefined
     await db.transaction(async (tx) => { kept = tx })
     expect(() => afterCommit(kept!, () => {})).toThrow(expect.objectContaining({ code: "DATABASE_TRANSACTION_ENDED" }))
+  })
+})
+
+describe("caught statement error on node-postgres", () => {
+  it.skipIf(!pool)("does not run hooks when the database rolls back", async () => {
+    const raw = drizzleNodePostgres({ client: pool! })
+    trackPostgresTransactionScopes(raw, { checkForAbortedCommit: true })
+    const db = raw as unknown as TestDatabase
+    const run = await reset(db)
+    const ran: string[] = []
+    await expect(db.transaction(async (tx) => {
+      await tx.execute!(sql`INSERT INTO notes (title) VALUES ('before error')`)
+      afterCommit(tx, () => ran.push("rolled back"))
+      await expect(tx.execute!(sql`SELECT 1 / 0`)).rejects.toThrow()
+      return "caught"
+    })).resolves.toBe("caught")
+    const result = await run(sql`SELECT title FROM notes`)
+    expect(result).toMatchObject({ rows: [] })
+    expect(ran).toEqual([])
   })
 })
 
@@ -164,9 +187,14 @@ describe.each(databases)("outbox on %s", (_, open) => {
     const outbox = createOutbox(db as never)
     const { id } = await db.transaction(async tx => await outbox.stage(tx, { payload: "x", topic: "jobs" }, () => {}))
     const now = Date.now()
-    expect(await outbox.claim({ now })).toHaveLength(1)
+    const [expired] = await outbox.claim({ now })
+    expect(expired).toBeDefined()
     expect(await outbox.claim({ now: now + 299_000 })).toEqual([])
-    expect(await outbox.claim({ now: now + 300_000 })).toEqual([expect.objectContaining({ attempts: 2, id })])
+    const [current] = await outbox.claim({ now: now + 300_000 })
+    expect(current).toMatchObject({ attempts: 2, id })
+    expect(await outbox.settle(current!)).toBe("sent")
+    expect(await outbox.settle(expired!, { error: "stale failure" })).toBeUndefined()
+    expect(await outbox.list()).toEqual([expect.objectContaining({ id, state: "sent" })])
   })
 })
 

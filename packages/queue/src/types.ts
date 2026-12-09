@@ -431,6 +431,7 @@ export type QueueSendResult = {
  * batch item of the Default Database. The job is sent after the batch commits.
  */
 export interface QueueStagedJob {
+  /** Provisional ID. If this key already exists when the batch commits, the existing job keeps its ID. */
   outboxId: string
   statement: QueueBatchStatement
 }
@@ -454,6 +455,7 @@ export interface QueueOutboxEntry {
   /** `pending` waits for a send, `sent` is done, and `failed` used all its attempts. */
   state: "failed" | "pending" | "sent"
   attempts: number
+  claimedUntil?: number
   nextAttemptAt: number
   createdAt: number
   sentAt?: number
@@ -492,7 +494,7 @@ export interface QueueOutboxStore {
   stage: (tx: unknown, message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
   statement: (message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
   claim: (options?: { id?: string, limit?: number, now?: number }) => Promise<QueueOutboxEntry[]>
-  settle: (entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number }) => Promise<QueueOutboxEntry["state"]>
+  settle: (entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number }) => Promise<QueueOutboxEntry["state"] | undefined>
   list: (filter?: { limit?: number, state?: QueueOutboxEntry["state"], topic?: string }) => Promise<QueueOutboxEntry[]>
   retry: (id: string) => Promise<boolean>
   prune: (before: number) => Promise<number>
@@ -516,6 +518,7 @@ export type QueueErrorCode =
   | "QUEUE_DELAY_TOO_LONG"
   | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE"
   | "QUEUE_NETLIFY_SEND_REFUSED"
+  | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED"
   | "QUEUE_OPERATION_UNSUPPORTED"
   | "QUEUE_PAYLOAD_INVALID"
   | "QUEUE_PROVIDER_FAILED"
@@ -546,7 +549,7 @@ export interface LocalQueueSendBatchMessage<T = unknown> {
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown

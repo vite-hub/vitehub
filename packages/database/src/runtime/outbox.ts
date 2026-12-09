@@ -10,7 +10,7 @@
  */
 import { sql } from "drizzle-orm"
 
-import { afterBatchCommit, afterCommit, openTransactionRoot } from "./after-commit.ts"
+import { afterBatchCommit, afterCommit, openTransactionRoot, transactionDatabase } from "./after-commit.ts"
 import { queryRows } from "./idempotency.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -43,6 +43,8 @@ export interface OutboxEntry {
   state: "failed" | "pending" | "sent"
   /** Send attempts so far. */
   attempts: number
+  /** End of the current claim. Only that claim can settle the message. */
+  claimedUntil?: number
   /** When a pending message may be sent again. */
   nextAttemptAt: number
   createdAt: number
@@ -83,15 +85,15 @@ export interface Outbox {
    * message with the key, it saves nothing, runs nothing, and returns that message's id with `duplicate: true`.
    */
   stage: (tx: unknown, message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
-  /** A statement for `db.batch([...])` that saves `message`. `onCommit(id)` runs after the batch commits. */
+  /** Builds a batch statement and a provisional ID. A duplicate key keeps the existing row and discards this ID. */
   statement: (message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
   /**
    * Takes pending messages that are due for one sender and counts an attempt. A taken message stays with the sender for
    * five minutes: when its process dies, the next claim after that takes it again. With `id`, it takes that message only.
    */
   claim: (options?: OutboxClaimOptions) => Promise<OutboxEntry[]>
-  /** Records the send of a claimed message. A failed send waits 30 seconds, then twice as long each time, at most one hour. */
-  settle: (entry: OutboxEntry, options?: OutboxSettleOptions) => Promise<OutboxEntry["state"]>
+  /** Records the send if the claim still matches. Returns `undefined` if the claim was superseded. */
+  settle: (entry: OutboxEntry, options?: OutboxSettleOptions) => Promise<OutboxEntry["state"] | undefined>
   /** Messages, newest first. */
   list: (filter?: OutboxListFilter) => Promise<OutboxEntry[]>
   /** Makes a `failed` message pending again with new attempts. Returns `false` when no failed message has the id. */
@@ -144,6 +146,7 @@ function toEntry(row: Record<string, unknown>): OutboxEntry {
   const options = typeof row.options === "string" ? JSON.parse(row.options) as Record<string, unknown> : undefined
   return {
     attempts: toNumber(row.attempts),
+    ...(row.claimed_until == null ? {} : { claimedUntil: toNumber(row.claimed_until) }),
     createdAt: toNumber(row.created_at),
     id: String(row.id),
     idempotencyKey: String(row.idempotency_key),
@@ -194,6 +197,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
   return {
     async stage(tx, message, onCommit) {
       const root = openTransactionRoot(tx)
+      if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
       await createTableInTransaction(executor, root)
       const id = crypto.randomUUID()
@@ -224,13 +228,15 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return rows.map(toEntry).sort((first, second) => first.createdAt - second.createdAt)
     },
     async settle(entry, { error, maxAttempts = defaultOutboxMaxAttempts, now = Date.now() }: OutboxSettleOptions = {}) {
+      if (entry.claimedUntil === undefined) return
+      const claim = sql`id = ${entry.id} AND claimed_until = ${entry.claimedUntil} AND attempts = ${entry.attempts} AND state = 'pending'`
       if (error === undefined) {
-        await query(sql`UPDATE ${table} SET state = 'sent', sent_at = ${now}, claimed_until = NULL, last_error = NULL WHERE id = ${entry.id}`)
-        return "sent"
+        const rows = await query(sql`UPDATE ${table} SET state = 'sent', sent_at = ${now}, claimed_until = NULL, last_error = NULL WHERE ${claim} RETURNING id`)
+        return rows.length ? "sent" : undefined
       }
       const state = entry.attempts >= maxAttempts ? "failed" : "pending"
-      await query(sql`UPDATE ${table} SET state = ${state}, last_error = ${error}, claimed_until = NULL, next_attempt_at = ${now + backoff(entry.attempts)} WHERE id = ${entry.id}`)
-      return state
+      const rows = await query(sql`UPDATE ${table} SET state = ${state}, last_error = ${error}, claimed_until = NULL, next_attempt_at = ${now + backoff(entry.attempts)} WHERE ${claim} RETURNING id`)
+      return rows.length ? state : undefined
     },
     async list({ limit = 100, state, topic }: OutboxListFilter = {}) {
       const filters = [
