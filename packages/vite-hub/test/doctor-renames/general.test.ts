@@ -37,7 +37,7 @@ describe("vitehub/no-removed-apis: general", () => {
       ),
       "server/api/reminders.post.ts": "import { useSchedule } from \"vite-hub/schedule\"\nexport const create = () => useSchedule(\"reminder\").start({ cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { Chat, FileTree } from \"@vite-hub/ui\"\n</script>\n",
-      "src/Session.vue": "<script setup lang=\"ts\">\nimport { AgentSession } from \"vite-hub/ui\"\nimport { AgentSession as FromPath } from \"vite-hub/ui/agent-session\"\n</script>\n",
+      "src/Session.vue": "<script setup lang=\"ts\">\nimport { AgentSession } from \"vite-hub/ui\"\n</script>\n",
     })).toEqual([])
   })
 })

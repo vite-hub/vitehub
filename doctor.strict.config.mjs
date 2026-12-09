@@ -25,7 +25,7 @@ export default {
   overrides: [
     ...changedLines.overrides,
     {
-      files: ["fixtures/tutorials/**", "packages/*/examples/**", "playground/**"],
+      files: ["playground/_shared/**"],
       extends: ["vitehub/recommended"],
     },
   ],

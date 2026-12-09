@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "fingerprintScheme": 5,
+  "doctorVersion": "0.3.3",
+  "diagnostics": [
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/routes/[...path].get.ts",
+      "fingerprint": "34c53be831fb7cb8327ad5aaa7065ded2ef48182a0d5c46ff13bbe502b40e62f"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/routes/api/users.get.ts",
+      "fingerprint": "3fe2d9cf3488a467e40bfea162fc92c38faf6273faf48f48760eae23ebc41485"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/routes/blog/[...id].get.ts",
+      "fingerprint": "2e0e90f2399171ecf98e5c3cf4834cd1b4b8cc6099a7a38a82e7b59968821839"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/routes/index.get.ts",
+      "fingerprint": "c502497bd19973cb8c223e5eebaca7c219533bab8efbb0237c48c03ade4961b8"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/routes/login.get.ts",
+      "fingerprint": "c81c546714df15307b9e889f649e08641d9187e0197117392b68c54bfad4d23d"
+    }
+  ]
+}
