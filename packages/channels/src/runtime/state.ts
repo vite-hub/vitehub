@@ -26,7 +26,6 @@ interface RuntimeConfiguration {
 }
 
 const runtimeKey = Symbol.for("vitehub.channels.runtime.v1")
-const runtimeHolder = globalThis as typeof globalThis & { [runtimeKey]?: RuntimeConfiguration }
 let discovery: { configuration: RuntimeConfiguration, runtime: ChannelRuntime } | undefined
 
 const notLoaded = "The Channel has not loaded yet. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
@@ -52,15 +51,28 @@ const unloadedCapabilities: ChannelCapabilities = defineDriverCapabilities("unkn
  * replaces the store and the Queue of `receive()`. The override and its cache are shared across installed copies.
  */
 export function setChannelRuntimeRegistry(registry: ChannelDefinitionRegistry | undefined, loadAgentChannel?: AgentChannelLoader, options: CreateChannelOptions = {}): void {
-  runtimeHolder[runtimeKey] = registry ? { override: createRuntime(registry, loadAgentChannel, options) } : {}
+  const configuration: RuntimeConfiguration = registry ? { override: createRuntime(registry, loadAgentChannel, options) } : {}
+  Reflect.set(globalThis, runtimeKey, configuration)
 }
 
 function createRuntime(registry: ChannelDefinitionRegistry, agentChannel: AgentChannelLoader | undefined, options: CreateChannelOptions): ChannelRuntime {
   return { registry, agentChannel, options, channels: new Map(), loaded: new Map() }
 }
 
+function isRuntimeConfiguration(value: unknown): value is RuntimeConfiguration {
+  return isPlainObject(value) && (value.override === undefined || isPlainObject(value.override))
+}
+
+function runtimeConfiguration(): RuntimeConfiguration {
+  const value: unknown = Reflect.get(globalThis, runtimeKey)
+  if (isRuntimeConfiguration(value)) return value
+  const configuration: RuntimeConfiguration = {}
+  Reflect.set(globalThis, runtimeKey, configuration)
+  return configuration
+}
+
 function getRuntime(): ChannelRuntime {
-  const configuration = runtimeHolder[runtimeKey] ??= {}
+  const configuration = runtimeConfiguration()
   if (configuration.override) return configuration.override
   if (discovery?.configuration !== configuration) {
     discovery = {
