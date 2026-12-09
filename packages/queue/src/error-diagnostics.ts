@@ -59,11 +59,11 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_TRANSACTION_DATABASE_MISMATCH: {
       why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
-        database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
-        driver: "`transaction` is not a Drizzle transaction from a ViteHub Postgres Database on postgres.js or node-postgres. ViteHub sent nothing.",
+        database: "The transaction runs on another database than the Queue jobs table or the outbox of the Default Database. ViteHub sent nothing.",
+        driver: "`transaction` is not the `tx` of `db.transaction()` on a ViteHub Database. ViteHub sent nothing.",
         scope: "The transaction callback has already ended. ViteHub sent nothing.",
       }[reason]),
-      fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
+      fix: "Await the send inside `db.transaction()` on the Default Database and pass the callback's `tx` to the send. With the postgres driver, the transaction can also run on the database of `QUEUE_POSTGRES_URL`.",
     },
 
     // Provider cause errors.
@@ -112,6 +112,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_JOB_RUNNING: {
       why: "The job is running now.",
       fix: "Wait for the attempt to end, then run `vitehub queue jobs get` for its state.",
+    },
+    QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED: {
+      why: "The Queue outbox stores only JSON payloads and does not support `bytes` or `v8` content types. ViteHub saved nothing.",
+      fix: "Pass a JSON value to `stage()` or transactional `send()`. To send bytes or a v8 payload, use `send()` outside a transaction.",
+    },
+    QUEUE_OUTBOX_UNAVAILABLE: {
+      why: "The app has no Default Database, so it has no Queue outbox.",
+      fix: "Add a Default Database to the app. Sends with `transaction` on a driver other than postgres keep their jobs in its outbox.",
     },
 
     // Config errors.
