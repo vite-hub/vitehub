@@ -183,9 +183,10 @@ export function agentRuntimeModule(entry: AgentRuntimeModule): string {
 }
 export type ChannelsRuntimeModule = "server" | "server/internal"
 
-/** The absolute path of a Channels build entry that generated code imports, resolved the same way as `agentRuntimeModule()`. */
+/** Resolve generated imports from Agent's own Channels dependency, with a source fallback for unbuilt workspaces. */
 export function channelsRuntimeModule(entry: ChannelsRuntimeModule): string {
-  return ownModule(new URL("../../channels/package.json", import.meta.url).href, entry)
+  const resolved = fileURLToPath(import.meta.resolve(`@vite-hub/channels/${entry}`))
+  return existsSync(resolved) ? resolved : ownModule(import.meta.resolve("@vite-hub/channels/package.json"), entry)
 }
 const providerAgentWorkerStub = /\/runtime\/provider-agent-worker\.[jt]s$/
 const agentProcessHostDrainRoute = "/_vitehub/host/drain"
