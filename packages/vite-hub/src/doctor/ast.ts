@@ -116,6 +116,12 @@ export function objectProperty(node: unknown, name: string): AstNode | undefined
   return objectProperties(node).findLast(property => propertyName(property) === name)
 }
 
+export function objectPropertyPath(node: unknown, path: string): AstNode | undefined {
+  const [head = "", ...rest] = path.split(".")
+  const property = objectProperty(node, head)
+  return rest.length ? objectPropertyPath(unwrap(property?.value), rest.join(".")) : property
+}
+
 export function objectValue(node: unknown, name: string): unknown {
   return objectProperty(node, name)?.value
 }

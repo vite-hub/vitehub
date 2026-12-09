@@ -108,7 +108,7 @@ Pick Content to edit, publish, and query documents. Start with collections. Add 
   :::
 
   :::product-feature-item{title="Edit leases and scheduled posts" icon="i-lucide-timer" to="/docs/content/editing-together"}
-  Leases need SQLite, libSQL, or D1, not Postgres. `schedule()` needs Blob and Database, not GitHub.
+  Leases work on SQLite, libSQL, D1, and Postgres. `schedule()` needs Blob and Database, not GitHub.
   :::
 
   :::product-feature-item{title="SEO and terminal CLI" icon="i-lucide-terminal" to="/docs/content/seo"}
