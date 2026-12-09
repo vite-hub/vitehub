@@ -55,7 +55,6 @@
   "packages/agent/test/run-agent-discovered-workflow.test.ts": 1,
   "packages/agent/test/runtime.test.ts": 1,
   "packages/agent/test/schedule-colocated-skills.test.ts": 1,
-  "packages/agent/test/slack-send.test.ts": 1,
   "packages/agent/test/sqlite-state-provider.test.ts": 1,
   "packages/agent/test/sqlite-state-web-container.test.ts": 2,
   "packages/agent/test/state-lock.test.ts": 1,

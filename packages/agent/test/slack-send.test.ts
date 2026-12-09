@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { installChannelKV } from "@vite-hub/channels/server/internal"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ChatConnector } from "@vite-hub/channels/adapters"
 
@@ -8,9 +9,9 @@ declare global {
   }
 }
 
-const store = vi.hoisted(() => new Map<string, unknown>())
+const store = new Map<string, unknown>()
 
-const kvModule = vi.hoisted(() => ({
+const kvModule = {
   kv: {
     get: async (key: string) => [null, store.get(key) ?? null],
     set: async (key: string, value: unknown) => {
@@ -22,9 +23,7 @@ const kvModule = vi.hoisted(() => ({
       return [null, undefined]
     },
   },
-}))
-
-vi.mock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), importOptionalKV: async () => kvModule }))
+}
 
 function createAdapter() {
   let next = 100
@@ -50,6 +49,11 @@ const channel = "slack:C123"
 
 beforeEach(() => {
   store.clear()
+  installChannelKV(kvModule as never)
+})
+
+afterEach(() => {
+  installChannelKV(undefined)
 })
 
 async function setup() {
@@ -112,7 +116,7 @@ describe("slack() send", () => {
     ])
     expect(results[0]).toEqual(results[1])
     expect(adapter.postMessage).toHaveBeenCalledOnce()
-    expect([...store.keys()].every(key => key.startsWith("slack:messages:"))).toBe(true)
+    expect([...store.keys()]).toEqual([expect.stringMatching(/^slack:messages:/)])
   })
 
   it("replies under one root per thread key and edits and deletes through the root ts", async () => {
