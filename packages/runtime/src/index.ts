@@ -125,6 +125,7 @@ export {
   type ErrorHandle,
   type Result,
   type ResultError,
+  type RetryableError,
 } from "./result.ts"
 
 export type { ViteHubContext, ViteHubRuntime, ViteHubStandardProps } from "./standard-context.ts"

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { defineErrors, withRetryable } from "../src/index.ts"
 
@@ -16,7 +16,10 @@ describe("withRetryable", () => {
   })
 
   it("keeps retryable in the JSON form", () => {
-    expect(JSON.parse(JSON.stringify(withRetryable(errors.DEMO_FAILED(), false)))).toEqual({
+    const error = withRetryable(errors.DEMO_FAILED(), false)
+    expectTypeOf(error.toJSON().retryable).toEqualTypeOf<boolean>()
+    expectTypeOf(error.toJSON().code).toEqualTypeOf<"DEMO_FAILED">()
+    expect(JSON.parse(JSON.stringify(error))).toEqual({
       code: "DEMO_FAILED",
       docs: "https://vitehub.dev/docs/demo/diagnostics/demo_failed",
       fix: "Run it again.",
