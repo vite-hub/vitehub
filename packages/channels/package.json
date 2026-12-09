@@ -73,6 +73,7 @@
   },
   "dependencies": {
     "@vite-hub/runtime": "workspace:*",
+    "@vite-hub/webhooks": "workspace:*",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs"
   },

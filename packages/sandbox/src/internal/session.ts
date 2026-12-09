@@ -12,6 +12,7 @@ import type {
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 import { writeCommandInput } from "./command-input.ts";
 import { shellQuote } from "./shell-quote.ts";
+import { stdinUnsupported } from "./driver-capabilities.ts";
 
 export interface RuntimeProcess {
   readonly pid?: number;
@@ -298,7 +299,7 @@ export function createSandboxSession(
       };
 
       async function runWithInput(input: string | Uint8Array) {
-        if (!runtime.runWithInput) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+        if (!runtime.runWithInput) throw stdinUnsupported("runtime", "The runtime cannot forward stdin to exec().");
         return await runtime.runWithInput(commandOptions, typeof input === "string" ? new TextEncoder().encode(input) : input);
       }
     },
@@ -308,7 +309,7 @@ export function createSandboxSession(
 
 export async function collectProcessWithInput(process: RuntimeProcess, input: Uint8Array) {
   try {
-    if (!process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+    if (!process.stdin) throw stdinUnsupported("custom", "The process has no writable stdin.");
     const [stdout, stderr, { exitCode }] = await Promise.all([
       new Response(process.stdout).text(),
       new Response(process.stderr).text(),

@@ -34,7 +34,7 @@ const serviceFeatures = {
   blob: "blob",
   queue: "queue",
   rateLimit: "rateLimit",
-  sandbox: "sandboxTask",
+  sandbox: "sandbox",
 } as const satisfies Partial<Record<DeploymentService, FeatureId>>
 
 export type HostSelectedService = keyof typeof serviceFeatures

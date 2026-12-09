@@ -192,6 +192,8 @@ Concurrent `control.release()` calls wait for the same cleanup. If controller cl
 
 Use this adapter only when the process is allowed to start Chromium and isolate it according to the host's threat model. It uses a temporary browser profile and removes that profile when the session closes. ViteHub does not provide an untrusted-code sandbox around the browser process.
 
+To run a Browser Definition outside the built app, for example in `node --test`, call `createBrowser({ driver }).run(definition, input)`. `browser.open()` and `browser.content()` in the Definition use that driver. It returns `[error, result]`, and a throw from `run` becomes `BROWSER_RUN_FAILED` with the thrown value as `cause`. Only CDP drivers (`localBrowser()` and `cdpBrowser()`) can run a Definition.
+
 Low-level Cloudflare sessions can also transfer an exact provider session through an audience-bound live handoff reference. Open the session with `require: ["liveHandoff"]`. The receiver must claim the reference through the same `createBrowser()` client that created the session; references do not cross clients or processes. A handed-off session is not closed for the original caller. Treat the reference as a short-lived credential and close the claimed session when its work finishes.
 
 Handoff references expire after 60 seconds by default. Set `policy.handoffTtl` or pass `ttl` to `session.handoff()` to change this duration, as a string such as `"30s"`. The value must be greater than zero and no greater than 2,147,483,647 milliseconds, about 24 days, the runtime timer limit. A bare number fails with `RUNTIME_DURATION_INVALID`.

@@ -13,7 +13,7 @@ Find the symptom first, then the `code` that the failed call returned.
 
 | Symptom | Fix |
 | --- | --- |
-| A section is missing | Configure its primitive, such as `agent`, `kv`, `blob`, `database`, `rateLimit`, `workspace` or `sandboxTask`, in the same ViteHub configuration, and allow it in `authorize`. |
+| A section is missing | Configure its primitive, such as `agent`, `kv`, `blob`, `database`, `rateLimit`, `workspace` or `sandbox`, in the same ViteHub configuration, and allow it in `authorize`. |
 | A KV key list stops at 200 entries | Load the next page, or enter a key prefix. |
 | KV or Blob inspection returns a provider error | Give the deployed app credentials that can read the store. |
 | Agents has no sessions | Invoke a discovered Agent, and check that it uses the default or the app-wide `agent.invocations` journal. |

@@ -14055,11 +14055,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/cli/src/setup/status.ts",
-      "fingerprint": "ee896b5109b84ba9518f9ed317b205ffa21c4419c8655e18806c11c96f1be50a"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/cms/src/options.ts",
       "fingerprint": "5afdb7360cc4dcd3eeac7f67561d196bc17e20ca63059310dddafd48a4deb765"
     },
