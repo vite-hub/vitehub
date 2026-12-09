@@ -33,7 +33,11 @@ export type ForgeAdapterDefinitionOf<TKind extends ForgeChannelKind, TData, TMet
   ForgeAdapterDefinitions<TKind, TData, TMethods, TWorkspace> extends { definition: infer TDefinition } ? TDefinition : { readonly kind: TKind }
 
 /** The value that `github()`, `gitlab()` and `forgejo()` return. */
-export type ForgeChannelAdapter<TDefinition> = TDefinition & { readonly channelCapabilities: ChannelCapabilities }
+export interface ForgeChannelAdapter<TDefinition extends { readonly kind: ForgeChannelKind }> {
+  readonly kind: TDefinition["kind"]
+  readonly channelCapabilities: ChannelCapabilities
+  readonly "~channel"?: TDefinition
+}
 
 export interface GitHubChannelOptions<TData = unknown, TMethods = Record<never, never>, THistoryItem = unknown> extends GitHubAdapterExtensionOptions<TData, TMethods, THistoryItem> {}
 
