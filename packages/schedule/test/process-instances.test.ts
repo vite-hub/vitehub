@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { defineSchedule } from "../src/definition.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 
-import type { LeaseStore } from "@vite-hub/runtime"
+import type { Duration, LeaseStore } from "@vite-hub/runtime"
 import type { ScheduleDefinitionRegistry, ScheduleRunContext, ScheduleRunStore } from "../src/types.ts"
 
 async function startProcess() {
@@ -37,7 +37,7 @@ function clock(start: string) {
 }
 
 interface InstallOptions {
-  catchUpMs?: number
+  catchUp?: Duration
   leases: LeaseStore
   now: () => Date
   onError?: (error: unknown) => void
@@ -49,9 +49,9 @@ interface InstallOptions {
 
 async function install(server: ServerProcess, options: InstallOptions) {
   const controller = await server.process.installProcessScheduleRuntime({
-    catchUpMs: options.catchUpMs ?? 0,
-    intervalMs: 5,
-    leaseTtlMs: 200,
+    catchUp: options.catchUp ?? "0s",
+    interval: "5ms",
+    leaseTtl: "200ms",
     leases: options.leases,
     now: options.now,
     onError: options.onError ?? (error => console.error(error)),
@@ -129,7 +129,7 @@ describe("Process Runtime on more than one process", () => {
     const handler = vi.fn()
     const time = clock("2026-11-09T08:00:10.000Z")
     await install(await startProcess(), {
-      catchUpMs: 60_000,
+      catchUp: "1m",
       leases,
       now: time.now,
       onError,
@@ -189,8 +189,8 @@ describe("Process Runtime on more than one process", () => {
     const now = () => minute("2026-10-16T15:01:20.000Z")
 
     await Promise.all([
-      startProcess().then(server => install(server, { catchUpMs: 60 * 60_000, leases, now, registry, scheduleRunStore })),
-      startProcess().then(server => install(server, { catchUpMs: 60 * 60_000, leases, now, registry, scheduleRunStore })),
+      startProcess().then(server => install(server, { catchUp: "1h", leases, now, registry, scheduleRunStore })),
+      startProcess().then(server => install(server, { catchUp: "1h", leases, now, registry, scheduleRunStore })),
     ])
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
     await sleep(150)
@@ -227,11 +227,11 @@ describe("Process Runtime on more than one process", () => {
     }))
   })
 
-  it.each([
-    { catchUpMs: 0, lateMs: 60_000, runs: 1 },
-    { catchUpMs: 60 * 60_000, lateMs: 60_000, runs: 1 },
-    { catchUpMs: 0, lateMs: 2 * 60_000, runs: 0 },
-  ])("runs an occurrence of a crashed process while its done marker can exist (catchUpMs: $catchUpMs, $lateMs ms late)", async ({ catchUpMs, lateMs, runs }) => {
+  it.each<{ catchUp: Duration, lateMs: number, runs: number }>([
+    { catchUp: "0s", lateMs: 60_000, runs: 1 },
+    { catchUp: "1h", lateMs: 60_000, runs: 1 },
+    { catchUp: "0s", lateMs: 2 * 60_000, runs: 0 },
+  ])("runs an occurrence of a crashed process while its done marker can exist (catchUp: $catchUp, $lateMs ms late)", async ({ catchUp, lateMs, runs }) => {
     const leases = createMemoryLeaseStore()
     const scheduleRunStore = createMemoryScheduleRunStore()
     const scheduledAt = minute("2026-11-09T08:00:00.000Z")
@@ -243,7 +243,7 @@ describe("Process Runtime on more than one process", () => {
     const time = clock("2026-11-09T08:00:10.000Z")
 
     await install(await startProcess(), {
-      catchUpMs,
+      catchUp,
       leases,
       now: time.now,
       registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
@@ -278,7 +278,7 @@ describe("Process Runtime on more than one process", () => {
     const time = clock("2026-11-09T08:00:10.000Z")
 
     await install(await startProcess(), {
-      catchUpMs: 0,
+      catchUp: "0s",
       leases,
       now: time.now,
       onError: vi.fn(),
@@ -315,8 +315,8 @@ describe("Process Runtime on more than one process", () => {
     const now = () => minute("2026-11-09T08:02:10.000Z")
 
     const timings = buildTimings ? { daily: { cron: "* * * * *" } } : undefined
-    await install(await startProcess(), { catchUpMs: 60 * 60_000, leases, now, registry, scheduleRunStore, timings })
-    await install(await startProcess(), { catchUpMs: 60 * 60_000, leases, now, registry, scheduleRunStore, timings })
+    await install(await startProcess(), { catchUp: "1h", leases, now, registry, scheduleRunStore, timings })
+    await install(await startProcess(), { catchUp: "1h", leases, now, registry, scheduleRunStore, timings })
     await vi.waitFor(() => expect(calls).toContain("2026-11-09T08:00:00.000Z"), { timeout: 2000 })
     await sleep(300)
 
