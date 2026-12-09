@@ -105,6 +105,7 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
       return
     }
     const upstream = httpRequest({
+      agent: false,
       headers: forwardedHeaders(request.rawHeaders).flat(),
       host: target.address,
       method: request.method,
@@ -113,6 +114,7 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
       setHost: false,
     })
     upstream.once("response", (upstreamResponse) => {
+      upstreamResponse.once("error", () => response.destroy())
       response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.statusMessage, forwardedHeaders(upstreamResponse.rawHeaders).flat())
       upstreamResponse.pipe(response)
     })
@@ -120,6 +122,7 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
       if (response.headersSent) response.destroy()
       else response.writeHead(502).end()
     })
+    response.once("close", () => upstream.destroy())
     request.pipe(upstream)
   }
 

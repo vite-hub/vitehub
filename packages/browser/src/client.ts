@@ -3,6 +3,7 @@ import type {
   BrowserClaimOptions,
   BrowserClient,
   BrowserControl,
+  BrowserDefinition,
   BrowserController,
   BrowserFeatures,
   BrowserHandoffOptions,
@@ -17,7 +18,7 @@ import type {
   CreateBrowserOptions,
 } from "./types.ts"
 import { parseDuration } from "@vite-hub/runtime"
-import type { Duration, TraceEvent } from "@vite-hub/runtime"
+import type { Duration, Result, TraceEvent } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import {
@@ -28,6 +29,12 @@ import {
 } from "./errors.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
+import { createBrowserActions } from "./internal/browser-actions.ts"
+import { runDefinition } from "./internal/definition-run.ts"
+import { browserRunErrors } from "./run-errors.ts"
+
+import type { CDPBrowserConnection } from "./internal/connections.ts"
+import type { BrowserDefinitionInputArgs } from "./registry-types.ts"
 
 export type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 export type {
@@ -381,12 +388,34 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     return settleBrowserSession("open a session", () => this.openSession(options))
   }
 
+  async run<TInput, TResult>(
+    this: BrowserClient<CDPBrowserConnection>,
+    definition: BrowserDefinition<TInput, TResult>,
+    ...[input]: BrowserDefinitionInputArgs<BrowserDefinition<TInput, TResult>>
+  ): Promise<Result<Awaited<TResult>, "BROWSER_RUN_FAILED">> {
+    const actions = createBrowserActions({ capabilities: this.capabilities, connect: async () => ({ client: this, kind: "page" }) })
+    try {
+      // SAFETY: the rest type makes `input` optional only when the input type of the Definition accepts `undefined`.
+      return [undefined, await runDefinition(definition, input as TInput, {
+        capabilities: this.capabilities,
+        client: async () => this,
+        content: (target, options) => options?.format === "markdown" ? actions.markdown(target) : actions.content(target),
+      })]
+    }
+    catch (cause) {
+      return [browserRunErrors.BROWSER_RUN_FAILED({ cause }), undefined]
+    }
+  }
+
   private async openSession(options: BrowserOpenOptions): Promise<BrowserSession<TConnection>> {
     const idleTimeout = options.idleTimeout ?? this.options.policy?.idleTimeout
     const idleTimeoutMs = idleTimeout === undefined ? undefined : parseDuration(idleTimeout, "idleTimeout")
     this.assertCapabilities(idleTimeoutMs, options.require)
     const { extensions, network, require, viewport } = options
-    if (network === "public" && this.capabilities.publicNetwork.length === 0) throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork")
+    if (network === "public" && !this.capabilities.publicNetwork.includes("connections")) {
+      const reason = this.capabilities.publicNetwork.includes("requests") ? "Request checks are only available on a Browser Definition page. Use `network: \"public\"` on the Definition and call `browser.open()` in its `run`." : undefined
+      throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", reason)
+    }
     if (extensions !== undefined) assertBrowserExtensions(extensions)
     const loadExtensions = extensions !== undefined && extensions.paths.length > 0
     if (loadExtensions && !this.capabilities.extensions && extensions.required !== false) {

@@ -146,7 +146,7 @@ export default defineBrowser({
 | `cdpBrowser()` (Vercel, sidecars, browser services) | Empty | `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED`. With `BROWSER_CDP_PUBLIC_NETWORK=requests` or `cdpBrowser({ publicNetwork: "requests" })`, it checks request URLs only and misses DNS rebinding, WebSockets, service workers, and new windows. |
 | `cloudflareBrowser()` | `requests` | Request URLs only, with no DNS check, in Chromium, because Kitesurf cannot intercept requests. The browser runs on the network of Cloudflare, so it cannot reach the private network of your servers. |
 
-`browser.content()` returns `BROWSER_OPERATION_UNSUPPORTED` with the policy, and `useBrowser()` actions have no policy. See the docs page "Browser limits and errors".
+`createBrowser().open({ network: "public" })` requires a driver with `connections`. Request checks are only available on a managed Browser Definition page, including with `createBrowser().run()`. `browser.content()` returns `BROWSER_OPERATION_UNSUPPORTED` with the policy, and `useBrowser()` actions have no policy. See the docs page "Browser limits and errors".
 
 `extensions: { paths, required }` next to `run` loads unpacked extensions in local Chromium or Chrome for Testing. Do not use commas in extension paths. If the driver cannot confirm that all requested extensions loaded, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED`. With `required: false`, the local driver can open without them, and `session.inspect().features.extensions` is `false`. A build for an unsupported host warns when it finds `extensions` directly in the Definition object.
 
@@ -201,6 +201,8 @@ If reading the controller client or attachment tracing fails, ViteHub releases t
 Concurrent `control.release()` calls wait for the same cleanup. If controller cleanup fails, the session keeps controller ownership and rejects another attachment or handoff. Retry `control.release()` or call `session.close()` to terminate the provider session. If the detach trace fails after cleanup succeeds, `control.release()` rejects with controller ownership already cleared.
 
 Use this adapter only when the process is allowed to start Chromium and isolate it according to the host's threat model. It uses a temporary browser profile and removes that profile when the session closes. ViteHub does not provide an untrusted-code sandbox around the browser process.
+
+To run a Browser Definition outside the built app, for example in `node --test`, call `createBrowser({ driver }).run(definition, input)`. `browser.open()` and `browser.content()` in the Definition use that driver. It returns `[error, result]`, and a throw from `run` becomes `BROWSER_RUN_FAILED` with the thrown value as `cause`. Only CDP drivers (`localBrowser()` and `cdpBrowser()`) can run a Definition.
 
 Low-level Cloudflare sessions can also transfer an exact provider session through an audience-bound live handoff reference. Open the session with `require: ["liveHandoff"]`. The receiver must claim the reference through the same `createBrowser()` client that created the session; references do not cross clients or processes. A handed-off session is not closed for the original caller. Treat the reference as a short-lived credential and close the claimed session when its work finishes.
 

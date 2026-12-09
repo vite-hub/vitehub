@@ -1,4 +1,4 @@
-import { createServer, request } from "node:http"
+import { createServer, request, setGlobalProxyFromEnv } from "node:http"
 
 import { privateAddressRange } from "@vite-hub/runtime/internal/egress"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
@@ -31,10 +31,16 @@ let port: number
 let proxy: EgressProxy
 const seen: string[] = []
 const blocked: EgressBlock[] = []
+let abortOrigin: (() => void) | undefined
 
 beforeAll(async () => {
   server = createServer((incoming, response) => {
     seen.push(`${incoming.headers.host} ${incoming.url} ${incoming.headers["proxy-connection"] ?? "-"}`)
+    if (incoming.url === "/truncated") {
+      abortOrigin = () => response.destroy()
+      response.writeHead(200, { "content-length": 20 }).write("partial")
+      return
+    }
     response.writeHead(200, { "content-type": "text/plain" }).end("ok")
   })
   server.on("upgrade", (incoming: IncomingMessage, socket: Socket) => {
@@ -48,6 +54,7 @@ beforeAll(async () => {
 })
 
 afterEach(() => {
+  abortOrigin = undefined
   seen.length = 0
   blocked.length = 0
   lookups.length = 0
@@ -61,7 +68,7 @@ afterAll(async () => {
 function proxyRequest(init: { headers?: Record<string, string>, method?: string, path: string }) {
   const { port: proxyPort } = new URL(proxy.url)
   const host = URL.canParse(init.path) ? new URL(init.path).host : init.path
-  return request({ headers: { host, ...init.headers }, host: "127.0.0.1", method: init.method ?? "GET", path: init.path, port: proxyPort })
+  return request({ agent: false, headers: { host, ...init.headers }, host: "127.0.0.1", method: init.method ?? "GET", path: init.path, port: proxyPort })
 }
 
 function get(url: string): Promise<{ body: string, status: number } | { error: string }> {
@@ -76,6 +83,36 @@ function get(url: string): Promise<{ body: string, status: number } | { error: s
     outgoing.end()
   })
 }
+
+it("keeps HTTP on the checked connection when Node has a global proxy", async () => {
+  const restore = setGlobalProxyFromEnv({ http_proxy: "http://127.0.0.1:1" })
+  try {
+    expect(await get(`http://public.test:${port}/direct`)).toEqual({ body: "ok", status: 200 })
+    expect(seen).toEqual([`public.test:${port} /direct -`])
+  }
+  finally {
+    restore()
+  }
+})
+
+it("closes the client connection when the origin aborts its response body", async () => {
+  const complete = await new Promise<boolean>((resolve, reject) => {
+    const outgoing = proxyRequest({ path: `http://public.test:${port}/truncated` })
+    outgoing.setTimeout(1500, () => {
+      reject(new Error("The proxy left the truncated response open"))
+      outgoing.destroy()
+    })
+    outgoing.once("error", reject)
+    outgoing.once("response", (response) => {
+      response.once("error", () => resolve(response.complete))
+      response.once("end", () => resolve(response.complete))
+      response.once("data", () => abortOrigin?.())
+      response.resume()
+    })
+    outgoing.end()
+  })
+  expect(complete).toBe(false)
+})
 
 function tunnel(authority: string): Promise<{ socket?: Socket, status: number }> {
   return new Promise((resolve, reject) => {

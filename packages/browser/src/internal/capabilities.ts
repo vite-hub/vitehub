@@ -21,8 +21,7 @@ export type BrowserCapabilities = {
   readonly maxViewport: { readonly height: number, readonly width: number }
   /**
    * How the driver enforces `network: "public"`: `connections` checks each connection that the browser opens, and
-   * `requests` checks the URL of each request. When it is empty, `open({ network: "public" })` returns
-   * `BROWSER_OPERATION_UNSUPPORTED`.
+   * `requests` checks request URLs on a managed Definition page. A raw session can only use `connections`.
    */
   readonly publicNetwork: readonly BrowserNetworkEnforcement[]
   /** `page.screenshot({ scale })` multiplies the image dimensions. */

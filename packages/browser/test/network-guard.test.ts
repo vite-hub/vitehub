@@ -7,14 +7,16 @@ import { cdpBrowserCapabilities } from "../src/capabilities.ts"
 import { createBrowser } from "../src/client.ts"
 import { cdpBrowser } from "../src/drivers/cdp.ts"
 import { localBrowser } from "../src/drivers/local.ts"
-import { cdpRequestCheckBrowserCapabilities } from "../src/internal/capabilities.ts"
+import { cdpRequestCheckBrowserCapabilities, cloudflareBrowserCapabilities, localBrowserCapabilities } from "../src/internal/capabilities.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
+import { attachManagedCDP } from "../src/internal/connections.ts"
 import { hostBrowserDriver } from "../src/internal/host-driver.ts"
 import { blockedBrowserUrl } from "../src/internal/network-guard.ts"
 import { defineBrowser } from "../src/runtime.ts"
 
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { BrowserCapabilities } from "../src/capabilities.ts"
+import type { CDPBrowserConnection } from "../src/internal/connections.ts"
 import type { BrowserDriver, BrowserDriverOpenOptions, BrowserNetworkEnforcement } from "../src/types.ts"
 
 type Navigate = () => Promise<{ errorText?: string, loaderId?: string }>
@@ -181,16 +183,21 @@ describe("defineBrowser({ network })", () => {
 describe("network: \"public\" per driver", () => {
   const url = "ws://127.0.0.1:9222/devtools/browser/abc"
 
-  function fakeDriver(capabilities: BrowserCapabilities, enforcement?: BrowserNetworkEnforcement) {
+  function fakeDriver(capabilities: BrowserCapabilities, enforcement?: BrowserNetworkEnforcement, fake = fakeClient()) {
     const opened: BrowserDriverOpenOptions[] = []
-    const driver: BrowserDriver<object> = {
+    const connection: CDPBrowserConnection = {
+      [attachManagedCDP]: () => ({ client: fake.client, release() {} }),
+      endpoint: url,
+      kind: "cdp",
+    }
+    const driver: BrowserDriver<CDPBrowserConnection> = {
       capabilities,
       features: { liveHandoff: false },
       isolation: "provider",
       name: "fake",
       open(options = {}) {
         opened.push(options)
-        return { close() {}, connection: {}, id: "fake-1", ...(options.network === "public" && enforcement ? { networkEnforcement: enforcement } : {}) }
+        return { close() {}, connection, id: "fake-1", ...(options.network === "public" && enforcement ? { networkEnforcement: enforcement } : {}) }
       },
     }
     return { driver, opened }
@@ -208,11 +215,33 @@ describe("network: \"public\" per driver", () => {
   })
 
   it("passes the policy to the driver and shows the enforcement in inspect()", async () => {
-    const { driver, opened } = fakeDriver(cdpRequestCheckBrowserCapabilities, "requests")
+    const { driver, opened } = fakeDriver(localBrowserCapabilities, "connections")
     const [error, session] = await createBrowser({ driver }).open({ network: "public" })
     expect(error).toBeUndefined()
     expect(opened).toEqual([expect.objectContaining({ network: "public" })])
-    expect(session!.inspect().networkEnforcement).toBe("requests")
+    expect(session!.inspect().networkEnforcement).toBe("connections")
+  })
+
+  it.each([cdpRequestCheckBrowserCapabilities, cloudflareBrowserCapabilities])("refuses raw sessions but checks requests on managed Definition pages", async (capabilities) => {
+    const fake = fakeClient()
+    const { driver, opened } = fakeDriver(capabilities, undefined, fake)
+    const client = createBrowser({ driver })
+    expect(await client.open({ network: "public" })).toEqual([
+      expect.objectContaining({ code: "BROWSER_OPERATION_UNSUPPORTED" }), undefined,
+    ])
+    expect(opened).toEqual([])
+
+    const definition = defineBrowser({
+      network: "public",
+      async run(_input: undefined, { browser }) {
+        const [error, session] = await browser.open({ network: "any" })
+        if (error) throw error
+        expect(fake.sent("Fetch.enable").map(call => call.sessionId)).toEqual(["page-session"])
+        return session.inspect().networkEnforcement
+      },
+    })
+    expect(await client.run(definition)).toEqual([undefined, "requests"])
+    expect(opened).toEqual([{ idleTimeoutMs: undefined, require: ["fullChromium"] }])
   })
 
   it("enforces every connection on local Chromium, and checks requests only on remote CDP after an explicit opt-in", () => {
