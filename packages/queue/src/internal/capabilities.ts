@@ -29,11 +29,11 @@ export type QueueCapabilities = {
   readonly retention: boolean
   /** `stats()` counts the pending, running and dead jobs of the Queue. */
   readonly stats: boolean
-  /** `send({ transaction })` saves the job in a Postgres transaction. */
+  /** `send({ transaction })` sends the job only when the Database transaction commits: in the postgres jobs table, or through the outbox of the Default Database. */
   readonly transaction: boolean
 }
 
-const transactionReason = "cannot join a Database transaction, because it keeps jobs outside Postgres."
+const transactionReason = "keeps jobs outside the Database, so `send({ transaction })` needs a Default Database, whose outbox keeps the job until the commit."
 
 const cloudflareFlags = { batch: true, contentType: true, deadLetter: true, delay: { max: "24h" }, idempotency: true, region: false, retention: false, stats: false, transaction: false } as const
 const cloudflareReasons = {

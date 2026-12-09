@@ -20,8 +20,22 @@ vi.mock("@vercel/blob", async (importOriginal) => {
 })
 
 import { createDriver } from "../src/drivers/vercel-bundled.ts"
+import { createBlobStorage } from "../src/storage.ts"
 
 const options = { access: "private", driver: "vercel", token: "token" } as const
+
+it("cancels a Vercel read when the body exceeds a stale size", async () => {
+  const cancel = vi.fn()
+  vercel.head.mockResolvedValueOnce({ size: 1, url: "https://example.private.blob.vercel-storage.com/object.txt" })
+  vercel.get.mockResolvedValueOnce({
+    blob: { contentType: "text/plain", size: 0 },
+    stream: new ReadableStream({ cancel, pull: controller => controller.enqueue(new Uint8Array(4)) }),
+  })
+  const storage = createBlobStorage(createDriver(options), "default", { images: false })
+
+  expect((await storage.get("object.txt", { maxBytes: 2 }))[0]).toMatchObject({ code: "BLOB_READ_TOO_LARGE" })
+  expect(cancel).toHaveBeenCalledOnce()
+})
 
 describe("Vercel Blob missing errors", () => {
   it.each(["head", "get", "getArrayBuffer"] as const)("treats the SDK BlobNotFoundError as a missing object in %s", async operation => {
