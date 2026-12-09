@@ -3,10 +3,10 @@ import { forgeErrorStatus } from "@vite-hub/internal/forge"
 import { isRecord } from "@vite-hub/internal/object"
 
 import { channelErrors } from "../error-diagnostics.ts"
-import { loadForge as loadOptionalForge } from "../runtime/forge-module.ts"
+import { rejectForgeImport } from "../runtime/forge-module.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "./definition.ts"
 
-const loadForge = () => loadOptionalForge(() => import("@vite-hub/forge"))
+const loadForge = () => import("@vite-hub/forge").catch(rejectForgeImport)
 
 type ForgeSyncEvent = "comment" | "review" | "review_comment"
 

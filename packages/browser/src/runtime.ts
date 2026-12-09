@@ -12,6 +12,7 @@ import { assertBrowserExtensions } from "./internal/extensions.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { browserTestBackend } from "./internal/test-runs.ts"
+import type { BrowserTestBackend } from "./internal/test-runs.ts"
 
 import type {
   BrowserClient,
@@ -135,8 +136,8 @@ async function runBrowserDefinition(name: string, input?: unknown): Promise<Resu
   const test = getViteHubTestMode()
   if (!test && !availability.available) return unavailableResult(browserUnavailableError())
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
-  if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
-  if (test) return await runTestBrowserDefinition(test, name, input)
+  if (test && (entry || test.peek<BrowserTestBackend>("browser")?.scripts.has(name))) return await runTestBrowserDefinition(test, name, input)
+  if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name, emptyTestRegistry: Boolean(test) && Object.keys(browserRegistry).length === 0 }), undefined]
 
   let loaded: unknown
   try {
