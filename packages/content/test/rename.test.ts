@@ -134,4 +134,29 @@ describe("collection.rename()", () => {
     expect(await posts.get("hi", { ref: "draft" })).toBeNull()
     await expect(posts.rename("hello", "hi", { ifDigest: second.digest })).resolves.toMatchObject({ id: "hi", digest: second.digest })
   })
+
+  it("reads and restores an earlier version at the new id", async () => {
+    const { content, posts } = await setup()
+    const saved = await posts.save("hello", hello)
+    await content.publish()
+    const published = (await content.revisions("posts", "hello", { ref: "published" })).revisions[0]!
+    await posts.rename("hello", "hi")
+    await posts.save("hi", { ...hello, body: "New body" })
+    await content.publish()
+    await expect(posts.get("hi", { revision: saved.revision })).resolves.toMatchObject({ body: hello.body })
+    await expect(posts.raw("hi", { revision: published.id })).resolves.toMatchObject({ path: "posts/hello.md" })
+    await expect(posts.restore("hi", saved.revision)).resolves.toMatchObject({ path: "posts/hi.md", body: hello.body })
+    expect(await posts.get("hello", { ref: "draft" })).toBeNull()
+  })
+
+  it("does not report a rename after the destination is removed and reused", async () => {
+    const { content, posts } = await setup()
+    await posts.save("hello", hello)
+    await content.publish()
+    await posts.rename("hello", "hi")
+    await posts.remove("hi")
+    await posts.save("hi", { ...hello, body: "Unrelated" })
+    expect((await posts.status("hi"))?.renamedFrom).toBeUndefined()
+    expect((await content.publish()).documents.every(document => document.renamedFrom === undefined)).toBe(true)
+  })
 })
