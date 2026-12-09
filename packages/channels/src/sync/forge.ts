@@ -3,8 +3,10 @@ import { forgeErrorStatus } from "@vite-hub/internal/forge"
 import { isRecord } from "@vite-hub/internal/object"
 
 import { channelErrors } from "../error-diagnostics.ts"
-import { loadForge } from "../runtime/forge-module.ts"
+import { loadForge as loadOptionalForge } from "../runtime/forge-module.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "./definition.ts"
+
+const loadForge = () => loadOptionalForge(() => import("@vite-hub/forge"))
 
 type ForgeSyncEvent = "comment" | "review" | "review_comment"
 
@@ -117,13 +119,13 @@ function repoRef(provider: ForgeProvider, repository: string): RepoRef {
   return { forge: provider.forge, instance: provider.instance, name: parts.pop()!, owner: parts.join("/") }
 }
 
-async function matchingHook(provider: ForgeProvider, repository: string, url: string): Promise<Webhook | undefined> {
+async function matchingHook(provider: ForgeProvider, repository: string, url: string, options: ForgeChannelSyncOptions): Promise<Webhook | undefined> {
   const hooks: Webhook[] = []
   for await (const hook of provider.webhooks.list(repoRef(provider, repository))) {
     if (hook.url === url) hooks.push(hook)
   }
   if (hooks.length > 1) {
-    throw channelErrors.CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS({ repository })
+    throw channelErrors.CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS({ repository: redact(repository, options) })
   }
   return hooks[0]
 }
@@ -186,7 +188,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
   async function request<T>(run: () => Promise<T>): Promise<T> {
     try { return await run() }
     catch (error) {
-      if (channelErrors.CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS.is(error)) throw error
+      if (channelErrors.CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS.is(error) || channelErrors.CHANNEL_FORGE_SYNC_PERMISSION_MISSING.is(error)) throw error
       const status = forgeErrorStatus(error)
       const message = redact(error instanceof Error ? error.message : "Unknown request error.", options).replace(/\bforges?\b/gi, "Forge")
       throw channelErrors.CHANNEL_FORGE_SYNC_FAILED({ message, status })
@@ -205,7 +207,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
         const client = await provider(fetch)
         const changes: RepositoryChange[] = []
         for (const repository of repositories) {
-          const hook = await matchingHook(client, repository, desiredUrl)
+          const hook = await matchingHook(client, repository, desiredUrl, options)
           if (hook && !hook.active && options.forge === "gitlab") {
             throw (await loadForge()).forgeResponseError("GitLab webhook is auto-disabled. Re-enable it with a successful test request in GitLab, then run sync again.")
           }
@@ -253,7 +255,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
         }
         const results = []
         for (const change of operation.changes) {
-          const hook = await matchingHook(client, change.repository, operation.url)
+          const hook = await matchingHook(client, change.repository, operation.url, options)
           if (!hook || !hook.active || (options.forge === "forgejo" && hook.contentType !== "json") || !same(hook.nativeEvents, expectedSubscriptions)) {
             throw (await loadForge()).forgeResponseError("Forge did not return the desired webhook events, content type, and active state.")
           }
