@@ -110,6 +110,15 @@ describe("mergeContentDocument", () => {
     expect(mergeContentDocument(original, theirs, ours, "markdown")).toEqual(result)
   })
 
+  it("keeps the merged values when the draft uses YAML aliases", () => {
+    const base = "---\ntitle: Old\nsummary: Old\ntags: [old]\n---\nBody\n"
+    const ours = "---\ntitle: &text Old\nsummary: *text\ntags: [draft]\n---\nBody\n"
+    const theirs = base.replace("title: Old", "title: New")
+    const result = mergeContentDocument(base, ours, theirs, "markdown")
+    expect(result).toHaveProperty("text")
+    if ("text" in result) expect(parseDocumentFile(result.text)).toEqual({ frontmatter: { title: "New", summary: "Old", tags: ["draft"] }, body: "Body\n" })
+  })
+
   it("merges data files by field", () => {
     const json = (value: object) => `${JSON.stringify(value, null, 2)}\n`
     expect(mergeContentDocument(json({ a: 1, b: 1 }), json({ a: 2, b: 1 }), json({ a: 1, b: 2 }), "json")).toEqual({ text: json({ a: 2, b: 2 }) })

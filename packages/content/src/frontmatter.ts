@@ -1,3 +1,7 @@
+/*
+ * Edit stored Markdown frontmatter without rewriting untouched lines.
+ * Only keep a line edit if the file parses back to the requested values and body.
+ */
 import { Document, isCollection, isMap, isNode, isScalar, Pair, parseDocument, YAMLMap } from "yaml"
 
 import { parseDocumentFile, renderDocumentFile, validateFields, yamlOptions } from "./documents.ts"
@@ -54,16 +58,21 @@ function renderPair(document: Document, pair: Pair, value: unknown): string {
  * as new.
  */
 export function editMarkdownFile(previous: string | undefined, frontmatter: Record<string, unknown>, body: string): string {
-  const file = previous?.startsWith("\uFEFF") ? previous.slice(1) : previous
-  const match = file === undefined ? null : /^---\n(?:---|([\s\S]*?)\n---)[ \t]*(?:\n|$)/.exec(file)
+  const bom = previous?.startsWith("\uFEFF") ? "\uFEFF" : ""
+  const file = previous?.slice(bom.length) ?? ""
+  const match = /^---\n(?:---|([\s\S]*?)\n---)[ \t]*(\n|$)/.exec(file)
+  if (!match) return renderDocumentFile(frontmatter, body)
+  const parsed = parseDocumentFile(file)
+  if ("issues" in parsed) return renderDocumentFile(frontmatter, body)
+  if (sameValue(parsed.frontmatter, frontmatter) && parsed.body === body) return bom + file
   const keys = Object.keys(frontmatter)
-  if (!match?.[1]?.trim() || !keys.length) return renderDocumentFile(frontmatter, body)
+  if (!match[1]?.trim() || !keys.length) return renderDocumentFile(frontmatter, body)
   const source = `${match[1]}\n`
   const document = parseDocument(source)
   const map = document.contents
   const stored = !document.errors.length && isMap(map) && !map.flow ? storedPairs(source, map) : undefined
   if (!stored?.size) return renderDocumentFile(frontmatter, body)
-  const values = new Map<string, unknown>(Object.entries(document.toJS()))
+  const values = new Map(Object.entries(parsed.frontmatter))
   const edits: Array<{ start: number, end: number, text: string }> = []
   for (const [key, { start, end }] of stored) {
     if (!Object.hasOwn(frontmatter, key)) edits.push({ start, end, text: "" })
@@ -82,11 +91,21 @@ export function editMarkdownFile(previous: string | undefined, frontmatter: Reco
     .map((edit, index) => ({ ...edit, index }))
     .sort((left, right) => right.start - left.start || right.end - left.end || right.index - left.index)
     .reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source)
-  return `---\n${yaml}---\n${body ? `\n${body}` : ""}`
+  const close = match[0].slice(4 + source.length)
+  const separator = /^\r?\n/.exec(file.slice(match[0].length))?.[0] ?? (/^\r?\n/.test(body) ? "\n" : "")
+  const text = `${bom}---\n${yaml}${close}${!match[2] && body ? "\n" : ""}${separator}${body}`
+  const edited = parseDocumentFile(text)
+  if ("issues" in edited || !sameValue(edited.frontmatter, frontmatter) || edited.body !== body) return renderDocumentFile(frontmatter, body)
+  return text
+}
+
+function sameFieldOutput(left: unknown, right: unknown): boolean {
+  if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime()
+  return Object.is(left, right)
 }
 
 /**
- * Keep the stored form of each field whose new value validates to the same output as the stored one, such as a
+ * Keep the stored form of a field when both inputs validate to the same scalar or Date, such as a
  * `date: 2026-10-14` that a form sends back as an ISO string, so a save does not rewrite that line.
  */
 export async function keepStoredValues(fields: ContentFields, previous: string | undefined, frontmatter: Record<string, unknown>): Promise<void> {
@@ -100,6 +119,6 @@ export async function keepStoredValues(fields: ContentFields, previous: string |
     if (!kept.has(key) || !current.has(key) || sameValue(before, after)) return
     const old = await validateFields({ [key]: field }, { [key]: before })
     const next = await validateFields({ [key]: field }, { [key]: after })
-    if ("data" in old && "data" in next && JSON.stringify(old.data) === JSON.stringify(next.data)) frontmatter[key] = before
+    if ("data" in old && "data" in next && sameFieldOutput(old.data[key], next.data[key])) frontmatter[key] = before
   }))
 }

@@ -214,7 +214,7 @@ The [Console editor](/docs/content/console#translations) switches between locale
 - **Typed data.** `data` has each field's output type, so `date` is a `Date`. `save()` takes the input type.
 - **Optional fields.** A field is optional when its validator accepts a missing value, as with `.optional()` or `.default()`. Wrap a validator without `.optional()` in `optional()` from `vite-hub/content`.
 - **Stored values.** Saved frontmatter is YAML. Values go through a JSON round trip before validation, so a `Date` is stored as an ISO string. Use validators that accept the stored form, such as `z.coerce.date()`, not `z.date()`. Nested objects and lists are YAML blocks, one value per line, so a diff shows what changed.
-- **Hand-written frontmatter stays.** A save of a Markdown document that already has frontmatter writes only the keys whose value changed. Comments, quotes, and the order of the other keys stay, so a one-field edit is a one-line diff. A new key goes after the key before it in field order. A new document renders in field order.
+- **Hand-written frontmatter stays when possible.** A save with LF line endings and block-style YAML writes only the keys whose value changed. Comments, quotes, and the order of the other keys stay. A new key goes after the key before it in field order. New documents, CRLF files, and frontmatter that cannot be edited safely render in field order. For example, a YAML alias can make a change to one key affect another.
 - **Other keys.** Frontmatter keys without a field stay in the file and are left out of `data`.
 
 ### Singletons and data files
