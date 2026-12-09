@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 import { setResolvedFeatureOptions, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createLogger, resolveConfig } from "vite"
 import type { DurabilityContribution, DurabilityPluginMetadata } from "@vite-hub/internal/durability"
-import type { DBVitePlugin } from "@vite-hub/database/vite"
+import type { DBVitePluginAPI } from "@vite-hub/database/vite"
 import type { Plugin } from "vite"
 import { describe, expect, it, vi } from "vitest"
 import { defaultDatabaseD1Binding, agentJournalStateUrl, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
@@ -35,8 +35,8 @@ async function generatedJournalPlugin(options: ViteHubOptions, command: "build" 
       await Reflect.apply("handler" in configResolved ? configResolved.handler : configResolved, {}, [{ root, logger: { info: (message: string) => info.push(message), warn: vi.fn() } }])
     }
     const durability = (plugin && "vitehub" in plugin ? (plugin.vitehub as DurabilityPluginMetadata).durability?.() : undefined) ?? []
-    const database = owners.find((owner): owner is DBVitePlugin => owner.name === "@vite-hub/database/vite")
-    const tables = database?.api.getConfig()?.tableContributionsByDatabase.default?.map(table => table.name) ?? []
+    const database = owners.find((owner): owner is Plugin<DBVitePluginAPI> => owner.name === "@vite-hub/database/vite")
+    const tables = database?.api?.getConfig()?.tableContributionsByDatabase.default?.map(table => table.name) ?? []
     return { durability, info, plugin: await readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8"), tables }
   }
   finally {
