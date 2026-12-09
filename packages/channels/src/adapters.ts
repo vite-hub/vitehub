@@ -13,7 +13,7 @@ export type { GmailAdapterDefinition, GmailAdapterDefinitions, GmailAdapterExten
 export { createGmailOAuthClient, gmailEnvNames, gmailLabelPalette } from "./adapters/gmail-client.ts"
 export type { GmailClient, GmailConnectionFetch, GmailLabelColor, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailOAuthCredentials, GmailRequest, GmailSettings } from "./adapters/gmail-client.ts"
 export type { ChatAdapterContext, ChatAdapterDefinitionOf, ChatAdapterDefinitions, ChatAdapterExtensionOptions, ChatAdapterInput, ChatAdapterValue, DiscordChannelOptions, SlackChannelOptions, TeamsAdapterOptions, TeamsChannelOptions, TelegramChannelOptions } from "./adapters/chat-channels.ts"
-export type { ChatChannelAdapter, ChatConnector, ChatConnectorAdapter, ChatMention, ChatMessage, ChatMessageOptions, ChatSendOptions, ChatSendReceipt, DiscordAdapterOptions, DiscordConnectorOptions, SlackConnectorOptions, TeamsAdaptiveCardMessage, TeamsChatMessage, TeamsConnectorAdapterOptions, TeamsConnectorOptions, TelegramConnectorAdapterOptions, TelegramConnectorOptions } from "./adapters/chat.ts"
+export type { ChatChannelAdapter, ChatConnector, ChatConnectorAdapter, ChatMention, ChatMessage, ChatMessageOptions, ChatPlatformAdapter, ChatSendOptions, ChatSendReceipt, DiscordAdapterOptions, DiscordConnectorOptions, SlackConnectorOptions, TeamsAdaptiveCardMessage, TeamsChatMessage, TeamsConnectorAdapterOptions, TeamsConnectorOptions, TelegramConnectorAdapterOptions, TelegramConnectorOptions } from "./adapters/chat.ts"
 export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, BlueskyInbound, BlueskyLinkCard, BlueskyMention, BlueskyMessage, BlueskyPost, BlueskyReplyRefs, BlueskySelfLabel } from "./bluesky.ts"
 
 /**

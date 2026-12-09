@@ -26,8 +26,20 @@ export interface DiscordAdapterOptions {
   userName?: string
 }
 
+type VersionBoundAdapterMethod = "fetchChannelMessages" | "fetchMessage" | "fetchMessages" | "initialize" | "listThreads" | "parseMessage"
+
+/** A Chat SDK adapter without version-specific inbound message and Chat instance types. */
+export type ChatPlatformAdapter = Omit<Adapter, VersionBoundAdapterMethod> & {
+  fetchChannelMessages?: (...args: Parameters<NonNullable<Adapter["fetchChannelMessages"]>>) => Promise<unknown>
+  fetchMessage?: (...args: Parameters<NonNullable<Adapter["fetchMessage"]>>) => Promise<unknown>
+  fetchMessages: (...args: Parameters<Adapter["fetchMessages"]>) => Promise<unknown>
+  initialize: (chat: never) => Promise<void>
+  listThreads?: (...args: Parameters<NonNullable<Adapter["listThreads"]>>) => Promise<unknown>
+  parseMessage: (raw: never) => unknown
+}
+
 /** Your own Chat SDK adapter, or a function that returns it. */
-export type ChatConnectorAdapter = Adapter | (() => MaybePromise<Adapter>)
+export type ChatConnectorAdapter = ChatPlatformAdapter | (() => MaybePromise<ChatPlatformAdapter>)
 
 /**
  * Teams adapter options for a connector. A credential that you omit is read from `env.server.teams`: TEAMS_APP_ID,
@@ -156,7 +168,7 @@ export type ChatChannelAdapter<TChannel, TMessage = ChatMessage> = TChannel & {
   receive?: (event: ChannelEvent<ChatMention>) => ChannelEvent<ChatMention>
 }
 
-export function isChatAdapter(value: unknown): value is Adapter {
+export function isChatAdapter(value: unknown): value is ChatPlatformAdapter {
   return isRecord(value) && typeof value.postMessage === "function"
 }
 
@@ -231,10 +243,9 @@ function connectorHash(value: string): string {
 
 type ConnectorKV = Pick<import("@vite-hub/kv").KVStorage, "delete" | "get" | "set">
 
-function connectorKV(name: string): Promise<ConnectorKV> {
-  return importOptionalKV().then(module => module.kv, (error: unknown) => {
-    throw channelErrors.CHANNEL_CHAT_PACKAGE_MISSING({ call: `Sending with ${name}()`, cause: error, name: "@vite-hub/kv" })
-  })
+async function connectorKV(name: string): Promise<ConnectorKV> {
+  const { kv } = await importOptionalKV(chatPackageMissing(`Sending with ${name}()`, "@vite-hub/kv"))
+  return kv
 }
 
 async function connectorKVGet(kv: ConnectorKV, key: string): Promise<Record<string, unknown> | undefined> {
@@ -268,8 +279,8 @@ interface ChatConnectorPlatform {
   name: "discord" | "slack" | "teams" | "telegram"
   label: string
   thread?: {
-    isChannel: (adapter: Adapter, recipient: string) => boolean
-    rootThreadId: (adapter: Adapter, recipient: string, root: { id: string, threadId: string }) => string
+    isChannel: (adapter: ChatPlatformAdapter, recipient: string) => boolean
+    rootThreadId: (adapter: ChatPlatformAdapter, recipient: string, root: { id: string, threadId: string }) => string
   }
   isNotFound: (error: unknown) => boolean
 }
@@ -285,16 +296,16 @@ function connectorRecipient(to: unknown, label: string): string {
   return recipient
 }
 
-async function target(chat: Adapter, recipient: string, label: string): Promise<string> {
+async function target(chat: ChatPlatformAdapter, recipient: string, label: string): Promise<string> {
   if (!recipient.startsWith("user:")) return recipient
   if (!chat.openDM) throw channelErrors.CHANNEL_CHAT_ADAPTER_UNSUPPORTED({ action: "open direct messages", label })
   return await chat.openDM(recipient.slice(5))
 }
 
-function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => MaybePromise<Adapter>): ChatConnector<TeamsChatMessage> {
+function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => MaybePromise<ChatPlatformAdapter>): ChatConnector<TeamsChatMessage> {
   const { label, name } = platform
-  let adapter: Promise<Adapter> | undefined
-  const useAdapter = (): Promise<Adapter> => {
+  let adapter: Promise<ChatPlatformAdapter> | undefined
+  const useAdapter = (): Promise<ChatPlatformAdapter> => {
     if (!adapter) {
       const pending = adapter = Promise.resolve().then(createAdapter)
       pending.catch(() => {
@@ -392,23 +403,23 @@ export function withChatSend<TChannel extends object, TMessage = ChatMessage>(ch
   })
 }
 
-function connectorAdapter<TOptions>(input: TOptions | ChatConnectorAdapter | undefined, fromOptions: (options: TOptions | undefined) => Promise<Adapter>): () => MaybePromise<Adapter> {
+function connectorAdapter<TOptions>(input: TOptions | ChatConnectorAdapter | undefined, fromOptions: (options: TOptions | undefined) => Promise<ChatPlatformAdapter>): () => MaybePromise<ChatPlatformAdapter> {
   if (isChatAdapter(input)) return () => input
   if (isChatAdapterFactory(input)) return input
   return () => fromOptions(input)
 }
 
-function isChatAdapterFactory(value: unknown): value is () => MaybePromise<Adapter> {
+function isChatAdapterFactory(value: unknown): value is () => MaybePromise<ChatPlatformAdapter> {
   return typeof value === "function"
 }
 
-function decodeTeamsThread(adapter: Adapter, threadId: string): Record<string, unknown> & { conversationId: string } {
+function decodeTeamsThread(adapter: ChatPlatformAdapter, threadId: string): Record<string, unknown> & { conversationId: string } {
   const data = adapter.decodeThreadId(threadId)
   if (!isRecord(data) || typeof data.conversationId !== "string") throw channelErrors.CHANNEL_CHAT_RECIPIENT_INVALID({ label: "Teams" })
   return { ...data, conversationId: data.conversationId }
 }
 
-function teamsRootThreadId(adapter: Adapter, recipient: string, root: { id: string, threadId: string }): string {
+function teamsRootThreadId(adapter: ChatPlatformAdapter, recipient: string, root: { id: string, threadId: string }): string {
   if (root.threadId !== recipient && /;messageid=\d+/.test(decodeTeamsThread(adapter, root.threadId).conversationId)) return root.threadId
   const target = decodeTeamsThread(adapter, recipient)
   return adapter.encodeThreadId({ ...target, conversationId: `${target.conversationId};messageid=${root.id}` })
@@ -440,7 +451,7 @@ export function teamsConnector(options: TeamsConnectorOptions = {}): ChatConnect
   return chatConnector(teamsConnectorPlatform, connectorAdapter(options.adapter, input => createTeamsConnectorAdapterFromEnv(input ?? {})))
 }
 
-function decodeSlackThread(adapter: Adapter, threadId: string): { channel: string, threadTs: string } {
+function decodeSlackThread(adapter: ChatPlatformAdapter, threadId: string): { channel: string, threadTs: string } {
   const data = adapter.decodeThreadId(threadId)
   if (!isRecord(data) || typeof data.channel !== "string" || typeof data.threadTs !== "string") throw channelErrors.CHANNEL_CHAT_RECIPIENT_INVALID({ label: "Slack" })
   return { channel: data.channel, threadTs: data.threadTs }
