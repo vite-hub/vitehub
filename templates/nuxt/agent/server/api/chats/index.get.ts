@@ -8,7 +8,7 @@ export default defineEventHandler(async (event): Promise<ChatSummary[]> => {
   const { user: { id: user } } = await requireAuth(event)
   const [listError, page] = await kv.list({ prefix: `chats:${user}:` })
   if (listError) throw listError
-  const [error, chats] = await kv.getMany<Chat>(page.keys)
+  const [error, chats] = await kv.getMany<Chat>(page.items.map(item => item.key))
   if (error) throw error
   return chats
     .filter(chat => chat !== null)

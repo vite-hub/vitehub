@@ -10,7 +10,7 @@ import { loadQueueJobStore, queueJobsUnavailable } from "./jobs.ts"
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../drivers/local.ts"
 
 import type { Duration, Result, ResultError } from "@vite-hub/runtime"
-import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueOutboxEntry, QueueOutboxSweepResult, QueueRetryDeadResult } from "../types.ts"
+import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueOutboxEntry, QueueOutboxSweepResult, QueueRetryDeadResult, QueueSendStatus } from "../types.ts"
 
 export interface QueueListResult {
   /** `undefined` when the runtime has not installed a Queue configuration. */
@@ -78,7 +78,7 @@ export interface QueueSendOperationResult {
   messageId?: string
   driver?: QueueDriver
   queue: string
-  status: "queued"
+  status: QueueSendStatus
 }
 
 export interface QueueSendOperationInput {
@@ -164,7 +164,7 @@ export async function sendToQueue(input: QueueSendOperationInput): Promise<Queue
     ...(sent?.messageId ? { messageId: sent.messageId } : {}),
     ...(config ? { driver: config.driver } : {}),
     queue,
-    status: "queued",
+    status: sent.status,
   }
 }
 

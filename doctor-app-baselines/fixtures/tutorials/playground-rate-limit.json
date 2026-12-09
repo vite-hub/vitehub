@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "fingerprintScheme": 5,
+  "doctorVersion": "0.3.3",
+  "diagnostics": [
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/health.get.ts",
+      "fingerprint": "e06f728e79bc7a47c04cc86726f740aa23af1476037e37e3c87ab2c9e8a4a51a"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/upload.get.ts",
+      "fingerprint": "b272bf4e39a06bc32ceedb10acba4f395d2d6c363b43b5dc0072393629864159"
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { withWorkspaceFileCheckpoint, recordWorkspaceFileOwner, readWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile, writeWorkspaceOwnedFiles } from "./file-ownership.ts"
 import { createWorkspaceSourceMountAuthority, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
+import { listSnapshotScope, type SourceSnapshotScope } from "./snapshot-scope.ts"
 import type { ResolvedWorkspaceSource } from "./config.ts"
 import type { ResolvedSourcePath } from "./resolver.ts"
 import type {
@@ -135,44 +136,33 @@ export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace:
   if (snapshot) await writeSourceSnapshotMetadata(store, workspace, { ...snapshot, status: "updating" })
 }
 
-/** A file path checks that item only. A directory checks the items below it. Without a scope, every item is checked. */
-export type SourceSnapshotScope = string | { directory: string }
-
-function scopedSnapshotPaths(items: SourceSnapshotMetadata["items"], scope: SourceSnapshotScope | undefined) {
-  const all = items || {}
-  if (scope === undefined) return Object.keys(all)
-  if (typeof scope === "string") return Object.hasOwn(all, scope) ? [scope] : []
-  const prefix = scope.directory ? `${scope.directory}/` : ""
-  return Object.keys(all).filter(path => path.startsWith(prefix))
-}
-
 export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, verifyOwnership: boolean | "workspace" = false, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   const configHash = await sourceConfigHash(source, store)
   const meta = await readSourceSnapshotMetadata(store, workspace, source.key, source)
   if (meta?.status !== "ready" || meta.configHash !== configHash) return false
-  if (verifyOwnership === "workspace") {
-    if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-    for (const path of scopedSnapshotPaths(meta.items, scope)) {
-      const file = await store.readFile(path)
-      if (!file) return false
-      const inlineOwner = file.metadata?.workspaceSourceOwner
-      if (inlineOwner !== undefined && inlineOwner !== workspace) return false
-      const owner = await readWorkspaceFileOwner(store, path)
-      if (!owner || owner.workspace === workspace || !owner.digest) continue
-      if (await sha256(file.content) === owner.digest) return false
-    }
-    return true
+  if (verifyOwnership !== "workspace") return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources, scope)
+  if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
+  const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
+  if (!scoped) return false
+  for (const path of scoped.files) {
+    const entry = await scoped.stat(path)
+    if (entry?.type !== "file") return false
+    const inlineOwner = (entry.metadata ?? (await store.readFile(path))?.metadata)?.workspaceSourceOwner
+    if (inlineOwner !== undefined && inlineOwner !== workspace) return false
+    const owner = await readWorkspaceFileOwner(store, path)
+    if (!owner || owner.workspace === workspace || !owner.digest) continue
+    const file = await store.readFile(path)
+    if (!file || await sha256(file.content) === owner.digest) return false
   }
-  return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources, scope)
+  return true
 }
 
 async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, meta: SourceSnapshotMetadata, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   if (Object.keys(meta.items || {}).length === 0 && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-  const listed = typeof scope !== "string" && source.mountPath
-    ? new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry]))
-    : undefined
-  for (const path of scopedSnapshotPaths(meta.items, scope)) {
-    const stat = listed?.get(path) ?? await store.stat(path)
+  const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
+  if (!scoped) return false
+  for (const path of scoped.files) {
+    const stat = await scoped.stat(path)
     if (await materializedFileHasCurrentOwner(store, workspace, source.key, path, stat)) continue
     const owner = await readWorkspaceFileOwner(store, path)
     const currentSource = activeSources.find(item => item.key === owner?.source && item.materialize === "startup")
