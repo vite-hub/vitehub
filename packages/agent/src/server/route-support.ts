@@ -19,7 +19,7 @@
  */
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { agentHttpError, type AgentHttpError } from "../http-error.ts"
-import { keepStandardContext } from "../internal/webhook-request.ts"
+import { keepStandardContext } from "@vite-hub/channels/server/internal"
 import type { AgentRuntimeContext, MaybeResolvable } from "../types.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 

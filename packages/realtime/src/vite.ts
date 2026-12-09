@@ -394,7 +394,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       filter: { id: /^\0#vitehub\/realtime\/availability$/ },
       handler(id) {
         if (id === resolvedRealtimeAvailabilityId) {
-          if (!hasRoomDriver) return `export default ${JSON.stringify(unavailable)}\n`
+          if (this?.environment?.config.consumer === "client" || !hasRoomDriver) return `export default ${JSON.stringify(unavailable)}\n`
           const base = routeBase ? `, routeBase: ${JSON.stringify(routeBase)}` : ""
           if (availableDriver === "cloudflare") {
             return `import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject${base} }\n`
