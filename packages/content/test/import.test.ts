@@ -139,6 +139,25 @@ describe("vitehub content import", { timeout: 30_000 }, () => {
     expect(await posts.status("hello")).toMatchObject({ state: "published" })
   })
 
+  it.each([false, true])("reports saved drafts and their field issues when publishing fails (JSON: %s)", async (json) => {
+    const { posts, run } = await setup({ "import/bad.md": files["import/bad.md"] })
+    const result = await run("import", "posts", "import", "--publish", ...(json ? ["--json"] : []))
+    expect(result.code).toBe(1)
+    if (json) {
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        entries: [{ id: "bad", outcome: "new", issues: [expect.objectContaining({ field: "title" })] }],
+        error: { message: expect.stringContaining("publishing failed") },
+      })
+    }
+    else {
+      expect(result.stdout).toMatch(/new\s+bad {2}1 field issue\n\s+title: /)
+      expect(result.stderr).toContain("Saved 1 draft of posts, 0 unchanged, 0 failed.")
+      expect(result.stderr).toContain("publishing failed")
+    }
+    expect(await posts.raw("bad", { ref: "draft" })).not.toBeNull()
+    expect(await posts.raw("bad", { ref: "published" })).toBeNull()
+  })
+
   it.each([false, true])("reports a pending publish pull request (JSON: %s)", async (json) => {
     const { content, posts, run } = await setup({ "import/hello.md": files["import/hello.md"] })
     const pullRequest = { number: 42, url: "https://github.com/example/site/pull/42" }

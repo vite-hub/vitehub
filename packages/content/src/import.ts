@@ -11,7 +11,7 @@ import { extname, join, relative, resolve, sep } from "node:path"
 
 import { normalizeFrontmatter, orderFrontmatter, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 
-import type { ContentCliContext, ContentDevCall } from "./cli.ts"
+import type { ContentCliContext, ContentCliFailure, ContentDevCall } from "./cli.ts"
 import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentDevPublishResult } from "./results.ts"
 
@@ -48,9 +48,10 @@ function line(entry: ContentImportEntry, dryRun: boolean): string {
 }
 
 export async function runImport(options: ContentImportOptions, context: ContentCliContext, call: ContentDevCall): Promise<number> {
-  const fail = (error: { code?: string, message: string, fix?: string }) => {
+  const writeError = (error: ContentCliFailure) => context.stderr.write(`${error.message}\n${error.fix ? `Fix: ${error.fix}\n` : ""}`)
+  const fail = (error: ContentCliFailure) => {
     if (options.json) context.stdout.write(`${JSON.stringify({ error }, null, 2)}\n`)
-    else context.stderr.write(`${error.message}\n${error.fix ? `Fix: ${error.fix}\n` : ""}`)
+    else writeError(error)
     return 1
   }
   const schema = await call("schema", { collection: options.collection })
@@ -120,24 +121,29 @@ export async function runImport(options: ContentImportOptions, context: ContentC
   const unchanged = entries.filter(entry => entry.outcome === "unchanged").length
   let revision: string | undefined
   let pullRequest: ContentDevPublishResult["pullRequest"]
+  let publishFailure: ContentCliFailure | undefined
   if (options.publish && !options.dryRun && !failed && written) {
     const ids = entries.filter(entry => entry.outcome !== "unchanged").map(entry => entry.id)
     const plan = await call("publish", { collection: options.collection, dryRun: true, ids })
-    if (plan.failure) return fail(plan.failure)
-    if (plan.result.documents.length) {
+    if (plan.failure) publishFailure = plan.failure
+    else if (plan.result.documents.length) {
       const published = await call("publish", { expect: plan.result.documents.map(({ collection, id, digest }) => ({ collection, id, digest: digest ?? null })), ...message })
-      if (published.failure) return fail({ ...published.failure, message: `Imported ${written} drafts, but publishing failed. ${published.failure.message}` })
-      revision = published.result.revision?.id
-      pullRequest = published.result.pullRequest
+      if (published.failure) publishFailure = published.failure
+      else {
+        revision = published.result.revision?.id
+        pullRequest = published.result.pullRequest
+      }
     }
   }
-  if (options.json) context.stdout.write(`${JSON.stringify({ collection: options.collection, dryRun: options.dryRun, entries, revision, pullRequest }, null, 2)}\n`)
+  const error = publishFailure && { ...publishFailure, message: `Import saved drafts, but publishing failed. ${publishFailure.message}` }
+  if (options.json) context.stdout.write(`${JSON.stringify({ collection: options.collection, dryRun: options.dryRun, entries, revision, pullRequest, error }, null, 2)}\n`)
   else {
     context.stdout.write(`${entries.map(entry => line(entry, options.dryRun)).join("\n")}\n`)
     const publishNote = pullRequest
       ? ` Opened pull request #${pullRequest.number} (${pullRequest.url}). The drafts are published when it merges.`
       : revision ? ` Published in revision ${revision}.` : ""
     context.stderr.write(`${options.dryRun ? "Would save" : "Saved"} ${written} ${written === 1 ? "draft" : "drafts"} of ${options.collection}, ${unchanged} unchanged, ${failed} failed.${publishNote}\n`)
+    if (error) writeError(error)
   }
-  return failed ? 1 : 0
+  return failed || error ? 1 : 0
 }

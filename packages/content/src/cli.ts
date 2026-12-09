@@ -110,7 +110,7 @@ interface ParsedContentArgs {
   yes: boolean
 }
 
-interface ContentCliFailure {
+export interface ContentCliFailure {
   code?: string
   details?: unknown
   fix?: string
