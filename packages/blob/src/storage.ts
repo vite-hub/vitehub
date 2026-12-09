@@ -12,7 +12,6 @@ export { createLazyBlobMedia } from "./media/lazy.ts"
 export { blobStoreMode, readonlyBlobStorage } from "./readonly.ts"
 
 import { parseDuration } from "@vite-hub/runtime"
-import { readBody } from "@vite-hub/runtime/body"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { byteRangeBounds } from "./internal/byte-range.ts"
 import type { Result } from "@vite-hub/runtime"
@@ -23,6 +22,7 @@ import type { BlobImagesOptions, BlobImageTransformer } from "./media/types.ts"
 import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
 import { blobDriverCapabilities } from "./internal/driver-capabilities.ts"
 import { downloadDisposition, isActiveContentType } from "./internal/active-content.ts"
+import { checkBlobReadSize, readBlobBytes } from "./internal/bounded-read.ts"
 import { matchesETag, parseByteRange, selectByteRange } from "./internal/serve-request.ts"
 import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-cache.ts"
 import isBlob from "./internal/is-blob.ts"
@@ -382,24 +382,18 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       if (isInternalPath(normalizedPathname)) return [undefined, null]
       if (maxBytes === undefined) return blobResult("get", store, () => driver.get(normalizedPathname))
       return blobResult("get", store, async () => {
-        const tooLarge = () => blobErrors.BLOB_READ_TOO_LARGE({ maxBytes, pathname: normalizedPathname })
+        if (driver.getBounded) return driver.getBounded(normalizedPathname, maxBytes)
         if (driver.getStream) {
           const read = await driver.getStream(normalizedPathname)
           if (!read) return null
-          if (read.object.size > maxBytes) {
-            await read.body.cancel()
-            throw tooLarge()
-          }
-          const bytes = await readBody(new Response(read.body), { as: "bytes", maxBytes }).catch((error: unknown) => {
-            throw Reflect.get(Object(error), "code") === "RUNTIME_BODY_TOO_LARGE" ? tooLarge() : error
-          })
+          const bytes = await readBlobBytes(normalizedPathname, maxBytes, read.body, read.object.size)
           return new Blob([bytes], { type: read.object.contentType ?? "" })
         }
         const object = await driver.head(normalizedPathname)
         if (!object) return null
-        if (object.size !== undefined && object.size > maxBytes) throw tooLarge()
+        checkBlobReadSize(normalizedPathname, maxBytes, object.size)
         const file = await driver.get(normalizedPathname)
-        if (file && file.size > maxBytes) throw tooLarge()
+        checkBlobReadSize(normalizedPathname, maxBytes, file?.size)
         return file
       })
     },

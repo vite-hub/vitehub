@@ -10,6 +10,7 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
 import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
 import { signFsRequest } from "../internal/fs-sign.ts"
@@ -178,6 +179,19 @@ async function resolvePayload(root: string, pathname: string): Promise<{ path: s
 function ignoreNotFound(error: unknown): undefined {
   if (isNotFound(error)) return
   throw error
+}
+
+async function readBoundedPayload(path: string, pathname: string, maxBytes: number, stats: BigIntStats) {
+  checkBlobReadSize(pathname, maxBytes, Number(stats.size))
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow)
+  try {
+    const opened = await file.stat({ bigint: true })
+    if (fileVersion(opened) !== fileVersion(stats)) return
+    return await readBlobBytes(pathname, maxBytes, file.readableWebStream())
+  }
+  finally {
+    await file.close()
+  }
 }
 
 async function currentVersion(path: string): Promise<string | undefined> {
@@ -785,6 +799,27 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     })
   }
 
+  async function get(pathname: string, maxBytes?: number) {
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const payload = await resolvePayload(root, pathname)
+        if (!payload) return null
+        const { path, stats: before } = payload
+        const bytes = await (maxBytes === undefined ? readFile(path) : readBoundedPayload(path, pathname, maxBytes, before)).catch(ignoreNotFound)
+        if (!bytes) continue
+        let hash: string | undefined
+        const meta = await readMetadata(root, path, before, async () => hash ??= sha256(bytes), await openSidecars(root, pathname))
+        if (fileVersion(before) !== await currentVersion(path)) continue
+        return new Blob([bytes], { type: meta.contentType || "" })
+      }
+      throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+    }
+    catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
+  }
+
   const driver: BlobDriverAdapter<ResolvedFsBlobStoreConfig> = {
     name: "fs",
     capabilities: fsCapabilities,
@@ -865,26 +900,8 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         if (!removed.some(Boolean)) await removeMetadata(root, pathname)
       })))
     },
-    async get(pathname) {
-      try {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const payload = await resolvePayload(root, pathname)
-          if (!payload) return null
-          const { path, stats: before } = payload
-          const bytes = await readFile(path).catch(ignoreNotFound)
-          if (!bytes) continue
-          let hash: string | undefined
-          const meta = await readMetadata(root, path, before, async () => hash ??= sha256(bytes), await openSidecars(root, pathname))
-          if (fileVersion(before) !== await currentVersion(path)) continue
-          return new Blob([bytes], { type: meta.contentType || "" })
-        }
-        throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
-      }
-      catch (error) {
-        if (isNotFound(error)) return null
-        throw error
-      }
-    },
+    get: pathname => get(pathname),
+    getBounded: get,
     async getArrayBuffer(pathname) {
       try {
         const payload = await resolvePayload(root, pathname)

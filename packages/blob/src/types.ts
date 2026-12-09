@@ -229,6 +229,8 @@ export interface BlobDriverAdapter<TOptions> {
   delete(pathnames: string | string[]): Promise<void>
   get(pathname: string): Promise<Blob | null>
   getArrayBuffer(pathname: string): Promise<ArrayBuffer | null>
+  /** Read with a byte limit without buffering the whole source before checking it. */
+  getBounded?(pathname: string, maxBytes: number): Promise<Blob | null>
   /**
    * Stream an object, or a range of it, with its metadata, without reading it into memory. `serve()` uses it when the
    * driver has it. With `etag` (an `etag` the driver returned), returns `false` once the object has changed.
@@ -491,9 +493,8 @@ export interface BlobStorage {
   delete(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>>
   /**
    * Read an object into a `Blob`, or `null` when it does not exist. With `maxBytes`, an object over the limit returns
-   * `BLOB_READ_TOO_LARGE`. A driver that streams stops at the limit and never holds more than it. The others check
-   * the size from `head()` first, so an object over the limit is not read. Only a Netlify object without a size is read
-   * first and then checked.
+   * `BLOB_READ_TOO_LARGE`. Built-in drivers reject known oversized objects without buffering the payload, and stop
+   * reading when the bytes received exceed the limit.
    */
   get(pathname: string, options?: BlobGetOptions): Promise<Result<Blob | null, BlobErrorCode>>
   /** Serve the `create`, `upload`, `complete`, and `abort` requests that the multipart client sends. */

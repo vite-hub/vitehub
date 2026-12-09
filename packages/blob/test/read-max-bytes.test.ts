@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -15,9 +15,10 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(path => rm(path, { force: true, recursive: true })))
 })
 
-async function fsStorage() {
+async function fsStorage(prepare?: (base: string) => Promise<void>) {
   const base = await mkdtemp(join(tmpdir(), "blob-max-bytes-"))
   directories.push(base)
+  await prepare?.(base)
   return createBlobStorage(createFsDriver({ base, driver: "fs" }), "default", { images: false })
 }
 
@@ -36,6 +37,17 @@ describe("blob.get with maxBytes", () => {
     const [error, file] = await storage.get("a.txt", { maxBytes: 5 })
     expect(file).toBeUndefined()
     expect(error).toMatchObject({ code: "BLOB_READ_TOO_LARGE" })
+  })
+
+  it("refuses a cold filesystem object without generating a hash cache", async () => {
+    let root = ""
+    const storage = await fsStorage(async (base) => {
+      root = base
+      await writeFile(join(base, "cold.bin"), "123456")
+    })
+    const [error] = await storage.get("cold.bin", { maxBytes: 5 })
+    expect(error).toMatchObject({ code: "BLOB_READ_TOO_LARGE" })
+    expect(await readdir(root, { recursive: true })).not.toEqual(expect.arrayContaining([expect.stringMatching(/hash\.json$/)]))
   })
 
   it("returns null for a missing object", async () => {
