@@ -224,6 +224,34 @@ For the Playwright controller on Cloudflare, install `@cloudflare/playwright` an
 
 `localBrowser()` from `vite-hub/browser/drivers/local` starts local Chromium on a trusted host. Without `executablePath`, it finds one the same way as Browser Definitions on Node. `sandbox: false` runs Chromium without its sandbox. It supports CDP and live handoff. `playwright-core` supplies the controller but no browser. ViteHub does not sandbox this process. It refuses `idleTimeout`, from `open()` or `policy`, with `BROWSER_OPERATION_UNSUPPORTED`, because nothing closes an idle local Chromium. Call `session.close()` when you are done.
 
+## Run a Definition outside the app
+
+`createBrowser({ driver }).run(definition, input)` runs a Browser Definition on the driver that you choose, without the built app. Use it in a test or a script, for example with `node --test`. `browser.open()` and `browser.content()` in the Definition use this driver. The call returns `[error, result]`. When `run` throws, the error is `BROWSER_RUN_FAILED` and its `cause` is the thrown value. Only CDP drivers, `localBrowser()` and `cdpBrowser({ url })`, can run a Definition.
+
+```ts [server/browser/capture.ts]
+import { defineBrowser } from 'vite-hub/browser'
+
+export default defineBrowser({
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    await session.page.goto(input.url)
+    return { title: await session.page.title() }
+  },
+})
+```
+
+```ts [test/capture.test.ts]
+import { createBrowser } from 'vite-hub/browser'
+import { localBrowser } from 'vite-hub/browser/drivers/local'
+import capture from '../server/browser/capture'
+
+const browser = createBrowser({ driver: localBrowser() })
+const [error, result] = await browser.run(capture, { url: 'https://example.com' })
+if (error) throw error
+console.log(result)
+```
+
 ## Live handoff
 
 A low-level session can pass its provider session to other code through an opaque ref tied to an audience. Open the session with `require: ['liveHandoff']`. The `cdp` driver cannot do this, so `open()` returns `BROWSER_OPERATION_UNSUPPORTED`.
