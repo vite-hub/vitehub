@@ -237,10 +237,6 @@ export const blueskyErrors = /*#__PURE__*/ defineErrors({
       why: "The cursor is not a Bluesky notification timestamp.",
       fix: "Pass the cursor from the last successful Bluesky pull, or omit it to start from the newest page.",
     },
-    BLUESKY_PULL_INCOMPLETE: {
-      why: ({ pages }: { pages: number }) => `The Bluesky pull did not cover the reconciliation window in ${pages} pages.`,
-      fix: "Keep the last successful cursor and retry with a larger page limit (up to 100).",
-    },
     BLUESKY_REPLY_NOT_ALLOWED: {
       why: ({ did }: { did: string }) => `The adapter does not reply to ${did}, because it is not in \`replyTo.dids\`.`,
       fix: "Reply only to accounts that you list in `bluesky({ replyTo: { dids } })`. Anyone can mention a public account, so list only the DIDs that you trust.",
