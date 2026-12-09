@@ -24,7 +24,7 @@ describe("primitives: kv", () => {
     const after = run.result.edits.find(entry => entry.path === "server/api/a.ts")?.after
     expect(after).toContain("kv.set(\"a\", 1, { ttl: \"1m\" })")
     expect(after).toContain("{ ttl: \"90s\" }")
-    expect(run.result.followUps.map(followUp => followUp.message)).toEqual(["The result of `kv()` no longer has `keys`. Read `items` instead."])
+    expect(run.result.followUps.map(followUp => followUp.message)).toEqual(["The result of `kv()` no longer has `keys`. Read `items`. Each item is `{ key, value?, metadata? }`, so pass `page.items.map(item => item.key)` where a list of key strings is needed, as in `kv.getMany()`."])
   })
 
   it("rewrites the number durations of the KV table", async () => {

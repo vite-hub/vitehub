@@ -739,7 +739,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, 
         payload: normalized.payload,
       }]))
       if (error) return [error, undefined]
-      return [undefined, { messageId: ids[0], status: "queued" }]
+      return [undefined, { messageId: ids[0], status: ids[0] === normalized.id ? "queued" : "duplicate" }]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError(engine.rules.rules, queueCapabilities(engine.rules.rules, true), options, items)
@@ -754,7 +754,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, 
       }
       const [error, ids] = await queueProviderResult("local", "send-batch", () => engine.enqueue(queue, entries))
       if (error) return [error, undefined]
-      return [undefined, ids.map(messageId => ({ messageId, status: "queued" as const }))]
+      return [undefined, ids.map((messageId, index) => ({ messageId, status: messageId === entries[index]?.id ? "queued" : "duplicate" }))]
     },
   }
 }
