@@ -83,7 +83,7 @@ async function fixture(page, collectionDefinitions = collections) {
     else if (operation === "definitions.list")
       value = { section: "content", kind: "document-editor", collections: collectionDefinitions };
     else if (operation === "documents.action") {
-      const document = documents.find((doc) => doc.id === query.id);
+      const document = documents.find((doc) => doc.collection === query.collection && doc.id === query.id);
       if (action === "overview")
         value = {
           collections: collections.map((collection) => ({
@@ -98,9 +98,13 @@ async function fixture(page, collectionDefinitions = collections) {
         };
       else if (action === "list") {
         controls.lists.push(query.sort);
+        const offset = Number(query.cursor ?? 0);
+        const end = offset + (query.limit ?? 20);
         const items = documents.filter(
           (doc) =>
-            (!query.search || doc.data.title.toLowerCase().includes(query.search.toLowerCase())) &&
+            !doc.denied &&
+            doc.collection === query.collection &&
+            (!query.search || (doc.searchText ?? doc.data.title).toLowerCase().includes(query.search.toLowerCase())) &&
             (!query.state || doc.state === query.state),
         );
         if (query.sort) {
@@ -109,15 +113,17 @@ async function fixture(page, collectionDefinitions = collections) {
           items.sort((left, right) => valueOf(left).localeCompare(valueOf(right)) * (direction === "desc" ? -1 : 1));
         }
         value = {
-          items: items.map((doc) => ({ ...doc, title: doc.data.title })),
+          items: items.slice(offset, end).map((doc) => ({ ...doc, title: doc.data.title })),
           changes: documents
             .filter((doc) => doc.state !== "published")
             .map((doc) => ({ id: doc.id, digest: doc.digest, state: doc.state })),
           states: states(),
           total: items.length,
-          nextCursor: null,
+          nextCursor: end < items.length ? String(end) : null,
           scheduled: 0,
         };
+      } else if (action === "get" && document?.denied) {
+        return route.fulfill({ status: 403, json: { t: "s", i, e: { status: 403, message: "Read denied." } } });
       } else if (action === "get") value = document ?? null;
       else if (action === "raw")
         value = document
@@ -662,7 +668,7 @@ test("The File row renames a document with Enter, cancels with Esc, and names a 
   }
 });
 
-async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280, hasTouch = false, state = "published" }) {
+async function openSchemaFields(browser, { properties, required = [], data = {}, documents = [], width = 1280, hasTouch = false, state = "published" }) {
   const schema = collections[0].schema;
   const restore = { properties: schema.properties, required: schema.required };
   schema.properties = { ...schema.properties, ...properties };
@@ -670,6 +676,7 @@ async function openSchemaFields(browser, { properties, required = [], data = {},
   const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch });
   const controls = await fixture(page);
   Object.assign(controls.documents[0].data, data);
+  controls.documents.push(...documents);
   controls.documents[0].state = state;
   await page.goto(`${origin}/_vitehub/content/en/weather`);
   await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
@@ -861,6 +868,10 @@ test("A collection with a default sort opens its list in that order", { timeout:
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const controls = await fixture(page);
+    for (const document of controls.documents) {
+      document.collection = "es";
+      document.path = `content/es/${document.id}.md`;
+    }
     await page.goto(`${origin}/_vitehub/content/es`);
     await page.getByText("July in Thailand").first().waitFor();
     assert.deepEqual(controls.lists[0], { field: "title", direction: "desc" });
@@ -1277,6 +1288,119 @@ test("Short fields that follow each other share a row when the form is wide", { 
       await page.close();
     }
   } finally {
+    await browser.close();
+  }
+});
+
+test("A reference field picks, searches, and opens documents, and warns about a missing one", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const targets = ["authors", "posts"].map((name) => ({
+    ...collections[0],
+    name,
+    label: name[0].toUpperCase() + name.slice(1),
+    path: `content/${name}/*.md`,
+    schema: { type: "object", properties: { title: { type: "string", minLength: 1 } }, required: ["title"] },
+  }));
+  const documents = [
+    ["authors", "ada", "Ada Lovelace"],
+    ["authors", "grace", "Grace Hopper"],
+    ["posts", "first-post", "First post"],
+    ["posts", "second-post", "Second post"],
+    ["posts", "hidden-post", "Hidden post"],
+    ...Array.from({ length: 18 }, (_, index) => ["authors", `author-${index}`, `Author ${index}`]),
+    ["authors", "later-author", "Later Author"],
+  ].map(([collection, id, title]) => ({
+    id,
+    collection,
+    path: `content/${collection}/${id}.md`,
+    data: { title },
+    ...(id === "later-author" ? { searchText: "Biography" } : {}),
+    ...(id === "hidden-post" ? { denied: true } : {}),
+    body: "",
+    digest: `digest-${id}`,
+    revision: "revision-1",
+    state: "published",
+    updatedAt: "2026-10-28T10:00:00.000Z",
+  }));
+  const author = { type: "string", minLength: 1, "x-vitehub-document": { collection: "authors" } };
+  collections.push(...targets);
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: {
+        author,
+        date: { type: "string", format: "date" },
+        reviewer: author,
+        related: { type: "array", items: { type: "string", minLength: 1, "x-vitehub-document": { collection: "posts" } } },
+      },
+      required: ["author"],
+      data: { author: "ada", date: "2026-07-01", related: ["first-post", "gone", "hidden-post"], reviewer: "nobody" },
+      documents,
+    });
+    const row = (name) => page.locator(`[data-vitehub-field='field-${name}']`);
+    const trigger = page.locator("#field-author");
+    await row("author").getByRole("link", { name: "Open Ada Lovelace" }).waitFor();
+    assert.equal(await trigger.innerText(), "Ada Lovelace");
+    assert.match(await row("author").getByRole("link", { name: "Open Ada Lovelace" }).getAttribute("href"), /\/content\/authors\/ada$/);
+    const top = async (name) => (await row(name).boundingBox()).y;
+    assert.ok(await top("author") > await top("description"), "a plain string takes its own row");
+    assert.equal(await top("author"), await top("date"), "a single reference shares a row with the next short field");
+    assert.ok(await top("reviewer") > await top("author"), "a third short field starts a new row");
+    assert.ok(await top("related") > await top("reviewer"), "a list of references takes its own row");
+
+    await row("reviewer").getByText("Missing", { exact: true }).waitFor();
+    assert.equal(await row("reviewer").getByRole("link").count(), 0);
+    await row("related").getByRole("link", { name: "First post" }).waitFor();
+    await row("related").locator("[data-console='reference-row']", { hasText: "gone" }).getByText("Missing", { exact: true }).waitFor();
+    const hidden = row("related").locator("[data-console='reference-row']", { hasText: "hidden-post" });
+    await hidden.getByText("hidden-post", { exact: true }).waitFor();
+    assert.equal(await hidden.getByRole("link").count(), 0);
+    assert.equal(await hidden.getByText("Missing", { exact: true }).count(), 0);
+
+    assert.equal(await row("author").getByRole("button", { name: "Clear author" }).count(), 0);
+    await row("reviewer").getByRole("button", { name: "Clear reviewer" }).click();
+    const cleared = await savedData(controls, (data) => data.author === "ada" && !("reviewer" in data));
+    assert.equal(cleared.author, "ada");
+    assert.ok(!("reviewer" in cleared));
+
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    const list = page.locator("[data-console='select-content']");
+    await list.getByRole("option", { name: /Grace Hopper/ }).waitFor();
+    assert.equal(await list.getByRole("option", { name: /Ada Lovelace/ }).getAttribute("aria-selected"), "true");
+    assert.equal(await list.getByRole("option").count(), 20);
+    await page.keyboard.press("Tab");
+    await list.getByRole("button", { name: "Load more" }).and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Enter");
+    await list.getByRole("option", { name: /Later Author/ }).click();
+    assert.equal((await savedData(controls, (data) => data.author === "later-author")).author, "later-author");
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await list.getByRole("option", { name: /Grace Hopper/ }).waitFor();
+    await page.keyboard.type("grace");
+    await page.waitForFunction(() => document.querySelectorAll("[data-console='select-content'] [role='option']").length === 1);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    assert.equal((await savedData(controls, (data) => data.author === "grace")).author, "grace");
+    assert.equal(await trigger.innerText(), "Grace Hopper");
+    assert.match(await row("author").getByRole("link", { name: "Open Grace Hopper" }).getAttribute("href"), /\/content\/authors\/grace$/);
+
+    await page.locator("#field-related").click();
+    await list.getByRole("option", { name: /Second post/ }).waitFor();
+    assert.equal(await list.getByRole("option", { name: /First post/ }).getAttribute("aria-selected"), "true");
+    assert.equal(await list.getByRole("option", { name: /First post/ }).locator("[data-console='select-item-icon']").count(), 1, "a chosen row shows a check");
+    assert.equal(await list.getByRole("option", { name: /Second post/ }).locator("[data-console='select-item-icon']").count(), 0);
+    await list.getByRole("option", { name: /Second post/ }).click();
+    await page.keyboard.press("Escape");
+    const saved = await savedData(controls, (data) => data.related?.length === 4);
+    assert.deepEqual([...saved.related].sort(), ["first-post", "gone", "hidden-post", "second-post"], "a missing reference does not block the save");
+    await row("related").getByRole("link", { name: "Second post" }).waitFor();
+
+    await row("related").getByRole("button", { name: "Remove gone" }).click();
+    assert.deepEqual([...(await savedData(controls, (data) => data.related?.length === 3 && !data.related.includes("gone"))).related].sort(), ["first-post", "hidden-post", "second-post"]);
+    await row("related").getByRole("link", { name: "First post" }).click();
+    await page.waitForURL(/\/content\/posts\/first-post$/);
+  } finally {
+    collections.splice(collections.indexOf(targets[0]), 2);
     await browser.close();
   }
 });
