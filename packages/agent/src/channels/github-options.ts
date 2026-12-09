@@ -1,7 +1,7 @@
 /*
  * Public option, payload, and context types of the GitHub, GitLab, and Forgejo Channels.
- * Owns: `GitHubChannelOptions`, `GitHubAppOptions`, the pull request command, run context, trigger and filter types,
- * `ForgeChannelOptions`, the `declare global` entries for the `github` and `pullRequest` Invocation context values, the
+ * Owns: `GitHubAgentChannelOptions`, `GitHubAppOptions`, the pull request command, run context, trigger and filter types,
+ * `ForgeAgentChannelOptions`, the `declare global` entries for the `github` and `pullRequest` Invocation context values, the
  * `pullRequest` reader, and `githubPullRequestTrigger()`.
  * Invariants: `githubPullRequestTrigger()` marks its options with `githubPullRequestTriggerKey`, and only
  * `githubPullRequestTriggerOptionsOf()` reads them back.
@@ -501,7 +501,7 @@ export interface GitHubChannelActivityOptions<TRuntimeConfig extends AgentRuntim
   publicUrl?: MaybeResolvable<string, AgentCallbackContext<TRuntimeConfig>>
 }
 
-export interface GitHubChannelOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>
+export interface GitHubAgentChannelOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>
   extends AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem> {
   activity?: boolean | GitHubChannelActivityOptions<TRuntimeConfig>
   app?: true | GitHubAppOptions<TRuntimeConfig>
@@ -552,7 +552,7 @@ export type PullRequestContext = Omit<GitHubPullRequestContext, "provider" | "in
   instance: string
 }
 
-export interface ForgeChannelOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>
+export interface ForgeAgentChannelOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>
   extends AgentChannelOptions<TRuntimeConfig, AgentChannelChatRouteBody, unknown, TData, TMethods, THistoryItem> {
   activity?: boolean | { publicUrl?: MaybeResolvable<string, AgentCallbackContext<TRuntimeConfig>> }
   /** Default: Server Env, then gitlab.com or codeberg.org. */
@@ -569,8 +569,8 @@ export interface ForgeChannelOptions<TRuntimeConfig extends AgentRuntimeConfig =
 }
 
 /** Forgejo sends no draft to ready event, so its lifecycle events are `opened`, `reopened` and `synchronize`. */
-export type ForgejoChannelOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown> =
-  Omit<ForgeChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem>, "pullRequest"> & {
+export type ForgejoAgentChannelOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown> =
+  Omit<ForgeAgentChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem>, "pullRequest"> & {
     pullRequest?: boolean | PullRequestOptions<Exclude<PullRequestLifecycleEvent, "ready_for_review">>
   }
 

@@ -5,19 +5,6 @@ import { channelDelivery } from "../src/capabilities/index.ts"
 
 import { pullAgentChannel, runChannelStateTransaction } from "../src/internal/channel-state.ts"
 
-import { createGmailOAuthClient } from "../src/internal/gmail-channel.ts"
-
-it("reports a refused Gmail OAuth refresh with a code, the HTTP status, and a fix", async () => {
-  const fetch: typeof globalThis.fetch = async () => Response.json({ error: "invalid_grant" }, { status: 400 })
-  const client = createGmailOAuthClient({ clientId: crypto.randomUUID(), clientSecret: "secret", refreshToken: "revoked" }, fetch)
-  await expect(client({ method: "GET", path: "labels" })).rejects.toMatchObject({
-    code: "AGENT_GMAIL_OAUTH_REFRESH_FAILED",
-    message: "Google OAuth token refresh failed with HTTP 400: invalid_grant.",
-    status: 400,
-    fix: expect.stringContaining("refresh token"),
-  })
-})
-
 const channel = { name: "teams", send: async () => ({ id: "m" }) }
 
 it("reports channelDelivery({ maxCalls: 0 }) with a code and a fix", () => {
