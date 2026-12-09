@@ -59,6 +59,8 @@ export interface McpToolServerDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > {
+  /** The Connection that the server config names, known before the server resolves. */
+  connection?: string
   name: string
   resolve: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => MaybePromise<ResolvedMcpToolServer | false | null | undefined>
 }
@@ -251,7 +253,8 @@ function recordMcpLeftOutServer(context: AgentCapabilityRuntimeContext, { warnin
   })
 }
 
-function defaultMcpUnavailableNotices(leftOut: McpLeftOutServer[]): string[] {
+function defaultMcpUnavailableNotices(leftOut: McpLeftOutServer[], consoleUrl: string | undefined): string[] {
+  if (consoleUrl) return [`> ⚠️ Some tools were unavailable, so I answered without them. Details: ${consoleUrl}`]
   const credential = leftOut.filter(server => server.warning.kind === "credential")
   const permission = leftOut.filter(server => server.warning.kind === "permission")
   const availability = leftOut.filter(server => server.warning.kind === "availability")
@@ -272,6 +275,11 @@ function defaultMcpUnavailableNotices(leftOut: McpLeftOutServer[]): string[] {
     notices.push(`> ⚠️ ${availability.map(server => server.warning.server).join(", ")} tools were temporarily unavailable. I answered with the remaining context.`)
   }
   return notices
+}
+
+async function mcpNoticeConsoleUrl(context: AgentCapabilityRuntimeContext): Promise<string | undefined> {
+  const { runInvocationReference } = await import("../invocations.ts")
+  return (await runInvocationReference(context.agentIdentity?.name, context.run))?.consoleUrl
 }
 
 async function readMcpRequestBody(request: Request): Promise<string> {
@@ -408,8 +416,11 @@ export function defineMcpToolCapability<
       const clients: McpClient[] = []
       const leftOut: McpLeftOutServer[] = []
       const leaveOut = (index: number, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connection: boolean) => {
-        const server = mcpLeftOutServer(options.servers[index]!.name, phase, kind, error, connection)
+        const { connection: connectionName, name } = options.servers[index]!
+        const server = mcpLeftOutServer(name, phase, kind, error, connection)
         servers[index]!.status = mcpLeftOutStatus(server.warning)
+        servers[index]!.kind = kind
+        if (connectionName) servers[index]!.connectionName = connectionName
         leftOut.push(server)
         recordMcpLeftOutServer(context, server)
       }
@@ -509,7 +520,7 @@ export function defineMcpToolCapability<
       }
       if (options.unavailableNotice && leftOut.length) {
         const notices = options.unavailableNotice === true
-          ? defaultMcpUnavailableNotices(leftOut)
+          ? defaultMcpUnavailableNotices(leftOut, await mcpNoticeConsoleUrl(context))
           : [options.unavailableNotice(leftOut.map(server => server.warning.server), leftOut.map(server => server.warning))].filter(notice => notice.trim())
         if (notices.length) {
           const input = context.input.get()

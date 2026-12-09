@@ -870,6 +870,43 @@ describe("mcp capability", () => {
     }
   })
 
+  it("links the Invocation in the Console instead of listing the left-out servers", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } = await import("../src/internal/agent-telemetry.ts")
+    const { createAgentInvocationContextStore } = await import("../src/invocation-context.ts")
+    const { agentInvocationId } = await import("../src/invocations.ts")
+    const { consoleInvocationUrl } = await import("@vite-hub/runtime/internal/console")
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://agents.example.test")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const context = createAgentInvocationContextStore()
+    await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })
+    try {
+      const resolved = await resolveAgentCapabilities({
+        capabilities: [mcp({
+          servers: {
+            crm: () => { throw Object.assign(new Error("Connection \"crm\" must be connected again."), { code: "CONNECTIONS_NEEDS_RECONNECT" }) },
+          },
+          unavailableNotice: true,
+        })],
+      }, { ...runtime(), run: { runId: "run-1" } }, {}, undefined, "read", { context })
+
+      const url = consoleInvocationUrl("https://agents.example.test", "agent", await agentInvocationId("run-1", "agent"))
+      expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
+        `> ⚠️ Some tools were unavailable, so I answered without them. Details: ${url}`,
+      ])
+      const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
+      expect((inspection?.state as { servers: unknown[] } | undefined)?.servers).toEqual([
+        { kind: "credential", name: "crm", status: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)" },
+      ])
+      await resolved.close()
+    }
+    finally {
+      warn.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it.each(["http", "sse"] as const)("keeps %s error bodies private and points 403 to permissions", async (type) => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const { getMcpWarnings, mcp } = await import("../src/capabilities.ts")
