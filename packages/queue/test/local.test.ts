@@ -416,6 +416,69 @@ describe("local queue client", () => {
     expect((await engine.status()).queues.welcome?.pending).toBe(1)
   })
 
+  describe("dedupeFor", () => {
+    it("holds the accepted ID when a live job gains a dedupe window", async () => {
+      const engine = engineFor({ welcome: { run: () => {} } })
+      const client = createLocalQueueClient(engine, "welcome")
+      const key = { idempotencyKey: "existing" }
+      const [error, first] = await client.send({}, { ...key, delay: "1h" })
+      expect(error).toBeUndefined()
+      expect(first?.messageId).toBeDefined()
+      expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+      await engine.clear({ state: "pending" })
+      expect(await client.send({}, key)).toEqual([undefined, first])
+      expect(await engine.jobs()).toEqual([])
+    })
+
+    afterEach(() => vi.useRealTimers())
+
+    it("keeps a key taken after the job has run, until the window ends", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"))
+      const handler = vi.fn(async () => {})
+      const engine = engineFor({ welcome: { run: handler } })
+      const client = createLocalQueueClient(engine, "welcome")
+
+      const [, first] = await client.send({ n: 1 }, { dedupeFor: "24h", idempotencyKey: "capture:a.com" })
+      await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+
+      vi.setSystemTime(new Date("2026-01-01T23:00:00Z"))
+      const [, again] = await client.send({ n: 2 }, { idempotencyKey: "capture:a.com" })
+      expect(again?.messageId).toBe(first?.messageId)
+      const [, otherKey] = await client.send({ n: 3 }, { dedupeFor: "24h", idempotencyKey: "capture:b.com" })
+      expect(otherKey?.messageId).not.toBe(first?.messageId)
+
+      vi.setSystemTime(new Date("2026-01-02T00:00:01Z"))
+      const [, next] = await client.send({ n: 4 }, { dedupeFor: "24h", idempotencyKey: "capture:a.com" })
+      expect(next?.messageId).not.toBe(first?.messageId)
+      await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(3))
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+    })
+
+    it("keeps the window after a restart and forgets it on clear()", async () => {
+      const first = engineFor({ welcome: { run: async () => {} } })
+      const [, sent] = await createLocalQueueClient(first, "welcome").send({}, { dedupeFor: "1h", idempotencyKey: "k" })
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+      first.close()
+
+      const second = engineFor({ welcome: { run: async () => {} } })
+      const client = createLocalQueueClient(second, "welcome")
+      expect((await client.send({}, { idempotencyKey: "k" }))[1]?.messageId).toBe(sent?.messageId)
+      await second.clear()
+      expect((await client.send({}, { idempotencyKey: "k" }))[1]?.messageId).not.toBe(sent?.messageId)
+      await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
+    })
+
+    it("needs an idempotencyKey and a duration", async () => {
+      const client = createLocalQueueClient(engineFor({}), "welcome")
+      expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
+      // @ts-expect-error A number is not a Duration.
+      expect((await client.send({}, { dedupeFor: 60, idempotencyKey: "k" }))[0]).toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+      expect(await storedJobs()).toEqual([])
+    })
+  })
+
   it("rejects options that only a hosted provider has", async () => {
     const client = createLocalQueueClient(engineFor({}), "welcome")
 
@@ -513,6 +576,7 @@ describe("local queue inspection", () => {
     const result = await engine.retryDead("welcome")
     expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: 2, skipped: ["held", "old"] })
     await vi.waitFor(() => expect(ran.toSorted()).toEqual(["new", "plain"]))
+    await vi.waitFor(async () => expect(await readdir(base)).toHaveLength(4))
     expect((await engine.jobs()).map(job => [job.id, job.state]).toSorted()).toEqual([["held", "dead"], ["live", "pending"], ["old", "dead"], ["other", "dead"]])
     await expect(engine.retryDead("welcome")).resolves.toEqual({ retried: 1, skipped: ["held"] })
     await vi.waitFor(() => expect(ran).toContain("old"))

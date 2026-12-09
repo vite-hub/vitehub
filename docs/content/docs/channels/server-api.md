@@ -314,19 +314,21 @@ Anyone can mention a public account. Set `replyTo: { dids }` and the adapter ref
 
 `receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once.
 
+A post without a mention facet is skipped before the adapter reads the Connection, so a Daemon can give it every firehose post. While the Connection has no account, firehose mentions are `ignored` too, and the adapter warns once with the fix: `vitehub connections set-key <name>`. After you set the key, the adapter can still ignore firehose mentions for up to 30 seconds. It does not replay the events it ignored.
+
 ```ts [server/daemons/firehose.ts] fragment
 await useChannel('bluesky').receive(event)
 ```
 
-`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. Without a cursor, it reads only the newest page. With a cursor, it also reads from five minutes before that cursor to catch late mentions. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
+`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. The Channel keeps the cursor, so a Schedule calls `pull()` and writes no cursor code. With the built-in Database integration, the cursor lives in the app Database and survives restarts and deploys. Otherwise, it lives in memory. The first pull has no cursor: it reads nothing and starts at now. Later pulls use a five-minute overlap to catch late mentions, but never read before that start time. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
 
-Save the cursor only after a successful pull. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Keep the old cursor and try a larger `limit` (up to 100 per page).
+After a long stop, `pull()` reads at most `maxReplay` back, `"1h"` by default, such as `bluesky({ connection: 'bluesky', maxReplay: '6h' })`. Mentions older than that are skipped.
+
+The Channel moves the cursor only after every event of the pull went through `receive()`. If a handler fails, the next pull reads the same events again. A `cursor` option overrides the kept cursor for one call and the Channel does not keep it. Pass a cursor returned by `pull()` unchanged, or pass an ISO timestamp to set a manual checkpoint. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Try a larger `limit` (up to 100 per page).
 
 ```ts [server/schedules/mentions.ts] fragment
-const cursor = await kv.get('bluesky:cursor')
-const [error, pulled] = await useChannel('bluesky').pull({ cursor })
+const [error] = await useChannel('bluesky').pull()
 if (error) throw error
-await kv.set('bluesky:cursor', pulled.cursor)
 ```
 
 The Connection actor needs `read` and `write` access to `bsky.notification.listNotifications`, `atproto.repo.createRecord`, `atproto.repo.uploadBlob`, and `atproto.identity.resolveHandle`. Pass `actor` to `bluesky()` for a Schedule or Queue actor.
@@ -346,7 +348,7 @@ export default defineChannel({ adapter: teams() })
 | --- | --- | --- |
 | `teams()` | Built from `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`, and the optional `TEAMS_API_URL`. Install `@chat-adapter/teams`. | Yes |
 | `slack({ adapter })` | Required. Pass your adapter, such as `createSlackAdapter()` from `@chat-adapter/slack`. Without it, `slack()` only receives. | Yes |
-| `discord()` | Built from `DISCORD_APPLICATION_ID`, `DISCORD_BOT_TOKEN`, and `DISCORD_PUBLIC_KEY`. Install `@chat-adapter/discord`. | No |
+| `discord()` | Built from `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN`. `DISCORD_PUBLIC_KEY` is for interaction requests only; without it the Channel rejects them. Install `@chat-adapter/discord`. The build warns with `AGENT_CHANNEL_SEND_PREREQUISITES_MISSING` when the package or `@vite-hub/kv` is missing, and a send that fails for a missing package or store is not retried. | No |
 | `telegram()` | Built from `TELEGRAM_BOT_TOKEN` and `TELEGRAM_API_BASE_URL`, or the `botToken` and `apiBaseUrl` options. | No |
 
 Each adapter also accepts `{ adapter }` with your own Chat SDK adapter or a function that returns it. A send with `thread` on an adapter without thread support returns `CHANNEL_OPERATION_UNSUPPORTED`.
@@ -583,11 +585,11 @@ if (flags.send) {
 }
 ```
 
-Read `channel.capabilities` synchronously once `channel.capabilitiesLoaded` is `true`. Before that, the flags are placeholders, not a report of what the configured adapter supports.
+`channel.capabilities` reports flags on the first read if the default export is an object literal or a direct `defineChannel()` call with an object literal, and its adapter is a direct call to `webhook()`, `stripe()`, or `bluesky()`. If the build cannot tell which adapter the Channel uses, each flag is `false` with a reason until the Channel loads. `channel.capabilitiesLoaded` is `false` while the flags are that placeholder. `loadCapabilities()` loads the Channel and returns the adapter's flags.
 
 ### CHANNEL_PULL_FAILED
 
-The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`.
+The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again. The Channel kept the last cursor. Events that `receive()` already took are `duplicate`.
 
 ### CHANNEL_RECEIVE_FAILED
 
@@ -603,7 +605,7 @@ Another `receive()` of the same event ID is still running. Receive the event aga
 
 ### CHANNEL_SEND_FAILED
 
-The adapter threw, or it returned a value that is not an object. `error.cause` keeps the adapter error. The message can still have reached the recipient, so check before you send it again.
+The adapter threw, or it returned a value that is not an object. `error.cause` keeps the adapter error. If the adapter marks the error with `isRetryable: false`, the Channel keeps that flag for Queue drivers that honor it. Otherwise, the message can still have reached the recipient, so check before you send it again.
 
 ### CHANNEL_SEND_IN_PROGRESS
 

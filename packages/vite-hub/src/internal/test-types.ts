@@ -1,6 +1,20 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Duration, SerializedResponse } from "@vite-hub/runtime"
 
+declare global {
+  interface ViteHubBrowserDefinitionModules {}
+}
+
+type BrowserDefinitionOf<TName extends string> = TName extends keyof ViteHubBrowserDefinitionModules
+  ? ViteHubBrowserDefinitionModules[TName] extends { default?: infer TDefinition } ? NonNullable<TDefinition> : never
+  : never
+
+/** The input of the Browser Definition with this name, or `unknown` when the app has no generated types for it. */
+export type TestBrowserInput<TName extends string> = BrowserDefinitionOf<TName> extends { run: (input: infer TInput, ...args: never[]) => unknown } ? TInput : unknown
+
+/** The value that `run` of the Browser Definition with this name returns, or `unknown` when the app has no generated types for it. */
+export type TestBrowserOutput<TName extends string> = BrowserDefinitionOf<TName> extends { run: (...args: never[]) => infer TResult } ? Awaited<TResult> : unknown
+
 export interface DeliverChannelOptions {
   /** The Agent name in the webhook URL and in each run. Defaults to `agent`. */
   agentName?: string

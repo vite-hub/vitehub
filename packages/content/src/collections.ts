@@ -6,6 +6,8 @@ import type { ContentFields, DocumentsDefinition, DocumentsOptions, SingletonDef
 export { color } from "./color.ts"
 export { markdown } from "./markdown-field.ts"
 export { optional } from "./documents.ts"
+export { reference } from "./reference.ts"
+export type { ContentReferenceField, ContentReferenceHint, ContentReferenceOptions } from "./reference.ts"
 export type * from "./collections-types.ts"
 
 /**

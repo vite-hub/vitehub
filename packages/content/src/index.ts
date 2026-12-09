@@ -19,6 +19,7 @@ import type {
 } from "comark-content"
 import type { ContentListFile, ContentRegistry, RegistryData, SourceData } from "comark-content"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
+import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
 import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance } from "./content-source.ts"
 import { withSourcePathRules } from "./source-paths.ts"
@@ -32,6 +33,7 @@ import type { ContentSourceRef } from "./source-refs.ts"
 import type { ContentSnapshotTarget } from "./snapshots.ts"
 import { contentMarkdownPreset } from "./html.ts"
 import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isContentCollectionDefinition, parseDocumentFile } from "./documents.ts"
+import { assertContentReferenceTargets, contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults } from "./store-options.ts"
 import type { ContentStoreOptions } from "./store-options.ts"
 import { createContentPreview, createRequestScope } from "./preview.ts"
@@ -88,6 +90,7 @@ import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } fro
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
 import type { ContentCollectionsOptions } from "./collections-runtime.ts"
+import type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferencesOptions, ContentReferrer, ReferenceReadPolicy } from "./reference.ts"
 import type { ContentSessions } from "./sessions.ts"
 export { contentSource } from "./content-source.ts"
 export { contentCheckLimits, contentCheckRules } from "./check.ts"
@@ -145,6 +148,8 @@ export type { ContentColorField } from "./color.ts"
 export { markdown } from "./markdown-field.ts"
 export type { ContentMarkdownField } from "./markdown-field.ts"
 export { contentSeoLengths, seo } from "./seo.ts"
+export { reference } from "./reference.ts"
+export type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferenceField, ContentReferenceHint, ContentReferenceOptions, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
 export { file, image } from "@vite-hub/blob"
 export type { BlobReference, BlobReferenceOptions } from "@vite-hub/blob/types"
 export type { ContentSeo, ContentSeoField, ContentSeoHint, ContentSeoOptions } from "./seo.ts"
@@ -218,6 +223,7 @@ export type {
   ContentRawDocument,
   ContentReadOptions,
   ContentRef,
+  ContentRenameOptions,
   ContentRevisionsOptions,
   ContentRevision,
   ContentRevisionsResult,
@@ -427,6 +433,12 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
    * `draft` (default), publishes on `published`. `metadata.content.documents` names the documents of each.
    */
   revisions(options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
+  /** The targets of the `reference()` fields of one document. `missing` marks a target that does not exist on the ref. */
+  references(collection: CollectionName<TCollections>, id: string, options?: ContentReferencesOptions): Promise<ContentReference[]>
+  /** The documents whose `reference()` fields name one document. It lists every document of each collection that references this collection. */
+  usedIn(collection: CollectionName<TCollections>, id: string, options?: ContentReferencesOptions): Promise<ContentReferrer[]>
+  /** Every `reference()` value whose target does not exist, in one collection or in all. A missing target is a warning, not a field issue. */
+  missingReferences(options?: ContentMissingReferencesOptions<CollectionName<TCollections>>): Promise<ContentMissingReference[]>
   /**
    * Presence and edit leases: who has a document open, and which session may edit it. Kept in the Database of the
    * Workspace history, which needs `contentSessionsSchema` from `vite-hub/content/database`.
@@ -519,9 +531,12 @@ export type ContentRuntime = Omit<ContentHub<ComarkContent[]>, "list" | "search"
    * Check the documents of the Sources, with no built HTML and no network: frontmatter against the Source `schema`,
    * links to pages that do not exist, links to missing headings, and the search rules of `@vite-hub/docs` (title and
    * description length, duplicates, heading order). A `github()` Source is checked at `sha`, or at the latest commit of
-   * its branch, and its head does not move. `vitehub content check` prints the same result.
+   * its branch, and its head does not move. Without `source`, it also validates each document of each collection on
+   * `ref` (default `published`) against its `fields`, and warns about `reference()` values with no target. When the
+   * app has no `github()` Source, `sha` names the revision of the collections, such as a commit on the GitHub store.
+   * `vitehub content check` prints the same result.
    */
-  check(options?: { source?: string, sha?: string }): Promise<ContentCheckResult>
+  check(options?: { source?: string, sha?: string, ref?: ContentRef }): Promise<ContentCheckResult>
   search(names: string[], query: string, options?: Parameters<ContentHub["search"]>[1]): ReturnType<ContentHub["search"]>
   /**
    * Every document of the Sources split by heading, for a search that ranks in the browser or in another index. Each
@@ -591,6 +606,7 @@ export function defineContent<
       }
     }
   }
+  assertContentReferenceTargets(collectionEntries)
   const inputs: Record<string, ContentSourceInput | undefined> = sources ?? (source || !collectionEntries.length ? { default: source } : {})
   if ((route as unknown) === "public") {
     throw contentErrorDiagnostics.CONTENT_ROUTE_INVALID({ route })
@@ -919,6 +935,7 @@ export function defineContent<
   heads.onMove(warmDates)
   const configuredSite = seo?.site === undefined ? undefined : siteOrigin(seo.site)
   const siteFor = (sitemapOptions: ContentSitemapOptions = {}) => sitemapOptions.site === undefined ? configuredSite : siteOrigin(sitemapOptions.site)
+  const documentCollections = () => [...requireDocuments().collections.values()]
   // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
   const documentsApi = {
     preview,
@@ -1005,6 +1022,9 @@ export function defineContent<
       list: (collection?: string) => requireDocuments().sessions.list(collection),
     } as ContentSessions,
     collection: (name: string): unknown => requireDocuments().collection(name),
+    references: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentReferences(documentCollections(), requireDocuments().collection(collection), id, referenceOptions?.ref),
+    usedIn: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentUsedIn(documentCollections(), requireDocuments().collection(collection).name, id, referenceOptions?.ref),
+    missingReferences: (referenceOptions: ContentMissingReferencesOptions = {}) => contentMissingReferences(documentCollections(), referenceOptions.ref, referenceOptions.collection === undefined ? undefined : [requireDocuments().collection(referenceOptions.collection)]),
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
     resolve: (path: string, resolveOptions?: ContentResolveOptions) => requireDocuments().resolve(path, resolveOptions),
     supportsScheduling: () => requireDocuments().supportsScheduling(),
@@ -1221,14 +1241,16 @@ export function defineContent<
     get instances() { return previewHub().instances },
     sources: Object.assign(heads.api, previewRoutes),
     history: historyApi.history,
-    async check(checkInput = {}) {
-      const { source: only, sha } = checkInput
+    async check(checkInput = {}, canRead?: ReferenceReadPolicy) {
+      const { source: only, sha, ref } = checkInput
       if (only !== undefined && !Object.hasOwn(inputs, only)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check() found no Content source ${JSON.stringify(only)}. Sources: ${Object.keys(inputs).join(", ") || "none"}.` })
+      if (sha !== undefined && ref !== undefined) throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method: "check" })
       const names = only === undefined ? Object.keys(inputs) : [only]
+      const collections = only === undefined && documentsRuntime ? documentCollections() : []
       if (sha !== undefined) {
         const github = names.filter(name => heads.github(name))
-        if (github.length !== 1) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check({ sha }) needs one github() Source. Name it with content.check({ source, sha }).` })
-        names.splice(0, names.length, github[0]!)
+        if (github.length > 1 || (!github.length && !collections.length)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check({ sha }) needs one github() Source, or collections on the GitHub store. Name the Source with content.check({ source, sha }).` })
+        names.splice(0, names.length, ...github)
       }
       const sources: ContentCheckResult["sources"] = []
       const findings: ContentCheckFinding[] = []
@@ -1243,7 +1265,9 @@ export function defineContent<
         sources.push({ source: name, sha: inspected.sha, pages: checked.pages })
         findings.push(...checked.findings)
       }
-      return contentCheckResult(sources, findings)
+      if (!collections.length || (sha !== undefined && names.length)) return contentCheckResult(sources, findings)
+      const checked = await checkContentCollections(documentsRuntime!, collections, sha === undefined ? { ref: ref ?? "published" } : { revision: sha }, canRead)
+      return contentCheckResult(sources, [...findings, ...checked.findings], checked.collections)
     },
     // SAFETY: The wrapper forwards the path and options without changing the generic document result.
     get: fresh((target, key: string, opts?: Parameters<ContentHub["get"]>[1]) => target.get(key, opts), readScope.key, rewriteContentLinks) as ContentHub["get"],
