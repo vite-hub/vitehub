@@ -91,11 +91,13 @@ The editor reports every 15 seconds, or 60 while hidden. After 15 minutes withou
 
 ## Preview the page
 
-Select the **Open the preview in a new tab** button in the editor header. A new tab opens the page of the document on your app, with its saved draft. The rest of the page shows published content. Edits that are not saved yet do not show, so wait for the draft to save first.
+When the Console and your app share an origin, select **Preview the page** in the editor header. It opens a side preview with **Draft** and **Published** views. In **Draft**, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) to select it in the editor. The collection needs a `url` on the app origin.
 
-The button needs `url` on the collection, so the document has a page. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
+A Console that shows an app on another origin, such as an `account` Console, has no side preview. Select **Open the preview in a new tab** in the editor header instead. This opens the document's page on your app with its saved draft. The rest of the page shows published content. Wait for the draft to save before you open the preview.
 
-The side browser with **Draft** and **Published** views, and click to edit, needed the Console that the app served, which is removed.
+The new-tab button also needs `url` on the collection. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
+
+The editor does not show either preview button for a new document or a translation.
 
 ## Translations
 

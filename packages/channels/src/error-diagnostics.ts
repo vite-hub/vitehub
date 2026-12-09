@@ -62,9 +62,21 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
       fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
     },
+    CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID: {
+      why: "The webhook `ackTimeout` is not 0 or more.",
+      fix: "Set `ackTimeout` of the webhook, or `ackTimeoutMs` of an Agent webhook registration, to 0 or more, or to `false` to wait for admission.",
+    },
     CHANNEL_WEBHOOK_INVALID_BODY: {
       why: ({ channel }: { channel: string }) => `Channel "${channel}" received a webhook whose body is not JSON.`,
       fix: "Send a JSON body, or a GitHub form body with a JSON `payload` field. Read `error.cause` for the parse error.",
+    },
+    CHANNEL_WEBHOOK_QUEUE_DELIVERY_INVALID: {
+      why: "The webhook queue State holds a delivery that is not valid.",
+      fix: "Delete the delivery from the webhook queue State. A different ViteHub version or another process wrote it.",
+    },
+    CHANNEL_WEBHOOK_QUEUE_STOPPED: {
+      why: "The webhook queue stopped while a delivery ran.",
+      fix: "No change is needed when the app stops: the queue runs the delivery again. Set VITEHUB_SHUTDOWN_DRAIN_MS to let running deliveries finish first.",
     },
     CHANNEL_WEBHOOK_SECRET_UNSET: {
       why: ({ channel }: { channel: string }) => `The webhook of Channel "${channel}" has a \`secret\`, but it resolved to no value.`,
