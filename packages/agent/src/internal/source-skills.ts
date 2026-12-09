@@ -64,6 +64,7 @@ export function withSourceSkills(sources: Record<string, WorkspaceSourceInput>):
         source: skillDirectorySource(source, root),
         mount: [metadata.mountPath, root].filter(Boolean).join("/"),
         materialize: "startup",
+        ...(metadata.cache ? { cache: metadata.cache } : {}),
       }
     }
   }

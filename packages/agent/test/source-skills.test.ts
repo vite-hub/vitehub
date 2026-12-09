@@ -113,6 +113,39 @@ describe("Source Skills", () => {
     expect(paths).not.toContain("private/.agents/skills/secret/SKILL.md")
   })
 
+  it("gives each Skill Source the cache of its Source", async () => {
+    const files = { ".agents/skills/review/SKILL.md": "# Review\n", ".codex/skills/codex/SKILL.md": "# Codex\n", "README.md": "# Portal\n" }
+    let getKeysCalls = 0
+    const portal: WorkspaceSource = {
+      ...repository(files),
+      subset: patterns => ({
+        ...repository(files, patterns),
+        async getKeys() {
+          getKeysCalls++
+          return Object.keys(files).filter(key => patterns.some(pattern => key.startsWith(pattern.replace(/\*\*$/, ""))))
+        },
+      }),
+    }
+    const agent = defineAgent({
+      driver: codexDriver(),
+      runtime: false,
+      workspace: { materialize: "none", sources: { portal: { source: portal, cache: { maxAge: 3600 } } } },
+    })
+    const skillSources = normalizeWorkspaceSourcesMetadata(agent.sources).filter(source => source.key.startsWith("__vitehubSourceSkills:portal:"))
+    expect(skillSources).toHaveLength(3)
+    expect(skillSources.map(source => source.cache)).toEqual(Array(3).fill({ maxAge: 3600 }))
+
+    const store = createLocalWorkspaceStore(await tempRoot())
+    const definition: WorkspaceDefinition = { name: "support", sources: agent.sources }
+    await syncWorkspaceDefinition(definition, store)
+    await materializeWorkspaceSources(definition, store)
+    const callsAfterFirst = getKeysCalls
+    expect(callsAfterFirst).toBeGreaterThan(0)
+    const second = await materializeWorkspaceSources(definition, store)
+    expect(second.sources.filter(source => source.source.startsWith("__vitehubSourceSkills:")).map(source => source.cacheStatus)).toEqual(["hit", "hit", "hit"])
+    expect(getKeysCalls).toBe(callsAfterFirst)
+  })
+
   it("narrows GitHub Sources and leaves model-backed Agents unchanged", () => {
     const sources = { portal: github({ auth: false, repo: "acme/portal" }) }
     const provider = defineAgent({ driver: codexDriver(), runtime: false, workspace: { materialize: "none", sources } })
