@@ -295,7 +295,7 @@ The `304` needs an `ETag` from the driver. A file without one downloads in full 
 
 The route also serves [image variants](/docs/blob/media#image-variants), such as `${route}/posts/cover.jpg?w=640&fmt=webp`.
 
-Files from the served store include a URL. With `serve.publicBaseUrl`, it is absolute. Without it, it is relative to the route, so callers can add their own origin.
+Files from the served store include a URL. When set, `serve.publicBaseUrl` replaces the Nitro `baseURL` as the prefix before `serve.route`. Include the public origin and any mount path in `serve.publicBaseUrl` to generate absolute URLs. Without it, the URL is the route path including the Nitro `baseURL`.
 
 ## Seed files
 

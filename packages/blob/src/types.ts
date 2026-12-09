@@ -502,7 +502,7 @@ export interface BlobStorage {
   /**
    * The URL of an object, or `null` when it has none. A store with a public URL returns it. Another store that
    * `blob.serve` serves, such as `fs`, Netlify Blobs, an R2 binding, or a private Vercel Blob store, returns its served
-   * URL: absolute with `serve.publicBaseUrl`, and otherwise the route path, such as `/_vitehub/blob/a.png`. A store that
+   * URL: absolute with `serve.publicBaseUrl`, and otherwise the route path including the Nitro `baseURL`. A store that
    * is not served returns `null`: use `sign()` for it. It does not check that the object exists.
    */
   url(pathname: string): Promise<Result<string | null, BlobErrorCode>>
