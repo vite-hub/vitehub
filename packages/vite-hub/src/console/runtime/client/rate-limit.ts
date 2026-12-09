@@ -5,8 +5,8 @@ import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 export interface ConsoleRateLimitCounter {
   limit: number
   remaining: number
-  /** End of the current window in epoch milliseconds. Absent when the key has no active counter. */
-  resetAt?: number
+  /** End of the current window as an ISO 8601 timestamp. Absent when the key has no active counter. */
+  resetAt?: string
   used: number
   window: string
 }
@@ -16,7 +16,7 @@ export interface ConsoleRateLimitPeek {
   counters: ConsoleRateLimitCounter[]
   key: string
   name: string
-  provider: string
+  driver: string
   /** Why no counters exist. Set for `unused`, `unsupported`, and `unavailable`. */
   reason?: string
   scope?: string
@@ -26,8 +26,8 @@ export interface ConsoleRateLimitPeek {
 /** The answer to one reset. `reset` means the next request starts a new window. */
 export interface ConsoleRateLimitReset {
   key: string
+  driver: string
   name: string
-  provider: string
   reason?: string
   status: "reset" | "unavailable" | "unsupported"
 }
@@ -48,12 +48,12 @@ function invalid(): never {
   throw viteHubErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid Rate Limit result." })
 }
 
-function target(value: Record<string, unknown>): { key: string, name: string, provider: string } {
+function target(value: Record<string, unknown>): { driver: string, key: string, name: string } {
   const key = text(value.key)
   const name = text(value.name)
-  const provider = text(value.provider)
-  if (key === undefined || name === undefined || provider === undefined) return invalid()
-  return { key, name, provider }
+  const driver = text(value.driver)
+  if (key === undefined || name === undefined || driver === undefined) return invalid()
+  return { driver, key, name }
 }
 
 export function parseConsoleRateLimitPeek(value: unknown): ConsoleRateLimitPeek {
@@ -70,7 +70,7 @@ export function parseConsoleRateLimitPeek(value: unknown): ConsoleRateLimitPeek 
       const used = finite(counter?.used)
       const window = text(counter?.window)
       if (limit === undefined || remaining === undefined || used === undefined || window === undefined) return invalid()
-      const resetAt = finite(counter?.resetAt)
+      const resetAt = text(counter?.resetAt)
       counters.push({ limit, remaining, ...(resetAt === undefined ? {} : { resetAt }), used, window })
     }
   }
@@ -92,7 +92,7 @@ export async function peekConsoleRateLimit(base: string, name: string, key: stri
   return parseConsoleRateLimitPeek(await requestConsole(base, { body: { action: "peek", key, name }, method: "POST", signal }))
 }
 
-/** Deletes the counter of one key, where the provider supports it. */
+/** Deletes the counter of one key, where the driver supports it. */
 export async function resetConsoleRateLimit(base: string, name: string, key: string): Promise<ConsoleRateLimitReset> {
   return parseConsoleRateLimitReset(await requestConsole(base, { body: { action: "reset", key, name }, method: "POST" }))
 }
