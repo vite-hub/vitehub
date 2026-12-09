@@ -153,7 +153,7 @@ it.each(["build", "startup"] as const)("preserves unowned identical bytes after 
   let failCheckpoint = true
   store.setMeta = async (key, value) => {
     if (key.startsWith("workspace-file-owner:")) {
-      if (value === null) throw new Error("owner retirement unavailable")
+      if (value === undefined) throw new Error("owner retirement unavailable")
       await setMeta(key, value)
       if (failCheckpoint) {
         failCheckpoint = false
@@ -187,7 +187,7 @@ it.each(["build", "startup"] as const)("restores user bytes when the %s checkpoi
   const setMeta = store.setMeta!.bind(store)
   let ownerWrites = 0
   store.setMeta = async (key, value) => {
-    if (key.startsWith("workspace-file-owner:") && value !== null) {
+    if (key.startsWith("workspace-file-owner:") && value !== undefined) {
       ownerWrites++
       throw new Error("ownership unavailable")
     }

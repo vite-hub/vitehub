@@ -261,8 +261,8 @@ export default defineConfig({
 | `database.previewDatabaseId` | `DatabaseConfigValue` | none | D1 preview database id. |
 | `database.databaseName` | `DatabaseConfigValue` | `<app name>-db` on Cloudflare | Cloudflare D1 database name. SQLite Definitions that do not select a database use `<app name>-db`. A matching named Wrangler binding or a Definition's remote libSQL connection takes priority over the default. The app name comes from the linked Cloudflare Worker, then `vitehub({ name })`, then `package.json`. |
 | `database.migrationsTable` | `string` | provider default | D1 migrations table. |
-| `database.migrateOnStart` | `boolean` or `{ allowDataLoss?, backup? }` | on for Postgres and local SQLite in Node builds, and for local SQLite and PGlite in development | Node also migrates local SQLite when the URL comes from the environment. `true` adds D1 over HTTP; remote libSQL is not supported. See [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts). |
-| `database.migrateOnDeploy` | `boolean` | `false` | [Migrates D1 in the deploy command](/docs/database/migrations#migrate-when-you-deploy). |
+| `database.migrateOnStart` | `boolean` or `{ allowDataLoss?, backup? }`, where `allowDataLoss` is `true` or a list of migration folder names | on for Postgres and local SQLite in Node builds, and for local SQLite and PGlite in development | Node also migrates local SQLite when the URL comes from the environment. `true` adds D1 over HTTP; remote libSQL is not supported. See [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts). |
+| `database.migrateOnDeploy` | `boolean` | `false` | [Migrates D1 in the deploy command, and Postgres after a deploy build](/docs/database/migrations#migrate-when-you-deploy). |
 | `database.readReplication` | `boolean` | `false` | Reads from [D1 read replicas](/docs/database/hosts#read-from-d1-replicas). |
 
 If the link has a saved resource scope, the D1 default uses it instead of the Worker name. A Nuxt app on Cloudflare with no Definition can also use this default when it selects D1 without configuring a resource.

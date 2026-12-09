@@ -294,7 +294,7 @@ describe("Console schema form model", () => {
     expect(consoleSchemaItemValue(hours!)).toBe("")
   })
 
-  it("pairs short fields that follow each other and keeps other fields full width", () => {
+  it("pairs short fields that follow each other and keeps strings and other fields full width", () => {
     const fields = describeConsoleSchemaFields({
       type: "object",
       properties: {
@@ -311,12 +311,13 @@ describe("Console schema form model", () => {
         tags: { type: "array", items: { type: "string" } },
         hours: { type: "string", "x-vitehub-markdown": true },
         sku: { type: "string" },
+        title: { type: "string", maxLength: 60 },
       },
     })
     expect(fields.filter(field => field.short).map(field => field.name))
-      .toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt", "author", "sku"])
-    expect([...consolePairedFields(fields)]).toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt", "author"])
-    expect([...consolePairedFields(fields.filter(field => field.name !== "date"))]).toEqual(["price", "stock", "featured", "accent", "publishedAt", "author"])
+      .toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt"])
+    expect([...consolePairedFields(fields)]).toEqual(["date", "category", "price", "stock", "featured", "accent"])
+    expect([...consolePairedFields(fields.filter(field => field.name !== "date"))]).toEqual(["price", "stock", "featured", "accent"])
   })
 
   it("keeps acronyms in field labels", () => {

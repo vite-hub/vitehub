@@ -664,6 +664,7 @@ export interface WorkspaceStore {
   snapshot(options?: SnapshotOptions): Promise<WorkspaceSnapshot>
   rebase?(options?: WorkspaceRebaseOptions): Promise<void>
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
+  /** Callers must not mutate the returned value. The local Store returns a frozen value; other Stores may return a copy. */
   getMeta?(key: string): Promise<unknown>
   setMeta?(key: string, value: unknown, capability?: symbol): Promise<void>
 }

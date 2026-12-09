@@ -424,9 +424,9 @@ describe("local queue client", () => {
       const [error, first] = await client.send({}, { ...key, delay: "1h" })
       expect(error).toBeUndefined()
       expect(first?.messageId).toBeDefined()
-      expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+      expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, { ...first, status: "duplicate" }])
       await engine.clear({ state: "pending" })
-      expect(await client.send({}, key)).toEqual([undefined, first])
+      expect(await client.send({}, key)).toEqual([undefined, { ...first, status: "duplicate" }])
       expect(await engine.jobs()).toEqual([])
     })
 

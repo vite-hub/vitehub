@@ -97,7 +97,7 @@ export default defineEventHandler(async (event) => {
 - `RATE_LIMIT_LIMITED`, status 429, when the budget is used up. `error.data` has `limit`, `windowMs`, and, when the driver reports them, `remaining`, `used`, `resetAt`, and `retryAfter` in seconds.
 - `RATE_LIMIT_UNAVAILABLE`, status 503, when the check cannot run: the driver failed and `failure` is `deny`, the request has no client address and the call has no `key`, or the Cloudflare Durable Object or Rate Limiting binding is missing. `error.cause` has the driver error.
 
-With `failure: 'allow'`, an unavailable driver returns a decision with `cause` set to the driver error. Use `toResponse(error)` to send a Result error with its HTTP status, including for requests that accept HTML. `requireRateLimit()` throws H3 HTTP errors. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
+With `failure: 'allow'`, an unavailable driver returns a decision with `cause` set to the driver error. Use `toResponse(error)` to send a Result error with its HTTP status, including for requests that accept HTML. `requireRateLimit()` throws H3 HTTP errors. Invalid options throw. ViteHub discovers `checkRateLimit()` and `useRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
 
 ## Weigh a request and pick an algorithm
 
@@ -112,6 +112,40 @@ const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100,
 ```ts fragment
 const [error] = await checkRateLimit(event, 'search', { algorithm: 'sliding-window', limit: 30, window: '1m' })
 ```
+
+## Use a handle
+
+`useRateLimit(name)` returns the handle of a Rate Limit. Use it outside an HTTP request, such as in a job, a queue consumer, or a socket message, or when you read the counter of a key in code. The build reads the policy of the name from the `checkRateLimit()` or `requireRateLimit()` call that declares it, so the handle needs no options. If no guard declares the name, the build fails with `RATE_LIMIT_POLICY_MISSING`. Pass the static policy of `checkRateLimit()`, without `key` and `cost`, as a second argument to declare a Rate Limit that no guard declares, such as one for a job. `checkRateLimit()` and `requireRateLimit()` are the HTTP guards of the same handle: they find the key from the request, and one name with one policy shares one counter.
+
+```ts [server/api/sync.post.ts]
+import { defineHandler } from 'vite-hub/server'
+import { requireRateLimit } from 'vite-hub/rate-limit'
+
+export default defineHandler(async (event) => {
+  await requireRateLimit(event, 'sync', { limit: 10, window: '1m' })
+})
+```
+
+```ts [server/jobs/sync.ts]
+import { useRateLimit } from 'vite-hub/rate-limit'
+
+const sync = useRateLimit('sync')
+
+export async function runSync(accountId: string) {
+  const [error, decision] = await sync.check(accountId, { cost: 2 })
+  if (error) return { retryAfter: error.code === 'RATE_LIMIT_LIMITED' ? error.data.retryAfter : undefined }
+  console.log(decision.remaining, decision.resetAt)
+}
+```
+
+| Member | Use |
+| --- | --- |
+| `check(key, { cost })` | Consume the request. Returns `[error, decision]` like `checkRateLimit()`. |
+| `peek(key)` | Read the counter without a token. Returns `[error, counter]`. |
+| `reset(key)` | Delete the counter. Returns `[error, undefined]`. |
+| `capabilities` | What the driver supports. It never throws. |
+
+`peek` and `reset` return `RATE_LIMIT_OPERATION_UNSUPPORTED` when the driver cannot run them, and `capabilities.peek` and `capabilities.reset` tell you first. Before the `kv` driver learns which store it uses, every flag is `false` with a reason. See [the drivers](/docs/rate-limit/hosts#compare-the-drivers).
 
 ## Give back a request
 
@@ -152,6 +186,7 @@ export default defineHandler(async (event) => {
 | --- | --- |
 | `requireRateLimit` from `vite-hub/rate-limit` | Enforce a managed Rate Limit in an H3 handler. |
 | `checkRateLimit` from `vite-hub/rate-limit` | Consume a managed Rate Limit and return its decision. |
+| `useRateLimit` from `vite-hub/rate-limit` | Get the handle of a Rate Limit with `check()`, `peek()`, `reset()`, and `capabilities`. |
 | `peekRateLimit`, `resetRateLimit` from `vite-hub/rate-limit` | Read or reset the counter of a managed Rate Limit in the current runtime. |
 | `createRateLimiter` from `vite-hub/rate-limit` | Build a direct limiter around a custom driver. |
 | `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory` | Fixed windows in one process. |
@@ -166,7 +201,7 @@ export default defineHandler(async (event) => {
 
 A check returns `[error, decision]`. `decision` is set when the request may pass, and `error` is set when it may not. Quota metadata is optional, because native providers return different fields.
 
-`resetAt`, when present, must be a positive Unix timestamp in milliseconds, at most `8.64e15`. The memory driver rejects a window that ends past that limit before it stores a counter, and keeps the configured duration. Invalid custom driver timestamps always throw, whatever the failure policy.
+`resetAt` is a `Date`, the end of the window. `retryAfter` is a whole number of seconds, because it is the value of the HTTP `Retry-After` header. A custom driver returns `resetAt` as a Unix timestamp in milliseconds, positive and at most `8.64e15`, and ViteHub turns it into a `Date`. The memory driver rejects a window that ends past that limit before it stores a counter, and keeps the configured duration. Invalid custom driver timestamps always throw, whatever the failure policy.
 
 ```ts
 import type { Result } from 'vite-hub/runtime'
@@ -181,7 +216,7 @@ interface RateLimitDecision {
   limit: number
   refund: () => Promise<Result<void, RateLimitOperationErrorCode>>
   remaining?: number
-  resetAt?: number
+  resetAt?: Date
   retryAfter?: number
   used?: number
   windowMs: number
