@@ -161,14 +161,25 @@ it("checks dispatch against the selected Queue Definition", async () => {
   useQueue(name)
 })
 
-it("types a union of Queue names with the union of their payloads", async () => {
-  async function publish(topic: "welcome" | "audit", payload: QueuePayload<"welcome" | "audit">) {
-    return await useQueue(topic).send(payload)
+it("keeps union payload lookup separate from dispatch", async () => {
+  async function publish(topic: "welcome" | "audit") {
+    const welcomePayload = { email: "ada@example.test" }
+    const auditPayload = { payload: "event", region: "business", id: "row-1" }
+    const sharedPayload = { ...welcomePayload, ...auditPayload }
+    const queue = useQueue(topic)
+    await queue.send(sharedPayload)
+    await queue.sendBatch([{ payload: sharedPayload }])
+    queue.defer(sharedPayload)
+    // @ts-expect-error The selected Queue could be audit.
+    await queue.send(welcomePayload)
+    // @ts-expect-error The selected Queue could be welcome.
+    await queue.sendBatch([{ payload: auditPayload }])
+    // @ts-expect-error The selected Queue could be audit.
+    queue.defer(welcomePayload)
+
+    if (topic === "welcome") await useQueue(topic).send(welcomePayload)
+    else await useQueue(topic).send(auditPayload)
   }
   expectTypeOf<QueuePayload<"welcome" | "audit">>().toEqualTypeOf<{ email: string } | { payload: string, region: string, id: string }>()
-  expectTypeOf(useQueue("welcome" as "welcome" | "audit")).toEqualTypeOf<QueueHandle<{ email: string } | { payload: string, region: string, id: string }>>()
-  await publish("welcome", { email: "ada@example.test" })
-  await publish("audit", { payload: "event", region: "business", id: "row-1" })
-  // @ts-expect-error The payload must belong to one of the named Queues.
-  await publish("welcome", { count: 1 })
+  await publish("welcome")
 })
