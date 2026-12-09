@@ -225,7 +225,9 @@ function mentionedDids(record: unknown): string[] {
  * `send()` takes text or `{ text, card, images, labels, reply }`. `receive()` reads a Jetstream or Firehose post event,
  * or an item of `listNotifications`, into a `mention` event with the post URI as its ID. `pull()` reads the mention
  * notifications with a five-minute overlap at the cursor, for a Schedule. The Channel keeps the cursor. The first pull
- * starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay`.
+ * starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay`. One pull
+ * reads at most 10 pages. When the backlog is longer, the cursor keeps the page, and the next pull continues there.
+ * After a continued scan, a second scan starts at the head with the old overlap before the checkpoint advances.
  *
  * @example
  * export default defineChannel({
@@ -368,34 +370,39 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
       const now = Date.now()
       if (cursor === undefined) return { events: [], cursor: `bluesky:${now}:${now}` }
-      const managed = /^bluesky:(-?\d+):(-?\d+)$/.exec(cursor)
-      const startedAt = managed ? Number(managed[1]) : undefined
-      const checkpoint = managed ? Number(managed[2]) : Date.parse(cursor)
-      if (!Number.isSafeInteger(checkpoint) || (startedAt !== undefined && (!Number.isSafeInteger(startedAt) || startedAt > checkpoint))) {
+      const managed = /^bluesky(-recheck)?:(-?\d+|):(-?\d+)(?::(-?\d+)(?::(.+))?)?$/.exec(cursor)
+      const recheck = managed?.[1] !== undefined
+      const startedAt = managed?.[2] ? Number(managed[2]) : undefined
+      const checkpoint = managed ? Number(managed[3]) : Date.parse(cursor)
+      const savedNewest = managed?.[4]
+      const resumed = managed?.[5]
+      let newest = savedNewest === undefined ? checkpoint : Number(savedNewest)
+      if (!Number.isSafeInteger(checkpoint) || !Number.isSafeInteger(newest) || newest < checkpoint || (startedAt !== undefined && (!Number.isSafeInteger(startedAt) || startedAt > checkpoint)) || (recheck ? savedNewest === undefined : savedNewest !== undefined && resumed === undefined)) {
         throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
       }
       const since = Math.max(checkpoint - pullOverlapMs, now - maxReplayMs, startedAt ?? -Infinity)
       const { bsky } = await client()
       const events: BlueskyNotificationInput[] = []
-      let newest = checkpoint
-      let nextCursor = cursor
-      let page: string | undefined
+      const scanCursor = (prefix: string, page?: string) => `${prefix}:${startedAt ?? ""}:${checkpoint}:${newest}${page === undefined ? "" : `:${page}`}`
+      const caughtUp = (): ChannelPullPage => {
+        if (resumed !== undefined && !recheck) return { events: events.reverse(), cursor: scanCursor("bluesky-recheck") }
+        const next = newest === checkpoint && !recheck ? cursor : startedAt === undefined ? new Date(newest).toISOString() : `bluesky:${startedAt}:${newest}`
+        return { events: events.reverse(), cursor: next }
+      }
+      let page = resumed
       for (let pages = 0; pages < pullPageBudget; pages++) {
         const [error, listed] = await bsky.notification.listNotifications({ reasons: ["mention"], limit, ...(page ? { cursor: page } : {}) })
         if (error) throw error
         for (const item of listed.notifications) {
           const time = Date.parse(item.indexedAt)
-          if (time < since) return { events: events.reverse(), cursor: nextCursor }
+          if (time < since) return caughtUp()
           events.push(item)
-          if (time > newest) {
-            newest = time
-            nextCursor = startedAt === undefined ? item.indexedAt : `bluesky:${startedAt}:${time}`
-          }
+          newest = Math.max(newest, time)
         }
         page = listed.cursor
-        if (!page) return { events: events.reverse(), cursor: nextCursor }
+        if (!page) return caughtUp()
       }
-      throw blueskyErrors.BLUESKY_PULL_INCOMPLETE({ pages: pullPageBudget })
+      return { events: events.reverse(), cursor: scanCursor(recheck ? "bluesky-recheck" : "bluesky", page) }
     },
 
     async* firehose({ collections, cursor, signal }: ChannelFirehoseConnectOptions): AsyncGenerator<ChannelFirehoseItem<BlueskyJetstreamCommit>> {
