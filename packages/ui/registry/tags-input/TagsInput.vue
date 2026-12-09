@@ -13,7 +13,7 @@ const {
   placeholder,
   delimiter = ",",
   max,
-  addOnPaste = false,
+  addOnPaste = undefined,
   addOnBlur = false,
   removeLabel = "Remove",
   size = "md",
@@ -56,7 +56,7 @@ watch(input, (part, _, onCleanup) => {
     :value="tags"
     :delimiter="delimiter"
     :max="max"
-    :add-on-paste="addOnPaste || undefined"
+    :add-on-paste="addOnPaste"
     :add-on-blur="addOnBlur || undefined"
     :disabled="disabled || undefined"
     :name="name"

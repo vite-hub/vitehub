@@ -305,7 +305,7 @@ export const tagsInputPrimitive: TagsInputPrimitive = definePrimitive({
         },
         input(event, input) {
           if (store.get().invalid) store.set({ invalid: false });
-          if (isComposing(event)) return;
+          if (isComposing(event) || event.inputType === "insertFromPaste") return;
           const delimiter = options().delimiter ?? ",";
           if (!delimiter || !input.value.includes(delimiter)) return;
           const texts = input.value.split(delimiter);
@@ -317,7 +317,10 @@ export const tagsInputPrimitive: TagsInputPrimitive = definePrimitive({
           const text = event.clipboardData?.getData("text");
           if (options().addOnPaste === false || !text) return;
           const delimiter = options().delimiter;
-          const parts = text.split(/[,\r\n]/).flatMap((part) => (delimiter ? part.split(delimiter) : [part]));
+          const separator = delimiter
+            ? new RegExp(`${delimiter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|[,\\r\\n]`)
+            : /[,\r\n]/;
+          const parts = text.split(separator);
           if (parts.length < 2) return;
           event.preventDefault();
           const { remaining } = addAll(parts, { reason: "input-change", event });

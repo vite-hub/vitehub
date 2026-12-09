@@ -218,6 +218,13 @@ describe("TagsInput", () => {
     expect(input.value).toBe("");
   });
 
+  it("matches the full custom delimiter before its built-in prefix", () => {
+    const tags = ref<string[]>([]);
+    const { input } = render(tags, { delimiter: ",+" });
+    expect(paste(input, "vue,+nuxt,svelte\nreact").defaultPrevented).toBe(true);
+    expect(tags.value).toEqual(["vue", "nuxt", "svelte", "react"]);
+  });
+
   it("keeps a paste without a separator as plain text", async () => {
     const tags = ref<string[]>([]);
     const { input } = render(tags);
@@ -229,7 +236,13 @@ describe("TagsInput", () => {
     const tags = ref<string[]>([]);
     const { input } = render(tags, { addOnPaste: false });
     expect(paste(input, "a,b").defaultPrevented).toBe(false);
+    input.value = "a,b";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: "a,b" }));
     expect(tags.value).toEqual([]);
+    expect(input.value).toBe("a,b");
+    input.value = "";
+    await type(input, "vue,");
+    expect(tags.value).toEqual(["vue"]);
   });
 
   it("submits each tag under its name", async () => {
