@@ -12,7 +12,7 @@ import { createBlobStorage } from "../src/storage.ts"
 import type { BlobImageOperation, BlobImageTransformer } from "../src/media/types.ts"
 import type { Result } from "@vite-hub/runtime"
 
-import type { BlobErrorCode, BlobStorage } from "../src/types.ts"
+import type { BlobErrorCode, BlobMediaListResult, BlobStorage } from "../src/types.ts"
 
 function ok<TResult>(result: Result<TResult, BlobErrorCode>): TResult {
   expect(result[0]).toBeUndefined()
@@ -42,11 +42,13 @@ function recordingTransformer(): BlobImageTransformer & { operations: BlobImageO
 
 describe("media records on the fs driver", () => {
   let directory: string
+  let driver: ReturnType<typeof createDriver>
   let storage: BlobStorage
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), "vitehub-blob-media-"))
-    storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", {
+    driver = createDriver({ base: directory, driver: "fs" })
+    storage = createBlobStorage(driver, "default", {
       images: createSharpImageTransformer(sharp as never),
       url: pathname => `/_vitehub/blob/${pathname}`,
     })
@@ -214,6 +216,112 @@ describe("media records on the fs driver", () => {
     expect(ok(await storage.media.removeFolder("archive", { force: true }))).toEqual({ removed: 2 })
     expect(ok(await storage.list({ prefix: "archive/" })).items).toEqual([])
     expect(ok(await storage.list({ prefix: "_vitehub/media/records/archive/" })).items).toEqual([])
+  })
+
+  it("hides .vitehub entries from media.list() and rejects .vitehub targets", async () => {
+    await storage.media.put("photo.jpg", await photo(10, 10))
+    const realList = driver.list.bind(driver)
+    vi.spyOn(driver, "list").mockImplementation(async (options) => {
+      const page = await realList(options)
+      const internalObject = {
+        contentType: "application/json",
+        etag: "internal-etag",
+        metadata: {},
+        pathname: ".vitehub/internal.json",
+        size: 2,
+        uploadedAt: new Date(0),
+      }
+      if (options?.folded) {
+        return {
+          ...page,
+          folders: [".vitehub/", ...page.folders],
+        }
+      }
+      return {
+        ...page,
+        items: [internalObject, ...page.items],
+      }
+    })
+
+    const folded = ok(await storage.media.list())
+    expect(folded.folders).toEqual([])
+    expect(folded.items.map(item => item.pathname)).toEqual(["photo.jpg"])
+
+    const flat = ok(await storage.media.list({ folded: false }))
+    expect(flat.items.map(item => item.pathname)).toEqual(["photo.jpg"])
+
+    const [putError] = await storage.media.put(".vitehub/a.jpg", await photo(10, 10))
+    expect(putError?.code).toBe("BLOB_RESERVED_PATH")
+    const [getError] = await storage.media.get(".vitehub/internal.json")
+    expect(getError?.code).toBe("BLOB_RESERVED_PATH")
+    const [folderError] = await storage.media.createFolder(".vitehub/sub")
+    expect(folderError?.code).toBe("BLOB_RESERVED_PATH")
+  })
+
+  it("skips empty filtered pages in media.list() when leading objects are reserved paths or folder markers", async () => {
+    ok(await storage.media.createFolder("01-empty"))
+    ok(await storage.media.createFolder("02-empty"))
+    await storage.media.put("z-1.jpg", await photo(10, 10))
+    await storage.media.put("z-2.jpg", await photo(10, 10))
+    await storage.media.put("z-3.jpg", await photo(10, 10))
+
+    const first = ok(await storage.media.list({ folded: false, limit: 2 }))
+    expect(first.items.length).toBeGreaterThan(0)
+    expect(first.items.length).toBeLessThanOrEqual(2)
+
+    const collected = first.items.map(item => item.pathname)
+    let cursor = first.cursor
+    while (cursor) {
+      const page: BlobMediaListResult = ok(await storage.media.list({ cursor, folded: false, limit: 2 }))
+      collected.push(...page.items.map(item => item.pathname))
+      cursor = page.cursor
+    }
+
+    expect(collected).toEqual(["z-1.jpg", "z-2.jpg", "z-3.jpg"])
+  })
+
+  it("paginates across mixed reserved and media objects without skipping or duplicating items", async () => {
+    ok(await storage.media.createFolder("m-empty"))
+    for (const name of ["a.jpg", "b.jpg", "m.jpg", "y.jpg", "z.jpg"]) {
+      await storage.media.put(name, await photo(10, 10))
+    }
+
+    const collected: string[] = []
+    let cursor: string | null = null
+    do {
+      const page: BlobMediaListResult = ok(await storage.media.list({ folded: false, limit: 2, ...(cursor ? { cursor } : {}) }))
+      if (page.cursor !== null) expect(page.items.length).toBeGreaterThan(0)
+      collected.push(...page.items.map(item => item.pathname))
+      cursor = page.cursor
+    } while (cursor)
+
+    expect(collected).toEqual(["a.jpg", "b.jpg", "m.jpg", "y.jpg", "z.jpg"])
+  })
+
+  it("skips reserved-only folded pages and stops on a non-advancing cursor", async () => {
+    const pages = [
+      { cursor: "p2", folders: [".vitehub/", "_vitehub/"], items: [] },
+      { cursor: "p3", folders: ["albums/"], items: [] },
+    ]
+    let calls = 0
+    vi.spyOn(driver, "list").mockImplementation(async () => pages[calls++] ?? { cursor: null, folders: [], items: [] })
+
+    const page = ok(await storage.media.list({ folded: true, limit: 2 }))
+    expect(calls).toBe(2)
+    expect(page.folders).toEqual(["albums/"])
+    expect(page.items).toEqual([])
+    expect(page.cursor).toBe("p3")
+
+    let stuckCalls = 0
+    vi.spyOn(driver, "list").mockImplementation(async () => {
+      stuckCalls++
+      return { cursor: "stuck", folders: [], items: [] }
+    })
+
+    const stuck = ok(await storage.media.list({ cursor: "stuck", folded: false, limit: 1 }))
+    expect(stuckCalls).toBe(1)
+    expect(stuck.items).toEqual([])
+    expect(stuck.cursor).toBeNull()
   })
 })
 

@@ -27,7 +27,7 @@ import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-c
 import isBlob from "./internal/is-blob.ts"
 import { readDerivedHeader } from "./internal/derived-header.ts"
 import { withHostPathnameLimits } from "./internal/host-limits.ts"
-import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, pathnameIssue } from "./internal/pathname.ts"
+import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, isInternalPath, isReservedPath, pathnameIssue, resolvedParts } from "./internal/pathname.ts"
 import { blobSizeToBytes } from "./internal/size.ts"
 import { createBlobMedia } from "./media/records.ts"
 import { resolveBlobImages } from "./media/transformers.ts"
@@ -95,27 +95,6 @@ function checkRequestPathname(pathname: string, options?: { prefix?: boolean }):
 
 function normalizePathname(pathname: string, options?: { prefix?: boolean }): string {
   return assertValidPathname(decodePathname(pathname), options)
-}
-
-const reservedNamespaces = ["derived", "media"]
-
-function resolvedParts(pathname: string): string[] {
-  const parts: string[] = []
-  for (const part of pathname.replaceAll("\\", "/").split("/")) {
-    if (part === "..") parts.pop()
-    else if (part && part !== ".") parts.push(part)
-  }
-  return parts
-}
-
-function isReservedPath(pathname: string): boolean {
-  const [first, second] = resolvedParts(pathname).map(part => part.toLowerCase())
-  if (first === ".vitehub") return true
-  return first === "_vitehub" && (second === undefined || reservedNamespaces.includes(second))
-}
-
-function isInternalPath(pathname: string): boolean {
-  return resolvedParts(pathname)[0]?.toLowerCase() === ".vitehub"
 }
 
 function checkWritablePath(pathname: string, operation: string): Result<string, BlobErrorCode> {
