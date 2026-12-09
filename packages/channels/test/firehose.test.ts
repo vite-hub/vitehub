@@ -313,8 +313,8 @@ describe("bluesky().firehose()", () => {
     vi.stubGlobal("WebSocket", FakeSocket)
     const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe" })
     const store = cursorStore()
-    const failure = Promise.withResolvers<void>()
-    const onEvents = vi.fn(() => failure.promise)
+    let rejectHandler!: (error: Error) => void
+    const onEvents = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectHandler = reject }))
     const done = createChannel("posts", defineChannel({ adapter }), { store }).firehose({
       collections: ["app.bsky.feed.post"],
       batchSize: 1,
@@ -326,7 +326,7 @@ describe("bluesky().firehose()", () => {
     socket.emit(post(at + 1))
     socket.emit(post(at + 2))
     await vi.waitFor(() => expect(onEvents).toHaveBeenCalledExactlyOnceWith([post(at + 1)]))
-    failure.reject(new Error("database down"))
+    rejectHandler(new Error("database down"))
 
     expect((await done)[0]?.code).toBe("CHANNEL_FIREHOSE_HANDLER_FAILED")
     expect(socket.closed).toBe(true)
