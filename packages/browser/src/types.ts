@@ -133,6 +133,14 @@ export interface BrowserExtensions {
 
 export type BrowserIsolation = "process" | "provider" | "trusted-host"
 
+/**
+ * How a driver enforces `network: "public"`. With `"connections"`, ViteHub starts the browser behind its egress proxy
+ * and checks the address of every connection: page loads, subresources, WebSockets, workers, and new windows. With
+ * `"requests"`, ViteHub checks the URL of each request that it can intercept over CDP, but the browser resolves names
+ * and opens connections itself, so DNS rebinding, WebSockets, service workers, and new windows are not checked.
+ */
+export type BrowserNetworkEnforcement = "connections" | "requests"
+
 export interface BrowserDriverInfo {
   /** What the driver can do, from `defineDriverCapabilities()`. `open({ require })` reads it. */
   capabilities: BrowserCapabilities
@@ -145,6 +153,11 @@ export interface BrowserDriverOpenOptions {
   /** Unpacked Chromium extensions to load. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
   idleTimeoutMs?: number
+  /**
+   * Which servers the browser may reach. A raw session needs `connections` in `capabilities.publicNetwork` to open
+   * with `"public"`. A Browser Definition can also use request checks on its managed page.
+   */
+  network?: "any" | "public"
   /**
    * The capabilities that the session needs, such as `["liveHandoff"]`. The driver picks a browser that has them, and
    * `open()` returns `BROWSER_OPERATION_UNSUPPORTED` when the driver cannot.
@@ -165,6 +178,8 @@ export interface BrowserDriverSession<TConnection = unknown> {
   expiresAt?: Date | string
   features?: Partial<BrowserFeatures>
   id: string
+  /** How this session enforces `network: "public"`, when it was opened with it. */
+  networkEnforcement?: BrowserNetworkEnforcement
 }
 
 export interface BrowserDriver<TConnection = unknown> extends BrowserDriverInfo {
@@ -207,6 +222,8 @@ export interface BrowserSessionInfo {
   id: string
   /** The name of the Browser driver, such as `"local"`. */
   driver: string
+  /** How the session enforces `network: "public"`, when it was opened with it. */
+  networkEnforcement?: BrowserNetworkEnforcement
   state: BrowserSessionState
 }
 
