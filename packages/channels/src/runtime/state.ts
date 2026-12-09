@@ -26,6 +26,7 @@ interface RuntimeConfiguration {
 }
 
 const runtimeKey = Symbol.for("vitehub.channels.runtime.v1")
+// SAFETY: Channels copies use this versioned symbol only for the RuntimeConfiguration shape.
 const runtimeHolder = globalThis as typeof globalThis & { [runtimeKey]?: RuntimeConfiguration }
 let discovery: { configuration: RuntimeConfiguration, runtime: ChannelRuntime } | undefined
 

@@ -232,7 +232,7 @@ function connectorHash(value: string): string {
   return createHash("sha256").update(value).digest("hex")
 }
 
-type ConnectorKV = Pick<import("@vite-hub/kv").KVStorage, "delete" | "get" | "set">
+type ConnectorKV = Awaited<ReturnType<typeof importOptionalKV>>["kv"]
 
 function connectorKV(name: string): Promise<ConnectorKV> {
   return importOptionalKV().then(module => module.kv, (error: unknown) => {
@@ -396,9 +396,12 @@ export function withChatSend<TChannel extends object, TMessage = ChatMessage>(ch
 }
 
 function connectorAdapter<TOptions>(input: TOptions | ChatConnectorAdapter | undefined, fromOptions: (options: TOptions | undefined) => Promise<Adapter>): () => MaybePromise<Adapter> {
-  return () => input === undefined || (isRecord(input) && !isChatAdapter(input)) ? fromOptions(input as TOptions | undefined)
-    // SAFETY: A function input is the `() => MaybePromise<Adapter>` member of ChatConnectorAdapter.
-    : typeof input === "function" ? (input as () => MaybePromise<Adapter>)()
+  return () => input === undefined || (isRecord(input) && !isChatAdapter(input))
+    // SAFETY: A record without the adapter methods is the options object for this connector.
+    ? fromOptions(input as TOptions | undefined)
+    : typeof input === "function"
+      // SAFETY: A function input is the `() => MaybePromise<Adapter>` member of ChatConnectorAdapter.
+      ? (input as () => MaybePromise<Adapter>)()
       // SAFETY: The checks above leave only an adapter.
       : input as Adapter
 }
