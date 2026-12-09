@@ -212,7 +212,8 @@ describe("built-in Channel message inference", () => {
         },
       },
     })
-    expectTypeOf(channel.capabilities[0].workspace).not.toBeUndefined()
+    type Converted = NonNullable<(typeof channel)["~channel"]>
+    expectTypeOf<Converted["capabilities"][0]["workspace"]>().not.toBeUndefined()
     type Message = NonNullable<AgentChannelMessageOf<{ review: typeof channel }>>
     expectTypeOf<Message["inspect"]>().toEqualTypeOf<() => Promise<string>>()
   })
