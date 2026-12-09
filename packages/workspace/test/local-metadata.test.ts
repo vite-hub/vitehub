@@ -121,11 +121,17 @@ it("isolates nested metadata reads from the cache and later writes", async () =>
   await expect(reopened.getMeta!("array")).resolves.toEqual(persisted.items)
 })
 
-it("drops null metadata entries on the next write", async () => {
+it("drops null owner tombstones on the next write", async () => {
   const { metadataPath, store } = await fixture()
-  await writeFile(metadataPath, JSON.stringify({ ready: "persisted", stale: null }))
+  await writeFile(metadataPath, JSON.stringify({ ready: "persisted", "workspace-file-owner:a.md": null }))
   await store.setMeta!("new", "saved")
   expect(JSON.parse(await readFile(metadataPath, "utf8"))).toEqual({ ready: "persisted", new: "saved" })
+})
+
+it("keeps a null value on a non-owner metadata key", async () => {
+  const { store } = await fixture()
+  await store.setMeta!("cursor", null)
+  await expect(store.getMeta!("cursor")).resolves.toBeNull()
 })
 
 it("deletes a metadata key set to undefined", async () => {
