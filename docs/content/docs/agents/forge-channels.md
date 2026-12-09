@@ -31,6 +31,8 @@ export default defineAgent({
 
 `forgejo()` uses Codeberg by default. For self-managed GitLab or Forgejo, set `baseUrl` to the instance root. The Channel adds the API path.
 
+The value that `gitlab()`, `forgejo()`, and `github()` return is an adapter. `defineAgent()` turns it into the Agent Channel with `capabilities` and `activity`. To call `publishAgentActivity()` or read those fields yourself, take them from `agent.channels`, not from the adapter.
+
 Choose what starts a run:
 
 - `pullRequest`: slash commands.
