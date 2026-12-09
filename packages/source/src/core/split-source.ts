@@ -1,3 +1,5 @@
+import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
+
 import { sourceError } from "./errors.ts"
 
 import type { Source, SourceContext, SourceEntry, SourceItem, SourceKey } from "./types.ts"
@@ -98,6 +100,14 @@ export function splitSource<const TSource extends Source, TPart extends SplitSou
 
   return {
     name: options.name ?? parent.name,
+    capabilities: defineDriverCapabilities(options.name ?? parent.name, {
+      files: true,
+      revision: parent.capabilities?.revision ?? Boolean(parent.resolveRevision),
+      meta: parent.capabilities?.meta ?? Boolean(parent.getMeta),
+    }, {
+      meta: `The parent Source "${parent.name}" has no metadata.`,
+      revision: `The parent Source "${parent.name}" has no revision.`,
+    }),
     ...(parent.cache === undefined ? {} : { cache: parent.cache }),
     ...(parent.fingerprint === undefined ? {} : { fingerprint: parent.fingerprint }),
     ...(parent.resolveRevision ? { resolveRevision: (ctx: SourceContext) => parent.resolveRevision!(ctx) } : {}),
