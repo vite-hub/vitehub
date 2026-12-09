@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 
 import { nitro } from "nitro/vite"
 import { defineConfig } from "vite"
@@ -10,6 +9,7 @@ import { env } from "vite-hub/env"
 
 import { readConsoleAssets } from "./src/assets-build.ts"
 import { consoleMcpInstructions } from "./src/mcp-instructions.ts"
+import { selfHostedDatabase } from "./src/self-hosted-database.ts"
 
 const host = detectHost() ?? "node"
 const dataDir = resolve(process.env.VITEHUB_DATA_DIR ?? ".data")
@@ -21,7 +21,7 @@ const pageModule = "#console-page"
 const assetsModule = "#console-assets"
 
 function database() {
-  if (host === "node") return { migrateOnStart: { allowDataLoss: ["20261204100915_drop_admin_plugin_columns"], backup: true }, connection: { url: pathToFileURL(resolve(dataDir, "database/sqlite.db")).href } }
+  if (host === "node") return selfHostedDatabase(dataDir)
   if (host === "vercel") {
     return {
       connection: {

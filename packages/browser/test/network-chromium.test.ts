@@ -14,6 +14,7 @@ import { defineBrowser, executeBrowserDefinition } from "../src/runtime.ts"
 import type { AddressInfo, Socket } from "node:net"
 import type { LookupAddress, LookupAllOptions } from "node:dns"
 import type { IncomingMessage, Server } from "node:http"
+import type { EgressBlock } from "../src/internal/egress-proxy.ts"
 
 const checkedAnswer = "1.1.1.1"
 const connectAnswers: Record<string, string> = { "frame.test": "127.0.0.2", "public.test": "127.0.0.2", "rebind.test": "127.0.0.1" }
@@ -68,16 +69,24 @@ describe.skipIf(!findChromiumExecutable())("network: \"public\" in local Chromiu
     for (const server of servers) await new Promise(resolve => server.close(resolve))
   })
 
-  function client() {
+  function client(onProxyBlock?: (block: EgressBlock) => void) {
+    const driver = localBrowserWithEgress({ args: [resolverRules], sandbox: false, startupTimeout: "45s" }, {
+      addressRange: address => address === "127.0.0.2" ? undefined : privateAddressRange(address),
+      lookup: (hostname, _options, callback) => {
+        const address = connectAnswers[hostname]
+        if (address) callback(null, [{ address, family: 4 }])
+        else callback(Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: "ENOTFOUND" }), [])
+      },
+    })
     return createBrowser({
-      driver: localBrowserWithEgress({ args: [resolverRules], sandbox: false, startupTimeout: "45s" }, {
-        addressRange: address => address === "127.0.0.2" ? undefined : privateAddressRange(address),
-        lookup: (hostname, _options, callback) => {
-          const address = connectAnswers[hostname]
-          if (address) callback(null, [{ address, family: 4 }])
-          else callback(Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: "ENOTFOUND" }), [])
+      driver: {
+        ...driver,
+        async open(options) {
+          const session = await driver.open(options)
+          if (onProxyBlock) session.connection.onNetworkBlocked?.(onProxyBlock)
+          return session
         },
-      }),
+      },
     })
   }
 
@@ -108,9 +117,12 @@ describe.skipIf(!findChromiumExecutable())("network: \"public\" in local Chromiu
   }, 60_000)
 
   it("refuses a host whose DNS answer turns private after the check", async () => {
-    await expect(executeBrowserDefinition(load("public"), `http://rebind.test:${port}/private-rebind`, { client: client() })).rejects.toMatchObject({
-      code: "BROWSER_NETWORK_BLOCKED",
-      message: expect.stringContaining("rebind.test resolves to 127.0.0.1, a loopback address"),
+    const url = `http://rebind.test:${port}/private-rebind`
+    const blocks: EgressBlock[] = []
+    await expect(executeBrowserDefinition(load("public"), url, { client: client(block => blocks.push(block)) })).rejects.toMatchObject({ code: "BROWSER_NETWORK_BLOCKED" })
+    expect(blocks).toContainEqual({
+      reason: "rebind.test resolves to 127.0.0.1, a loopback address",
+      url,
     })
     expect(seen).toEqual([])
   }, 60_000)
@@ -118,15 +130,17 @@ describe.skipIf(!findChromiumExecutable())("network: \"public\" in local Chromiu
   it("refuses a redirect to a private address", async () => {
     await expect(executeBrowserDefinition(load("public"), `http://public.test:${port}/go`, { client: client() })).rejects.toMatchObject({
       code: "BROWSER_NETWORK_BLOCKED",
-      message: expect.stringContaining(`http://127.0.0.1:${port}/private-redirect`),
+      why: expect.stringContaining("127.0.0.1"),
     })
     expect(seen).toEqual(["public.test /go"])
   }, 60_000)
 
   it("refuses a redirect to a host whose DNS answer turns private", async () => {
-    await expect(executeBrowserDefinition(load("public"), `http://public.test:${port}/go-rebind`, { client: client() })).rejects.toMatchObject({
-      code: "BROWSER_NETWORK_BLOCKED",
-      message: expect.stringContaining("rebind.test resolves to 127.0.0.1"),
+    const blocks: EgressBlock[] = []
+    await expect(executeBrowserDefinition(load("public"), `http://public.test:${port}/go-rebind`, { client: client(block => blocks.push(block)) })).rejects.toMatchObject({ code: "BROWSER_NETWORK_BLOCKED" })
+    expect(blocks).toContainEqual({
+      reason: "rebind.test resolves to 127.0.0.1, a loopback address",
+      url: `http://rebind.test:${port}/private-rebind-redirect`,
     })
     expect(seen).toEqual(["public.test /go-rebind"])
   }, 60_000)

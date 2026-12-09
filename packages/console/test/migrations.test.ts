@@ -3,7 +3,11 @@ import { resolve } from "node:path"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+
+import { readStartMigrations, resolveMigrateOnStart } from "../../database/src/internal/migrate-on-start.ts"
+import { ensureDatabaseMigrations } from "../../database/src/runtime/migrate-on-start.ts"
+import { selfHostedDatabase } from "../src/self-hosted-database.ts"
 
 const folder = resolve(import.meta.dirname, "../server/databases/default/migrations")
 
@@ -52,11 +56,47 @@ describe("Console migrations", () => {
     expect(await readFile(resolve(folder, added, "migration.sql"), "utf8")).toMatch(/^(?:--[^\n]*\n)?ALTER TABLE `console_api_keys` ADD `account_wide` integer DEFAULT false NOT NULL;$/)
   })
 
-  it("approves an existing migration for self-hosted upgrades", async () => {
-    const { readFile, readdir } = await import("node:fs/promises")
-    const config = await readFile(resolve(import.meta.dirname, "../vite.config.ts"), "utf8")
-    const approved = /allowDataLoss: \[([^\]]*)\]/.exec(config)?.[1]?.match(/\d{14}_\w+/g)
-    expect(approved).toEqual(["20261204100915_drop_admin_plugin_columns"])
-    expect(await readdir(folder)).toEqual(expect.arrayContaining(approved!))
+  it("backs up the old admin columns before migrating a self-hosted Console", async () => {
+    const { cp, mkdir, mkdtemp, readdir, rm } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const { pathToFileURL } = await import("node:url")
+    const removal = "20261204100915_drop_admin_plugin_columns"
+    const root = await mkdtemp(resolve(tmpdir(), "console-upgrade-"))
+    vi.stubEnv("VITEHUB_DATABASE_ALLOW_DATA_LOSS", undefined)
+    try {
+      using cleanup = new DisposableStack()
+      const before = resolve(root, "migrations")
+      await cp(folder, before, { filter: source => (/\/(\d{14})_/.exec(source.slice(folder.length))?.[1] ?? "") < removal.slice(0, 14), recursive: true })
+      await mkdir(resolve(root, "database"))
+      const options = selfHostedDatabase(root)
+      const settings = resolveMigrateOnStart(options)!
+      const migrations = readStartMigrations(folder, "sqlite")
+      expect(settings.allowDataLoss).toEqual([removal])
+      expect(migrations.map(migration => migration.name)).toContain(removal)
+
+      const client = createClient(options.connection)
+      cleanup.defer(() => client.close())
+      const db = drizzle({ client })
+      await migrate(db, { migrationsFolder: before })
+      const now = Date.now()
+      await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at, role) values ('u1', 'Ada', 'ada@example.com', 0, ?, ?, 'admin')", args: [now, now] })
+
+      await ensureDatabaseMigrations({ databases: { default: { db } }, load: async () => ({ ...settings, databases: { default: { dialect: "sqlite", migrations } } }) }, ["default"])
+      expect((await client.execute("select id from user")).rows[0]).toMatchObject({ id: "u1" })
+      expect((await client.execute("select name from pragma_table_info('user')")).rows.map(row => row.name)).not.toContain("role")
+      expect((await client.execute("select name from pragma_table_info('session')")).rows.map(row => row.name)).not.toContain("impersonated_by")
+
+      const backups = resolve(root, "database/backups")
+      const copies = await readdir(backups)
+      expect(copies).toHaveLength(1)
+      const backup = createClient({ url: pathToFileURL(resolve(backups, copies[0]!)).href })
+      cleanup.defer(() => backup.close())
+      expect((await backup.execute("select role, banned, ban_reason, ban_expires from user where id = 'u1'")).rows[0]).toMatchObject({ role: "admin" })
+      expect((await backup.execute("select name from pragma_table_info('session')")).rows.map(row => row.name)).toContain("impersonated_by")
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(root, { force: true, recursive: true })
+    }
   })
 })

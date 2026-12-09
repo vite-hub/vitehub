@@ -1,8 +1,9 @@
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { defineOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, defineOperation } from "@vite-hub/internal/operations"
 
 import { assertUniqueOperationNames } from "../src/console/build.ts"
+import { loadConsoleOperations } from "../src/console/operation-modules.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleDevelopment } from "../src/console/runtime/server/development.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
@@ -346,6 +347,11 @@ describe("contributed operations over the Console RPC", () => {
       .rejects.toMatchObject({ code: "INTERNAL_B0048", message: expect.stringContaining("first and second") })
     const builtin = defineOperation({ ...greet, name: "agents.list" })
     await expect(assertUniqueOperationNames([contribution("shadow", builtin)])).rejects.toMatchObject({ code: "INTERNAL_B0048" })
+  })
+
+  it("registers the built-in Console operations without collisions", async () => {
+    const operations = await loadConsoleOperations()
+    expect(createOperationRegistry([{ operations, plugin: "vite-hub" }]).get("agents.list")).toBeDefined()
   })
 
   it("installs the registry for agent tools, which need no prior RPC call", async () => {

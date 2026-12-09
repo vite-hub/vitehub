@@ -181,10 +181,17 @@ The build bundles the migrations, and a Nitro plugin applies them before the ser
 A failure stops the server before it listens. On SQLite, or Postgres with no pending marked file, a failed transaction rolls back all pending migrations for that database. On Postgres with a pending marked file, previously committed batches and statements stay applied. On D1 over HTTP, use one migration owner per ledger. If a request fails, earlier requests and their rows stay applied. Data loss stops startup with `DATABASE_MIGRATION_DATA_LOSS`. Back up, then name the migrations that you reviewed, so any other migration that loses data still stops the server:
 
 ```ts
-database({ migrateOnStart: { allowDataLoss: ["20261204100915_drop_admin_plugin_columns"] } })
+import type { DatabaseOptions } from '@vite-hub/database'
+
+const database = {
+  migrateOnStart: { allowDataLoss: ['20261204100915_drop_admin_plugin_columns'] },
+} satisfies DatabaseOptions
 ```
 
-`allowDataLoss: true` allows every pending migration. At run time, `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds to the list. It takes a comma-separated list of migration folder names, or `1` to allow every migration for that start:
+If more than one Database ships the same folder name, a bare name approves none of them. Use `databaseName:folderName` to approve one, for example `default:20261204100915_drop_admin_plugin_columns`.
+If colons in names make the qualified name ambiguous, it approves none of the matching migrations. Rename the Database or migration folder to remove the ambiguity.
+
+`allowDataLoss: true` allows every pending migration. At run time, `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds to the list. It takes the same names, separated by commas, or `1` to allow every migration for that start:
 
 ```bash
 docker run -e VITEHUB_DATABASE_ALLOW_DATA_LOSS=20261204100915_drop_admin_plugin_columns my-app
@@ -324,6 +331,6 @@ pnpm vitehub database migrations --url https://app.example.com
 ```
 
 - It reads the migrations table of the database that the running app uses, such as `d1_migrations` or `__drizzle_migrations`. It creates and changes nothing.
-- A pending migration lists the data loss that `migrate` or `migrateOnStart` would refuse, with the same check. `allowDataLoss` tells you whether the app allows it.
+- A pending migration lists detected `dataLoss` whether or not you approved it. `allowDataLoss` is `true` only for blanket approval; it does not report approvals for individual migrations.
 - The build ships the migrations, so the app needs no migrations folder at run time. A build for a hosted provider ships the migration names and findings, and leaves out the D1 SQL text that only applying needs.
 - The result is only as new as the deployed build. A migration file that you added after the last deploy is not listed.
