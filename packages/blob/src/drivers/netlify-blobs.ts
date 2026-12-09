@@ -440,7 +440,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
     async getBounded(pathname, maxBytes) {
       const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "stream" })
       if (!result) return null
-      const { contentType, size } = toBlobObject(pathname, result.etag, result.metadata as StoredMetadata)
+      const { contentType, size } = toBlobObject(pathname, result.etag, result.metadata)
       const bytes = await readBlobBytes(pathname, maxBytes, result.data, size)
       return new Blob([bytes], { type: contentType ?? "" })
     },

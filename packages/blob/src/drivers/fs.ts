@@ -187,7 +187,9 @@ async function readBoundedPayload(path: string, pathname: string, maxBytes: numb
   try {
     const opened = await file.stat({ bigint: true })
     if (fileVersion(opened) !== fileVersion(stats)) return
-    return await readBlobBytes(pathname, maxBytes, file.readableWebStream())
+    const body = file.readableWebStream()
+    // SAFETY: Node and DOM declare different method types for the same Web stream used by Response.
+    return await readBlobBytes(pathname, maxBytes, body as typeof body & ReadableStream)
   }
   finally {
     await file.close()
