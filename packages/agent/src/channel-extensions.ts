@@ -90,7 +90,7 @@ declare module "@vite-hub/channels/adapters" {
   }
 
   interface GmailAdapterDefinitions {
-    definition: GmailChannel
+    definition: Pick<GmailChannel, "kind" | "message">
   }
 
   interface ChatAdapterDefinitions<TKind extends string, TData, TMethods> {

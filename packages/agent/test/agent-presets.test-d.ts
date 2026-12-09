@@ -482,6 +482,12 @@ it("uses registry names instead of tuple keys for named Channels", () => {
   void check
 })
 
+it("types the raw gmail() value without fields that only the Agent Channel has", () => {
+  const raw = gmail()
+  expectTypeOf(raw).not.toHaveProperty("history")
+  expectTypeOf(raw).not.toHaveProperty("triggers")
+})
+
 it("preserves conditional Channel presence and replacements", () => {
   function check(enabled: boolean) {
     const agent = defineAgent({ driver: codexDriver(), channels: enabled ? { mail: gmail() } : undefined })
