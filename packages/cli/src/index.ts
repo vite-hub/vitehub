@@ -128,7 +128,7 @@ export interface RunViteHubCliEntrypointOptions extends Omit<RunViteHubCliOption
   stdout?: ViteHubCliEntrypointStream
 }
 
-async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", mode?: string): Promise<{ inputs?: readonly string[], nitro?: unknown, plugins: readonly unknown[], resolve?: OperationResolveConfig, root?: string } | undefined> {
+async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", mode?: string, envMetadataOnly = false): Promise<{ inputs?: readonly string[], nitro?: unknown, plugins: readonly unknown[], resolve?: OperationResolveConfig, root?: string } | undefined> {
   const hasNuxtConfig = ["nuxt.config.ts", "nuxt.config.mts", "nuxt.config.cts", "nuxt.config.js", "nuxt.config.mjs", "nuxt.config.cjs"]
     .some(file => existsSync(resolve(rootDir, file)))
   if (!hasNuxtConfig) return
@@ -142,13 +142,14 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
     throw cliErrorDiagnostics.CLI_R0001({ message: "[vitehub] Nuxt config was found, but Nuxt could not be loaded for CLI discovery." })
   }
   const importConfig = await createNuxtConfigImport(rootDir, fileURLToPath(import.meta.resolve("nuxt/kit")))
+  const envMetadata = envMetadataOnly ? { vitehubEnvMetadataOnly: true } : {}
   // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's Nuxt module during config loading.
   const options = {
     cwd: rootDir,
     dev: command === "serve",
     ...(importConfig ? { import: importConfig.import } : {}),
     envName: mode ?? (command === "build" ? "production" : "development"),
-    overrides: { devtools: { enabled: false }, ...(mode ? { vite: { mode } } : {}), vitehubCliDiscovery: true },
+    overrides: { devtools: { enabled: false }, ...(mode || envMetadataOnly ? { vite: { mode, ...envMetadata } } : {}), vitehubCliDiscovery: true },
     ready: true,
   } as Parameters<typeof loadNuxt>[0]
   if (mode) {
@@ -166,6 +167,7 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
     const viteRoot = nuxt.options.vite.root
     const inlineConfig: InlineConfig & { vitehubCliDiscovery: true } = {
       ...nuxt.options.vite,
+      ...envMetadata,
       configFile: false,
       root: viteRoot
         ? resolve(nuxt.options.rootDir || rootDir, viteRoot)
@@ -264,13 +266,15 @@ function defaultSpawn(command: string, args: string[], options: ViteHubCliSpawnO
   })
 }
 
-async function loadViteConfig(rootDir: string, command: "build" | "serve", mode?: string): Promise<ViteHubCliLoadedConfig> {
+async function loadViteConfig(rootDir: string, command: "build" | "serve", mode?: string, envMetadataOnly = false): Promise<ViteHubCliLoadedConfig> {
   const { resolveConfig } = await import("vite").catch((error: unknown) => rethrowCliViteImportError(error, import.meta.filename))
   const resolvedMode = mode ?? (command === "build" ? "production" : "development")
   const project = viteCliProjectConfig(rootDir)
   const nitro = createCliDiscoveryNitroCloser()
+  const envMetadata = envMetadataOnly ? { vitehubEnvMetadataOnly: true } : {}
   const inlineConfig: InlineConfig & { vitehubCliDiscovery: true } = {
     ...project,
+    ...envMetadata,
     ...(mode ? { mode } : {}),
     plugins: [...project.plugins, nitro.plugin],
     vitehubCliDiscovery: true,
@@ -389,9 +393,10 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   } as ViteHubCliStreams["stderr"])
   const spawn = options.spawn || defaultSpawn
   const stage = (args[0] === "channels" && (args[1] === "sync" || args[1] === "history")) || args[0] === "seed" ? readStageArg(args) : undefined
+  const envMetadataOnly = args[0] === "env" && args[1] === "example"
   const loadProject = (command: "build" | "serve", recordHelpInputs = false) => withStdoutOnStderr(async () => {
-    const loadConfig = options.loadConfig || loadViteConfig
-    const loadNuxtConfig = options.loadNuxtViteConfig || loadNuxtViteConfig
+    const loadConfig = options.loadConfig || ((root, command, mode) => loadViteConfig(root, command, mode, envMetadataOnly))
+    const loadNuxtConfig = options.loadNuxtViteConfig || ((root, command, mode) => loadNuxtViteConfig(root, command, mode, envMetadataOnly))
     const config = await (stage ? loadConfig(cwd, command, stage) : loadConfig(cwd, command))
     const nuxtConfig = config.vitehubConfigResolved
       ? undefined

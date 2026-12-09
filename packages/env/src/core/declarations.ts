@@ -1,4 +1,4 @@
-import type { EnvSchemaModuleReference, EnvSource, EnvSourceResolver, EnvTypedVariableOptions, EnvValueSchema, EnvVariableDeclaration, EnvVariableOptions } from "../types.ts"
+import type { EnvDeclared, EnvSchemaModuleReference, EnvSource, EnvSourceResolver, EnvTypedVariableOptions, EnvValueSchema, EnvVariableDeclaration, EnvVariableOptions } from "../types.ts"
 import { envErrorDiagnostics } from "../error-diagnostics.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { readStandardValidate } from "../schema.ts"
@@ -38,23 +38,23 @@ const booleanSchema = createRuntimeValueSchema(Object.freeze({ kind: "boolean" }
 const numberSchema = createRuntimeValueSchema(Object.freeze({ kind: "number" }))
 
 interface EnvNamespace {
-  (options?: EnvVariableOptions): EnvVariableDeclaration
-  boolean: (options?: EnvTypedVariableOptions<boolean>) => EnvVariableDeclaration
+  <const TOptions extends EnvVariableOptions = {}>(options?: TOptions): EnvDeclared<TOptions extends { schema: EnvSchemaModuleReference } ? unknown : string, TOptions>
+  boolean: <const TOptions extends EnvTypedVariableOptions<boolean> = {}>(options?: TOptions) => EnvDeclared<boolean, TOptions>
   buildTimestamp: () => EnvSource
   custom: (label: string, resolver: EnvSourceResolver) => EnvSource
-  enum: <const TValues extends readonly [string, ...string[]]>(values: TValues, options?: EnvTypedVariableOptions<TValues[number]> & { secret?: never }) => EnvVariableDeclaration
+  enum: <const TValues extends readonly [string, ...string[]], const TOptions extends EnvTypedVariableOptions<TValues[number]> & { secret?: never } = {}>(values: TValues, options?: TOptions) => EnvDeclared<TValues[number], TOptions>
   gitBranch: () => EnvSource
   gitCommit: (options?: { short?: boolean }) => EnvSource
   gitTag: () => EnvSource
   json: {
-    (options?: EnvTypedVariableOptions<unknown>): EnvVariableDeclaration
-    (schema: EnvSchemaModuleReference | StandardSchemaLike, options?: EnvTypedVariableOptions<unknown>): EnvVariableDeclaration
+    <const TOptions extends EnvTypedVariableOptions<unknown> = {}>(options?: TOptions): EnvDeclared<unknown, TOptions>
+    <const TOptions extends EnvTypedVariableOptions<unknown> = {}>(schema: EnvSchemaModuleReference | StandardSchemaLike, options?: TOptions): EnvDeclared<unknown, TOptions>
   }
   list: {
-    (options?: EnvTypedVariableOptions<readonly EnvListItem[]>): EnvVariableDeclaration
-    (item: EnvVariableDeclaration, options?: EnvTypedVariableOptions<readonly EnvListItem[]>): EnvVariableDeclaration
+    <const TOptions extends EnvTypedVariableOptions<readonly EnvListItem[]> = {}>(options?: TOptions): EnvDeclared<string[], TOptions>
+    <TItem extends EnvListItem, const TOptions extends EnvTypedVariableOptions<readonly EnvListItem[]> = {}>(item: EnvVariableDeclaration<TItem>, options?: TOptions): EnvDeclared<TItem[], TOptions>
   }
-  number: (options?: EnvTypedVariableOptions<number>) => EnvVariableDeclaration
+  number: <const TOptions extends EnvTypedVariableOptions<number> = {}>(options?: TOptions) => EnvDeclared<number, TOptions>
   packageJson: (path: string) => EnvSource
   provider: (provider: string, key: string) => EnvSource
   schemaFrom: (module: string, exportName?: string) => EnvSchemaModuleReference
@@ -349,7 +349,8 @@ function createDeclaration(options: DeclarationOptions, schema: unknown, type: s
   return declaration
 }
 
-export const env: EnvNamespace = Object.assign(variable, {
+// SAFETY: each helper returns the declaration that its signature in EnvNamespace describes. The value type exists only in types.
+export const env = Object.assign(variable, {
   boolean: booleanVariable,
   buildTimestamp: buildTimestamp,
   custom: custom,
@@ -364,7 +365,7 @@ export const env: EnvNamespace = Object.assign(variable, {
   provider: provider,
   schemaFrom: schemaFrom,
   source: source,
-})
+}) as EnvNamespace
 
 /** Return the serializable value schema of a declaration created by `env()`, `env.boolean()`, `env.number()`, or `env.enum()`. */
 export function runtimeValueSchema(declaration: EnvVariableDeclaration): EnvValueSchema | undefined {
