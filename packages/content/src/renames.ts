@@ -1,11 +1,13 @@
 /*
  * Reads the renames that Content records in revision metadata. A rename revision lists the new id with `renamedFrom`
- * and the old id without it, so history and status can join the two ids. This module only reads metadata; it does not
- * write revisions or open files.
+ * and the old id without it, so history and status can join the two ids. Publish uses these pairs to label additions
+ * and check for incomplete renames before committing. This module does not write revisions or open files.
  */
 import { isPlainRecord } from "@vite-hub/internal/object"
+import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { WorkspaceRevision } from "@vite-hub/workspace/internal/files"
+import type { ContentPublishedDocument } from "./collections-runtime.ts"
 
 interface RevisionWithMetadata {
   metadata?: Record<string, unknown> | undefined
@@ -17,6 +19,30 @@ interface RevisionPage<TRevision extends RevisionWithMetadata> {
 }
 
 type CanReadDocument = (collection: string, id: string) => boolean | Promise<boolean>
+
+export async function markPublishedRenames(
+  documents: ContentPublishedDocument[],
+  find: (collection: string, locale: string | undefined, added: Set<string>, deleted: Set<string>) => Promise<Map<string, string>>,
+): Promise<void> {
+  for (const collection of new Set(documents.map(document => document.collection))) {
+    const group = documents.filter(document => document.collection === collection)
+    for (const locale of new Set(group.map(document => document.locale))) {
+      const localized = group.filter(document => document.locale === locale)
+      const ids = (change: ContentPublishedDocument["change"]) => new Set(localized.filter(document => document.change === change).map(document => document.id))
+      const added = ids("add")
+      const deleted = ids("delete")
+      if (!added.size && !deleted.size) continue
+      const renames = await find(collection, locale, added, deleted)
+      for (const [to, from] of renames) {
+        if (added.has(to) !== deleted.has(from)) throw contentErrorDiagnostics.CONTENT_RENAME_PUBLISH_PAIR_REQUIRED()
+      }
+      for (const document of localized) {
+        const from = document.change === "add" ? renames.get(document.id) : undefined
+        if (from !== undefined) document.renamedFrom = from
+      }
+    }
+  }
+}
 
 export function revisionDocuments(revision: RevisionWithMetadata): Array<Record<string, unknown>> {
   const content = revision.metadata?.content
