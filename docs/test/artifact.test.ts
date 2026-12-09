@@ -142,6 +142,44 @@ describe("Cloudflare docs artifact", () => {
     expect(await response.text()).toBe(robots);
   });
 
+  it.each([
+    ["/api/_docs/search.json", "application/json"],
+    ["/api/_docs/page/docs/kv.json", "application/json"],
+    ["/images/learn-workspace-light.webp", "image/webp"],
+    ["/og/vitehub.png", "image/png"],
+    ["/examples/email-labeller.svg", "image/svg+xml"],
+  ])("serves %s directly from the asset store", async (path, type) => {
+    const response = await server.fetch(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain(type);
+    expect(response.headers.get("vary")?.toLowerCase().split(/\s*,\s*/) ?? []).not.toContain("accept");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(readFileSync(resolve(docsRoot, `.output/public${path}`)));
+  });
+
+  it.each(["/api/_docs/page/docs/kv/index.json", "/api/_docs/page/docs/kv"])("resolves %s in the Worker", async (path) => {
+    const options = { headers: { accept: "application/json" } };
+    const response = await server.fetch(path, options);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    const canonical = await server.fetch("/api/_docs/page/docs/kv.json", options);
+    expect(await response.json()).toEqual(await canonical.json());
+  });
+
+  it("keeps JSON errors for missing docs pages", async () => {
+    const response = await server.fetch("/api/_docs/page/docs/missing-artifact-smoke.json", {
+      headers: { accept: "application/json" },
+    });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.text()).toContain("Page not found");
+  });
+
+  it.each(["/examples", "/api/_docs/page/docs/kv.json"])("permanently redirects %s with a trailing slash", async (path) => {
+    const response = await server.fetch(`${path}/?source=artifact`, { redirect: "manual" });
+    expect(response.status).toBe(301);
+    expect(response.headers.get("location")).toBe(`${path}?source=artifact`);
+  });
+
   it("builds the CSS of every class in the docs design", () => {
     const cssDir = resolve(docsRoot, ".output/public/_nuxt");
     const css = readdirSync(cssDir).filter(file => file.endsWith(".css")).map(file => readFileSync(resolve(cssDir, file), "utf8")).join("\n");
