@@ -195,6 +195,24 @@ Container duplicates must agree on `scheduling_policy`, which defaults to `defau
 
 After Nitro's `compiled` hooks run, the build checks that `wrangler.json` still has the D1, KV, R2, Queue, and Workflow bindings, the Durable Objects of Agent state, Realtime, and Sandbox Tasks, and the Schedule cron triggers that ViteHub generates for the app. A Worker without a binding fails only when code first reads it, so a missing entry fails the build with `VITE_HUB_CLOUDFLARE_RESOURCE_MISSING`. A missing or invalid `wrangler.json` counts as an empty config. The error names each missing entry and its Definition. Look for a project Wrangler config, Nitro hook, or module that removes or renames it. The check uses the resource inventory from `vitehub inspect resources` and also checks Realtime's Durable Object. It skips resources of a standalone Worker, which has its own Wrangler config, and does not run when `cloudflare.deployConfig` is `false`.
 
+### Durable Object migration order
+
+Wrangler applies only the migrations after the last tag that the Worker already applied. A tag that comes before that tag never runs, and the deploy fails with Cloudflare error 10061 when a binding needs its class. The build cannot ask Cloudflare which tag the Worker applied, so it keeps the order in `vitehub.lock.json` in the project root:
+
+```json [vitehub.lock.json]
+{
+  "cloudflare": {
+    "migrations": ["vitehub-workflow-concurrency-v1", "vitehub-daemon-v1", "vitehub-agent-state-v1"]
+  }
+}
+```
+
+Each Cloudflare build puts the tags of the lock first, in the lock order, and adds each new tag after them. A tag stays in the lock when a feature is turned off, so it keeps its place when the feature comes back. A named Wrangler environment with its own `migrations` has its own list in `cloudflare.env.<name>.migrations`.
+
+If the Worker is already deployed and has no lock file, start with the Wrangler config from the last successful deploy. Copy its migration tags in order into the matching lists in the lock file before adding new migrations. For a new Worker, the first local build writes the lock from the current order.
+
+When you add a migration, run the Cloudflare build locally and commit the updated lock before you deploy. CI does not update the lock and fails with `VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED` if any tag is missing. An invalid file fails the build with `VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID`.
+
 ### Your own Worker classes
 
 Cloudflare finds a Durable Object, Workflow, or `WorkerEntrypoint` class only among the exports of the Worker entry. Export the class from `server/cloudflare.ts`, and ViteHub adds each named export of that file to the entry when it builds for Cloudflare:

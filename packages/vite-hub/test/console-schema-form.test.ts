@@ -320,6 +320,32 @@ describe("Console schema form model", () => {
     expect([...consolePairedFields(fields.filter(field => field.name !== "date"))]).toEqual(["price", "stock", "featured", "accent"])
   })
 
+  it("describes document references, one and many, and pairs a single reference", () => {
+    const fields = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        author: { type: "string", minLength: 1, "x-vitehub-document": { collection: "authors" } },
+        date: { type: "string", format: "date" },
+        related: { type: "array", items: { type: "string", minLength: 1, "x-vitehub-document": { collection: "posts" } } },
+        editor: { anyOf: [{ type: "string", "x-vitehub-document": { collection: "authors" } }, { type: "null" }] },
+      },
+      required: ["author"],
+    })
+    expect(fields.map(({ collection, kind, name, short }) => ({ collection, kind, name, short }))).toEqual([
+      { collection: "authors", kind: "reference", name: "author", short: true },
+      { collection: undefined, kind: "date", name: "date", short: true },
+      { collection: "posts", kind: "reference-list", name: "related", short: undefined },
+      { collection: "authors", kind: "reference", name: "editor", short: true },
+    ])
+    expect([...consolePairedFields(fields)]).toEqual(["author", "date"])
+    const [author, , related] = fields
+    expect(consoleSchemaItemValue(author!)).toBe("")
+    expect(consoleSchemaItemValue(related!)).toEqual([])
+    expect(consoleFieldValueIssue(author!, "")).toBe("Author is required.")
+    expect(consoleFieldValueIssue(author!, "ada")).toBeUndefined()
+    expect(consoleFieldValueIssue(related!, ["gone"])).toBeUndefined()
+  })
+
   it("keeps acronyms in field labels", () => {
     expect(["seoTitle", "ogImage", "url", "id", "faq_items", "apiKey", "cta-label", "imageUrl", "video"].map(consoleFieldLabel))
       .toEqual(["SEO title", "OG image", "URL", "ID", "FAQ items", "API key", "CTA label", "Image URL", "Video"])
