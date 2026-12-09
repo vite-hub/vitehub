@@ -364,6 +364,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
  * Check the handle's `name` to dispatch a payload that fits only one member of a union of names.
  */
 export function useQueue<TName extends QueueName>(name: TName): NamedQueueHandle<TName> {
+  // SAFETY: The handle keeps the exact name passed in, and each dispatch method accepts unknown payloads for that same name.
   return namedQueueHandle(name) as NamedQueueHandle<TName>
 }
 
