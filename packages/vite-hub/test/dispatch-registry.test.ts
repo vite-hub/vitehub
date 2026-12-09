@@ -62,7 +62,7 @@ it.each([
     await writeFile(join(root, "consumer.mts"), [
       'import { useQueue } from "vite-hub/queue"',
       'const [error] = await useQueue("welcome").send({ email: "ada@example.test" })',
-      'if (error) error.code satisfies "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
+      'if (error) error.code satisfies "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
       'await useQueue("welcome").send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
       'await useQueue("welcome").send({ count: 1 })',

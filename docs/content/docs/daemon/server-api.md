@@ -106,14 +106,13 @@ A Daemon that writes rows and then moves its cursor can lose one of the two in a
 ```ts [server/daemons/reader.ts] fragment
 import { defineDaemon } from 'vite-hub/daemon'
 import { useDatabase } from 'vite-hub/database'
-import { events } from '../databases/schema'
 
 export default defineDaemon<{ cursor: number }>({
   async run({ signal, state }) {
-    const { db } = useDatabase()
+    const { db, schema } = useDatabase()
     for await (const batch of readStream({ cursor: (await state.get())?.cursor, signal })) {
       await db.transaction(async (tx) => {
-        await tx.insert(events).values(batch.events)
+        await tx.insert(schema.events).values(batch.events)
         await state.set({ cursor: batch.cursor }, { transaction: tx })
       })
     }
