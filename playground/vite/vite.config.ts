@@ -135,7 +135,7 @@ export default defineConfig(async ({ mode }) => {
     },
     kv: { kv: {}, queue: {} },
     queue: { kv: {}, queue: {} },
-    sandbox: { sandboxTask: {} },
+    sandbox: { sandbox: { tasks: {} } },
     schedule: { kv: {}, schedule: true },
     workspace: { workspace: {} },
   } as const

@@ -219,7 +219,7 @@ export function resolveSandboxTaskFeatureConfig(sandboxTaskConfig: SandboxTaskCo
   if (unsupportedHostedProvider === 'node')
     return { ...config, driver: 'container' } as SandboxTaskConfig
   if (unsupportedHostedProvider) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0012({ message: '[vitehub] Sandbox hosting inference does not support ' + unsupportedHostedProvider + '. An explicit `sandboxTask.driver` is required.' })
+    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0012({ message: '[vitehub] Sandbox hosting inference does not support ' + unsupportedHostedProvider + '. An explicit `sandbox.tasks.driver` is required.' })
   }
 
   return config

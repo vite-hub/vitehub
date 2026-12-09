@@ -47,7 +47,7 @@ describe("Definition inspection parity", () => {
 
     const config = await resolveConfig({
       logLevel: "silent",
-      plugins: [vitehub({ blob: false, console: false, database: true, env: false, host: "cloudflare", queue: true, rateLimit: true, sandboxTask: true, schedule: true, workflow: true, workspace: true })],
+      plugins: [vitehub({ blob: false, console: false, database: true, env: false, host: "cloudflare", queue: true, rateLimit: true, sandbox: { tasks: true }, schedule: true, workflow: true, workspace: true })],
       root,
     }, "build")
     const inspectors = await collectViteHubDefinitionInspectors(config.plugins)
