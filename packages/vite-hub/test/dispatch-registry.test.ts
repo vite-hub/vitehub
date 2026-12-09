@@ -36,7 +36,7 @@ it.each([
     const options = {
       agent: false, auth: false, blob: false, database: false,
       env: false, host: preset, kv: false, queue: true, rateLimit: false,
-      realtime: false, sandboxTask: false, schedule: customScheduleRoot ? { projectRoot: "./jobs" } : true, workflow: false, workspace: false,
+      realtime: false, sandbox: { tasks: false }, schedule: customScheduleRoot ? { projectRoot: "./jobs" } : true, workflow: false, workspace: false,
     } as const
     if (framework === "nuxt") {
       const hooks: Array<(config: Record<string, unknown>) => Promise<void>> = []
@@ -62,7 +62,7 @@ it.each([
     await writeFile(join(root, "consumer.mts"), [
       'import { useQueue } from "vite-hub/queue"',
       'const [error] = await useQueue("welcome").send({ email: "ada@example.test" })',
-      'if (error) error.code satisfies "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
+      'if (error) error.code satisfies "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG" | "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
       'await useQueue("welcome").send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
       'await useQueue("welcome").send({ count: 1 })',

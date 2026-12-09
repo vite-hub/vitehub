@@ -276,7 +276,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0589",
   "AGENT_R0590",
   "AGENT_R0591",
-  "AGENT_R0593",
   "AGENT_R0595",
   "AGENT_R0596",
   "AGENT_R0597",
@@ -2592,14 +2591,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Write each model price as a non-negative decimal string, such as \"0.15\".",
     },
-    AGENT_R0593: {
-      ...dynamicError,
-      fix: "Delete the invalid delivery from the Agent webhook queue State. A different ViteHub version or another process wrote it.",
-    },
-    AGENT_R0594: {
-      ...dynamicError,
-      fix: "No change is needed when the app stops: the queue runs the delivery again. Set VITEHUB_SHUTDOWN_DRAIN_MS to let running deliveries finish first.",
-    },
     AGENT_R0595: {
       ...dynamicError,
       fix: "Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.",
@@ -4259,6 +4250,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CHANNEL_PULL_STATE_MISSING: {
       why: ({ triggerId }: { triggerId: string }) => `[vitehub] Channel trigger "${triggerId}" can pull only with the Channel's State. Run it through the Channel's webhook route.`,
       fix: "Call `context.pull()` only in a trigger that runs from the Channel webhook route, where the Channel State is bound.",
+    },
+    AGENT_CHANNEL_SEND_PREREQUISITES_MISSING: {
+      why: ({ channel, missing }: { channel: string, missing: readonly string[] }) => `The ${channel}() Channel has send features that need more setup: Make sure ${missing.join(" and ")}.`,
+      fix: "Install the packages that the message names with `pnpm add`. Run `vitehub env check` to list missing Env values.",
     },
     AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] ${name} requires a non-empty reason.`,

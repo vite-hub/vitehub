@@ -223,6 +223,7 @@ If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTE
 | Option | Type | Description |
 | --- | --- | --- |
 | `delay` | `Duration \| Date` | Time before delivery, such as `'30s'`, `'5m'`, or `'1 day'`, or the `Date` to deliver at. A `Date` in the past sends at once. A number fails with `RUNTIME_DURATION_INVALID`. Cloudflare and Vercel round up to whole seconds. `capabilities.delay.max` is the longest delay of the driver. |
+| `dedupeFor` | `Duration` | How long the `idempotencyKey` of this send holds, such as `'24h'`. It needs `idempotencyKey`, or the send returns `QUEUE_DEDUPE_NEEDS_KEY`. See [Hold a key for a window](#hold-a-key-for-a-window). Not in `sendBatch()`.
 
 ### Cloudflare options
 
@@ -258,7 +259,7 @@ export async function enqueueWelcome(email: string) {
 
 The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `useQueue(name).send()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
 
-Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'queued'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
+Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'queued'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance, or for `dedupeFor`. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
 
 ### Postgres options
 
@@ -293,6 +294,44 @@ Await the send inside `db.transaction()` on a ViteHub Postgres Database. Both po
 
 Cloudflare, Vercel, the local driver (including `vite dev`), and the Queue test client return `QUEUE_OPERATION_UNSUPPORTED`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every provider. `useQueue(name).defer()` sends after the response, when the transaction has ended.
 
+## Hold a key for a window
+
+`idempotencyKey` on its own holds the key only for as long as the driver does by default. Add `dedupeFor` to choose the window, so one job runs for a key even after it has finished:
+
+```ts [server/queues/capture.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ host: string }>({
+  run: async ({ payload }) => {
+    console.log(`Capturing ${payload.host}`)
+  },
+})
+```
+
+```ts [server/utils/capture.ts]
+import { useQueue } from 'vite-hub/queue'
+
+export async function enqueueCapture(host: string) {
+  const [error, result] = await useQueue('capture').send({ host }, {
+    idempotencyKey: `capture:${host}`,
+    dedupeFor: '24h',
+  })
+  if (error) throw error
+  return result
+}
+```
+
+A repeat send in the window adds no job. Local and Postgres return the accepted job's message ID. Cloudflare returns `status: 'queued'` without a message ID on a repeat. After the window, the driver uses its usual rules for `idempotencyKey`. If `idempotencyKey` is missing or empty, `dedupeFor` returns [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key). Netlify rejects it with `QUEUE_OPERATION_UNSUPPORTED`.
+
+| Driver | How the window works |
+| --- | --- |
+| Local | ViteHub saves the key in `.vitehub/data/queue` for the window. It holds after the job has run, and after a restart. Without `dedupeFor`, the key holds only while the job is pending or running. |
+| Postgres | ViteHub saves the key in the `vitehub_queue_jobs_dedupe` table for the window. It holds after the job has run, and across servers. Without `dedupeFor`, the key holds only while the job is pending or running. |
+| Cloudflare | ViteHub saves the key in the Default Database for the window. The default is 24 hours. A key from a failed send is free. |
+| Vercel | Vercel holds the key for the `retention` of the job, up to 24 hours. When you set `dedupeFor` and omit `retention`, ViteHub requests 24 hours. A `dedupeFor` longer than the provider's window returns [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long). A shorter one does not shorten the provider's window. |
+
+Use the `postgres` driver, or Cloudflare with a Default Database, for a window longer than 24 hours on a production host.
+
 ## Runtime helpers
 
 ### `useQueue(name)`
@@ -317,6 +356,8 @@ if (error) throw error
 | `driver` | The active driver: `cloudflare`, `netlify`, `vercel`, `postgres`, or `local`. |
 | `name` | The queue name. |
 
+Read `driver` on the Queue handle, not on the result of `send()`, `sendBatch()`, or `stats()`.
+
 `send()` and `sendBatch()` load the driver on the first call. Config errors, such as an unknown queue name, reject that call. You can create the handle at module scope, but send and read `driver` or `capabilities` only after the server starts, such as in a request handler. Before that, they throw [`QUEUE_RUNTIME_NOT_INSTALLED`](/docs/queue/limits-and-errors#queue_runtime_not_installed).
 
 For a name from outside input, check it against your own list before you call `useQueue()`. At runtime, an unknown name throws `QUEUE_DEFINITION_NOT_FOUND`. ViteHub does not check the payload shape. Validate outside data yourself.
@@ -330,7 +371,7 @@ import { useQueue } from 'vite-hub/queue'
 
 const [error, result] = await useQueue('welcome-email').send({ email: 'ava@example.com' }, { delay: '1m' })
 if (error) {
-  error.code // 'QUEUE_DELAY_TOO_LONG' | 'QUEUE_OPERATION_UNSUPPORTED' | 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
+  error.code // 'QUEUE_DELAY_TOO_LONG' | 'QUEUE_OPERATION_UNSUPPORTED' | 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'RUNTIME_DURATION_INVALID'
 }
 ```
 
@@ -345,7 +386,7 @@ type QueueSendResult = {
 
 Config errors, such as an unknown queue name or a missing Cloudflare binding, throw. See [Queue limits and errors](/docs/queue/limits-and-errors).
 
-`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and for duplicate sends suppressed by the Default Database.
+`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and for duplicate sends suppressed by the Default Database.
 
 ### `useQueue(name).sendBatch(items, options?)`
 
@@ -397,7 +438,7 @@ The [hosts page](/docs/queue/hosts#capabilities) lists every flag for every driv
 | --- | --- | --- | --- | --- | --- |
 | `contentType` | `contentType` | Yes | No | No | No |
 | `delay.max` | `delay` | `'24h'` | `'7d'` | `false`, no limit | `false`, no limit |
-| `idempotency` | `idempotencyKey` | No | Yes | Yes | Yes |
+| `idempotency` | `idempotencyKey`, `dedupeFor` | Yes, with a Default Database | Yes | Yes | Yes |
 | `region` | `region` | No | Yes | No | No |
 | `retention` | `retention` | No | Yes | No | No |
 | `transaction` | `transaction` | No | No | Yes | No |

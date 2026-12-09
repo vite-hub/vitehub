@@ -59,6 +59,7 @@ These variables configure the driver at runtime on Node, Docker, Vercel, and in 
 | --- | --- | --- |
 | `BROWSER_CDP_URL` | Node, Vercel, dev | A remote Chromium. Required on Vercel. On Node, it wins over local Chromium. |
 | `BROWSER_CDP_TOKEN` | Node, Vercel, dev | A bearer token for the remote Chromium. ViteHub sends it as `Authorization: Bearer` on every request to it. |
+| `BROWSER_CDP_PUBLIC_NETWORK` | Node, Vercel, dev | Set it to `requests` to accept `network: 'public'` on the remote Chromium with checks of request URLs only. Without it, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` for such a Definition. See [Network policy](/docs/browser/limits-and-errors#network-policy). |
 | `BROWSER_EXECUTABLE_PATH` | Node, dev | The Chromium binary. Without it, ViteHub finds one. |
 | `BROWSER_SANDBOX` | Node, dev | `false` runs local Chromium without its sandbox. Use it only on a trusted host. |
 
@@ -78,7 +79,7 @@ Browser Run has two engines. Kitesurf is light and opens through the binding for
 
 A Chromium session needs the `@cloudflare/playwright` and `playwright-core` packages. Actions such as `useBrowser().content()` work without them.
 
-On a driver that cannot give the session what it needs, `open()` throws `BROWSER_OPERATION_UNSUPPORTED` with the reason. For example, the `cdp` driver has no live handoff.
+On a driver that cannot give the session what it needs, `open()` returns `BROWSER_OPERATION_UNSUPPORTED` with the reason. For example, the `cdp` driver has no live handoff.
 
 ## Read what each driver can do
 
@@ -103,7 +104,7 @@ An action that `capabilities.actions` lacks returns `BROWSER_OPERATION_UNSUPPORT
 
 With Browser on, the Cloudflare build adds a `browser` binding to the generated Wrangler configuration, turns on `nodeCompat`, and keeps `cloudflare:workers` external. A `browser` binding that you set in `nitro.cloudflare.wrangler` is replaced by the one from these options.
 
-ViteHub finds Browser Definitions in `server/browsers/` and in files that end in `.browser.ts`. It writes their names to `.vitehub/types/browser.d.ts`, so `runBrowser()` checks the name and the input type of each Definition.
+ViteHub finds Browser Definitions in `server/browsers/` and in files that end in `.browser.ts`. It writes their names to `.vitehub/types/browser.d.ts`, so `useBrowser(name).run()` checks the name and the input type of each Definition.
 
 ## Develop locally
 

@@ -10,6 +10,7 @@ import {
   runWithActiveCloudflareEnv,
   setActiveCloudflareEnv,
 } from "../src/runtime/cloudflare-env.ts"
+import { workerEnvKey } from "../src/runtime/cloudflare-env-lookup.ts"
 
 afterEach(() => clearActiveCloudflareEnv())
 
@@ -66,6 +67,24 @@ describe("Cloudflare environment context", () => {
 
     expect(getActiveCloudflareEnv()).toBe(fallback)
     expect(getActiveCloudflareBinding("BUCKET")).toBe("fallback-bucket")
+  })
+
+  it("falls back to the Worker env of the generated plugin after every request env", () => {
+    const scope = globalThis as typeof globalThis & { __env__?: Record<string, unknown> } & Record<symbol, unknown>
+    const worker = { BUCKET: "worker-bucket" }
+    scope[workerEnvKey] = worker
+    try {
+      expect(getActiveCloudflareBinding("BUCKET")).toBe("worker-bucket")
+      scope.__env__ = { BUCKET: "host-bucket" }
+      expect(getActiveCloudflareBinding("BUCKET")).toBe("host-bucket")
+      runWithActiveCloudflareEnv({ BUCKET: "request-bucket" }, () => expect(getActiveCloudflareBinding("BUCKET")).toBe("request-bucket"))
+      delete scope.__env__
+      expect(getActiveCloudflareBinding("BUCKET")).toBe("worker-bucket")
+      runWithActiveCloudflareEnv(undefined, () => expect(getActiveCloudflareEnv()).toBeUndefined())
+    }
+    finally {
+      delete scope[workerEnvKey]
+    }
   })
 
   it("clears the installed environment and its bindings", async () => {

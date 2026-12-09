@@ -7,6 +7,7 @@
  * Does not: verify webhooks or deliver replies. `channelAdapter()` and the delivery module do that.
  */
 import type { TelegramAdapterConfig } from "@chat-adapter/telegram"
+import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { defineDriverCapabilities, inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import type { ChannelEvent } from "@vite-hub/channels"
@@ -21,7 +22,7 @@ import { withAgentChannelSyncDefinition } from "../internal/channel-sync.ts"
 import { defineMessageChannelInstructions } from "../internal/channels.ts"
 import { importOptionalKV } from "../internal/optional-kv.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { serverVariable } from "../internal/server-variable.ts"
+import { serverVariable } from "@vite-hub/webhooks/verify"
 import { createTelegramChannelSyncProvider } from "../internal/telegram-channel-sync.ts"
 import type { AgentChannelChatRouteBody } from "../server.ts"
 import type {
@@ -259,6 +260,10 @@ function discordAdapterResolver<TRuntimeConfig extends AgentRuntimeConfig>(
   return context => createDiscordAdapterFromEnv(options, context)
 }
 
+function missingPackage(input: { message: string, cause: unknown }) {
+  return Object.assign(agentDiagnostics.AGENT_R0365(input), { isRetryable: false as const })
+}
+
 async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, context: BuiltInEnvContext): Promise<Adapter> {
   const { longContent, ...adapterOptions } = options
   let createDiscordAdapter: (options?: Record<string, unknown>) => Adapter
@@ -266,7 +271,7 @@ async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, conte
     ({ createDiscordAdapter } = await import("@chat-adapter/discord"))
   }
   catch (error) {
-    throw agentDiagnostics.AGENT_R0365({ message: "[vitehub] discord({ adapter: true }) requires @chat-adapter/discord to be installed.", cause: error })
+    throw missingPackage({ message: "[vitehub] discord({ adapter: true }) requires @chat-adapter/discord to be installed.", cause: error })
   }
   const applicationId = cleanSecret(adapterOptions.applicationId ?? await channelEnvValue("discord", "applicationId", context))
   const botToken = cleanSecret(adapterOptions.botToken ?? await channelEnvValue("discord", "botToken", context))
@@ -275,6 +280,7 @@ async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, conte
   if (applicationId) adapterConfig.applicationId = applicationId
   if (botToken) adapterConfig.botToken = botToken
   if (publicKey) adapterConfig.publicKey = publicKey
+  else adapterConfig.webhookVerifier = () => false
   const adapter = createDiscordAdapter(adapterConfig)
   addDiscordThreadTitleSupport(adapter, adapterOptions, botToken)
   if (longContent?.mode === "split") {
@@ -296,7 +302,7 @@ async function createTeamsAdapterFromEnv(options: TeamsAdapterOptions, context: 
     ({ createTeamsAdapter } = await import("@chat-adapter/teams"))
   }
   catch (error) {
-    throw agentDiagnostics.AGENT_R0365({ message: "[vitehub] teams() requires @chat-adapter/teams to be installed.", cause: error })
+    throw missingPackage({ message: "[vitehub] teams() requires @chat-adapter/teams to be installed.", cause: error })
   }
   const env = await channelEnv("teams", context)
   // SAFETY: the adapter resolver receives the Agent callback context at runtime;
@@ -343,16 +349,24 @@ function connectorHash(value: string): string {
 
 type ConnectorKV = Pick<import("@vite-hub/kv").KVStorage, "delete" | "get" | "set">
 
-function connectorKV(name: string): Promise<ConnectorKV> {
-  return importOptionalKV().then(module => module.kv, (error: unknown) => {
-    throw agentDiagnostics.AGENT_R0365({ message: `[vitehub] Sending with ${name}() requires @vite-hub/kv to be installed and configured.`, cause: error })
-  })
+function missingConnectorKV(name: string, cause: unknown) {
+  return missingPackage({ message: `[vitehub] Sending with ${name}() requires @vite-hub/kv to be installed and configured.`, cause })
 }
 
-async function connectorKVGet(kv: ConnectorKV, key: string): Promise<Record<string, unknown> | undefined> {
-  const [error, value] = await kv.get(key)
-  if (error) throw error
-  return isRuntimeRecord(value) ? value : undefined
+function connectorKV(name: string): Promise<ConnectorKV> {
+  return importOptionalKV().then(module => module.kv, (error: unknown) => { throw missingConnectorKV(name, error) })
+}
+
+async function connectorKVGet(kv: ConnectorKV, key: string, name: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const [error, value] = await kv.get(key)
+    if (error) throw error
+    return isRuntimeRecord(value) ? value : undefined
+  }
+  catch (error) {
+    if (isRuntimeDiagnostic(error) && (error.code === "KV_DISABLED" || error.code === "KV_STORE_NOT_FOUND")) throw missingConnectorKV(name, error)
+    throw error
+  }
 }
 
 async function connectorKVSet(kv: ConnectorKV, key: string, value: ConnectorReceipt | { threadId: string }): Promise<void> {
@@ -430,7 +444,7 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
         const kv = await connectorKV(name)
         const receiptKey = `${name}:messages:${connectorHash(`${recipient}\0${idempotencyKey}`)}`
         const receipt = await withConnectorLock(receiptKey, async () => {
-          const stored = storedReceipt(await connectorKVGet(kv, receiptKey))
+          const stored = storedReceipt(await connectorKVGet(kv, receiptKey, name))
           if (stored) return stored
           const receipt = await post()
           await connectorKVSet(kv, receiptKey, receipt)
@@ -449,8 +463,8 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
       const key = `${name}:threads:${connectorHash(`${recipient}\0${thread.key}`)}`
       const receiptKey = idempotencyKey ? `${key}:messages:${connectorHash(idempotencyKey)}` : undefined
       return await withConnectorLock(key, async () => {
-        const stored = receiptKey ? storedReceipt(await connectorKVGet(kv, receiptKey)) : undefined
-        const savedRoot = await connectorKVGet(kv, `${key}:root`)
+        const stored = receiptKey ? storedReceipt(await connectorKVGet(kv, receiptKey, name)) : undefined
+        const savedRoot = await connectorKVGet(kv, `${key}:root`, name)
         let threadId = typeof savedRoot?.threadId === "string" ? savedRoot.threadId : undefined
         if (stored) return sendResult(stored, threadId ?? recipient)
         await beforePost?.()

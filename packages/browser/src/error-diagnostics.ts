@@ -17,6 +17,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
       fix: "When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. Use your app's build command, then run `wrangler dev` from the app root to preview the Worker locally, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
     },
+    BROWSER_CDP_PUBLIC_NETWORK_INVALID: {
+      why: "`BROWSER_CDP_PUBLIC_NETWORK` and the `publicNetwork` option of `cdpBrowser()` accept only `requests`.",
+      fix: "Set `BROWSER_CDP_PUBLIC_NETWORK=requests` to accept `network: \"public\"` with checks of request URLs only, or remove it.",
+    },
     BROWSER_CDP_TOKEN_INVALID: {
       why: "The CDP token cannot be sent in an Authorization header.",
       fix: "Set `BROWSER_CDP_TOKEN` or the `token` option of `cdpBrowser()` to the bearer token from your Chromium provider, with no line breaks.",
@@ -39,19 +43,27 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     BROWSER_DEFINITION_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass one object to `defineBrowser()`, such as `defineBrowser({ viewport: { width: 1280, height: 800 }, handler: async (input, { browser }) => { ... } })`. Put `viewport` and `userAgent` in the same object.",
+      fix: "Pass one object to `defineBrowser()`, such as `defineBrowser({ viewport: { width: 1280, height: 800 }, run: async (input, { browser }) => { ... } })`. Put `viewport` and `userAgent` in the same object.",
     },
     BROWSER_EXTENSIONS_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
       fix: "Pass `extensions: { paths: [\"./extensions/my-extension\"] }`. Each path is a folder with the `manifest.json` of an unpacked extension, absolute or relative to the working directory. `required` is a boolean.",
     },
-    BROWSER_EXTENSIONS_UNSUPPORTED: {
+    BROWSER_GOTO_OPTIONS_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Load extensions with `localBrowser()` and a full Chromium, such as the one that `npx playwright install chromium` installs. Browser Run and remote CDP browsers cannot load them. To open the session without them, set `extensions: { paths, required: false }`, and read `session.inspect().features.extensions`.",
+      fix: "Set `waitUntil` of `page.goto()` to `\"load\"` or `\"networkidle\"`, or remove it to wait for the load event.",
     },
     BROWSER_MINIFLARE_REQUIRES_REMOTE: {
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
       fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
+    },
+    BROWSER_NETWORK_BLOCKED: {
+      why: ({ reason, url }: { reason: string, url: string }) => `The Browser Definition sets \`network: "public"\`, so the page did not load ${url}: ${reason}.`,
+      fix: "If the URL comes from a user or a web page, skip it or tell the user that the address is not public. To open a page on a private network on purpose, use a Browser Definition without `network: \"public\"` for URLs that your code controls.",
+    },
+    BROWSER_NETWORK_UNSUPPORTED: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Use a Chromium session and a page whose child targets support request interception. Do not pass a CDP client that connects to Kitesurf.",
     },
     BROWSER_PAGE_CRASHED: {
       why: ({ engine, reason }: { engine: "chromium" | "kitesurf", reason?: string }) => `${engine === "kitesurf" ? "Kitesurf" : "The browser"} stopped the page${reason ? ` (${reason})` : ""}, so the Browser Session cannot run more page steps.`,

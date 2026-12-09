@@ -123,7 +123,7 @@ The integration writes Channel registry types to `.vitehub/types/channels.d.ts` 
 
 ## Receive webhooks
 
-`webhook()` and `stripe()` are adapters for HTTP senders. They are plain data: `@vite-hub/agent` serves their webhooks on its Agent webhook route, which checks the signature, stores the delivery, drops repeats by delivery ID, and retries the target. The Vite plugin fails the build when a Channel imports `webhook()` or `stripe()` and the Agent Vite plugin is off.
+`webhook()` and `stripe()` are adapters for HTTP senders. Channels serves their webhooks at `/_vitehub/channels/<name>` and at the adapter `path`: `handleChannelWebhook(name, request)` from `@vite-hub/channels/server` checks the signature through `@vite-hub/webhooks/verify`, and `receive()` drops repeats by delivery ID and retries the target on the Queue. When the Agent Vite plugin is on, the Agent webhook route serves them instead.
 
 ```ts
 // server/channels/stripe.ts
@@ -141,6 +141,8 @@ export default defineChannel({
 `webhook()` needs `signature` and `secret`, such as `webhook({ signature: "bearer", secret: "HOOK_SECRET" })`. A string `secret` is the name of the server variable that holds the secret; a function returns the secret. The signature names follow Webhooks: `"github"`, `"stripe"`, `{ type: "hmac-sha256" }`, and `{ type: "stripe", tolerance: "5m" }`. `defineChannel()` throws `CHANNELS_C0011` when one of them is missing. Use `webhook({ secret: false })` only for a route that anyone can call.
 
 `on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `vite-hub/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `vite-hub/channels/adapters` because they need the Chat SDK. On a chat adapter, the `mention` handler answers each message that mentions the bot, or each direct message to it, without an Agent. `event.data` has the `thread` to reply to and the `text`. On `discord()`, a `mention` handler also adds the Daemon `discord-gateway/<name>`, which keeps the Discord Gateway open with `DISCORD_BOT_TOKEN`, resumes the session after a drop, and sends each mention to `useChannel(name).receive()`. With a Queue, a handler that throws runs again as a Queue retry.
+
+The webhook inbox now reports an invalid acknowledgement timeout as `CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID` instead of `AGENT_R0776`. Agent still reports `AGENT_R0776` for invalid webhook delivery options such as `debounce` or `concurrencyTtlMs`; keep existing error checks for those options.
 
 ## Receive events from server code
 
@@ -190,10 +192,14 @@ export default defineChannel({
 
 `replyTo: { dids }` refuses a reply to a post of any other DID, before it calls the PDS. `send()` returns `CHANNEL_SEND_FAILED` with `error.cause.code` `BLUESKY_REPLY_NOT_ALLOWED`. Anyone can mention a public account, so set it when the Channel answers mentions.
 
-`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
+`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once.
+
+A post without a mention facet is skipped before the adapter reads the Connection, so a Daemon can give it every firehose post. While the Connection has no account, firehose mentions are `ignored` too, and the adapter warns once with the fix: `vitehub connections set-key <name>`. After you set the key, the adapter can still ignore firehose mentions for up to 30 seconds. It does not replay the events it ignored.
+
+`pull()` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. The Channel keeps the cursor in the app Database with the built-in Database integration, and moves it only after every event went through `receive()`. The first pull starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay` (default `"1h"`). `pull({ cursor })` overrides the kept cursor for one call. If 10 pages do not cover the overlap, the pull fails without advancing the cursor.
 
 ```ts fragment
-const [error, pulled] = await useChannel("bluesky").pull({ cursor });
+const [error, pulled] = await useChannel("bluesky").pull();
 ```
 
 Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.

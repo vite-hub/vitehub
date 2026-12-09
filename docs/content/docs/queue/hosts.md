@@ -16,7 +16,7 @@ This table lists what each host supports. `useQueue(name).capabilities` reports 
 | `contentType` | Yes | No. Netlify sends JSON. | No. Vercel sends JSON. | No. The local driver keeps JSON. | No. The postgres driver keeps JSON. |
 | `deadLetter` | Yes. `deadLetter` sets `dead_letter_queue`. | No. Netlify has no dead letter queue. | No. Vercel stops a job after `maxDeliveries`. | No. Read dead jobs with `jobs.list()`. | No. Read dead jobs with `jobs.list()`. |
 | `delay` | 24h | 365d | 7d | Unlimited | Unlimited |
-| `idempotency` | Yes, with a Default Database. | No. Each send makes a new event. | Yes | Yes | Yes |
+| `idempotency` | Yes, with a Default Database. `dedupeFor` sets the window of a key. | No. Each send makes a new event. | Yes. `dedupeFor` can be up to 24 hours or the `retention`. | Yes. `dedupeFor` holds a key after the job has run. | Yes. `dedupeFor` holds a key after the job has run. |
 | `jobs` | No. Read jobs in the Cloudflare dashboard. | No. Read events in the Netlify UI. | No. Read jobs in the Vercel dashboard. | Yes | Yes |
 | `region` | No. Cloudflare picks the location. | No. Netlify uses the region of the site. | Yes | No. The local driver runs in this process. | No. The postgres driver uses one database. |
 | `retention` | No. Cloudflare sets it on the queue. | No. Netlify keeps an event until it runs. | Yes | No. The local driver keeps a job until it runs. | No. The postgres driver keeps a job until it runs. |
@@ -73,7 +73,7 @@ pnpm vitehub queue jobs retry --queue welcome-email --state dead
 pnpm vitehub queue jobs clear --state dead --yes
 ```
 
-- `queue list` shows `provider: "local"`, the job folder, `durability: "single-host"`, `deadLimit` (dead jobs kept per queue), and the pending, running, and dead jobs of each queue. In a Cloudflare, Netlify, or Vercel app, also `rules`, the build's provider.
+- `queue list` shows `driver: "local"`, the job folder, `durability: "single-host"`, `deadLimit` (dead jobs kept per queue), and the pending, running, and dead jobs of each queue. In a Cloudflare, Netlify, or Vercel app, also `rules`, the build's driver.
 - `queue jobs list` shows each stored job with its attempts and last error, newest first, at most 1,000 per page. When more exist, it prints `Next page: --cursor <cursor>`; pass that cursor and keep any `--queue` and `--state` filters unchanged. `--limit` sets a smaller page. `queue jobs get` adds the payload.
 - `queue jobs retry` runs a job now. A dead job gets new attempts. With `--queue <name> --state dead`, it retries every dead job of that queue in batches of 500. It skips a dead job when a live job, or a newer dead job, holds its `idempotencyKey`, and prints the skipped message IDs.
 - `queue jobs clear` removes pending and dead jobs. It asks to confirm on a terminal and needs `--yes` elsewhere.
@@ -88,7 +88,7 @@ With `host: 'node'` and a Postgres Default Database, the build uses the postgres
 
 To keep jobs off your web servers, set `QUEUE_WORKERS=false` on them. They still send jobs, and only the servers without it run them, so web requests and jobs scale apart with the same build.
 
-`vitehub queue list` shows `provider: "postgres"`, the table and its database without the password, `durability: "shared"`, and `workers`, which is `false` on a server with `QUEUE_WORKERS=false`. The `queue jobs` commands and the Console read and change the jobs in Postgres, so any instance shows the jobs of all instances.
+`vitehub queue list` shows `driver: "postgres"`, the table and its database without the password, `durability: "shared"`, and `workers`, which is `false` on a server with `QUEUE_WORKERS=false`. The `queue jobs` commands and the Console read and change the jobs in Postgres, so any instance shows the jobs of all instances.
 
 For Cloudflare, Netlify, or Vercel, build to check the Nitro output. A plain Node process, such as a `tsx` script, skips Vite discovery and the generated registry, so `useQueue(name).send()` finds no queue files there.
 

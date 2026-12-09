@@ -60,7 +60,7 @@ To install by hand, add the packages in this table before you enable the feature
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |
-| `sandboxTask` | `@vite-hub/sandbox` |
+| `sandbox` | `@vite-hub/sandbox` |
 | `schedule` | `@vite-hub/schedule` |
 | Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
@@ -143,7 +143,7 @@ vitehub({
   },
   kv: true,
   rateLimit: true,
-  sandboxTask: true,
+  sandbox: { tasks: true },
 });
 ```
 
@@ -151,7 +151,7 @@ See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support
 
 A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. Pass Database options as `vitehub({ database: { ... } })`. A separate `hubDatabase()` in `plugins` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. To turn Database on without options, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`.
 
-If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandboxTask: { driver: "vercel" }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
+If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandbox: { tasks: { driver: "vercel" } }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
 
 On the Deno host, `schedule: true` writes static Schedules as `Deno.cron` registrations. The generated `.output/main.ts` loads them before the Nitro server. Use the default Agent runtime for deployed routes. The host rejects `agent.runtime: "deno"` because it generates a separate server outside the deployed entrypoint. See the [Deno host guide](https://vitehub.dev/docs/frameworks-hosts/deno).
 

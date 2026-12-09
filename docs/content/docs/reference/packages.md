@@ -71,7 +71,7 @@ To install by hand, add the packages in this table before you turn on the featur
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |
-| `sandboxTask` | `@vite-hub/sandbox` |
+| `sandbox` | `@vite-hub/sandbox` |
 | `schedule` | `@vite-hub/schedule` |
 | Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |

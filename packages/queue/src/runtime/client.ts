@@ -4,7 +4,7 @@ import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { defer } from "@vite-hub/runtime/defer"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
-import { defineDriverCapabilities, inspectCapabilities } from "@vite-hub/runtime/capabilities"
+import { defineDriverCapabilities, inspectCapabilities, unavailableCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { queueCapabilities } from "../internal/capabilities.ts"
 import { normalizeQueueOptions } from "../config.ts"
@@ -222,7 +222,7 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
     for (const [position, result] of results.entries()) sent.push({ ...result, index: accepted[position]!.index })
   }
   else {
-    const entries = queue.provider === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
+    const entries = queue.driver === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
     if (!entries) return [sendError, undefined]
     for (const [position, entry] of entries.entries()) {
       const index = accepted[position]?.index
@@ -274,6 +274,25 @@ function activeQueueCapabilities(): QueueCapabilities {
   }, reasons)
 }
 
+const unavailableQueueCapabilities: QueueCapabilities = unavailableCapabilities({
+  batch: false,
+  contentType: false,
+  deadLetter: false,
+  delay: { max: false },
+  idempotency: false,
+  jobs: false,
+  region: false,
+  retention: false,
+  stats: false,
+  transaction: false,
+}, "Queue is off in this build or has no driver installed. `send()` returns the error with the fix.")
+
+function readQueueCapabilities(): QueueCapabilities {
+  const config = getQueueRuntimeConfig()
+  if (config === false || (!config && !getViteHubTestMode())) return unavailableQueueCapabilities
+  return activeQueueCapabilities()
+}
+
 function deferToNamedQueue(name: string, payload: unknown, options?: QueueDeferOptions): void {
   const request = getQueueRuntimeEvent()
   const task = async () => {
@@ -292,7 +311,7 @@ function deferToNamedQueue(name: string, payload: unknown, options?: QueueDeferO
 export function namedQueueHandle(name: string): QueueHandle<unknown> {
   return {
     get capabilities() {
-      return activeQueueCapabilities()
+      return readQueueCapabilities()
     },
     defer: (payload, options) => deferToNamedQueue(name, payload, options),
     get driver() {

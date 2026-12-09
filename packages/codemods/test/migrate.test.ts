@@ -40,6 +40,21 @@ async function cli(args: string[]) {
 afterAll(() => rm(scratch, { recursive: true, force: true }))
 
 describe("migrate", () => {
+  it.each([
+    ["blob", "vite.config.ts", 'import { hubBlob } from "vite-hub/blob/vite"\nexport default [hubBlob({ stores: { default: { downloadTimeoutMs: Number(process.env.DOWNLOAD_TIMEOUT) } } })]\n', "duration is a string"],
+    ["auth", "server/caller.ts", 'import { requireCaller } from "vite-hub/auth/server"\nexport async function read(event: Event, checkCaller: unknown) {\n  const [error] = await requireCaller(event)\n  return [error, checkCaller]\n}\n', "change it by hand"],
+  ])("reports manual-only %s work in the default migration", async (name, path, source, message) => {
+    const cwd = await app(`manual-primitives-${name}`, {
+      "package.json": JSON.stringify({ dependencies: { "vite-hub": "latest" } }),
+      [path]: source,
+    })
+    const migration = await runMigration({ cwd, dryRun: true })
+    expect(migration.edits).toEqual([])
+    expect(migration.steps.find(step => step.codemod.name === "primitives")?.result?.followUps).toEqual([
+      expect.objectContaining({ file: path, message: expect.stringContaining(message) }),
+    ])
+  })
+
   it("reports installed NuxtHub dependents through the scratch migration", async () => {
     const cwd = await app("installed-nuxthub-dependent", {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'] })\n",

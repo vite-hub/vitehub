@@ -48,4 +48,32 @@ describe("vitehub/no-removed-apis: blob", () => {
     expect(text).toContain("Read `items` instead of `blobs`")
     expect(text).toContain("Rename `customMetadata` to `metadata`")
   })
+
+  it("reports downloadTimeoutMs and a number download timeout", async () => {
+    const files = {
+      "vite.config.ts": lines(
+        "import { hubBlob } from \"vite-hub/blob/vite\"",
+        "export const old = hubBlob({ driver: \"vercel\", downloadTimeoutMs: 5000 })",
+        "export const number = hubBlob({ driver: \"vercel\", downloadTimeout: 5000 })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Rename `downloadTimeoutMs` to `downloadTimeout`")
+    expect(text).toContain("`hubBlob()` no longer takes the number 5000")
+  })
+
+  it("reports a nested store downloadTimeoutMs and a number download timeout", async () => {
+    const files = {
+      "vite.config.ts": lines(
+        "import { hubBlob } from \"vite-hub/blob/vite\"",
+        "export const old = hubBlob({ stores: { default: { driver: \"fs\" }, reports: { driver: \"vercel\", downloadTimeoutMs: 5000 } } })",
+        "export const number = hubBlob({ stores: { reports: { driver: \"vercel\", downloadTimeout: 5000 } } })",
+        "export const current = hubBlob({ stores: { reports: { driver: \"vercel\", downloadTimeout: \"5s\" } } })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Rename `stores.*.downloadTimeoutMs` to `stores.*.downloadTimeout`")
+    expect(text).toContain("`hubBlob()` no longer takes the number 5000")
+    expect((await codes(noRemovedApis, files))).toEqual(Array(2).fill("VHUB0033"))
+  })
 })

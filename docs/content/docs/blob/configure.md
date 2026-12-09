@@ -295,7 +295,7 @@ The `304` needs an `ETag` from the driver. A file without one downloads in full 
 
 The route also serves [image variants](/docs/blob/media#image-variants), such as `${route}/posts/cover.jpg?w=640&fmt=webp`.
 
-Files from the served store include a URL. With `serve.publicBaseUrl`, it is absolute. Without it, it is relative to the route, so callers can add their own origin.
+Files from the served store include a URL. When set, `serve.publicBaseUrl` replaces the Nitro `baseURL` as the prefix before `serve.route`. Include the public origin and any mount path in `serve.publicBaseUrl` to generate absolute URLs. Without it, the URL is the route path including the Nitro `baseURL`.
 
 ## Seed files
 
@@ -483,7 +483,7 @@ The runtime binding takes precedence. HTTP credentials are used when no active b
 | `driver` | `'vercel'` | Required | Vercel Blob. |
 | `access` | `'private' \| 'public'` | `'public'` when `serve: { access: 'public' }` serves the store, else `'private'` | Provider access of every object in the store. A public object has a public Vercel Blob URL. `'public'` on a store that `serve: { authorize: true }` serves fails with `BLOB_C0022`. |
 | `allowOverwrite` | `boolean` | `true` | Allows writes to replace an existing pathname. |
-| `downloadTimeoutMs` | `number` | Provider default | Download timeout in milliseconds. |
+| `downloadTimeout` | `string` | Provider default | Download timeout as a duration, such as `'30s'`. A bare number fails with `RUNTIME_DURATION_INVALID`. |
 | `token` | `string` | OIDC with `BLOB_STORE_ID`, then `BLOB_READ_WRITE_TOKEN` | Vercel Blob read-write token. Without it, ViteHub uses Vercel OIDC when `BLOB_STORE_ID` is set, else `BLOB_READ_WRITE_TOKEN`. |
 
 A configured token that matches `BLOB_READ_WRITE_TOKEN` is hidden at build time and read from that variable at runtime. A configured token from another env variable is read from that variable. A configured token always wins over OIDC. See [Credentials](#credentials). Read [Vercel Blob credentials](/docs/guides/vercel-blob#create-the-store-and-connect-it).

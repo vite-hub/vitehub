@@ -172,7 +172,7 @@ Use `createWorkspacePreparation()` when a process must copy in required Sources 
 import { createWorkspacePreparation } from 'vite-hub/workspace/runtime'
 
 export const preparation = createWorkspacePreparation({
-  retryDelayMs: 10_000,
+  retryDelay: '10s',
   workspace: 'docs',
 })
 
