@@ -204,6 +204,20 @@ const [error, pulled] = await useChannel("bluesky").pull();
 
 Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.
 
+`firehose({ collections, onEvents, signal })` reads the live Jetstream stream in a Daemon. It gives batches of commit events to `onEvents`, keeps the cursor of a batch only after the handler resolves, and reconnects from that cursor with backoff when the connection drops. It returns `CHANNEL_FIREHOSE_HANDLER_FAILED` when the handler throws, and `[undefined, { channel, cursor }]` when `signal` aborts.
+
+```ts fragment
+// server/daemons/posts.ts
+export default defineDaemon({
+  run: async ({ signal }) => {
+    const [error] = await useChannel("bluesky").firehose({ collections: ["app.bsky.feed.post"], onEvents: savePosts, signal });
+    if (error) throw error;
+  },
+});
+```
+
+Any adapter can define `firehose({ collections, cursor, signal })`, an async iterable of `{ cursor, event }` for one connection.
+
 ## Draw a chat page for a demo
 
 `@vite-hub/channels/simulator` renders a full HTML page that looks like a direct message in Slack, Discord, Microsoft Teams, or Telegram. It needs no Vue and no Agent. The page uses no logo, font, or asset of the chat app, loads nothing from the network, and shows a strip that says it is an unofficial simulator. Agent simulated Channels use the same page.

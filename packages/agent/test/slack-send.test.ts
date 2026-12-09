@@ -150,7 +150,7 @@ describe("slack() send", () => {
     const { slack } = await import("../src/channels.ts")
     const { createChannel } = await import("@vite-hub/channels")
     const channel = createChannel("receive-only", { adapter: slack() })
-    expect(channel.capabilities).toEqual({ send: false, thread: false, pull: false, update: false, delete: false, react: false })
+    expect(channel.capabilities).toEqual({ send: false, thread: false, pull: false, firehose: false, update: false, delete: false, react: false })
     const options = { recipient: "slack:C123:" }
     const handle = channel.message("one", options)
     const outcomes = await Promise.all([channel.send("Hi", options), handle.update("Hello"), handle.delete(), handle.react("thumbs_up")])

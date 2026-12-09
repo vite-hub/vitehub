@@ -8,7 +8,7 @@ import { defineChannel, isChannelDefinition, validateChannelDefinition } from ".
 import { blueskyCapabilities, stripeCapabilities, webhookCapabilities } from "../capabilities.ts"
 import type { ChannelCapabilities } from "../capabilities.ts"
 import type { CreateChannelOptions } from "../client.ts"
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, KnownChannelAdapter } from "../types.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelFirehoseOptions, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, KnownChannelAdapter } from "../types.ts"
 import type { ChannelDefinitionClient, ChannelDefinitionName, ChannelRegistryDefinition } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -21,6 +21,7 @@ const notLoaded = "ViteHub cannot read the adapter of this Channel before it loa
 const unloadedCapabilities: ChannelCapabilities = unavailableCapabilities({
   send: false,
   pull: false,
+  firehose: false,
   thread: false,
   update: false,
   delete: false,
@@ -201,6 +202,16 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
         return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
       }
       return await channel.pull(options)
+    },
+    async firehose(options: ChannelFirehoseOptions) {
+      let channel: ChannelClient<unknown, unknown, unknown, unknown>
+      try {
+        channel = await resolveCachedChannel(name)
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
+      }
+      return await channel.firehose(options)
     },
   }
 }

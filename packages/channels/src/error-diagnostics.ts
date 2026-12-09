@@ -10,6 +10,14 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel }: { channel: string }) => `The Channel Definition "${channel}" is missing or failed to load.`,
       fix: "Add `server/channels/<name>.ts` with a default export from `defineChannel()`. Read `error.cause` for the load error.",
     },
+    CHANNEL_FIREHOSE_HANDLER_FAILED: {
+      why: ({ channel }: { channel: string }) => `The \`onEvents\` handler of the firehose of Channel "${channel}" threw.`,
+      fix: "Read `error.cause` for the handler error. The Channel did not keep the cursor of the batch, so the next `firehose()` reads the batch again. Throw the error from the Daemon to restart it with backoff.",
+    },
+    CHANNEL_INVALID_FIREHOSE: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Pass at least one collection name in `collections`, and a positive integer as `batchSize`.",
+    },
     CHANNEL_INVALID_MESSAGE: {
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass the non-empty message ID from the receipt of `send()` to `message(id)`, and an options object, such as `{ recipient }` for a chat adapter. Pass non-empty text or an object that the adapter accepts to `update()`, and a non-empty emoji to `react()`.",

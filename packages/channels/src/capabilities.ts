@@ -6,6 +6,7 @@ import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
  *
  * - `send`: `send(message, options)` posts a message.
  * - `pull`: `pull()` reads the events that the platform kept since a cursor.
+ * - `firehose`: `firehose()` reads the platform's live event stream and keeps its cursor.
  * - `thread`: `send(message, { thread })` keeps every send with one key under one root message.
  * - `update`: `message(id).update(message)` edits a sent message.
  * - `delete`: `message(id).delete()` removes a sent message.
@@ -14,6 +15,7 @@ import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 export type ChannelCapabilities = Readonly<{
   send: boolean
   pull: boolean
+  firehose: boolean
   thread: boolean
   update: boolean
   delete: boolean
@@ -21,58 +23,68 @@ export type ChannelCapabilities = Readonly<{
 }>
 
 const noPull = "The platform pushes events to a webhook and keeps no list to pull from."
+const noFirehose = "The platform pushes events to a webhook and has no public event stream."
 const noThreadKey = "The platform has no channel root message to group replies under. Send to the thread or chat ID that the bot received a message in."
 const receiveOnly = "The adapter only receives webhooks. Send through a chat adapter, such as `slack()`, or a custom adapter with `send`."
 
 export const slackCapabilities: ChannelCapabilities = defineDriverCapabilities("slack", {
   send: true,
   pull: false,
+  firehose: false,
   thread: true,
   update: true,
   delete: true,
   react: true,
 }, {
   pull: noPull,
+  firehose: noFirehose,
 })
 
 export const teamsCapabilities: ChannelCapabilities = defineDriverCapabilities("teams", {
   send: true,
   pull: false,
+  firehose: false,
   thread: true,
   update: true,
   delete: true,
   react: true,
 }, {
   pull: noPull,
+  firehose: noFirehose,
 })
 
 export const discordCapabilities: ChannelCapabilities = defineDriverCapabilities("discord", {
   send: true,
   pull: false,
+  firehose: false,
   thread: false,
   update: true,
   delete: true,
   react: true,
 }, {
   pull: noPull,
+  firehose: noFirehose,
   thread: noThreadKey,
 })
 
 export const telegramCapabilities: ChannelCapabilities = defineDriverCapabilities("telegram", {
   send: true,
   pull: false,
+  firehose: false,
   thread: false,
   update: true,
   delete: true,
   react: true,
 }, {
   pull: noPull,
+  firehose: noFirehose,
   thread: noThreadKey,
 })
 
 export const blueskyCapabilities: ChannelCapabilities = defineDriverCapabilities("bluesky", {
   send: true,
   pull: true,
+  firehose: true,
   thread: false,
   update: false,
   delete: false,
@@ -87,6 +99,7 @@ export const blueskyCapabilities: ChannelCapabilities = defineDriverCapabilities
 export const webhookCapabilities: ChannelCapabilities = defineDriverCapabilities("webhook", {
   send: false,
   pull: false,
+  firehose: false,
   thread: false,
   update: false,
   delete: false,
@@ -94,6 +107,7 @@ export const webhookCapabilities: ChannelCapabilities = defineDriverCapabilities
 }, {
   send: receiveOnly,
   pull: noPull,
+  firehose: noFirehose,
   thread: receiveOnly,
   update: receiveOnly,
   delete: receiveOnly,
@@ -103,6 +117,7 @@ export const webhookCapabilities: ChannelCapabilities = defineDriverCapabilities
 export const stripeCapabilities: ChannelCapabilities = defineDriverCapabilities("stripe", {
   send: false,
   pull: false,
+  firehose: false,
   thread: false,
   update: false,
   delete: false,
@@ -110,6 +125,7 @@ export const stripeCapabilities: ChannelCapabilities = defineDriverCapabilities(
 }, {
   send: receiveOnly,
   pull: "The stripe() adapter receives webhooks. Read missed events with the Stripe events API.",
+  firehose: noFirehose,
   thread: receiveOnly,
   update: receiveOnly,
   delete: receiveOnly,
