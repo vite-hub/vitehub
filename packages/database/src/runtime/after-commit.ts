@@ -10,6 +10,11 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
 type CommitHook = () => unknown
 
+/** A Drizzle database or transaction. Its `transaction()` opens a transaction, or a savepoint in a transaction. */
+export interface TransactionOwner {
+  transaction?: unknown
+}
+
 interface TransactionState {
   readonly hooks: CommitHook[]
   open: boolean
@@ -39,7 +44,7 @@ function readState(value: unknown): TransactionState | undefined {
  *   afterCommit(tx, () => console.log(`order ${order.id} saved`))
  * })
  */
-export function afterCommit(tx: object, hook: CommitHook): void {
+export function afterCommit(tx: unknown, hook: CommitHook): void {
   openState(tx).hooks.push(hook)
 }
 
@@ -74,7 +79,7 @@ async function runHooks(hooks: readonly CommitHook[]): Promise<void> {
  * which it calls with the `tx` of the callback before user code runs. A nested transaction hands its hooks to its
  * parent when it commits. The outermost one runs them after its commit.
  */
-export async function runTransactionWithCommitHooks<T>(owner: object, run: (mark: (tx: object) => void) => Promise<T>): Promise<T> {
+export async function runTransactionWithCommitHooks<T>(owner: TransactionOwner, run: (mark: (tx: TransactionOwner) => void) => Promise<T>): Promise<T> {
   const parent = readState(owner)
   const state: TransactionState = { hooks: [], open: true, root: parent?.root ?? owner }
   let result: T
@@ -93,8 +98,8 @@ export async function runTransactionWithCommitHooks<T>(owner: object, run: (mark
 
 /** Wraps a Drizzle `transaction` method so that each call tracks commit hooks, also in nested transactions. */
 export function withCommitHooks(transaction: (...args: never[]) => unknown) {
-  return function (this: object, callback: (tx: object) => unknown, ...options: unknown[]): Promise<unknown> {
-    return runTransactionWithCommitHooks(this, mark => Promise.resolve(Reflect.apply(transaction, this, [async (tx: object) => {
+  return function (this: TransactionOwner, callback: (tx: TransactionOwner) => unknown, ...options: unknown[]): Promise<unknown> {
+    return runTransactionWithCommitHooks(this, mark => Promise.resolve(Reflect.apply(transaction, this, [async (tx: TransactionOwner) => {
       mark(tx)
       const nested: unknown = Reflect.get(tx, "transaction")
       // SAFETY: `nested` is the Drizzle `transaction` method of `tx`, which has the shape of the outer one.

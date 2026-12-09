@@ -3,6 +3,7 @@ import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { runBatchWithCommitHooks, withCommitHooks } from "./after-commit.ts"
+import type { TransactionOwner } from "./after-commit.ts"
 import { d1DatabaseCapabilities, d1HttpDatabaseCapabilities, databaseCapabilitiesKey, libsqlDatabaseCapabilities, sqliteDatabaseCapabilities, unsupportedDatabaseOperation } from "./capabilities.ts"
 import { createCloudflareD1HttpResolver } from "./d1-http.ts"
 import { checkD1Limits, checkLibsqlD1Limits } from "./d1-limits.ts"
@@ -55,7 +56,7 @@ interface DrizzleSqliteAdapterOptions {
 
 const trackedTransactions = new WeakMap<object, unknown>()
 
-function commitTrackedTransaction(instance: object): unknown {
+function commitTrackedTransaction(instance: TransactionOwner): unknown {
   let transaction = trackedTransactions.get(instance)
   if (!transaction) {
     const original: unknown = Reflect.get(instance, "transaction")

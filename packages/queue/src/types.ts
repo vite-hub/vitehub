@@ -489,7 +489,7 @@ export interface QueueOutbox {
 
 /** The outbox that the generated server takes from `useOutbox()` of `vite-hub/database`. */
 export interface QueueOutboxStore {
-  stage: (tx: object, message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
+  stage: (tx: unknown, message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
   statement: (message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
   claim: (options?: { id?: string, limit?: number, now?: number }) => Promise<QueueOutboxEntry[]>
   settle: (entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number }) => Promise<QueueOutboxEntry["state"]>

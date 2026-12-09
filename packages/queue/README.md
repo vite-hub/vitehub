@@ -159,7 +159,7 @@ export default defineConfig({
 
 `useQueue(name).send(payload, { transaction: tx })` sends the job only when the transaction of `tx` commits, on every driver. `tx` is the callback argument of `db.transaction()` on the Default Database: Postgres, PGlite, libSQL, or SQLite.
 
-```ts
+```ts fragment
 await db.transaction(async (tx) => {
   await tx.insert(orders).values(order)
   const [error] = await useQueue("send-receipt").send({ orderId: order.id }, { transaction: tx })

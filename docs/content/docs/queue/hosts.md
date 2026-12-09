@@ -21,7 +21,7 @@ This table lists what each host supports. `useQueue(name).capabilities` reports 
 | `region` | No. Cloudflare picks the location. | No. Netlify uses the region of the site. | Yes | No. The local driver runs in this process. | No. The postgres driver uses one database. |
 | `retention` | No. Cloudflare sets it on the queue. | No. Netlify keeps an event until it runs. | Yes | No. The local driver keeps a job until it runs. | No. The postgres driver keeps a job until it runs. |
 | `stats` | No. The binding cannot count jobs. | No. Netlify has no count call. | No. Vercel has no count call. | Yes | Yes |
-| `transaction` | With a Default Database, through its outbox. | With a Default Database, through its outbox. | With a Default Database, through its outbox. | With a Default Database, through its outbox. | Yes, in the jobs table. |
+| `transaction` | No. With a Default Database, its outbox sends the job after the commit. | No. With a Default Database, its outbox sends the job after the commit. | No. With a Default Database, its outbox sends the job after the commit. | No. With a Default Database, its outbox sends the job after the commit. | Yes, in the jobs table. |
 
 ## Consumer options on each host
 

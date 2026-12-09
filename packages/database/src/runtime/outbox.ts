@@ -82,7 +82,7 @@ export interface Outbox {
    * Saves `message` in the transaction of `tx` and runs `onCommit(id)` after it commits. When the topic already has a
    * message with the key, it saves nothing, runs nothing, and returns that message's id with `duplicate: true`.
    */
-  stage: (tx: object, message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
+  stage: (tx: unknown, message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
   /** A statement for `db.batch([...])` that saves `message`. `onCommit(id)` runs after the batch commits. */
   statement: (message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
   /**
@@ -169,7 +169,8 @@ function backoff(attempts: number): number {
   return Math.min(retryBaseMs * 2 ** Math.max(0, attempts - 1), retryMaxMs)
 }
 
-function asDatabase(tx: object): IdempotencyDatabase {
+function asDatabase(tx: unknown): IdempotencyDatabase {
+  if (tx === null || typeof tx !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
   const execute: unknown = Reflect.get(tx, "execute")
   const all: unknown = Reflect.get(tx, "all")
   if (typeof execute !== "function" && typeof all !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()

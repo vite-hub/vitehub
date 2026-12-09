@@ -127,13 +127,13 @@ Type a Postgres list with `BatchItem<'pg'>`.
 
 `afterCommit(tx, hook)` runs `hook` after the outermost transaction of `tx` commits. `await db.transaction()` resolves after the hooks. A rollback drops them, and a hook of a nested `tx.transaction()` waits for the outermost commit:
 
-```ts [server/api/orders.post.ts]
+```ts [server/api/notes.post.ts]
 import { afterCommit, useDatabase } from 'vite-hub/database'
 
 const { db, schema } = useDatabase()
 await db.transaction(async (tx) => {
-  const [order] = await tx.insert(schema.orders).values({ total: 42 }).returning()
-  afterCommit(tx, () => console.log(`order ${order.id} saved`))
+  const [note] = await tx.insert(schema.notes).values({ title: 'Hello' }).returning()
+  afterCommit(tx, () => console.log(`note ${note.id} saved`))
 })
 ```
 
