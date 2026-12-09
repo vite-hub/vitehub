@@ -6,6 +6,8 @@ import type {
 } from "@vite-hub/runtime"
 import type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 import type { BrowserRunErrorCode } from "./run-errors.ts"
+import type { CDPBrowserConnection } from "./internal/connections.ts"
+import type { BrowserDefinitionInputArgs } from "./registry-types.ts"
 
 export type BrowserEngine = "chromium" | "kitesurf"
 
@@ -247,6 +249,18 @@ export interface BrowserClient<TConnection = unknown> {
   readonly capabilities: BrowserCapabilities
   claim(ref: BrowserSessionRef, options: BrowserClaimOptions): BrowserSessionResult<BrowserSession<TConnection>>
   open(options?: BrowserOpenOptions): BrowserSessionResult<BrowserSession<TConnection>>
+  /**
+   * Runs a Browser Definition on this driver, outside a build, such as in a test or a script:
+   * `createBrowser({ driver: localBrowser() }).run(capture, { url })`. `browser.open()` and `browser.content()` in the
+   * Definition use this driver. `data` is the value that `run` returned. A throw in `run` or a driver failure returns
+   * `BROWSER_RUN_FAILED` with the error in `error.cause`. Only drivers that connect over CDP, such as `localBrowser()`
+   * and `cdpBrowser()`, can run a Definition.
+   */
+  run<TInput, TResult>(
+    this: BrowserClient<CDPBrowserConnection>,
+    definition: BrowserDefinition<TInput, TResult>,
+    ...args: BrowserDefinitionInputArgs<BrowserDefinition<TInput, TResult>>
+  ): Promise<Result<Awaited<TResult>, "BROWSER_RUN_FAILED">>
 }
 
 export interface BrowserPolicy {
@@ -394,9 +408,15 @@ export interface BrowserPageOptions {
   viewport?: BrowserViewport
   /** The `User-Agent` header and `navigator.userAgent` of the page. */
   userAgent?: string
+  /**
+   * Which servers the page may reach. `"public"` fails navigation and every request of the page, its frames, and its
+   * workers to a scheme other than `http:` and `https:`, a local name, or a private, loopback, link-local, or other
+   * non-public address. Use it when the page URL comes from a user. Default `"any"`.
+   */
+  network?: "any" | "public"
 }
 
-/** A Browser Definition: `defineBrowser({ run, viewport, userAgent, extensions })`. */
+/** A Browser Definition: `defineBrowser({ run, viewport, userAgent, network, extensions })`. */
 export interface BrowserDefinition<TInput = unknown, TResult = unknown> extends BrowserPageOptions {
   /** Unpacked Chromium extensions for each session that `browser.open()` opens. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions

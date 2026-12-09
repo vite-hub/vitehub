@@ -28,7 +28,7 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 
 | API | Description |
 | --- | --- |
-| `defineBrowser({ run, viewport?, userAgent?, extensions? })` | Defines one browser task. `run` gets `(input, { browser })`. `viewport`, `userAgent`, and `extensions` apply to each page that `browser.open()` opens. |
+| `defineBrowser({ run, viewport?, userAgent?, network?, extensions? })` | Defines one browser task. `run` gets `(input, { browser })`. `viewport`, `userAgent`, `network`, and `extensions` apply to each page that `browser.open()` opens. `network: 'public'` blocks private addresses: see [Network policy](/docs/browser/limits-and-errors#network-policy). |
 | `browser.content(input, options?)` | Returns `[error, text]` with the rendered HTML, or Markdown with `{ format: 'markdown' }` on Browser Run. |
 | `browser.open(options?)` | Opens a page session for this run and returns `[error, session]`. ViteHub closes it for you. `session.inspect().features.extensions` tells if the session loaded the extensions. |
 | `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. With `{ waitUntil: 'networkidle' }`, it also waits for the browser's best-effort network idle signal. |
@@ -224,6 +224,34 @@ If reading the controller client or attach tracing fails, ViteHub releases the c
 For the Playwright controller on Cloudflare, install `@cloudflare/playwright` and `playwright-core`. Cloudflare builds use the `workerd` export condition and leave out the Node Playwright loader. Standalone Worker bundlers must also use `workerd`. The built-in Playwright CDP adapter needs Node.js.
 
 `localBrowser()` from `vite-hub/browser/drivers/local` starts local Chromium on a trusted host. Without `executablePath`, it finds one the same way as Browser Definitions on Node. `sandbox: false` runs Chromium without its sandbox. It supports CDP and live handoff. `playwright-core` supplies the controller but no browser. ViteHub does not sandbox this process. It refuses `idleTimeout`, from `open()` or `policy`, with `BROWSER_OPERATION_UNSUPPORTED`, because nothing closes an idle local Chromium. Call `session.close()` when you are done.
+
+## Run a Definition outside the app
+
+`createBrowser({ driver }).run(definition, input)` runs a Browser Definition on the driver that you choose, without the built app. Use it in a test or a script, for example with `node --test`. `browser.open()` and `browser.content()` in the Definition use this driver. The call returns `[error, result]`. When `run` throws, the error is `BROWSER_RUN_FAILED` and its `cause` is the thrown value. Only CDP drivers, `localBrowser()` and `cdpBrowser({ url })`, can run a Definition.
+
+```ts [server/browser/capture.ts]
+import { defineBrowser } from 'vite-hub/browser'
+
+export default defineBrowser({
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    await session.page.goto(input.url)
+    return { title: await session.page.title() }
+  },
+})
+```
+
+```ts [test/capture.test.ts]
+import { createBrowser } from 'vite-hub/browser'
+import { localBrowser } from 'vite-hub/browser/drivers/local'
+import capture from '../server/browser/capture'
+
+const browser = createBrowser({ driver: localBrowser() })
+const [error, result] = await browser.run(capture, { url: 'https://example.com' })
+if (error) throw error
+console.log(result)
+```
 
 ## Live handoff
 

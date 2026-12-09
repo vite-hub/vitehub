@@ -41,7 +41,7 @@ describe("Schedule Console runtime records", () => {
     const zone = "Europe/Madrid"
     const cron = ["15", "6", "*", "*", "1-5"].join(" ")
     const controller = await installProcessScheduleRuntime({
-      intervalMs: 60_000,
+      interval: "1m",
       registry: { brief: async () => defineSchedule({ cron, run: () => {}, timeZone: zone }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
@@ -225,7 +225,7 @@ describe("Schedule operations during Process Runtime installation", () => {
       return getRun(id)
     }
     const installation = installProcessScheduleRuntime({
-      catchUpMs: 120_000,
+      catchUp: "2m",
       registry: { brief: async () => defineSchedule({ cron: "* * * * *", run: () => {} }) },
       scheduleRunStore: store,
     })
