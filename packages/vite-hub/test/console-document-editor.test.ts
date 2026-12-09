@@ -152,6 +152,8 @@ describe("New document file path", () => {
     const wrapper = await mountCreating()
 
     expect(hint(wrapper)).toBe("posts/hello-world.json")
+    expect(wrapper.get("#field-id").attributes("aria-describedby")).toBe("field-id-hint")
+    expect(wrapper.get("#field-id").element.nextElementSibling?.id).toBe("field-id-hint")
   })
 
   it("follows the title until the id is edited", async () => {

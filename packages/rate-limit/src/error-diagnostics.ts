@@ -26,6 +26,10 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass `cost` as a positive whole number, such as `5` for a request that does the work of five, or remove it to use one request.",
     },
+    RATE_LIMIT_POLICY_MISSING: {
+      ...dynamicError,
+      fix: "Declare the policy of this Rate Limit ID once: call `requireRateLimit()` or `checkRateLimit()` with it, or pass the options object as the second argument of `useRateLimit()`.",
+    },
     RATE_LIMIT_R0001: {
       ...dynamicError,
       fix: "Call `requireRateLimit()` or `checkRateLimit()` at the place that the message names with a static string ID and an object literal of static `limit`, `window`, `enforcement`, and `failure` options, without spreads. `key` can stay a runtime value.",

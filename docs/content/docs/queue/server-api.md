@@ -268,9 +268,14 @@ Postgres only. The app needs `driver: 'postgres'`. See [Postgres delivery](/docs
 | Option | Type | Description |
 | --- | --- | --- |
 | `idempotencyKey` | `string` | A send with the key of a pending or running job returns that job's message ID and adds no job. |
-| `transaction` | `QueueTransaction` | The `tx` of a Drizzle `db.transaction()`. The job is saved in that transaction, so it exists only when the transaction commits. |
 
-Pass `transaction` when a job must exist only if your own rows are saved:
+### Send after a Database commit
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `transaction` | `QueueTransaction` | The `tx` of `db.transaction()` on the Default Database. The job is sent only when the transaction commits. |
+
+Pass `transaction` when a job must exist only if your own rows are saved. It works on every driver and every Database with `db.transaction()`: Postgres, PGlite, libSQL, and SQLite.
 
 ```ts [server/api/orders.post.ts] fragment
 import { defineEventHandler } from 'vite-hub/server'
@@ -288,11 +293,51 @@ export default defineEventHandler(async () => {
 })
 ```
 
-If the transaction rolls back, the job is gone too. After the commit, a worker runs it. The insert and the `NOTIFY` that wakes the workers run on the connection of `tx`, and Postgres delivers the `NOTIFY` only at the commit.
+If the transaction rolls back, ViteHub sends nothing. Await the send inside the callback. An ended transaction, or a value that is not the `tx` of a ViteHub Database, returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing.
 
-Await the send inside `db.transaction()` on a ViteHub Postgres Database. Both postgres.js and node-postgres work. The transaction must reach the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. An ended transaction or a transaction that does not reach the jobs table returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. The delay starts at the send, not at the start of the transaction.
+The driver decides how:
 
-Cloudflare, Vercel, the local driver (including `vite dev`), and the Queue test client return `QUEUE_OPERATION_UNSUPPORTED`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every provider. `useQueue(name).defer()` sends after the response, when the transaction has ended.
+| Driver | How the job waits for the commit |
+| --- | --- |
+| Postgres | The job goes into the jobs table in the transaction, and a worker runs it after the commit. The `NOTIFY` that wakes the workers runs on the connection of `tx`. The transaction must reach the jobs table: the Default Database, or the database of `QUEUE_POSTGRES_URL`. |
+| Cloudflare, Vercel, Netlify, local, and `vite dev` | The job goes into the outbox of the Default Database in the transaction. After the commit, `await db.transaction()` sends it to the driver, then resolves. The result has `outboxId` and no `messageId`. |
+
+The outbox is the table `vitehub_outbox` in the Default Database. The first send creates it in the transaction. A transaction from another Database returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Without a Default Database, `capabilities.transaction` is `false` on every driver except Postgres, and `send()` returns `QUEUE_OPERATION_UNSUPPORTED`.
+
+A job in the outbox is sent at least once:
+
+- When the send to the driver fails, or the process stops after the commit and before the send, the job stays `pending`. The next sweep sends it. It waits 30 seconds, then twice as long after each failed send, at most one hour.
+- After 10 failed sends the job is `failed`, and the sweep stops. `useQueueOutbox().retry(id)` or `vitehub queue outbox retry <id>` makes it pending again.
+- The outbox passes an idempotency key to the driver: the `idempotencyKey` of the send, or the outbox ID. Cloudflare, Vercel, Postgres, and local drop a second copy of a job. Netlify has no idempotency key, so a job sent again can run twice there.
+- A second send with the same `idempotencyKey` and queue returns the `outboxId` of the first job and saves nothing.
+- The key stays taken while its outbox row exists. The outbox does not support `dedupeFor`; `stage()` and sends that use the outbox reject it with `QUEUE_OPERATION_UNSUPPORTED`.
+- The outbox accepts only JSON values. Payloads that would change when stored as JSON and the Cloudflare `bytes` and `v8` content types return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` before the outbox saves the job.
+- The sweep runs after an outbox send, at most once a minute in each process. An app that sends few jobs can also run it from a Schedule:
+
+```ts [server/schedules/queue-outbox.ts]
+import { defineSchedule } from 'vite-hub/schedule'
+import { useQueueOutbox } from 'vite-hub/queue'
+
+export default defineSchedule({
+  cron: '*/5 * * * *',
+  async run() {
+    const [error] = await useQueueOutbox().sweep()
+    if (error) throw error
+  },
+})
+```
+
+`useQueueOutbox().list({ queue, state })` and `vitehub queue outbox list` show the jobs: `pending`, `failed` with their last error, and `sent`. The sweep deletes sent jobs after 7 days. Without a Default Database, the outbox calls return `QUEUE_OUTBOX_UNAVAILABLE`.
+
+Cloudflare D1 has no `db.transaction()`. Its atomic unit is `db.batch()`. Put the statement from `useQueue(name).stage()` in the batch:
+
+```ts [server/api/orders.post.ts] fragment
+const [error, staged] = await useQueue('send-receipt').stage({ orderId })
+if (error) throw error
+await db.batch([db.insert(schema.orders).values({ id: orderId, status: 'paid' }), staged.statement])
+```
+
+The job is sent after the batch commits. `stage()` takes the options of `defer()` except `dedupeFor`, subject to the same JSON limits as transactional `send()`. Its `outboxId` is provisional: if a row already has the same queue and idempotency key at commit, the existing row keeps its ID. `sendBatch()` and `defer()` reject `transaction` on every driver. `defer()` sends after the response, when the transaction has ended.
 
 ## Hold a key for a window
 
@@ -441,7 +486,7 @@ The [hosts page](/docs/queue/hosts#capabilities) lists every flag for every driv
 | `idempotency` | `idempotencyKey`, `dedupeFor` | Yes, with a Default Database | Yes | Yes | Yes |
 | `region` | `region` | No | Yes | No | No |
 | `retention` | `retention` | No | Yes | No | No |
-| `transaction` | `transaction` | No | No | Yes | No |
+| `transaction` | `transaction` | With a Default Database | With a Default Database | Yes | With a Default Database |
 | `jobs` | `useQueue(name).jobs` | No | No | Yes | Yes |
 | `stats` | `useQueue(name).stats()` | No | No | Yes | Yes |
 

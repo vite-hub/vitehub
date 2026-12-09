@@ -39,16 +39,35 @@ export default defineBrowser({
 
 The policy blocks a local name such as `localhost`, and a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/runtime/public-fetch). `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, frame, or WebSocket fails in the page, as an ad blocker does.
 
-What the driver can check is different. `capabilities.publicNetwork` tells you: `connections` checks each connection that the browser opens, and `requests` checks the URL of each request. When it is empty, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` and does not open a page.
+What the driver can check is different. `capabilities.publicNetwork` tells you: `connections` checks each connection that the browser opens, and `requests` checks the URL of each request.
 
-`createBrowser().open({ network: 'public' })` requires `connections`. To use `requests`, open a page from a Browser Definition with `network: 'public'`. The managed session reports `requests` in `inspect()` after it installs the checks.
+`network: 'public'` requires `connections`. It is the same as `{ access: 'public', enforce: 'connections' }`. On a driver without `connections`, such as Cloudflare Browser Run or a remote CDP browser, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` and does not open a page. A build for Cloudflare, Vercel, Deno, or Netlify fails with `BROWSER_NETWORK_ENFORCE_UNAVAILABLE`, because their driver checks request URLs at most.
+
+To accept checks of request URLs only, write it in the Definition:
+
+```ts [server/browsers/scan.ts]
+import { defineBrowser } from 'vite-hub/browser'
+
+export default defineBrowser({
+  network: { access: 'public', enforce: 'requests' },
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    await session.page.goto(input.url)
+    return { url: await session.page.url() }
+  },
+})
+```
+
+Do this only when the browser has no route to your private network, as on Cloudflare Browser Run or a browser service outside your network. `enforce: 'requests'` still uses `connections` on a driver that has it. The managed session reports the check it uses in `inspect().networkEnforcement`.
+
+`createBrowser().open({ network: 'public' })` requires `connections`. Request checks are only available on a page that a Browser Definition opens.
 
 | Driver | `publicNetwork` | What the policy checks | What it does not check |
 | --- | --- | --- | --- |
 | Local Chromium (Node, Docker, dev) | `connections` | Every connection of the browser. ViteHub starts Chromium behind an egress proxy on `127.0.0.1`. For each HTTP request, HTTPS tunnel, and WebSocket, the proxy resolves the host, checks each address, and connects to the checked address. Chromium resolves no names itself, and WebRTC over UDP and QUIC are off. This covers DNS rebinding, redirects, frames, workers, service workers, and new windows. | Nothing that Chromium sends. A `localBrowser({ args })` switch that changes the proxy, such as `--proxy-server`, fails with `BROWSER_NETWORK_UNSUPPORTED`. |
-| Remote CDP (Vercel, a Docker sidecar, a browser service) | Empty | Nothing: `browser.open()` fails. ViteHub did not start the browser and cannot see its network. | |
-| Remote CDP with `BROWSER_CDP_PUBLIC_NETWORK=requests` | `requests` | The URL of each request of the page and its frames. Your server also resolves the host and blocks it when an address is private or DNS fails. | DNS rebinding, WebSockets, service workers, and new windows. The browser resolves names on its own network, so a name that is public for your server can be private for the browser. Set the opt-in only when the browser service has no route to private networks. |
-| Cloudflare Browser Run | `requests` | The URL of each request of the page and its frames. The session uses Chromium, because Kitesurf cannot intercept requests. | DNS answers, because Workers cannot read them, so a public name that resolves to a private address is not blocked by ViteHub. Also DNS rebinding, WebSockets, service workers, and new windows. The browser runs on the network of Cloudflare, not on yours, so it cannot reach the private network of your servers. Cloudflare does not document that Browser Run blocks private addresses on its own network. |
+| Remote CDP (Vercel, a Docker sidecar, a browser service) | `requests` | With `enforce: 'requests'`, the URL of each request of the page and its frames. Your server also resolves the host and blocks it when an address is private or DNS fails. ViteHub did not start the browser and cannot see its network. | DNS rebinding, WebSockets, service workers, and new windows. The browser resolves names on its own network, so a name that is public for your server can be private for the browser. A Docker sidecar on your network can reach it, so do not set `enforce: 'requests'` there. |
+| Cloudflare Browser Run | `requests` | With `enforce: 'requests'`, the URL of each request of the page and its frames. The session uses Chromium, because Kitesurf cannot intercept requests. | DNS answers, because Workers cannot read them, so a public name that resolves to a private address is not blocked by ViteHub. Also DNS rebinding, WebSockets, service workers, and new windows. The browser runs on the network of Cloudflare, not on yours, so it cannot reach the private network of your servers. Cloudflare does not document that Browser Run blocks private addresses on its own network. |
 
 On every driver, the policy does not cover:
 

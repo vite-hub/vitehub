@@ -4,13 +4,13 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
 import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames, loadQueueDefinition } from "../internal/runtime/state.ts"
-import { sendToNamedQueue } from "./client.ts"
+import { sendToNamedQueue, useQueueOutbox } from "./client.ts"
 import { loadQueueJobStore, queueJobsUnavailable } from "./jobs.ts"
 
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../drivers/local.ts"
 
-import type { Duration, ResultError } from "@vite-hub/runtime"
-import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueRetryDeadResult } from "../types.ts"
+import type { Duration, Result, ResultError } from "@vite-hub/runtime"
+import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueOutboxEntry, QueueOutboxSweepResult, QueueRetryDeadResult } from "../types.ts"
 
 export interface QueueListResult {
   /** `undefined` when the runtime has not installed a Queue configuration. */
@@ -98,6 +98,7 @@ const statuses: Readonly<Record<string, number>> = {
   QUEUE_JOBS_UNAVAILABLE: 409,
   QUEUE_JOB_NOT_FOUND: 404,
   QUEUE_JOB_RUNNING: 409,
+  QUEUE_OUTBOX_UNAVAILABLE: 409,
   QUEUE_PAYLOAD_INVALID: 400,
   QUEUE_PROVIDER_FAILED: 502,
   QUEUE_PROVIDER_INVALID_RESPONSE: 502,
@@ -217,4 +218,22 @@ export async function retryDeadQueueJobs(queue: string): Promise<QueueRetryDeadR
 
 export async function clearQueueJobs(input: QueueJobsClearInput): Promise<{ cleared: number }> {
   return { cleared: await (await localJobs()).clear(input) }
+}
+
+async function outboxValue<T>(result: Promise<Result<T, "QUEUE_OUTBOX_UNAVAILABLE">>): Promise<T> {
+  const [error, value] = await result
+  if (error) throw failure(error)
+  return value
+}
+
+export async function listQueueOutbox(input: { limit?: number, queue?: string, state?: QueueOutboxEntry["state"] }): Promise<{ entries: QueueOutboxEntry[] }> {
+  return { entries: await outboxValue(useQueueOutbox().list(input)) }
+}
+
+export async function sweepQueueOutboxNow(input: { limit?: number }): Promise<QueueOutboxSweepResult> {
+  return await outboxValue(useQueueOutbox().sweep(input))
+}
+
+export async function retryQueueOutbox(id: string): Promise<{ retried: boolean }> {
+  return await outboxValue(useQueueOutbox().retry(id))
 }
