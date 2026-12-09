@@ -141,7 +141,6 @@ The contract with an app's page tools loader:
 | --- | --- |
 | `BETTER_AUTH_SECRET` | The key that signs sessions, at least 32 characters. |
 | `VITEHUB_PUBLIC_URL` | The public URL of this Console, such as `https://console.example.com`, read when the server starts. Sign-in uses this URL, and the Console accepts signed calls through a Console link only for it. Required on Node, including Docker. A change needs a restart, not a new build. |
-| `BETTER_AUTH_URL` | Optional. The supplied Compose file sets it to `VITEHUB_PUBLIC_URL`. |
 | `VITEHUB_CONSOLE_PUBLIC_URL` | Optional, build time. Writes the public URL into the build, where it wins over `VITEHUB_PUBLIC_URL`. The Docker image does not set it. |
 | `VITEHUB_TRUST_PROXY` | Optional. `1` trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy in front of the Console. |
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
