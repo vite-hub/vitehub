@@ -200,9 +200,9 @@ export default defineEventHandler(() => {
 - Without replicas, `db.$replica` is `db`. Hyperdrive and PGlite ignore replicas, and Hyperdrive prints one warning.
 - The CLI and migrations use `connection.url` only. `vitehub inspect definitions` shows the replica count.
 
-### Run SQL with positional parameters in a transaction
+### Run SQL with positional parameters
 
-`tx.$query(text, params)` runs one SQL statement on the transaction of `db.transaction()` and returns its rows as objects. Write the parameters as `$1`, `$2`, and pass them in the array. Use it for SQL that the Drizzle builder cannot express, or for code that already holds the SQL text. It works on postgres.js, node-postgres, Drizzle's Postgres driver, and PGlite, and it rolls back with the transaction.
+`db.$query(text, params)` runs one SQL statement on the primary database, outside a transaction, and returns its rows as objects. `tx.$query(text, params)` does the same on the transaction of `db.transaction()`. Write the parameters as `$1`, `$2`, and pass them in the array. Use it for SQL that the Drizzle builder cannot express, or for code that already holds the SQL text. It works on postgres.js, node-postgres, Drizzle's Postgres driver, and PGlite, and it rolls back with the transaction.
 
 ```ts [server/api/notes.post.ts]
 import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
@@ -217,6 +217,8 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
+- `db.$query()` takes a connection from the pool of the driver for each call. It ignores `connection.replicas`.
+- SQLite, libSQL, and D1 have no `$query()`. Use `db.run()` and `db.all()` with the `sql` template of Drizzle.
 - The name is `$query`, not `query`: Drizzle keeps `tx.query` for its relational API, such as `tx.query.notes.findMany()`.
 - A nested `tx.transaction()` has `$query` too.
 - Await it inside the callback. After the callback ends, `$query` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).

@@ -9,7 +9,7 @@ import { createDrizzlePostgresDatabase } from "../src/runtime/drizzle-postgres.t
 import { withDevPglite } from "../src/runtime/pglite.ts"
 import { createNodePostgresDatabase } from "../src/runtime/node-postgres.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
-import { closePostgresClients } from "../src/runtime/postgres-database.ts"
+import { closePostgresClients, createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
 
 import type { PGlite } from "@electric-sql/pglite"
@@ -81,6 +81,43 @@ describe("tx.$query", () => {
   })
 })
 
+describe("db.$query", () => {
+  it("runs one positional statement on PGlite outside a transaction", async () => {
+    const root = await mkdtemp(join(import.meta.dirname, ".root-query-"))
+    roots.push(root)
+    vi.spyOn(console, "info").mockImplementation(() => {})
+    const db = withDevPglite(createPostgresDatabase)({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
+      dataDir: join(root, "pglite"),
+      migrationsDir: join(root, "migrations"),
+    })
+    await (db.$client as PGlite).exec("create table notes (id serial primary key, title text not null)")
+
+    expect(await db.$query("insert into notes (title) values ($1), ($2) returning title", ["a", "b"])).toEqual([{ title: "a" }, { title: "b" }])
+    expect(await db.$query("select count(*)::int as count from notes")).toEqual([{ count: 2 }])
+    expect(await db.query.notes.findMany()).toHaveLength(2)
+
+    await (db.$client as PGlite).close()
+  }, 60_000)
+
+  it("runs on the primary client of a driver, with its query options", async () => {
+    const query = vi.fn(async () => ({ rows: [{ one: 1 }] }))
+    const db = createDriverPostgresDatabase(() => ({ db: Object.assign(Object.create(null), { $client: { query } }), end: () => {}, transactionQueryOptions: { mode: "object" } }), {
+      connection: { url: "postgres://primary.test/app" },
+      dialect: "postgresql",
+      name: "default",
+      relations: defineRelations({ notes }),
+      schema: { notes },
+    }, { binding: "HYPERDRIVE" })
+    try {
+      expect(await db.$query("select $1::int as one", [1])).toEqual([{ one: 1 }])
+      expect(query).toHaveBeenCalledExactlyOnceWith("select $1::int as one", [1], { mode: "object" })
+    }
+    finally {
+      await closePostgresClients()
+    }
+  })
+})
+
 describe.skipIf(!url).each([
   ["postgres-js", createPostgresDatabase],
   ["node-postgres", createNodePostgresDatabase],
@@ -102,9 +139,20 @@ describe.skipIf(!url).each([
       expect(await db.transaction(async tx => tx.$query("select count(*)::int as count from transaction_query_notes", []))).toEqual([{ count: 2 }])
       const retained = await db.transaction(async tx => tx)
       await expect(retained.$query("select 1", [])).rejects.toMatchObject({ code: "DATABASE_TRANSACTION_ENDED" })
+      expect(await db.$query("select title from transaction_query_notes where title = $1", ["a"])).toEqual([{ title: "a" }])
     }
     finally {
       await db.execute("drop table if exists transaction_query_notes")
+      await closePostgresClients()
+    }
+  })
+
+  it("runs db.$query on the primary when the Definition has read replicas", async () => {
+    const db = createDatabase({ connection: { replicas: [url!], url: url! }, dialect: "postgresql", driver, name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" })
+    try {
+      expect(await db.$query("select $1::text as role", ["primary"])).toEqual([{ role: "primary" }])
+    }
+    finally {
       await closePostgresClients()
     }
   })

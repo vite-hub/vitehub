@@ -9,16 +9,30 @@ function readRows(value: unknown): Record<string, unknown>[] {
 
 export type PostgresTransactionQueryOptions = { mode: "object" }
 
+async function runClientQuery(client: unknown, text: string, params: readonly unknown[], queryOptions?: PostgresTransactionQueryOptions): Promise<Record<string, unknown>[]> {
+  const query = isRecord(client) ? client.query : isRecordOrFunction(client) ? client.unsafe : undefined
+  if (typeof query !== "function") throw databaseErrorDiagnostics.DATABASE_TRANSACTION_QUERY_UNSUPPORTED()
+  return readRows(await query.apply(client, queryOptions ? [text, params, queryOptions] : [text, params]))
+}
+
 function createTransactionQuery(transaction: object, active: () => boolean, queryOptions?: PostgresTransactionQueryOptions) {
   return async (text: string, params: readonly unknown[] = []): Promise<Record<string, unknown>[]> => {
     if (!active()) throw databaseErrorDiagnostics.DATABASE_TRANSACTION_ENDED()
     const internals: unknown = Reflect.get(transaction, "_")
     const session: unknown = isRecord(internals) ? internals.session : undefined
-    const client: unknown = isRecord(session) ? session.client : undefined
-    const query = isRecord(client) ? client.query : isRecordOrFunction(client) ? client.unsafe : undefined
-    if (typeof query !== "function") throw databaseErrorDiagnostics.DATABASE_TRANSACTION_QUERY_UNSUPPORTED()
-    return readRows(await query.apply(client, queryOptions ? [text, params, queryOptions] : [text, params]))
+    return await runClientQuery(isRecord(session) ? session.client : undefined, text, params, queryOptions)
   }
+}
+
+/** Adds `db.$query()` to `database`. It runs one statement outside a transaction, on the session client of `primary`. */
+export function addPostgresQuery(database: object, primary: object, queryOptions?: PostgresTransactionQueryOptions): void {
+  Object.defineProperty(database, "$query", {
+    configurable: true,
+    async value(text: string, params: readonly unknown[] = []): Promise<Record<string, unknown>[]> {
+      const session: unknown = Reflect.get(primary, "session")
+      return await runClientQuery(isRecord(session) && "client" in session ? session.client : Reflect.get(primary, "$client"), text, params, queryOptions)
+    },
+  })
 }
 
 type TransactionHandle = Record<string, unknown>

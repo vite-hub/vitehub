@@ -292,6 +292,12 @@ export type RuntimePostgresDatabase<
    * database when there are no replicas, or when Hyperdrive or PGlite serves the database. Writes belong on `db`.
    */
   readonly $replica: PgAsyncDatabase<PgQueryResultHKT, TRelations>
+  /**
+   * Runs one SQL statement with positional `$1`, `$2` parameters on the primary database, outside a transaction, and
+   * returns its rows as objects. It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. Use `tx.$query()`
+   * inside `db.transaction()`.
+   */
+  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
   /** Run the queries in order as one transaction: all of them commit, or none. A literal list types each result. */
   batch<U extends BatchItem<"pg">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
   /** Run a list of queries that the code builds. An empty list runs nothing and resolves `[]`. */
