@@ -1,3 +1,5 @@
+/* Formats Server Env metadata as a dotenv template and checks its assigned names. */
+import { parseEnv } from "node:util"
 import type { ServerEnvDescriptionEntry } from "./types.ts"
 
 /** The result of comparing a `.env.example` file with the Server Env declarations. */
@@ -31,11 +33,7 @@ export function createEnvExample(entries: readonly ServerEnvDescriptionEntry[]):
 
 /** Lists the declarations that `text` lacks and the variables it assigns that no declaration reads. */
 export function checkEnvExample(text: string, entries: readonly ServerEnvDescriptionEntry[]): EnvExampleCheck {
-  const assigned = new Set<string>()
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)
-    if (match) assigned.add(match[1]!)
-  }
+  const assigned = new Set(Object.keys(parseEnv(text)))
   const declared = declaredNames(entries)
   const missing = declared.filter(names => !names.some(name => assigned.has(name)))
   const known = new Set(declared.flat())

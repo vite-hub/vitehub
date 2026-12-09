@@ -108,10 +108,11 @@ export interface EnvVariableDeclaration<TValue = unknown> {
 }
 
 /** The declaration that a helper returns for `options`: secret values are `SecretEnv`, and optional values can be `undefined`. */
-export type EnvDeclared<TValue, TOptions> = EnvVariableDeclaration<
-  | (TOptions extends { secret: true } ? SecretEnv<TValue> : TValue)
-  | (TOptions extends { optional: true } ? undefined : never)
->
+export type EnvDeclared<TValue, TOptions> = EnvVariableDeclaration<TOptions extends unknown
+  ? (TOptions extends { secret: true } ? never : TValue)
+    | ("secret" extends keyof TOptions ? true extends TOptions["secret"] ? SecretEnv<TValue> : never : never)
+    | ("optional" extends keyof TOptions ? true extends TOptions["optional"] ? undefined : never : never)
+  : never>
 
 /** The Server Env type of `env.server` declarations, as `defineEnv().useServerEnv()` returns it. */
 export type InferServerEnv<TDeclarations> = {

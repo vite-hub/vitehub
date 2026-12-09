@@ -39,7 +39,7 @@ function captureContext(rootDir: string, env: NodeJS.ProcessEnv = {}) {
 }
 
 function feature(name: "check" | "example" | "list", inspect?: (input: EnvCliInspectInput) => Promise<ServerEnvInspection>): ViteHubCliFeature {
-  const contributor = createEnvCliContributor({ inspect, resolveProjectRoot: root => root })
+  const contributor = createEnvCliContributor({ describe: inspect, inspect, resolveProjectRoot: root => root })
   const found = contributor.namespaces[0]?.features.find(item => item.name === name)
   if (!found) throw new Error(`Missing env ${name} feature.`)
   return found
@@ -150,7 +150,7 @@ describe("env CLI", () => {
     expect(await feature("example", async () => inspection).run(["--check"], check.context)).toBe(0)
     expect(check.output.stdout).toContain(".env.example has every declared variable.")
 
-    await writeFile(join(root, ".env.example"), "LEGACY_HANDLE=\nMAX_PER_HOUR=60\nOLD_NAME=\n")
+    await writeFile(join(root, ".env.example"), "LEGACY_HANDLE=\nMAX_PER_HOUR=60\nOLD_NAME=\"\nACCESS_TOKEN=\n\"\n")
     const drift = captureContext(root)
     expect(await feature("example", async () => inspection).run(["--check", "--json"], drift.context)).toBe(1)
     expect(JSON.parse(drift.output.stdout)).toEqual({ file: join(root, ".env.example"), missing: [["ACCESS_TOKEN"]], ok: false, unknown: ["OLD_NAME"] })
@@ -225,11 +225,34 @@ async function createStageFixture(): Promise<string> {
   return root
 }
 
-function realFeature(name: "check" | "list", projectRoot?: string): ViteHubCliFeature {
+function realFeature(name: "check" | "example" | "list", projectRoot?: string): ViteHubCliFeature {
   const found = hubEnv({ projectRoot }).vitehub.cli().namespaces[0]?.features.find(item => item.name === name)
   if (!found) throw new Error(`Missing env ${name} feature.`)
   return found
 }
+
+it("writes and checks a Vite stage template without resolving values", async () => {
+  const root = await createStageFixture()
+  await writeFile(join(root, "server/region-provider.mjs"), 'throw new Error("must not load the provider")\n')
+  await writeFile(join(root, "vite.config.mjs"), `
+    import { env, hubEnv } from "@vite-hub/env/vite"
+    export default ({ mode }) => ({ plugins: [hubEnv({
+      prefix: false,
+      public: { title: env({ source: env.source("ENV_EXAMPLE_PUBLIC") }) },
+      define: { __BUILD__: env({ source: env.source("ENV_EXAMPLE_BUILD") }) },
+      providers: { region: "./server/region-provider.mjs" },
+      server: {
+        [mode]: env({ source: env.source("ENV_EXAMPLE_STAGE") }),
+        region: env({ source: env.provider("region", "region") }),
+      },
+    })] })
+  `)
+  const { context } = captureContext(root)
+  expect(await realFeature("example").run(["--stage", "staging"], context)).toBe(0)
+  const template = await readFile(join(root, ".env.example"), "utf8")
+  expect(template.split("\n").filter(line => line.endsWith("="))).toEqual(["ENV_EXAMPLE_STAGE="])
+  expect(await realFeature("example").run(["--stage", "staging", "--check"], context)).toBe(0)
+}, 60_000)
 
 describe("Env CLI stage regeneration for Nuxt", () => {
   it("loads Nuxt from the application root with custom Vite and Env output roots", async () => {

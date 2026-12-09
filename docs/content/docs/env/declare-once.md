@@ -2,7 +2,7 @@
 title: Declare Env once
 description: Keep the Env declarations in one file that the build, the CLI, server code, and plain Node tests read.
 navigation.title: Declare once
-navigation.order: 3.5
+navigation.order: 7.25
 icon: i-lucide-list-checks
 ---
 
@@ -21,6 +21,8 @@ export default defineEnv({
 })
 ```
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
 import appEnv from './server/env'
 
@@ -29,6 +31,20 @@ export default defineNuxtConfig({
   vitehub: { env: appEnv },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+import appEnv from './server/env'
+
+export default defineConfig({
+  plugins: [vitehub({ env: appEnv })],
+})
+```
+:::
+::
 
 Server code imports the same file and calls `useServerEnv()` on it. The types come from the declarations, so the call needs no generated module and no Vite build. It works in the built app on every host and in plain Node, such as `node --test`:
 
@@ -42,7 +58,7 @@ export function hourlyLimit(): number {
 
 - `appEnv.useServerEnv()` reads the host variables at each call, so a test can set a variable before the call. Pass the request event on Cloudflare when the code runs outside the request that ViteHub tracks.
 - A missing required value throws `ENV_REQUIRED_MISSING`, with the variable names.
-- It reads env-backed and literal values. Provider values need `loadServerEnv()`, and `env.schemaFrom()` values need the generated `useServerEnv()`.
+- It reads env-backed and literal values. If an env-backed declaration uses `env.schemaFrom()`, use the generated `useServerEnv()` for the whole definition. Use `loadServerEnv()` to read provider values.
 - `prefix: false` makes Server Env read only the names that `env.source()` gives. Without it, Server Env reads the `VITEHUB_` name first.
 
 ## Keep `.env.example` in sync

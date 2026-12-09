@@ -38,4 +38,12 @@ describe("defineEnv()", () => {
     vi.stubEnv("DEFINE_ENV_TOKEN", "")
     expect(() => appEnv.useServerEnv()).toThrow(expect.objectContaining({ code: "ENV_REQUIRED_MISSING", details: expect.objectContaining({ names: ["DEFINE_ENV_TOKEN"] }) }))
   })
+
+  it("directs mixed definitions with an env-backed schema module to the generated reader", () => {
+    const mixed = defineEnv({ server: { port: env.number({ default: 80 }), label: env({ optional: true, schema: env.schemaFrom("./schema.ts") }) } })
+    expect(() => mixed.useServerEnv()).toThrow(expect.objectContaining({
+      cause: expect.objectContaining({ message: expect.stringContaining("Use the generated useServerEnv() for this whole definition") }),
+      code: "ENV_DECLARATION_INVALID",
+    }))
+  })
 })

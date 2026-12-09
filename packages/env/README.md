@@ -112,6 +112,8 @@ export default defineEnv({
 
 `appEnv.useServerEnv().maxPerHour` is a `number`, and `accessToken` is a `SecretEnv<string>`. The types come from the declarations, and the call reads the host variables at each call without a generated module, so it works in plain Node tests too. `vitehub env example` writes `.env.example` from the same declarations, and `vitehub env example --check` fails when the file lacks one. See [Declare Env once](https://vitehub.dev/docs/env/declare-once).
 
+If an env-backed declaration uses `env.schemaFrom()`, use the generated `useServerEnv()` for the whole definition instead.
+
 ## Set the values on the host
 
 The build writes the host variable names of each `env.server` declaration to `deployment.json`, never the values. `vitehub env diff` shows which names the linked host lacks, and `vitehub env push` sets them from the shell and `.env.<stage>` with the host CLI. See [Check and push host env](https://vitehub.dev/docs/cli/primitives#check-and-push-host-env).
