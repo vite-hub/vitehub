@@ -274,9 +274,18 @@ export async function executeBrowserDefinition<TInput, TResult>(
   return result
 }
 
+function snapshotTestInput(input: unknown): unknown {
+  try {
+    return structuredClone(input)
+  }
+  catch {
+    return input
+  }
+}
+
 async function runTestBrowserDefinition(test: ViteHubTestMode, name: string, input: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
   const { runs, scripts } = browserTestBackend(test)
-  runs.push({ browser: name, input: structuredClone(input) })
+  runs.push({ browser: name, input: snapshotTestInput(input) })
   const run = scripts.get(name)
   if (!run) {
     return [browserRunErrors.BROWSER_UNAVAILABLE({

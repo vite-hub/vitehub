@@ -187,6 +187,8 @@ With the generated types of your app, `run` gets the Definition's input type and
 
 The stand-in replaces the whole Definition, so this does not test the Definition's own `run`. The `useBrowser()` actions without a name, such as `useBrowser().screenshot()`, have no test backend yet.
 
+`hub.browserRuns` stores a copy of each input when it can clone it. If it cannot clone the input, such as a Node.js `URL`, it records the original value. The stand-in always gets the original input.
+
 ## Deliver a Channel message to an Agent
 
 `hub.deliverChannel()` sends one webhook delivery to an Agent Channel, as the provider would. It returns the webhook response after the Agent run and its replies finish. Pass the header that the Channel checks.

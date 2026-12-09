@@ -701,6 +701,23 @@ describe("Browser Definitions in test mode", () => {
     expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED", cause: failure })
   })
 
+  it("records a URL by reference without changing the run result", async () => {
+    browserRegistry.capture = { default: defineBrowser({ run: (input: URL) => input.href }) }
+    const input = new URL("https://example.com/")
+    const backend = browserTestBackend(mode)
+    const standIn = vi.fn((value: unknown) => value === input ? input.href : undefined)
+
+    const [error, data] = await useBrowser(capture).run(input)
+    expect(error).toMatchObject({ code: "BROWSER_UNAVAILABLE" })
+    expect(data).toBeUndefined()
+    expect(backend.runs[0]?.input).toBe(input)
+
+    backend.scripts.set(capture, standIn)
+    expect(await useBrowser(capture).run(input)).toEqual([undefined, input.href])
+    expect(standIn.mock.calls[0]?.[0]).toBe(input)
+    expect(backend.runs[1]?.input).toBe(input)
+  })
+
   it("returns BROWSER_UNAVAILABLE with the setBrowser() fix when the test set no stand-in, and still records the run", async () => {
     const [error] = await useBrowser(capture).run({ url: "https://example.com/" })
 
