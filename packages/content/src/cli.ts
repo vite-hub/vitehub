@@ -582,7 +582,7 @@ function writeCheck(result: ContentCheckResult, parsed: Pick<ParsedContentArgs, 
   }
   const sources = [
     ...result.sources.map(({ source, sha, pages }) => `${plural(pages, "page")} in ${source}${sha ? ` at ${sha}` : ""}`),
-    ...result.collections.map(({ collection, ref, revision, documents }) => `${plural(documents, "document")} in ${collection} ${ref ? `on ${ref}` : `at ${revision}`}`),
+    ...(result.collections ?? []).map(({ collection, ref, revision, documents }) => `${plural(documents, "document")} in ${collection} ${ref ? `on ${ref}` : `at ${revision}`}`),
   ].join(", ")
   const summary = `${sources || "No Sources"}: ${plural(result.errors, "error")}, ${plural(result.warnings, "warning")}.`
   if (result.findings.length) context.stdout.write("\n")

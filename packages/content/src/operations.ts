@@ -819,10 +819,10 @@ const previews = defineOperation({
   section: "content",
 })
 
-function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string, ref?: ContentRef }) => Promise<ContentCheckResult> {
+function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string, ref?: ContentRef }, canRead: ReferenceReadPolicy) => Promise<ContentCheckResult> {
   const method: unknown = Reflect.get(Object(content), "check")
   if (typeof method !== "function") throw invalid("This Content runtime has no check(). Update @vite-hub/content.")
-  return options => Reflect.apply(method, content, [options]) as Promise<ContentCheckResult>
+  return (options, canRead) => Reflect.apply(method, content, [options, canRead]) as Promise<ContentCheckResult>
 }
 
 const check = defineOperation({
@@ -831,9 +831,11 @@ const check = defineOperation({
   input: v.strictObject({ source: sourceName, sha: v.optional(text), ref: v.optional(ref) }),
   kind: "read",
   name: "content.check",
-  run: async (input): Promise<ContentCheckResult> => attempt(async () => {
-    const run = contentChecker(await contentRuntime())
-    return await run({ ...(input.source === undefined ? {} : { source: input.source }), ...(input.sha === undefined ? {} : { sha: input.sha }), ...(input.ref === undefined ? {} : { ref: input.ref }) })
+  run: async (input, context): Promise<ContentCheckResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const run = contentChecker(content)
+    const access = guard(content, context)
+    return await run(input, (name, id) => access.can("read-draft", name, id))
   }),
   section: "content",
 })
