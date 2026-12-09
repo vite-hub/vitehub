@@ -1,18 +1,28 @@
 import { isRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { trackDatabaseCall } from "./request-stats.ts"
 
 function readRows(value: unknown): Record<string, unknown>[] {
   const rows: unknown = Array.isArray(value) ? value : isRecord(value) ? value.rows : undefined
   return Array.isArray(rows) ? rows.filter(isRecord) : []
 }
 
-export type PostgresTransactionQueryOptions = { mode: "object" }
+export type PostgresTransactionQueryOptions = { mode: "object" } | { queryMode: "extended" }
 
 async function runClientQuery(client: unknown, text: string, params: readonly unknown[], queryOptions?: PostgresTransactionQueryOptions): Promise<Record<string, unknown>[]> {
-  const query = isRecord(client) ? client.query : isRecordOrFunction(client) ? client.unsafe : undefined
-  if (typeof query !== "function") throw databaseErrorDiagnostics.DATABASE_TRANSACTION_QUERY_UNSUPPORTED()
-  return readRows(await query.apply(client, queryOptions ? [text, params, queryOptions] : [text, params]))
+  if (isRecord(client) && typeof client.query === "function") {
+    const query = client.query
+    if (queryOptions && "mode" in queryOptions) {
+      return readRows(await trackDatabaseCall(() => query.call(client, text, params, queryOptions)))
+    }
+    if (queryOptions) return readRows(await query.call(client, { text, values: params, ...queryOptions }))
+    return readRows(await query.call(client, text, params))
+  }
+  if (typeof client === "function" && isRecordOrFunction(client) && typeof client.unsafe === "function") {
+    return readRows(await client.unsafe(text, params, { simple: false }))
+  }
+  throw databaseErrorDiagnostics.DATABASE_TRANSACTION_QUERY_UNSUPPORTED()
 }
 
 function createTransactionQuery(transaction: object, active: () => boolean, queryOptions?: PostgresTransactionQueryOptions) {

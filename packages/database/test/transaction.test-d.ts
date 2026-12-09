@@ -2,7 +2,7 @@ import { useDatabase } from "@vite-hub/database"
 import { pgTable, text } from "drizzle-orm/pg-core"
 import { describe, expectTypeOf, it } from "vitest"
 
-import type { DatabaseTransaction, PostgresTransaction, RuntimePostgresDatabase } from "@vite-hub/database"
+import type { DatabaseSeed, DatabaseTransaction, PostgresTransaction, RuntimePostgresDatabase } from "@vite-hub/database"
 
 const ledgerSchema = {
   entries: pgTable("entries", { id: text("id").primaryKey() }),
@@ -51,5 +51,9 @@ describe("db.transaction()", () => {
 
   it("types the rows of db.$query()", async () => {
     expectTypeOf(await db.$query<Entry>("select id from entries")).toEqualTypeOf<Entry[]>()
+  })
+
+  it("does not expose the server's db.$query() in a Postgres seed", () => {
+    expectTypeOf<Parameters<DatabaseSeed<"ledger">>[0]["db"]>().not.toHaveProperty("$query")
   })
 })

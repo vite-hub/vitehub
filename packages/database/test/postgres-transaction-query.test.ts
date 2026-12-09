@@ -11,8 +11,10 @@ import { createNodePostgresDatabase } from "../src/runtime/node-postgres.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { closePostgresClients, createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
+import { runWithDatabaseRequestStats } from "../src/runtime/request-stats.ts"
 
 import type { PGlite } from "@electric-sql/pglite"
+import type { PostgresTransactionQueryOptions } from "../src/runtime/postgres-transaction.ts"
 
 const notes = pgTable("notes", { id: serial("id").primaryKey(), title: text("title").notNull() })
 const roots: string[] = []
@@ -23,11 +25,11 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
 })
 
-function fakeDatabase(client: object) {
+function fakeDatabase(client: object, options?: PostgresTransactionQueryOptions) {
   const database = {
     transaction: async <T>(callback: (tx: object) => Promise<T>) => callback({ _: { session: { client } }, rollback: () => { throw new Error("rollback") } }),
   }
-  trackPostgresTransactionScopes(database)
+  trackPostgresTransactionScopes(database, options)
   return database
 }
 
@@ -55,18 +57,18 @@ describe("tx.$query", () => {
     await (db.$client as PGlite).close()
   }, 60_000)
 
-  it("calls `query` of node-postgres and reads `rows`", async () => {
+  it("uses the extended protocol of node-postgres even without parameters", async () => {
     const query = vi.fn(async () => ({ rows: [{ one: 1 }, "skipped"] }))
-    const database = fakeDatabase({ query })
-    expect(await database.transaction(async tx => Reflect.get(tx, "$query")("select $1::int as one", [1]))).toEqual([{ one: 1 }])
-    expect(query).toHaveBeenCalledExactlyOnceWith("select $1::int as one", [1])
+    const database = fakeDatabase({ query }, { queryMode: "extended" })
+    expect(await database.transaction(async tx => Reflect.get(tx, "$query")("select 1 as one"))).toEqual([{ one: 1 }])
+    expect(query).toHaveBeenCalledExactlyOnceWith({ text: "select 1 as one", values: [], queryMode: "extended" })
   })
 
   it("calls `unsafe` of postgres.js and returns the rows", async () => {
     const unsafe = vi.fn(async () => [{ one: 1 }])
     const database = fakeDatabase(Object.assign(() => {}, { unsafe }))
     expect(await database.transaction(async tx => Reflect.get(tx, "$query")("select 1 as one"))).toEqual([{ one: 1 }])
-    expect(unsafe).toHaveBeenCalledExactlyOnceWith("select 1 as one", [])
+    expect(unsafe).toHaveBeenCalledExactlyOnceWith("select 1 as one", [], { simple: false })
   })
 
   it("rejects a driver client that has no query function", async () => {
@@ -101,6 +103,7 @@ describe("db.$query", () => {
 
   it("runs on the primary client of a driver, with its query options", async () => {
     const query = vi.fn(async () => ({ rows: [{ one: 1 }] }))
+    const set = vi.fn()
     const db = createDriverPostgresDatabase(() => ({ db: Object.assign(Object.create(null), { $client: { query } }), end: () => {}, transactionQueryOptions: { mode: "object" } }), {
       connection: { url: "postgres://primary.test/app" },
       dialect: "postgresql",
@@ -109,8 +112,9 @@ describe("db.$query", () => {
       schema: { notes },
     }, { binding: "HYPERDRIVE" })
     try {
-      expect(await db.$query("select $1::int as one", [1])).toEqual([{ one: 1 }])
+      expect(await runWithDatabaseRequestStats({ req: { context: { log: { set, warn: vi.fn(), error: vi.fn() } } } }, () => db.$query("select $1::int as one", [1]))).toEqual([{ one: 1 }])
       expect(query).toHaveBeenCalledExactlyOnceWith("select $1::int as one", [1], { mode: "object" })
+      expect(set).toHaveBeenCalledExactlyOnceWith({ database: { calls: 1, maxConcurrent: 1, ms: expect.any(Number) } })
     }
     finally {
       await closePostgresClients()
@@ -140,6 +144,9 @@ describe.skipIf(!url).each([
       const retained = await db.transaction(async tx => tx)
       await expect(retained.$query("select 1", [])).rejects.toMatchObject({ code: "DATABASE_TRANSACTION_ENDED" })
       expect(await db.$query("select title from transaction_query_notes where title = $1", ["a"])).toEqual([{ title: "a" }])
+      await expect(db.$query("insert into transaction_query_notes (title) values ('lost'); select 1")).rejects.toMatchObject({ code: "42601" })
+      expect(await db.$query("select count(*)::int as count from transaction_query_notes")).toEqual([{ count: 2 }])
+      await expect(db.transaction(tx => tx.$query("select 1; select 2"))).rejects.toMatchObject({ code: "42601" })
     }
     finally {
       await db.execute("drop table if exists transaction_query_notes")
@@ -149,8 +156,10 @@ describe.skipIf(!url).each([
 
   it("runs db.$query on the primary when the Definition has read replicas", async () => {
     const db = createDatabase({ connection: { replicas: [url!], url: url! }, dialect: "postgresql", driver, name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" })
+    const set = vi.fn()
     try {
-      expect(await db.$query("select $1::text as role", ["primary"])).toEqual([{ role: "primary" }])
+      expect(await runWithDatabaseRequestStats({ req: { context: { log: { set, warn: vi.fn(), error: vi.fn() } } } }, () => db.$query("select $1::text as role", ["primary"]))).toEqual([{ role: "primary" }])
+      expect(set).toHaveBeenCalledExactlyOnceWith({ database: { calls: 1, maxConcurrent: 1, ms: expect.any(Number) } })
     }
     finally {
       await closePostgresClients()
