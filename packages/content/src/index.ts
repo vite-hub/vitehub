@@ -90,7 +90,7 @@ import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } fro
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
 import type { ContentCollectionsOptions } from "./collections-runtime.ts"
-import type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
+import type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferencesOptions, ContentReferrer, ReferenceReadPolicy } from "./reference.ts"
 import type { ContentSessions } from "./sessions.ts"
 export { contentSource } from "./content-source.ts"
 export { contentCheckLimits, contentCheckRules } from "./check.ts"
@@ -1237,7 +1237,7 @@ export function defineContent<
     get instances() { return previewHub().instances },
     sources: Object.assign(heads.api, previewRoutes),
     history: historyApi.history,
-    async check(checkInput = {}) {
+    async check(checkInput = {}, canRead?: ReferenceReadPolicy) {
       const { source: only, sha, ref } = checkInput
       if (only !== undefined && !Object.hasOwn(inputs, only)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check() found no Content source ${JSON.stringify(only)}. Sources: ${Object.keys(inputs).join(", ") || "none"}.` })
       if (sha !== undefined && ref !== undefined) throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method: "check" })
@@ -1262,7 +1262,7 @@ export function defineContent<
         findings.push(...checked.findings)
       }
       if (!collections.length || (sha !== undefined && names.length)) return contentCheckResult(sources, findings)
-      const checked = await checkContentCollections(documentsRuntime!, collections, sha === undefined ? { ref: ref ?? "published" } : { revision: sha })
+      const checked = await checkContentCollections(documentsRuntime!, collections, sha === undefined ? { ref: ref ?? "published" } : { revision: sha }, canRead)
       return contentCheckResult(sources, [...findings, ...checked.findings], checked.collections)
     },
     // SAFETY: The wrapper forwards the path and options without changing the generic document result.

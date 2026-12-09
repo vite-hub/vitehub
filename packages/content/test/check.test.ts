@@ -314,6 +314,17 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
     expect(shown.stdout).toContain("guide/index.md:5  error  CONTENT_R0062  /guide links to /guide/setup")
     expect(shown.stderr).toBe(`1 page in docs at ${sha}: 1 error, 0 warnings.\n`)
   })
+
+  it("prints Source diagnostics from an older app", async () => {
+    fake.commit("main", { "guide/index.md": page("Getting started", "Read [the setup](/guide/setup).\n") })
+    const { collections: _collections, ...value } = await server().check()
+    const app: typeof fetch = async (_input, init) => operationRpcResponse(init?.body, { ok: true, value })
+
+    const shown = await cli("/app", ["--url", "http://localhost:5173"], app)
+    expect(shown.code).toBe(1)
+    expect(shown.stdout).toContain("guide/index.md:5  error  CONTENT_R0062")
+    expect(shown.stderr).toMatch(/^1 page in docs.*: 1 error, 0 warnings\.\n$/)
+  })
 })
 
 describe("vitehub content check --dir", () => {
@@ -388,13 +399,14 @@ describe("vitehub content check --dir", () => {
 describe("content check on collections", { timeout: 30_000 }, () => {
   const strict = { title: z.string().min(5) }
 
-  function running(content: unknown) {
+  function running(content: unknown, deployed = false) {
     const registry = createOperationRegistry([{ operations: contentOperations }])
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     return vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       const { input, operation } = operationRpcRequest(init?.body)
-      return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null }))
+      const access = { mode: deployed ? "user" : "local", sections: "all" } as const
+      return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access, development: !deployed, surface: "cli", user: null }))
     })
   }
 
@@ -474,13 +486,75 @@ describe("content check on collections", { timeout: 30_000 }, () => {
     expect(shown.stdout).toContain("\"ghost\"")
   })
 
+  it("points a missing reference to the translation that contains it", async () => {
+    const workspace = await historyWorkspace(cleanup)
+    const content = defineContent({
+      workspace,
+      collections: {
+        authors: documents({ path: "authors/*.json", fields: { name: z.string() } }),
+        posts: documents({ path: "posts/{locale}/*.md", locales: ["en", "es"], fields: { title: z.string(), author: reference("authors") } }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    await content.collection("authors").save("ada", { data: { name: "Ada" } })
+    await content.collection("posts").save("hello", { data: { title: "Hello", author: "ada" } })
+    await content.collection("posts").save("hello", { data: { title: "Hola", author: "ghost" } }, { locale: "es" })
+    await content.publish()
+
+    const result = await content.check()
+    expect(result.collections).toContainEqual(expect.objectContaining({ collection: "posts", documents: 2 }))
+    expect(result.findings).toEqual([expect.objectContaining({ path: "posts/es/hello.md", line: 3, code: "CONTENT_REFERENCE_MISSING" })])
+  })
+
+  it("reports only readable collection documents for deployed callers", async () => {
+    const workspace = await historyWorkspace(cleanup)
+    const authors = documents({ path: "authors/*.json", fields: { name: z.string() } })
+    const before = defineContent({
+      workspace,
+      collections: { authors, posts: documents({ path: "posts/*.md", fields: { title: z.string(), author: reference("authors") } }) },
+      logger: false,
+    })
+    cleanup.push(() => before.dispose())
+    await before.collection("posts").save("visible", { data: { title: "Visible", author: "missing" } })
+    await before.collection("posts").save("hidden", { data: { title: "x", author: "hidden-author" } })
+    await before.publish()
+
+    const content = defineContent({
+      workspace,
+      authorize: ({ action, collection, id }) => action === "read-draft" && collection === "posts" && id !== "hidden",
+      collections: {
+        authors,
+        posts: documents({ path: "posts/*.md", fields: { ...strict, author: reference("authors") } }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+
+    const app = running(content, true)
+    for (const ref of ["draft", "published"] as const) {
+      const unrestricted = await content.check({ ref })
+      expect(unrestricted.errors).toBe(1)
+      expect(unrestricted.findings).toContainEqual(expect.objectContaining({ path: "posts/visible.md", code: "CONTENT_REFERENCE_MISSING" }))
+      const shown = await cli("/app", ["--ref", ref, "--json"], app)
+      expect(shown.code).toBe(0)
+      expect(JSON.parse(shown.stdout)).toMatchObject({
+        ok: true,
+        collections: [{ collection: "posts", ref, documents: 1 }],
+        findings: [],
+        errors: 0,
+        warnings: 0,
+      })
+    }
+  })
+
   it("checks a commit of the GitHub store with --sha before it merges", async () => {
     fake.commit("main", { "posts/hello.md": "---\ntitle: Hello world\n---\nBody\n" })
     fake.branch("content-pr", "main")
     const sha = fake.commit("content-pr", { "posts/bad.md": "---\ntitle: x\n---\nBody\n" })
     const workspace = `check-github-${process.pid}`
     registerWorkspace(workspace, { store: { driver: "github", repo: "acme/docs", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } }, rules: { "**": { write: false } } })
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: strict }) }, logger: false })
+    const content = defineContent({ workspace, authorize: ({ action, id }) => action === "read-draft" && id !== "bad", collections: { posts: documents({ path: "posts/*.md", fields: strict }) }, logger: false })
     cleanup.push(() => content.dispose())
     const app = running(content)
 
@@ -489,5 +563,11 @@ describe("content check on collections", { timeout: 30_000 }, () => {
     expect(shown.code).toBe(1)
     expect(shown.stdout).toContain("posts/bad.md:2  error  CONTENT_DOCUMENT_FIELDS_INVALID  title: ")
     expect(shown.stderr).toBe(`2 documents in posts at ${sha}: 1 error, 0 warnings.\n`)
+
+    expect(await cli("/app", ["--sha", sha], running(content, true))).toEqual({
+      code: 0,
+      stdout: `1 document in posts at ${sha}: 0 errors, 0 warnings.\n`,
+      stderr: "",
+    })
   })
 })
