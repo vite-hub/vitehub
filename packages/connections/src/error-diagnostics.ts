@@ -230,8 +230,9 @@ const codes = {
 
   // Management route errors.
   CONNECTIONS_AUTH_REQUIRED: {
-    why: ({ problem }: { problem: "actor-policy" | "development" }): string => {
+    why: ({ problem }: { problem: "actor-policy" | "development" | "management-actor" }): string => {
       if (problem === "actor-policy") return "createConnectionsHandler() requires an actor policy."
+      if (problem === "management-actor") return "The configured Connections management actor module path is blank."
       return "Connections management requires an actor module outside local development."
     },
     fix: "Pass an actor function to createConnectionsHandler(), or set an actor module.",

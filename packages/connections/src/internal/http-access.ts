@@ -5,6 +5,7 @@ import { getStandardContext, resolvePublicUrl } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
+import { readBodyBytes } from "./http-body.ts"
 import { managementErrorBody } from "./http-diagnostics.ts"
 
 import type { ConnectionsRuntime } from "../runtime.ts"
@@ -41,6 +42,7 @@ export interface ConnectionsAccess {
   readonly actor: string
   readonly request: Request
   readonly agentName?: string
+  readonly signedBody?: Uint8Array
 }
 
 /** Result of the access check: the access of the request, or the rejection response. */
@@ -50,7 +52,7 @@ export type ConnectionsAccessCheck =
 
 const grants = new WeakMap<ConnectionsAccess, () => ConnectionsRuntime>()
 
-function reject(status: number, code: string, message: string, fix?: string): ConnectionsAccessCheck {
+function reject(status: number, code: string, message: string, fix?: string): { rejection: Response } {
   return {
     rejection: new Response(JSON.stringify({ error: managementErrorBody(code, message, undefined, undefined, fix) }), {
       headers: { "cache-control": "no-store", "content-type": "application/json" },
@@ -61,17 +63,20 @@ function reject(status: number, code: string, message: string, fix?: string): Co
 
 const signKeyFix = "Set a `VITEHUB_CONSOLE_KEY_<NAME>` public key on the app, and sign the request with its private key: set `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` for the CLI. `vitehub secret console-key` prints a pair. Or set `connections: { management: { actor } }`."
 
-async function consoleKeyManager(request: Request): Promise<string | ConnectionsAccessCheck> {
+async function consoleKeyManager(request: Request, agentName?: string): Promise<{ actor: string, signedBody: Uint8Array } | { rejection: Response }> {
   const env = { ...globalThis.process?.env, ...getStandardContext(request).runtime?.cloudflare?.env }
   const keys = readConsolePublicKeys(env)
   if (!(keys instanceof Map)) return reject(keys.status, keys.code, keys.message, signKeyFix)
   if (!hasConsoleSignature(request.headers)) return reject(403, "CONNECTIONS_FORBIDDEN", "Sign this request with a Console key.", signKeyFix)
-  const origin = resolvePublicUrl({ configuredOnly: "runtime" in request && typeof request.runtime === "object" && request.runtime !== null && "node" in request.runtime, request })
+  const origin = resolvePublicUrl({ agentName, configuredOnly: "runtime" in request && typeof request.runtime === "object" && request.runtime !== null && "node" in request.runtime, request })
   if (!origin) return reject(500, "CONSOLE_SIGNATURE_ORIGIN", "A signed request on Node requires VITEHUB_PUBLIC_URL or vitehub({ publicUrl }) to identify this deployment.")
   const verified = await verifyConsoleSignature({ headers: request.headers, keys, method: request.method, origin, url: request.url })
   if (!verified.ok) return reject(verified.status, verified.code, verified.message)
-  if (await consoleBodySha256(await request.clone().arrayBuffer()) !== verified.bodySha256) return reject(401, "CONSOLE_SIGNATURE_BODY", "The body does not match the signed digest.")
-  return verified.caller.via === "console" ? `user:${verified.caller.user.id}` : `user:cli:${verified.key}`
+  const signedBody = await readBodyBytes(request)
+  if (!signedBody) return reject(400, "CONNECTIONS_INVALID_REQUEST", "Invalid Connections request.")
+  if (await consoleBodySha256(signedBody) !== verified.bodySha256) return reject(401, "CONSOLE_SIGNATURE_BODY", "The body does not match the signed digest.")
+  const actor = verified.caller.via === "console" ? `user:${verified.caller.user.id}` : `user:cli:${verified.key}`
+  return { actor, signedBody }
 }
 
 const managerSchema = v.pipe(v.string(), v.regex(/^user:[^\s]{1,256}$/))
@@ -88,6 +93,7 @@ export async function checkConnectionsAccess(
   agentName?: string,
 ): Promise<ConnectionsAccessCheck> {
   let actor: unknown
+  let signedBody: Uint8Array | undefined
   if (policy === "development") {
     if (!v.is(developmentProcessSchema, globalThis.process)) {
       return reject(500, "CONNECTIONS_AUTH_REQUIRED", "Connections management requires an actor module outside local development.", connectionsErrorDiagnostics.CONNECTIONS_AUTH_REQUIRED({ problem: "development" }).fix)
@@ -98,9 +104,10 @@ export async function checkConnectionsAccess(
     actor = "user:local"
   }
   else if (policy === "console-key") {
-    const manager = await consoleKeyManager(request)
-    if (typeof manager !== "string") return manager
-    actor = manager
+    const manager = await consoleKeyManager(request, agentName)
+    if ("rejection" in manager) return manager
+    actor = manager.actor
+    signedBody = manager.signedBody
   }
   else if (v.is(v.function(), policy)) {
     actor = await policy(request)
@@ -113,7 +120,7 @@ export async function checkConnectionsAccess(
   if (!manager.success) {
     return reject(403, "CONNECTIONS_FORBIDDEN", "The management route found no signed-in manager for this request.")
   }
-  const access: ConnectionsAccess = Object.freeze({ [connectionsAccessBrand]: true as const, actor: manager.output, request, agentName })
+  const access: ConnectionsAccess = Object.freeze({ [connectionsAccessBrand]: true as const, actor: manager.output, request, agentName, signedBody })
   grants.set(access, runtime)
   return { access }
 }

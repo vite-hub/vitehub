@@ -15,6 +15,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
 })
 
 function run(command: string, args: string[], env: Record<string, string>, actor: Parameters<typeof createConnectionsHandler>[0]["actor"] = "console-key") {
@@ -34,6 +35,37 @@ describe("management with a Console key", () => {
     const { output, done } = run("list", ["--json"], { VITEHUB_CONSOLE_PRIVATE_KEY_CI: pair.privateKey })
     expect(await done).toBe(0)
     expect(JSON.parse(output.stdout)).toBeInstanceOf(Array)
+  })
+
+  it("parses the verified bytes of a request at the 64 KiB limit", async () => {
+    const handler = createConnectionsHandler({ actor: "console-key", runtime: () => createTestRuntime().runtime })
+    const endpoint = `${url}/_vitehub/connections`
+    const body = JSON.stringify({ action: "list" }).padEnd(64 * 1024, " ")
+    const headers = await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: endpoint })
+    const response = await handler.fetch(new Request(endpoint, { body, headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ connections: [{ name: "mail" }] })
+  })
+
+  it("uses the configured Agent origin for a Node request behind a proxy", async () => {
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: url, other: "https://other.example.com" } })
+    const handler = createConnectionsHandler({ actor: "console-key", agentName: "bot", runtime: () => createTestRuntime().runtime })
+    const body = JSON.stringify({ action: "list" })
+    const headers = await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: `${url}/_vitehub/connections` })
+    const request = Object.assign(new Request("http://internal:3000/_vitehub/connections", { body, headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" }), { runtime: { node: {} } })
+    expect((await handler.fetch(request)).status).toBe(200)
+  })
+
+  it("requires a configured origin for signed Node requests", async () => {
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", {})
+    const handler = createConnectionsHandler({ actor: "console-key", agentName: "bot", runtime: () => createTestRuntime().runtime })
+    const endpoint = `${url}/_vitehub/connections`
+    const body = JSON.stringify({ action: "list" })
+    const headers = await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: endpoint })
+    const request = Object.assign(new Request(endpoint, { body, headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" }), { runtime: { node: {} } })
+    const response = await handler.fetch(request)
+    expect(response.status).toBe(500)
+    expect(await response.json()).toMatchObject({ error: { code: "CONSOLE_SIGNATURE_ORIGIN" } })
   })
 
   it("lets a custom actor decide instead of the Console key", async () => {

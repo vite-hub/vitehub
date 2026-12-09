@@ -365,6 +365,13 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
     expect(handler).not.toContain("user:local");
   });
 
+  it.each(["", "  "])("rejects a blank production management actor path (%j)", async (actor) => {
+    const root = await createTempProject();
+    const config = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
+    const hook = hubConnections({ management: { actor } }).config as unknown as ConfigHook;
+    await expect(hook(config, { command: "build", mode: "production" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTH_REQUIRED" });
+  });
+
   it("exports the Fetchable handler and imports nothing from h3 or nitro", async () => {
     const root = await createTempProject();
     const config = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };

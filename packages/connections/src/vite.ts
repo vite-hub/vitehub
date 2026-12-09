@@ -410,6 +410,10 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
         const actorModule = callbackOnly
           ? undefined
           : (options.management && options.management !== true ? options.management.actor : undefined) ?? options.actor;
+        const production = isProductionBuild(config, environment);
+        if (production && actorModule !== undefined && !actorModule.trim()) {
+          throw connectionsErrorDiagnostics.CONNECTIONS_AUTH_REQUIRED({ problem: "management-actor" });
+        }
         const actorImport = actorModule?.startsWith(".") ? resolve(root, actorModule) : actorModule;
         const writeManagementHandler = async (managementRoute: string) => await writeFileIfChanged(
           handlerFile,
@@ -418,7 +422,7 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
             "",
             ...(actorModule ? [`import actor from ${JSON.stringify(actorImport)}`] : []),
             "",
-            `export default createConnectionsHandler({ ${actorModule ? "actor" : callbackOnly ? "actor: () => undefined" : isProductionBuild(config, environment) ? 'actor: "console-key"' : 'actor: "development"'}, basePath: ${JSON.stringify(managementRoute)}${options.agentName ? `, agentName: ${JSON.stringify(options.agentName)}` : ""} })`,
+            `export default createConnectionsHandler({ ${actorModule ? "actor" : callbackOnly ? "actor: () => undefined" : production ? 'actor: "console-key"' : 'actor: "development"'}, basePath: ${JSON.stringify(managementRoute)}${options.agentName ? `, agentName: ${JSON.stringify(options.agentName)}` : ""} })`,
             "",
           ].join("\n"),
         );
