@@ -436,10 +436,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
 
   function transactionQuery(transaction: QueueTransaction) {
-    if (!isDatabaseTransaction(transaction, "postgresql")) throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    const query = transaction.$query
+    if (!isDatabaseTransaction(transaction, "postgresql") || typeof query !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
     return async (text: string, params: readonly unknown[]) => {
       try {
-        return await transaction.$query(text, params)
+        return await query.call(transaction, text, params)
       }
       catch (error) {
         const code = isRecord(error) ? error.code : undefined
@@ -710,7 +711,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       }], normalized.options.transaction))
       if (isQueueError(error?.cause, ["QUEUE_TRANSACTION_DATABASE_MISMATCH"])) return [error.cause, undefined]
       if (error) return [error, undefined]
-      return [undefined, { messageId: ids[0], status: "queued" }]
+      return [undefined, { messageId: ids[0], status: ids[0] === normalized.id ? "queued" : "duplicate" }]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError("postgres", queueCapabilities("postgres"), options, items)
@@ -723,7 +724,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       }
       const [error, ids] = await queueProviderResult("postgres", "send-batch", () => enqueue(entries))
       if (error) return [error, undefined]
-      return [undefined, ids.map(messageId => ({ messageId, status: "queued" as const }))]
+      return [undefined, ids.map((messageId, index) => ({ messageId, status: messageId === entries[index]?.id ? "queued" : "duplicate" }))]
     },
   }
 }

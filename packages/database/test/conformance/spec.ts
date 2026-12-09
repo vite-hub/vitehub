@@ -238,6 +238,16 @@ export function defineDatabaseConformanceSuite(host: DatabaseConformanceHost): v
       await expect(kept.$query("select 1 as one", [])).rejects.toMatchObject({ code: "DATABASE_TRANSACTION_ENDED" })
     }, TEST_TIMEOUT)
 
+    it.runIf(host.dialect === "sqlite" && host.capabilities.transaction)("does not retry a SQLite transaction on a Postgres error from its callback", async () => {
+      const failure = Object.assign(new Error("could not serialize access"), { code: "40001" })
+      let attempts = 0
+      await expect(kit.inTransaction(async () => {
+        attempts++
+        throw failure
+      })).rejects.toBe(failure)
+      expect(attempts).toBe(1)
+    }, TEST_TIMEOUT)
+
     it.runIf(!host.capabilities.transaction)("rejects db.transaction() with DATABASE_OPERATION_UNSUPPORTED before the callback runs", async () => {
       let ran = false
       const [error] = await settle(async () => await kit.transaction(async () => {

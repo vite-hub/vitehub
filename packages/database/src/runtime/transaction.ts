@@ -1,10 +1,13 @@
-import { isRecordOrFunction } from "@vite-hub/internal/object"
+/** Adds dialect-aware raw queries and tracks each transaction's lifetime, savepoints, and commit hooks. */
+import { isRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { runTransactionWithCommitHooks, transactionDatabaseKey } from "./after-commit.ts"
 
 import type { DatabaseDialect } from "../types.ts"
+import type { TransactionOwner } from "./after-commit.ts"
 
-export type TransactionQuery = (transaction: object, text: string, params: readonly unknown[]) => Promise<Record<string, unknown>[]>
+export type TransactionQuery = (transaction: TransactionOwner, text: string, params: readonly unknown[]) => Promise<Record<string, unknown>[]>
 
 const transactionDialect = Symbol.for("vitehub.database.transaction")
 
@@ -15,10 +18,8 @@ const transactionDialect = Symbol.for("vitehub.database.transaction")
 export function isDatabaseTransaction(value: unknown, dialect?: DatabaseDialect): boolean {
   if (!isRecordOrFunction(value)) return false
   const brand: unknown = Reflect.get(value, transactionDialect)
-  return dialect === undefined ? brand !== undefined : brand === dialect
+  return dialect === undefined ? brand === "sqlite" || brand === "postgresql" : brand === dialect
 }
-
-type TransactionHandle = Record<string, unknown>
 
 const retryCodes = new Set(["40001", "40P01"])
 const maxRetries = 3
@@ -31,11 +32,12 @@ function shouldRetry(error: unknown): boolean {
   return false
 }
 
-export function trackTransactionScopes(database: object, dialect: DatabaseDialect, query: TransactionQuery, parentActive?: () => boolean): void {
+export function trackTransactionScopes(database: TransactionOwner, dialect: DatabaseDialect, query: TransactionQuery, checkForAbortedCommit = false, parentActive?: () => boolean): void {
   const transaction: unknown = Reflect.get(database, "transaction")
   if (typeof transaction !== "function") return
-  const run = function (this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, options: unknown[]) {
-    return Reflect.apply(transaction, this, [async (tx: TransactionHandle) => {
+  if (!parentActive) Object.defineProperty(database, transactionDatabaseKey, { value: database })
+  const run = function (this: TransactionOwner, callback: (tx: TransactionOwner) => unknown, options: unknown[]) {
+    return runTransactionWithCommitHooks(this, mark => Reflect.apply(transaction, this, [async (tx: TransactionOwner) => {
       let open = true
       const active = () => open && (parentActive?.() ?? true)
       Object.defineProperty(tx, transactionDialect, { value: dialect })
@@ -45,26 +47,37 @@ export function trackTransactionScopes(database: object, dialect: DatabaseDialec
           return await query(tx, text, params)
         },
       })
-      trackTransactionScopes(tx, dialect, query, active)
+      const hooks = mark(tx)
+      trackTransactionScopes(tx, dialect, query, checkForAbortedCommit, active)
       try {
-        return await callback(tx)
+        const result = await callback(tx)
+        if (!parentActive && checkForAbortedCommit && hooks.length > 0) {
+          try {
+            await query(tx, "SELECT 1", [])
+          }
+          catch (error) {
+            if (!isRecord(error) || error.code !== "25P02") throw error
+            hooks.length = 0
+          }
+        }
+        return result
       }
       finally {
         open = false
       }
-    }, ...options])
+    }, ...options]))
   }
 
   Object.defineProperty(database, "transaction", {
     configurable: true,
     writable: true,
-    async value(this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, ...options: unknown[]) {
+    async value(this: TransactionOwner, callback: (tx: TransactionOwner) => unknown, ...options: unknown[]) {
       for (let attempt = 0; ; attempt++) {
         try {
           return await run.call(this, callback, options)
         }
         catch (error) {
-          if (parentActive || attempt >= maxRetries || !shouldRetry(error)) throw error
+          if (dialect !== "postgresql" || parentActive || attempt >= maxRetries || !shouldRetry(error)) throw error
           await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt * (0.5 + Math.random())))
         }
       }

@@ -53,7 +53,12 @@ function withTestDatabase<TSchema extends Record<string, unknown>, TRelations ex
   }
   // SAFETY: Every read goes to the current database, so the proxy has the full database shape.
   return new Proxy({} as RuntimeDrizzleDatabase<TSchema, TRelations>, {
-    get: (_target, property) => property === postgresConnectionUrl ? undefined : Reflect.get(property === databaseCapabilitiesKey ? database : current(), property),
+    get(_target, property) {
+      if (property === postgresConnectionUrl) return undefined
+      const instance = property === databaseCapabilitiesKey ? database : current()
+      const value: unknown = Reflect.get(instance, property)
+      return property === "transaction" && typeof value === "function" ? value.bind(instance) : value
+    },
     getPrototypeOf: () => Object.getPrototypeOf(current()),
     has: (_target, property) => Reflect.has(current(), property),
   })

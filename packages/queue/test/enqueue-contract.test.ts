@@ -45,7 +45,7 @@ it("advertises Cloudflare idempotency only when installed and returns only IDs p
   const [, first] = await queue.send("first", options())
   expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
   expect(unwrapCloudflareQueueBody(send.mock.calls[1]?.[0])).toEqual({ id: first?.messageId, payload: "first" })
-  expect(await queue.send("duplicate", options())).toEqual([undefined, { status: "queued" }])
+  expect(await queue.send("duplicate", options())).toEqual([undefined, { status: "duplicate" }])
   expect(send).toHaveBeenCalledTimes(2)
 
   expect(await queue.send("text", { contentType: "text" })).toEqual([undefined, { status: "queued" }])
@@ -196,10 +196,10 @@ it("forwards a transaction to the Postgres engine without accepting other unsupp
     missing: vi.fn(),
     queues: () => [],
   })
-  const enqueue = vi.spyOn(engine, "enqueue").mockResolvedValue(["job-id"])
+  const enqueue = vi.spyOn(engine, "enqueue").mockImplementation(async (_queue, entries) => entries.map(entry => entry.id))
   const client = createPostgresQueueClient(engine, "audit")
   try {
-    await expect(client.send("event", { transaction })).resolves.toEqual([undefined, { messageId: "job-id", status: "queued" }])
+    await expect(client.send("event", { transaction })).resolves.toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
     expect(enqueue).toHaveBeenCalledWith("audit", [expect.objectContaining({ payload: "event" })], transaction)
     await expect(client.send("event", { region: "iad1", transaction })).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
     expect(enqueue).toHaveBeenCalledTimes(1)

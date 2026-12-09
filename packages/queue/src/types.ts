@@ -402,7 +402,7 @@ export interface QueueEnqueueOptions {
    * How long `idempotencyKey` stays taken after the send, even when the job has run, such as `"24h"`. A send with
    * the same key in that time sends nothing. The driver may return the accepted job's ID. A missing or empty
    * `idempotencyKey` returns `QUEUE_DEDUPE_NEEDS_KEY`.
-   * Without it, a key lasts as long as the driver keeps it: see the Queue hosts page.
+   * Without it, a key lasts as long as the driver keeps it: see the Queue hosts page. The outbox rejects this option.
    */
   dedupeFor?: Duration
   idempotencyKey?: string
@@ -410,27 +410,119 @@ export interface QueueEnqueueOptions {
   /** How long the provider keeps the job, such as `"1h"`. A number fails with `RUNTIME_DURATION_INVALID`. */
   retention?: Duration
   /**
-   * The postgres provider only: a Drizzle transaction of a Postgres Database, the `tx` of `db.transaction(async tx => ...)`.
-   * The job is saved in that transaction, so it exists only when the transaction commits, and it runs after the commit.
-   * The jobs table must be in the same database as the transaction, else `send()` returns
-   * `QUEUE_TRANSACTION_DATABASE_MISMATCH`. Other drivers return `QUEUE_OPERATION_UNSUPPORTED`: read `capabilities.transaction`.
+   * The `tx` of `db.transaction(async tx => ...)` on the Default Database. The job is sent only when the transaction
+   * commits. The postgres driver saves the job in its jobs table inside the transaction. Other drivers save it in the
+   * outbox of the Default Database and send it after the commit: read `useQueueOutbox()`. Without a Default Database,
+   * `capabilities.transaction` is `false` and `send()` returns `QUEUE_OPERATION_UNSUPPORTED`.
    */
   transaction?: QueueTransaction
 }
 
 /**
- * A live Drizzle transaction of a ViteHub Postgres Database, the `tx` of `db.transaction()`. The postgres provider checks
- * it with `isDatabaseTransaction(tx, "postgresql")` from `vite-hub/database`, so the root `db` and a SQLite `tx` return
- * `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
+ * A live Drizzle transaction of a ViteHub Database, the `tx` of `db.transaction()`. The root `db` is not a transaction.
+ * The Postgres driver also requires `isDatabaseTransaction(tx, "postgresql")`; a SQLite `tx` can stage an outbox send
+ * for other drivers, but cannot write to the Postgres jobs table.
  */
 export interface QueueTransaction {
-  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
+  $query?: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
   rollback: () => never
 }
 
+/**
+ * `queued`: the driver stored a new job, or the Default Database stored an outbox entry for dispatch after commit.
+ * `duplicate`: a job with the same `idempotencyKey` exists, or `dedupeFor` still
+ * holds the key, so the send stored nothing. `messageId` is then the ID of the first job when the driver knows it.
+ * `accepted`: the provider took the send and dedupes on its side, so ViteHub cannot tell a new job from a duplicate.
+ * Vercel returns it for a send with an `idempotencyKey`.
+ */
+export type QueueSendStatus = "accepted" | "duplicate" | "queued"
+
 export type QueueSendResult = {
   messageId?: string
-  status: "queued"
+  /** The outbox message of a send with `transaction` that the driver cannot join. The job is sent after the commit. */
+  outboxId?: string
+  status: QueueSendStatus
+}
+
+/**
+ * A statement for `db.batch([...])` that saves a job in the outbox, from `useQueue(name).stage()`. It is a Drizzle
+ * batch item of the Default Database. The job is sent after the batch commits.
+ */
+export interface QueueStagedJob {
+  /** Provisional ID. If this key already exists when the batch commits, the existing job keeps its ID. */
+  outboxId: string
+  statement: QueueBatchStatement
+}
+
+/**
+ * A Drizzle query that `db.batch()` takes. Its `dialect` is `never`, so the type fits Drizzle's `BatchItem` of every
+ * dialect: the statement has the dialect of the Default Database.
+ */
+export interface QueueBatchStatement {
+  readonly _: { readonly dialect: never, readonly result: unknown }
+}
+
+/** One job in the outbox of the Default Database. Times are milliseconds since the epoch. */
+export interface QueueOutboxEntry {
+  id: string
+  /** The name of the Queue Definition. */
+  topic: string
+  idempotencyKey: string
+  payload: unknown
+  options?: Record<string, unknown>
+  /** `pending` waits for a send, `sent` is done, and `failed` used all its attempts. */
+  state: "failed" | "pending" | "sent"
+  attempts: number
+  claimedUntil?: number
+  nextAttemptAt: number
+  createdAt: number
+  sentAt?: number
+  lastError?: string
+}
+
+/** Result of one outbox sweep. */
+export interface QueueOutboxSweepResult {
+  /** Jobs that used all 10 attempts and are now `failed`. */
+  failed: number
+  /** Jobs whose send failed and that wait for the next attempt. */
+  pending: number
+  /** Sent jobs older than 7 days that the sweep deleted. */
+  pruned: number
+  sent: number
+}
+
+/**
+ * The jobs that `send({ transaction })` and `stage()` keep in the outbox of the Default Database until they are sent.
+ * `vitehub queue outbox list|sweep|retry` runs the same calls.
+ */
+export interface QueueOutbox {
+  /** Outbox jobs, newest first, 100 at most by default. */
+  list: (filter?: { limit?: number, queue?: string, state?: QueueOutboxEntry["state"] }) => Promise<Result<QueueOutboxEntry[], "QUEUE_OUTBOX_UNAVAILABLE">>
+  /** Makes a `failed` job pending with 10 new attempts. `retried` is `false` when no failed job has the id. */
+  retry: (id: string) => Promise<Result<{ retried: boolean }, "QUEUE_OUTBOX_UNAVAILABLE">>
+  /**
+   * Sends the due pending jobs, 50 at most by default, and deletes sent jobs older than 7 days. Each outbox send runs
+   * it at most once a minute per process. Call it from a Schedule when the app sends few jobs.
+   */
+  sweep: (options?: { limit?: number }) => Promise<Result<QueueOutboxSweepResult, "QUEUE_OUTBOX_UNAVAILABLE">>
+}
+
+/** The outbox that the generated server takes from `useOutbox()` of `vite-hub/database`. */
+export interface QueueOutboxStore {
+  stage: (tx: unknown, message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
+  statement: (message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
+  claim: (options?: { id?: string, limit?: number, now?: number }) => Promise<QueueOutboxEntry[]>
+  settle: (entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number }) => Promise<QueueOutboxEntry["state"] | undefined>
+  list: (filter?: { limit?: number, state?: QueueOutboxEntry["state"], topic?: string }) => Promise<QueueOutboxEntry[]>
+  retry: (id: string) => Promise<boolean>
+  prune: (before: number) => Promise<number>
+}
+
+export interface QueueOutboxMessage {
+  topic: string
+  payload: unknown
+  idempotencyKey?: string
+  options?: Record<string, unknown>
 }
 
 export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
@@ -446,6 +538,7 @@ export type QueueErrorCode =
   | "QUEUE_DELAY_TOO_LONG"
   | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE"
   | "QUEUE_NETLIFY_SEND_REFUSED"
+  | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED"
   | "QUEUE_OPERATION_UNSUPPORTED"
   | "QUEUE_PAYLOAD_INVALID"
   | "QUEUE_PROVIDER_FAILED"
@@ -476,7 +569,7 @@ export interface LocalQueueSendBatchMessage<T = unknown> {
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
@@ -591,6 +684,12 @@ export interface QueueHandle<TPayload = unknown> {
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, QueueErrorCode>>
   /** Sends 1 to 100 jobs in one call. */
   sendBatch: (items: QueueSendBatchItem<TPayload>[], options?: QueueSendBatchOptions) => Promise<Result<QueueSendBatchResult, QueueErrorCode>>
+  /**
+   * Returns a statement for `db.batch([...])` that saves one job in the outbox of the Default Database. The job is sent
+   * after the batch commits. Use it on Cloudflare D1, which has no `db.transaction()`. On other Databases, pass
+   * `{ transaction: tx }` to `send()`. Without a Default Database it returns `QUEUE_OUTBOX_UNAVAILABLE`.
+   */
+  stage: (payload: TPayload, options?: QueueDeferOptions) => Promise<Result<QueueStagedJob, QueueErrorCode | "QUEUE_OUTBOX_UNAVAILABLE">>
   /** How many jobs of this Queue are pending, running and dead. When `capabilities.stats` is `false`, it returns `QUEUE_OPERATION_UNSUPPORTED`. */
   stats: () => Promise<Result<QueueStats, QueueJobsErrorCode>>
 }

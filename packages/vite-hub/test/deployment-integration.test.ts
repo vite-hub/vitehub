@@ -517,6 +517,39 @@ describe("built-in host integration", () => {
     }
   }, 30_000)
 
+  it("builds a Discord Channel for Cloudflare without Discord secrets, and reads its Env as unset", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-discord-off-"))
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root)
+    try {
+      await mkdir(join(root, "server", "channels"), { recursive: true })
+      await writeFile(join(root, "server", "channels", "support.ts"), [
+        `import { defineChannel } from "vite-hub/channels"`,
+        `import { discord } from "vite-hub/channels/adapters"`,
+        `export default defineChannel({ adapter: discord(), on: { mention: () => {} } })`,
+      ].join("\n"))
+      const config = await resolveConfig({
+        root,
+        plugins: [vitehub({ agent: true, env: { prefix: false }, host: "cloudflare" })],
+      } as Parameters<typeof resolveConfig>[0], "build")
+      await symlink(join(import.meta.dirname, "../../..", "node_modules"), join(root, "node_modules"), "dir")
+      const moduleUrl = pathToFileURL(join(root, ".vitehub", "env", "server.mjs")).href
+      const discord = execFileSync(process.execPath, ["--input-type=module", "-e", `
+        const { useServerEnv } = await import(${JSON.stringify(moduleUrl)})
+        const { discord } = useServerEnv({ "~standard": { vendor: "test", req: new Request("https://example.test/"), res: {}, runtime: { cloudflare: { env: {} } } } })
+        console.log(JSON.stringify({ applicationId: discord.applicationId ?? null, botToken: discord.botToken ?? null }))
+      `], { encoding: "utf8" })
+      expect(JSON.parse(discord)).toEqual({ applicationId: null, botToken: null })
+      expect((config as typeof config & {
+        nitro?: { cloudflare?: { wrangler?: { secrets?: { required?: string[] } } } }
+      }).nitro?.cloudflare?.wrangler?.secrets?.required ?? []).toEqual([])
+      expect(await readFile(join(root, ".vitehub", "types", "env.d.ts"), "utf8")).toContain("\"botToken\"?: import(\"vite-hub/env\").SecretEnv<string>")
+    }
+    finally {
+      cwd.mockRestore()
+      await rm(root, { force: true, recursive: true, maxRetries: 5 })
+    }
+  }, 30_000)
+
   it("emits required Server Env secrets through the Nitro Vite plugin", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-required-secrets-build-"))
     try {

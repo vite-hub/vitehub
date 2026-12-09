@@ -18,6 +18,8 @@ icon: i-lucide-code-2
 | `ensureMigrations` from `vite-hub/database` | Apply the pending migrations once in this process, from a task, a test, or a plugin. |
 | `withIdempotency` from `vite-hub/database` | Run work once for a key, such as a webhook delivery id, and give repeats the first result. |
 | `useLeases` from `vite-hub/database` | Let one server at a time hold a key, such as a sync or a leader job, and renew it while the work runs. |
+| `afterCommit` from `vite-hub/database` | Run a function after the outermost transaction commits, and not after a rollback. |
+| `useOutbox` from `vite-hub/database` | The transactional outbox that Queue uses for `send(payload, { transaction: tx })`. |
 | `hubDatabase` from `@vite-hub/database/vite` | The plugin that `vitehub({ database })` adds, for `vitehub()` and library authors. It adds database discovery, the generated schema, and Nitro host bindings. |
 | `@vite-hub/database/config` | Resolve config values and discovery config. |
 | `@vite-hub/database/cli` | The `vitehub database` CLI commands. |
@@ -146,6 +148,22 @@ export default defineEventHandler(async (event) => {
 - D1 has no interactive transactions, so `db.transaction()` rejects with `DATABASE_OPERATION_UNSUPPORTED` and there is no `tx.$query()`. Use `db.$query()` for one statement, or `db.batch()` for statements that must commit together.
 - After the callback of `db.transaction()` ends, `tx.$query()` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).
 - `isDatabaseTransaction(value, dialect?)` from `vite-hub/database` returns `true` for a `tx` of `db.transaction()` and `false` for the root `db`. With a dialect, `'sqlite'` or `'postgresql'`, it also checks the dialect of the transaction.
+
+### Run code after a commit
+
+`afterCommit(tx, hook)` runs `hook` after the outermost transaction of `tx` commits. `await db.transaction()` resolves after the hooks. A rollback drops them, and a hook of a nested `tx.transaction()` waits for the outermost commit:
+
+```ts [server/api/notes.post.ts]
+import { afterCommit, useDatabase } from 'vite-hub/database'
+
+const { db, schema } = useDatabase()
+await db.transaction(async (tx) => {
+  const [note] = await tx.insert(schema.notes).values({ title: 'Hello' }).returning()
+  afterCommit(tx, () => console.log(`note ${note.id} saved`))
+})
+```
+
+It works on Postgres, PGlite, libSQL, and SQLite. Outside an open transaction it throws `DATABASE_AFTER_COMMIT_NO_TRANSACTION`, or `DATABASE_TRANSACTION_ENDED` after the callback ends. A hook that fails cannot undo the commit, so ViteHub logs the error. A process that stops after the commit does not run the hooks: to send a Queue job, use `send(payload, { transaction: tx })`, which keeps the job in the outbox until it is sent. See [Send after a Database commit](/docs/queue/server-api#send-after-a-database-commit).
 
 ### Check what the driver can do
 

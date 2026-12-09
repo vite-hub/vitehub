@@ -63,7 +63,9 @@ describe("db.transaction()", () => {
   })
 
   it("does not expose the server's db.$query() in a Postgres seed", () => {
-    expectTypeOf<Parameters<DatabaseSeed<"ledger">>[0]["db"]>().not.toHaveProperty("$query")
+    type Seed = Parameters<DatabaseSeed<"ledger">>[0]["db"]
+    expectTypeOf<Seed>().not.toHaveProperty("$query")
+    expectTypeOf<Parameters<Parameters<Seed["transaction"]>[0]>[0]>().not.toHaveProperty("$query")
   })
 })
 
@@ -79,7 +81,11 @@ describe("db.transaction() on SQLite", () => {
     expectTypeOf(await useDatabase("notes").db.transaction(async tx => await tx.transaction(save))).toEqualTypeOf<Entry[]>()
   })
 
-  it("does not expose the server's db.$query() in a SQLite seed", () => {
-    expectTypeOf<Parameters<DatabaseSeed<"notes">>[0]["db"]>().not.toHaveProperty("$query")
+  it("does not expose $query() on the SQLite seed database or its transactions", () => {
+    type Seed = Parameters<DatabaseSeed<"notes">>[0]["db"]
+    type SeedTx = Parameters<Parameters<Seed["transaction"]>[0]>[0]
+    expectTypeOf<Seed>().not.toHaveProperty("$query")
+    expectTypeOf<SeedTx>().not.toHaveProperty("$query")
+    expectTypeOf<Parameters<Parameters<SeedTx["transaction"]>[0]>[0]>().not.toHaveProperty("$query")
   })
 })

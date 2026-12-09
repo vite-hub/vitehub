@@ -6,12 +6,14 @@ import { trackTransactionScopes } from "./transaction.ts"
 
 import type { TransactionQuery } from "./transaction.ts"
 
+import type { TransactionOwner } from "./after-commit.ts"
+
 function readRows(value: unknown): Record<string, unknown>[] {
   const rows: unknown = Array.isArray(value) ? value : isRecord(value) ? value.rows : undefined
   return Array.isArray(rows) ? rows.filter(isRecord) : []
 }
 
-export type PostgresTransactionQueryOptions = { mode: "object" } | { queryMode: "extended" }
+export type PostgresTransactionQueryOptions = { mode: "object" } | { queryMode?: "extended", checkForAbortedCommit?: true }
 
 async function runClientQuery(client: unknown, text: string, params: readonly unknown[], queryOptions?: PostgresTransactionQueryOptions): Promise<Record<string, unknown>[]> {
   if (isRecord(client) && typeof client.query === "function") {
@@ -19,7 +21,7 @@ async function runClientQuery(client: unknown, text: string, params: readonly un
     if (queryOptions && "mode" in queryOptions) {
       return readRows(await trackDatabaseCall(() => query.call(client, text, params, queryOptions)))
     }
-    if (queryOptions) return readRows(await query.call(client, { text, values: params, ...queryOptions }))
+    if (queryOptions?.queryMode) return readRows(await query.call(client, { text, values: params, queryMode: queryOptions.queryMode }))
     return readRows(await query.call(client, text, params))
   }
   if (typeof client === "function" && isRecordOrFunction(client) && typeof client.unsafe === "function") {
@@ -47,6 +49,7 @@ export function addPostgresQuery(database: object, primary: object, queryOptions
   })
 }
 
-export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions): void {
-  trackTransactionScopes(database, "postgresql", postgresTransactionQuery(queryOptions))
+export function trackPostgresTransactionScopes(database: TransactionOwner, queryOptions?: PostgresTransactionQueryOptions): void {
+  const checkForAbortedCommit = queryOptions && "checkForAbortedCommit" in queryOptions && queryOptions.checkForAbortedCommit
+  trackTransactionScopes(database, "postgresql", postgresTransactionQuery(queryOptions), checkForAbortedCommit)
 }

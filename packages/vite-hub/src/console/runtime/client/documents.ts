@@ -94,6 +94,8 @@ export interface ConsoleDocument {
   /** The locale of this version, in a collection with locales. With `fallback`, it is the source locale. */
   locale?: string
   path: string
+  /** Publish both sides of this pending rename from the collection. */
+  pendingRename?: true
   revision: string
   schedule?: ConsoleDocumentSchedule
   /** The source locale version on the draft when this was read. Save a translation made from it with `sourceDigest: source.digest`. */
@@ -123,6 +125,7 @@ export interface ConsoleDocumentRevision {
   id: string
   message?: string
   ref: string
+  renamedFrom?: string
 }
 
 export interface ConsoleDocumentListQuery {
@@ -156,6 +159,7 @@ export interface ConsoleDocumentOverviewCollection {
   /** Every unpublished change, most recently changed first. */
   changes: ConsoleDocumentPendingChange[]
   name: string
+  recent?: { id: string, title: string, updatedAt: string }[]
   /** Every document with a scheduled publish, soonest first. Owners that predate scheduling leave it out. */
   scheduled?: ConsoleDocumentScheduledChange[]
   states: Record<ConsoleDocumentState, number>
@@ -257,6 +261,7 @@ interface ConsoleDocumentActionResults {
   publish: ConsoleDocumentPublished
   raw: ConsoleRawDocument | null
   remove: null
+  rename: ConsoleDocument
   restore: ConsoleDocument
   revisions: { cursor?: string, revisions: ConsoleDocumentRevision[] }
   save: ConsoleDocument
@@ -285,6 +290,8 @@ export interface ConsoleDocumentsClient {
   raw(collection: string, id: string, revision?: string): Promise<ConsoleRawDocument | null>
   /** `live` says the tab edits in the live room of the document, which holds the lease for it. */
   remove(collection: string, id: string, ifDigest: string, session?: string, live?: boolean): Promise<null>
+  /** Moves a document and its translations to the id `to` on the draft. A taken `to` fails with `CONTENT_RENAME_TARGET_EXISTS`. */
+  rename(collection: string, id: string, to: string, ifDigest: string, session?: string): Promise<ConsoleDocument>
   restore(collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean): Promise<ConsoleDocument>
   revisions(collection: string, id: string, cursor?: string): Promise<{ cursor?: string, revisions: ConsoleDocumentRevision[] }>
   /**
@@ -333,6 +340,7 @@ export function createConsoleDocumentsClient(base: string, section: string, loca
     remove: (collection: string, id: string, ifDigest: string, session?: string, live?: boolean) => call("remove", { collection, id, ifDigest, ...(session ? { session } : {}), ...(live ? { live } : {}) }),
     publish: (collection: string, expect: readonly ConsoleDocumentPublishExpectation[]) =>
       call("publish", { collection, expect: expect.map(({ digest, id, locale: entry = locale }) => (entry ? { digest, id, locale: entry } : { digest, id })) }),
+    rename: (collection: string, id: string, to: string, ifDigest: string, session?: string) => call("rename", { collection, id, ifDigest, to, ...(session ? { session } : {}) }),
     revisions: (collection: string, id: string, cursor?: string) =>
       call("revisions", cursor ? { collection, cursor, id } : { collection, id }),
     restore: (collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean) =>
@@ -392,6 +400,10 @@ export function consoleLeaseHolder(error: unknown): { name: string, since: strin
 
 export function isConsoleConflict(error: unknown): boolean {
   return error instanceof ConsoleRequestError && error.failureCode === "WORKSPACE_CONFLICT"
+}
+
+export function isConsoleRenameTaken(error: unknown): boolean {
+  return error instanceof ConsoleRequestError && error.failureCode === "CONTENT_RENAME_TARGET_EXISTS"
 }
 
 /** A draft that moved after review, as a publish conflict reports it. `actual` is null when the draft deleted it. */
@@ -646,9 +658,10 @@ export function groupConsoleRevisions(revisions: readonly ConsoleDocumentRevisio
   return groups
 }
 
-/** What a revision did, as History names it: `Saved`, `Published`, `Restored`, `Deleted`, or `Started draft`. */
+/** What a revision did, as History names it: `Saved`, `Published`, `Restored`, `Deleted`, `Renamed from old-id`, or `Started draft`. */
 export function consoleRevisionLabel(revision: ConsoleDocumentRevision): string {
   if (revision.ref === "published" || revision.action === "publish") return "Published"
+  if (revision.renamedFrom !== undefined) return `Renamed from ${revision.renamedFrom}`
   return new Map([["remove", "Deleted"], ["restore", "Restored"], ["save", "Saved"], ["seed", "Started draft"]]).get(revision.action) ?? "Changed"
 }
 

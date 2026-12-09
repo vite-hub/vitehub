@@ -68,6 +68,26 @@ describe("Cloudflare D1 HTTP resolver", () => {
     expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ params: [1], sql: "select id, title from notes where id = ?" })
   })
 
+  it.each([undefined, {}, { rows: [] }])("returns no rows for a successful D1 write with results %j", async (results) => {
+    vi.stubEnv("DESIGN_D1_TOKEN", "token")
+    vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/raw")
+    const request = vi.fn(async () => Response.json({ success: true, result: [{ success: true, results }] }))
+    const database = createCloudflareD1HttpResolver(configuration(), relations, request)()
+    await expect(database.$query("update notes set title = ?", ["hello"])).resolves.toEqual([])
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [{ success: false }, "DATABASE_D1_REQUEST_FAILED"],
+    [{ success: true, results: { rows: [[1]] } }, "DATABASE_D1_INVALID_RESPONSE"],
+  ])("rejects unsuccessful or malformed D1 responses (%j)", async (result, code) => {
+    vi.stubEnv("DESIGN_D1_TOKEN", "token")
+    vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/raw")
+    const request = async () => Response.json({ success: true, result: [result] })
+    const database = createCloudflareD1HttpResolver(configuration(), relations, request)()
+    await expect(database.$query("select id from notes")).rejects.toMatchObject({ code })
+  })
+
   it("keeps malformed error fields within the D1 diagnostic", async () => {
     vi.stubEnv("DESIGN_D1_TOKEN", "token")
     vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/raw")
