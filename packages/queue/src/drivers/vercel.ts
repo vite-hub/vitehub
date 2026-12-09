@@ -9,7 +9,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 
 import type { Result } from "@vite-hub/runtime"
-import type { QueueSendResult, VercelQueueBatchSendResult, VercelQueueClient, VercelQueueDriverOptions, VercelQueueSDK } from "../types.ts"
+import type { QueueSendResult, QueueSendStatus, VercelQueueBatchSendResult, VercelQueueClient, VercelQueueDriverOptions, VercelQueueSDK } from "../types.ts"
 
 function invalidVercelSendResponse(cause: unknown): Result<never, "QUEUE_PROVIDER_INVALID_RESPONSE"> {
   return [queueErrorDiagnostics.QUEUE_PROVIDER_INVALID_RESPONSE({ cause }), undefined]
@@ -20,13 +20,13 @@ function batchRejected(results: readonly VercelQueueBatchSendResult[]) {
   return Object.assign(queueErrorDiagnostics.QUEUE_VERCEL_BATCH_REJECTED({ failed, total: results.length }), { results })
 }
 
-function parseVercelBatchResults(value: unknown, length: number): Result<QueueSendResult[], "QUEUE_PROVIDER_INVALID_RESPONSE"> {
-  if (!Array.isArray(value) || value.length !== length) return invalidVercelSendResponse(value)
+function parseVercelBatchResults(value: unknown, statuses: readonly QueueSendStatus[]): Result<QueueSendResult[], "QUEUE_PROVIDER_INVALID_RESPONSE"> {
+  if (!Array.isArray(value) || value.length !== statuses.length) return invalidVercelSendResponse(value)
   const results: QueueSendResult[] = []
-  for (const entry of value) {
-    const [error, messageId] = parseVercelMessageId(entry)
+  for (const [index, status] of statuses.entries()) {
+    const [error, messageId] = parseVercelMessageId(value[index])
     if (error) return [error, undefined]
-    results.push({ status: "queued", messageId })
+    results.push({ status, messageId })
   }
   return [undefined, results]
 }
@@ -152,7 +152,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
       if (error) return [error, undefined]
       const [responseError, messageId] = parseVercelMessageId(response)
       if (responseError) return [responseError, undefined]
-      return [undefined, { status: "queued", messageId }]
+      return [undefined, { status: normalized.options.idempotencyKey ? "accepted" : "queued", messageId }]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError("vercel", queueCapabilities("vercel"), options, items)
@@ -175,7 +175,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
         return results
       })
       if (error) return [error, undefined]
-      return parseVercelBatchResults(response, messages.length)
+      return parseVercelBatchResults(response, items.map(item => item.idempotencyKey ? "accepted" : "queued"))
     },
     callback: client.handleCallback.bind(client),
   }

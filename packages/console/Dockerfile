@@ -1,7 +1,8 @@
 # The self-hosted Console on Node with SQLite. Build it from the root of the repository:
 #   docker build -f packages/console/Dockerfile -t vitehub-console .
-# The image keeps its database in /data, so mount a volume there. The public URL is runtime config: set
-# VITEHUB_PUBLIC_URL (and BETTER_AUTH_URL) when the container starts, so one image serves any URL.
+# The image keeps its database in /data, so mount a volume there.
+# Set VITEHUB_PUBLIC_URL when the container starts. Without Compose, also set BETTER_AUTH_URL to the
+# public URL so Auth can start without a request.
 FROM node:24-bookworm-slim AS build
 WORKDIR /repo
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 VP_GIT_HOOKS=0 VITEHUB_SKIP_DOCS_PREPARE=1 CI=1

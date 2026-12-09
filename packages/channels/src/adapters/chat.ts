@@ -489,6 +489,7 @@ const slackWithoutOutbound = "Pass a Chat SDK adapter to `slack({ adapter })` to
 export const receiveOnlySlackCapabilities: ChannelCapabilities = defineDriverCapabilities("slack", {
   send: false,
   pull: false,
+  firehose: false,
   thread: false,
   update: false,
   delete: false,
@@ -496,6 +497,7 @@ export const receiveOnlySlackCapabilities: ChannelCapabilities = defineDriverCap
 }, {
   send: slackWithoutOutbound,
   pull: inspectCapabilities(slackCapabilities)?.reasons.pull ?? "Slack pushes events to a webhook.",
+  firehose: inspectCapabilities(slackCapabilities)?.reasons.firehose ?? "Slack pushes events to a webhook.",
   thread: slackWithoutOutbound,
   update: slackWithoutOutbound,
   delete: slackWithoutOutbound,
