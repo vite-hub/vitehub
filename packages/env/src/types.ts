@@ -94,7 +94,8 @@ export type EnvSource =
     serializable: true
   }
 
-export interface EnvVariableDeclaration {
+/** One declared value. `TValue` is the type that Server Env code reads, such as `number` or `SecretEnv<string> | undefined`. */
+export interface EnvVariableDeclaration<TValue = unknown> {
   default?: unknown
   description?: string
   kind: "env-variable"
@@ -103,6 +104,23 @@ export interface EnvVariableDeclaration {
   secret: boolean
   source?: EnvSource
   type?: string
+  readonly "~value"?: TValue
+}
+
+/** The declaration that a helper returns for `options`: secret values are `SecretEnv`, and optional values can be `undefined`. */
+export type EnvDeclared<TValue, TOptions> = EnvVariableDeclaration<TOptions extends unknown
+  ? (TOptions extends { secret: true } ? never : TValue)
+    | ("secret" extends keyof TOptions ? true extends TOptions["secret"] ? SecretEnv<TValue> : never : never)
+    | ("optional" extends keyof TOptions ? true extends TOptions["optional"] ? undefined : never : never)
+  : never>
+
+/** The Server Env type of `env.server` declarations, as `defineEnv().useServerEnv()` returns it. */
+export type InferServerEnv<TDeclarations> = {
+  -readonly [K in keyof TDeclarations]: TDeclarations[K] extends EnvVariableDeclaration<infer TValue>
+    ? TValue
+    : TDeclarations[K] extends EnvRuntimeStaticValue | readonly EnvRuntimeStaticValue[]
+      ? TDeclarations[K]
+      : InferServerEnv<TDeclarations[K]>
 }
 
 interface EnvVariableBaseOptions {

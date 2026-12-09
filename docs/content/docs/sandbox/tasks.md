@@ -135,6 +135,7 @@ When a driver cannot do it, `run()` and `snapshot()` return `SANDBOX_OPERATION_U
 
 ```ts [server/api/review.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
+import { toResponse } from 'vite-hub/runtime'
 import { useSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {
@@ -142,7 +143,8 @@ export default defineEventHandler(async () => {
   const [unavailable] = await review.check()
   if (unavailable)
     return { skipped: true, code: unavailable.code, message: unavailable.message }
-  return await review.run()
+  const [error, result] = await review.run()
+  return error ? toResponse(error) : result
 })
 ```
 

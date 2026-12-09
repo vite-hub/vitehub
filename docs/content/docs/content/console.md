@@ -45,6 +45,9 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Schedule | The arrow next to **Publish** opens **Schedule…**. The on-screen draft publishes at the date and time you pick. If you save again before then, the schedule fails, so unreviewed changes never publish. See [Scheduling](/docs/content/scheduling#console). |
 | Undo a change | **History** lists a document's saves and publishes. One person's saves in a row show as one entry, such as **Saved · 12 edits**, that expands. Open one to compare it with the saved draft, then restore it as a new draft. Invalid versions still open. On wide screens, the side panel shows History or the body's outline. |
 | Create and delete | **New** starts at the title. The id follows the title until you edit it. **Delete** removes the document from the draft. It stays published until you publish the deletion. |
+| Rename | Click the **File** row of a saved document and type a new id. <kbd>Enter</kbd> saves your pending edits, then renames the document and its translations on the draft. <kbd>Esc</kbd> cancels. An id that exists shows **Already taken**. Links to the old id stop working after you publish the rename. History of the new id keeps the old revisions and shows **Renamed from** the old id. Settings have no rename. |
+
+For a renamed document that was already published, choose **Review rename in collection** and publish the new draft and the old id's deletion together. Restoring a pre-rename version in History keeps the current id.
 
 ## Fields as properties
 
@@ -208,7 +211,7 @@ If a draft does not validate, for example after a field changed in `server/conte
 Two policies decide what an editor can do:
 
 1. [`console.authorize`](/docs/console/access#what-authorize-returns) decides which Console sections a request may use. Return `{ sections: ['content'] }` for editors.
-2. [`authorize` in `defineContent()`](/docs/content/configure#access) decides what a user may do with each collection. The Console calls `content.can()` with the signed-in user before each read, save, delete, restore, and publish.
+2. [`authorize` in `defineContent()`](/docs/content/configure#access) decides what a user may do with each collection. The Console calls `content.can()` with the signed-in user before each read, save, delete, rename, restore, and publish. A rename needs write access to the old id and the new id.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -277,7 +280,7 @@ The Console passes the user that it signed:
 | The CLI | `null`. Use `console.authorize` with `via: 'cli'` to decide which keys reach the section. |
 | `vite dev` with the default `local` access, or `console: { auth: false }` | The local developer, `{ id: 'local', name: 'You' }`. |
 
-Saves, restores, deletes, and publishes record the user's `name`, `email`, or `id` as the revision author, shown in History.
+Saves, renames, restores, deletes, and publishes record the user's `name`, `email`, or `id` as the revision author, shown in History.
 
 ## Playground
 
