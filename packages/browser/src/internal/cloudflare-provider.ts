@@ -1,11 +1,12 @@
-import { runtimeBinding } from "./runtime-binding.ts"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { parseDuration } from "@vite-hub/runtime/duration"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { cloudflareBrowserCapabilities } from "./capabilities.ts"
 import { cloudflareBrowserTerminated } from "./connections.ts"
 import { fitsKitesurfViewport } from "./kitesurf.ts"
+import { runtimeBinding } from "./runtime-binding.ts"
 
 import type { BrowserDriver, BrowserDriverOpenOptions } from "../types.ts"
 import type { CloudflareBrowserBindingConnection } from "./connections.ts"
@@ -31,8 +32,8 @@ export interface CloudflareBrowserOptions {
 
 export type LoadCloudflarePlaywright = () => Promise<CloudflarePlaywrightDriver>
 
-function fitsKitesurf({ idleTimeoutMs, require = [], viewport }: BrowserDriverOpenOptions): boolean {
-  return idleTimeoutMs === undefined && require.length === 0 && (!viewport || fitsKitesurfViewport(viewport))
+function fitsKitesurf({ idleTimeout, require = [], viewport }: BrowserDriverOpenOptions): boolean {
+  return idleTimeout === undefined && require.length === 0 && (!viewport || fitsKitesurfViewport(viewport))
 }
 
 export function createCloudflareBrowser(
@@ -51,6 +52,7 @@ export function createCloudflareBrowser(
     isolation: "provider",
     name: "cloudflare",
     async open(openOptions = {}) {
+      const keepAlive = openOptions.idleTimeout === undefined ? undefined : parseDuration(openOptions.idleTimeout, "idleTimeout")
       if (openOptions.network === "public") throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", "Use a Browser Definition to install request checks on Cloudflare Browser Run.")
       const binding = typeof bindingOption === "string"
         ? await options.resolveBinding?.(bindingOption) ?? await runtimeBinding(bindingOption)
@@ -73,8 +75,8 @@ export function createCloudflareBrowser(
       const driver = options.driver || await loadCloudflarePlaywright()
       let acquired: { sessionId: string }
       try {
-        acquired = openOptions.idleTimeoutMs
-          ? await driver.acquire(binding, { keep_alive: openOptions.idleTimeoutMs })
+        acquired = keepAlive !== undefined
+          ? await driver.acquire(binding, { keep_alive: keepAlive })
           : await driver.acquire(binding)
       }
       catch (error) {

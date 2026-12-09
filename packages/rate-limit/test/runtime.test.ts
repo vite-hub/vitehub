@@ -459,9 +459,9 @@ describe("Rate Limit refund", () => {
     await expect(staging!.refund()).resolves.toEqual([undefined, undefined])
     deploy("production")
     await runWithActiveCloudflareEnv(env, async () => {
-      await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ remaining: 1, used: 1 }], provider: "durable-object", status: "known" })
-      await expect(peekRateLimit("uploads", "198.51.100.7")).resolves.toMatchObject({ provider: "cloudflare-binding", status: "unsupported" })
-      await expect(resetRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ provider: "durable-object", status: "reset" })
+      await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ remaining: 1, used: 1 }], driver: "durable-object", status: "known" })
+      await expect(peekRateLimit("uploads", "198.51.100.7")).resolves.toMatchObject({ driver: "cloudflare-binding", status: "unsupported" })
+      await expect(resetRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ driver: "durable-object", status: "reset" })
     })
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { remaining: 0, used: 1 }])
   })

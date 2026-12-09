@@ -211,7 +211,8 @@ before the failed one, and `error.why` lists them. See
 [Run a Postgres migration outside a transaction](/docs/database/migrations#run-a-postgres-migration-outside-a-transaction).
 A migration that loses data stops the server with
 `DATABASE_MIGRATION_DATA_LOSS`, until you set
-`database: { migrateOnStart: { allowDataLoss: true } }`. Set
+`database: { migrateOnStart: { allowDataLoss: ["<migration folder>"] } }`, which
+accepts only the migrations that it names, or `allowDataLoss: true`. Set
 `database: { migrateOnStart: false }` to migrate only from a deploy step. See
 [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts).
 
