@@ -272,6 +272,7 @@ export interface PostgresTransaction<TRelations extends AnyRelations = EmptyRela
    * `Row` names the columns that the SQL selects; ViteHub does not check it. It works on postgres.js, node-postgres,
    * drizzle-postgres, and PGlite. After the callback ends, it rejects with `DATABASE_TRANSACTION_ENDED`.
    */
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The SQL text, not a schema, chooses the columns, so the caller names the row shape it selects.
   $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
 }
 
@@ -298,6 +299,7 @@ export interface RuntimePostgresDatabase<
    * returns its rows as objects. It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. Use `tx.$query()`
    * inside `db.transaction()`. `Row` names the columns that the SQL selects; ViteHub does not check it.
    */
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Raw SQL has no schema, so the caller names the selected columns, as with a tagged SQL client.
   $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
   /** Run the queries in order as one transaction: all of them commit, or none. A literal list types each result. */
   batch<U extends BatchItem<"pg">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
