@@ -778,6 +778,15 @@ export function normalizeFrontmatter(data: unknown): { data: Record<string, unkn
   return { data: normalized }
 }
 
+/** Put declared fields first, in collection order, and keep the remaining fields in input order. */
+export function orderFrontmatter(values: Record<string, unknown>, fields: Iterable<string>): Record<string, unknown> {
+  const ordered: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (Object.hasOwn(values, field)) ordered[field] = values[field]
+  }
+  return Object.assign(ordered, values)
+}
+
 /**
  * JSON Schema for the frontmatter, for forms and tools. A Zod `Date` field, such as `z.coerce.date()`, becomes a
  * `date-time` string. Fields without a Standard JSON Schema, such as plain Valibot schemas, become `{}`.
