@@ -513,12 +513,13 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const key = { idempotencyKey: "existing" }
     const [error, first] = await client.send({}, { ...key, delay: "1h" })
     expect(error).toBeUndefined()
-    expect(first?.messageId).toBeDefined()
-    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
+    const duplicate = { ...first, status: "duplicate" }
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, duplicate])
     const [job] = await producer.jobs()
     await sql!`delete from ${sql!(tables.at(-1)!)} where message_id = ${job!.id}`
-    expect(await client.send({}, key)).toEqual([undefined, first])
-    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    expect(await client.send({}, key)).toEqual([undefined, duplicate])
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, duplicate])
     expect(await producer.jobs()).toEqual([])
   })
 
@@ -1227,7 +1228,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         await expect(tx.execute("select 1")).resolves.toBeDefined()
       })
       const [driverError] = await namedQueueHandle(queue).send("no-transaction", { transaction: db as unknown as QueueTransaction })
-      expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not a Drizzle transaction") })
+      expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not the `tx` of `db.transaction()`") })
       await expect(namedQueueHandle(queue).send("outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])
       const other = postgres(otherUrl(), { onnotice: () => {} })
       try {

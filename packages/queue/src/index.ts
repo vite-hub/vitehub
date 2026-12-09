@@ -1,6 +1,6 @@
 export { defineQueue } from "./definition.ts"
 export { createQueueMessageId } from "./enqueue.ts"
-export { useQueue } from "./runtime/client.ts"
+export { useQueue, useQueueOutbox } from "./runtime/client.ts"
 
 export type { QueueCapabilities } from "./capabilities.ts"
 export type {
@@ -34,8 +34,13 @@ export type {
   QueueSendBatchOptions,
   QueueSendBatchResult,
   QueueStats,
+  QueueBatchStatement,
+  QueueOutbox,
+  QueueOutboxEntry,
+  QueueOutboxSweepResult,
   QueueSendResult,
   QueueSendStatus,
+  QueueStagedJob,
   QueueTransaction,
   ResolvedQueueOptions,
 } from "./types.ts"

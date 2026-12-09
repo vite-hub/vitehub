@@ -65,7 +65,7 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
   },
   RUNTIME_BODY_TOO_LARGE: {
     why: ({ limit }) => `\`readBody()\` stopped reading because the response body is larger than ${limit} bytes.`,
-    fix: "Skip the response, or tell the user that the file is too large. To accept larger bodies, raise `maxBytes` in the `readBody()` call, and keep it as small as the feature needs.",
+    fix: "Skip the response, or tell the user that the file is too large. To accept larger bodies, raise `maxBytes` in the `readBody()` call, and keep it as small as the feature needs. To read only the first bytes, pass `truncate: true`.",
   },
   RUNTIME_R0001: { ...dynamicError, fix: "Pass `maxDepth` to `normalizeRuntimeDiagnosticError()` as an integer of 0 or more, or remove it to use the default." },
   RUNTIME_R0002: { ...dynamicError, fix: "Pass `maxErrors` to `normalizeRuntimeDiagnosticError()` as an integer of 1 or more, or remove it to use the default." },
