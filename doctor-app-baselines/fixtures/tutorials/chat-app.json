@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "fingerprintScheme": 5,
+  "doctorVersion": "0.3.3",
+  "diagnostics": [
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "9ecfc7bc78a875d6de17f918e36867accd47fa3c812f428ee3593a5b499cafa9"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "f006c41630a1c5b95122ca4093ee9497bc6f03578965dce745cdf86ee278661a"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "96ec5a8196716c1c4ade5c538d6b58cdbbd56d48b69c035546923abcc3e51d36"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/session.ts",
+      "fingerprint": "8fa311b012fb3627fe011b3a7ed0ad99bb9008316d4f515ed1bf82d127c88e2a"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/middleware/access.ts",
+      "fingerprint": "29801dfd300e1de71d620a4bec6543e87771b431e6fcb486001f23843485b526"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/utils/session.ts",
+      "fingerprint": "53a7847f374946d07f45d4e0d170d07f5bfb9d403e3f80ee705a3ebf07ea6227"
+    }
+  ]
+}

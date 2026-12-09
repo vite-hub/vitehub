@@ -581,7 +581,6 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
       ["AgentChat", "Chat"],
       ["AgentChatMessage", "ChatMessage"],
       ["AgentChatPrompt", "PromptInput"],
-      ["AgentSession", "ChatSession"],
       ["AgentMarkdown", "Markdown"],
       ["AgentCodeView", "CodeView"],
       ["AgentFile", "FileView"],
