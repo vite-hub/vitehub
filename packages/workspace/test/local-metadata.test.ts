@@ -93,22 +93,19 @@ it("keeps rejected writes out of metadata and permits a later write", async () =
   await expect(store.getMeta!("ready")).resolves.toBe("updated")
 })
 
-it("isolates nested metadata reads from the cache and later writes", async () => {
+it("freezes nested metadata reads and isolates them from later writes", async () => {
   const { root, metadataPath, store } = await fixture()
   const persisted = { nested: { label: "persisted" }, items: [{ count: 1 }] }
   await store.setMeta!("object", persisted)
   await store.setMeta!("array", persisted.items)
 
   const first = await store.getMeta!("object") as typeof persisted
-  first.nested.label = "changed"
-  first.items[0]!.count = 2
-  const second = await store.getMeta!("object") as typeof persisted
-  expect(second).toEqual(persisted)
-  second.items.push({ count: 3 })
+  expect(() => { first.nested.label = "changed" }).toThrow(TypeError)
+  expect(() => first.items.push({ count: 3 })).toThrow(TypeError)
+  await expect(store.getMeta!("object")).resolves.toEqual(persisted)
 
   const array = await store.getMeta!("array") as typeof persisted.items
-  array[0]!.count = 4
-  array.push({ count: 5 })
+  expect(() => { array[0]!.count = 4 }).toThrow(TypeError)
   await expect(store.getMeta!("array")).resolves.toEqual(persisted.items)
   await expect(store.getMeta!("missing")).resolves.toBeUndefined()
 

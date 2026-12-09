@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
 
 import type { ChannelCapabilities } from "../../src/capabilities.ts"
+import type { ChannelFirehoseOptions } from "../../src/types.ts"
 
 export type ChannelOutcome = Promise<readonly [error: unknown, data: unknown]>
 
@@ -19,6 +20,7 @@ export interface ConformanceChannel {
   readonly capabilities: ChannelCapabilities
   send(message: string, options: object): ChannelOutcome
   pull(): ChannelOutcome
+  firehose(options: ChannelFirehoseOptions<never>): ChannelOutcome
   message(id: string, options: object): {
     update(message: string): ChannelOutcome
     delete(): ChannelOutcome
@@ -31,6 +33,7 @@ export interface OptionlessChannel {
   readonly capabilities: ChannelCapabilities
   send(message: string): ChannelOutcome
   pull(): ChannelOutcome
+  firehose(options: ChannelFirehoseOptions<never>): ChannelOutcome
   message(id: string): {
     update(message: string): ChannelOutcome
     delete(): ChannelOutcome
@@ -44,6 +47,7 @@ export function withoutOptions(channel: OptionlessChannel): ConformanceChannel {
     capabilities: channel.capabilities,
     message: id => channel.message(id),
     pull: () => channel.pull(),
+    firehose: options => channel.firehose(options),
     receive: raw => channel.receive(raw),
     send: message => channel.send(message),
   }
@@ -103,6 +107,7 @@ export function defineChannelConformanceSuite(host: ChannelConformanceHost): voi
     operations: {
       delete: () => message(target).delete(),
       pull: () => channel.pull(),
+      firehose: () => channel.firehose({ collections: ["app.bsky.feed.post"], onEvents: () => {}, signal: AbortSignal.abort() }),
       react: () => message(target).react("thumbs_up"),
       send: () => send("Hello"),
       ...(capabilities.send ? { thread: () => send("Hello", { thread }) } : {}),

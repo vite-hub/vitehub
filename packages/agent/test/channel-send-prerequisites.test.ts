@@ -34,31 +34,19 @@ afterEach(async () => {
 })
 
 describe("Discord Channel send prerequisites", () => {
-  it("requires the bot token and application ID in Server Env but leaves the public key optional", async () => {
-    const root = await app({ "server/channels/discord.ts": gatewayChannel })
-    const { discord } = discoverAgentChannelEnv({ rootDir: root })
-    expect(discord).toMatchObject({
-      applicationId: { required: true },
-      botToken: { required: true },
-      publicKey: { required: false },
-    })
-  })
-
   it.each([
-    ["true", true, true],
-    ["(true)", true, true],
-    ["createDiscordAdapter(credentials)", false, false],
-    ["customAdapter", false, false],
-    ['{ userName: "Bot" }', true, true],
-    ['{ applicationId: "app-id" }', false, true],
-    ['{ botToken: "bot-token" }', true, false],
-    ["{ postMessage: sendMessage }", false, false],
-  ])("discovers the Env requirements for adapter: %s", async (adapter, applicationId, botToken) => {
-    const root = await app({ "server/channels/discord.ts": gatewayChannel.replace("discord()", `discord({ adapter: ${adapter} })`) })
-
+    "discord()",
+    "discord({ adapter: true })",
+    "discord({ adapter: (true) })",
+    "discord({ adapter: { userName: \"Bot\" } })",
+    "discord({ adapter: { applicationId: \"app-id\" } })",
+    "discord({ adapter: createDiscordAdapter(credentials) })",
+  ])("keeps the Discord Env optional for %s, so a Channel without a token is off", async (factory) => {
+    const root = await app({ "server/channels/discord.ts": gatewayChannel.replace("discord()", factory) })
     expect(discoverAgentChannelEnv({ rootDir: root }).discord).toMatchObject({
-      applicationId: { required: applicationId },
-      botToken: { required: botToken },
+      applicationId: { required: false },
+      botToken: { required: false },
+      publicKey: { required: false },
     })
   })
 

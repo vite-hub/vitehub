@@ -31,3 +31,23 @@ it("does not reparse unchanged Workspace metadata", async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it("returns the same frozen metadata object until the key is written again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-metadata-frozen-"))
+  try {
+    const store = createLocalWorkspaceStore(root)
+    await store.setMeta!("key", { items: { a: { digest: "one" } } })
+    const first = await store.getMeta!("key")
+    expect(await store.getMeta!("key")).toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(Object.isFrozen((first as { items: { a: object } }).items.a)).toBe(true)
+    await store.setMeta!("key", { items: { a: { digest: "two" } } })
+    const next = await store.getMeta!("key")
+    expect(next).not.toBe(first)
+    expect(next).toEqual({ items: { a: { digest: "two" } } })
+    expect(first).toEqual({ items: { a: { digest: "one" } } })
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -88,6 +88,12 @@ pnpm vitehub env check [--stage <name>] [--json]
 
 Both load the Vite config in the stage mode, with `.env.<stage>` files, and process values win. They list each declared variable with status, source, and required and secret flags. `--json` also lists the host variable `names` of each env declaration, in read order. `env check` exits with status `1` when Server Env would fail to load, so it can gate CI or deploys.
 
+`env example` writes `.env.example` from the same declarations: one empty assignment per env-backed value, under the name that Server Env reads first, with its description and `@required` or `@optional` and `@sensitive` markers. It never writes a value or a default. With `--check`, it writes nothing and exits with status `1` when `.env.example` lacks a declared variable. It also lists the variables that the file assigns and no declaration reads.
+
+```bash [Terminal]
+pnpm vitehub env example [--check] [--stage <name>] [--json]
+```
+
 ## Check and push host env
 
 ::copy-prompt

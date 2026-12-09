@@ -173,7 +173,7 @@ A migrations folder has the layout of Drizzle Kit 0.x, flat `.sql` files and `me
 
 A pending migration drops a table, column, or schema, deletes every row of a table, or rebuilds a SQLite table without one of its columns. A table that an earlier pending migration created or dropped does not count, because it has no old rows. For PostgreSQL, a table name without a schema counts until the run drops or renames that table, or runs a statement that can change the search path (`SET`, `RESET`, `SELECT`, `DO`, `CALL`, a schema statement, or `CREATE TEMP TABLE`). `TRUNCATE` needs `ONLY` on every target without `CASCADE`. After a SQLite temporary table is created, later losses stay in the check, because unqualified names can switch between temporary and permanent tables. `error.why` names each migration and statement.
 
-Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`. With `migrateOnStart`, the server throws this at startup and handles no requests. Back up the data and set `migrateOnStart: { allowDataLoss: true }` to accept the loss, or start the built server once with `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1`.
+Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`. With `migrateOnStart`, the server throws this at startup and handles no requests. Back up the data and set `migrateOnStart: { allowDataLoss: ["<migration folder>"] }` to accept the loss of the migrations that you name, or `allowDataLoss: true` to accept every pending migration. To accept it for one start of the built server, set `VITEHUB_DATABASE_ALLOW_DATA_LOSS` to a comma-separated list of migration folder names, or to `1` for every migration.
 
 ### DATABASE_MIGRATION_FAILED
 
@@ -195,7 +195,7 @@ When a pending file starts with `-- vitehub:no-transaction`, the run commits the
 
 ### DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED
 
-`migrateOnDeploy` puts `wrangler d1 migrations apply` before `wrangler deploy`, so it works only for a Cloudflare build where each Database has a D1 binding. The build fails for another host, a Database on D1 over HTTP or Postgres, a Nitro deploy command that is not a shell command, or a Nuxt build that learns its Cloudflare preset after the Database module configures Nitro. Build with the Cloudflare host and a D1 binding for each Database, or remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
+`migrateOnDeploy` puts `wrangler d1 migrations apply` before `wrangler deploy` for D1 bindings, and applies Postgres migrations after a deploy build on Cloudflare and Vercel. The build fails for another host, a Database on D1 over HTTP or PGlite, a SQLite Database on Vercel, a Nitro deploy command that is not a shell command, or a Nuxt build that learns its Cloudflare preset after the Database module configures Nitro. Build with the Cloudflare or Vercel host, or remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
 ## Export errors
 

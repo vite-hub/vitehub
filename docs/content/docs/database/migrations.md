@@ -180,10 +180,23 @@ export default defineConfig({
 
 The build bundles the migrations, and a Nitro plugin applies them before the server listens. Prerendering skips them. SQLite and Postgres use `__drizzle_migrations`. SQLite uses one transaction per database. Postgres does too unless a pending [migration marked `-- vitehub:no-transaction`](#run-a-postgres-migration-outside-a-transaction) splits the run into separate transactions. D1 over HTTP uses `d1_migrations` and `d1-migrations.json`, so commit it. A row with no folder fails with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`.
 
-A failure stops the server before it listens. On SQLite, or Postgres with no pending marked file, a failed transaction rolls back all pending migrations for that database. On Postgres with a pending marked file, previously committed batches and statements stay applied. On D1 over HTTP, use one migration owner per ledger. If a request fails, earlier requests and their rows stay applied. Data loss stops startup with `DATABASE_MIGRATION_DATA_LOSS`. Back up, then set `migrateOnStart: { allowDataLoss: true }`, or allow one start:
+A failure stops the server before it listens. On SQLite, or Postgres with no pending marked file, a failed transaction rolls back all pending migrations for that database. On Postgres with a pending marked file, previously committed batches and statements stay applied. On D1 over HTTP, use one migration owner per ledger. If a request fails, earlier requests and their rows stay applied. Data loss stops startup with `DATABASE_MIGRATION_DATA_LOSS`. Back up, then name the migrations that you reviewed, so any other migration that loses data still stops the server:
+
+```ts
+import type { DatabaseOptions } from '@vite-hub/database'
+
+const database = {
+  migrateOnStart: { allowDataLoss: ['20261204100915_drop_admin_plugin_columns'] },
+} satisfies DatabaseOptions
+```
+
+If more than one Database ships the same folder name, a bare name approves none of them. Use `databaseName:folderName` to approve one, for example `default:20261204100915_drop_admin_plugin_columns`.
+If colons in names make the qualified name ambiguous, it approves none of the matching migrations. Rename the Database or migration folder to remove the ambiguity.
+
+`allowDataLoss: true` allows every pending migration. At run time, `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds to the list. It takes the same names, separated by commas, or `1` to allow every migration for that start:
 
 ```bash
-docker run -e VITEHUB_DATABASE_ALLOW_DATA_LOSS=1 my-app
+docker run -e VITEHUB_DATABASE_ALLOW_DATA_LOSS=20261204100915_drop_admin_plugin_columns my-app
 ```
 
 Remove the variable after that start, so a later data loss stops the server again.
@@ -286,10 +299,22 @@ npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && 
 - `vitehub deploy` runs this shape only, never prompts, and stops if a migration fails. Without the option, it stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending).
 - `nitro deploy --prebuilt` and [Workers Builds](/docs/frameworks-hosts/cloudflare#workers-builds) ignore `nitro.json`. Put the migrate steps first yourself.
 - Wrangler records files in `d1_migrations`, which `migrate` reads too.
-- Old code serves the new tables until the deploy ends, so keep migrations backward compatible.
 - A declined Wrangler prompt exits with success, so a chained deploy still runs.
 - `--preview` and `--temporary` skip migrations.
-- Other hosts, D1 over HTTP, and Postgres fail with `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED`. `vitehub deploy` rejects a custom `nitro.commands.deploy` that does not match the generated shape.
+- D1 over HTTP fails with `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED`. `vitehub deploy` rejects a custom `nitro.commands.deploy` that does not match the generated shape.
+
+### Postgres on Cloudflare and Vercel
+
+With `migrateOnDeploy: true`, a deploy build applies the pending Postgres migrations after it compiles, before the host gets the code. It uses the migrator and the lock of `vitehub database migrate`. A deploy build is:
+
+- the build of `vitehub deploy`. It sets `VITEHUB_MIGRATE_ON_DEPLOY=1`. For `--preview` and `--temporary`, it sets `0` to skip migrations even in a Vercel production job.
+- a Vercel build with `VERCEL_ENV=production`. Preview builds apply none.
+
+The migration URL is `connection.url` or the PG* variables of the build environment, as for `vitehub database migrate`. A Worker reads Postgres through Hyperdrive, so give the build a direct URL. Without one, the build stops with [`DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING`](/docs/database/diagnostics/database_migrate_on_deploy_url_missing) before any migration. A failed migration stops the build with `DATABASE_MIGRATION_FAILED`, so nothing deploys. Set `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1` to accept a migration that loses data.
+
+Other builds apply none. For Workers Builds or `vitehub deploy --no-build`, run `vitehub database migrate` before the deploy.
+
+For D1 and Postgres, old code serves the new tables until the deploy ends. Keep migrations backward compatible.
 
 To fill a migrated database with starting rows, read [Seed data](/docs/database/manage-data#seed-data).
 
@@ -320,6 +345,6 @@ pnpm vitehub database migrations --url https://app.example.com
 ```
 
 - It reads the migrations table of the database that the running app uses, such as `d1_migrations` or `__drizzle_migrations`. It creates and changes nothing.
-- A pending migration lists the data loss that `migrate` or `migrateOnStart` would refuse, with the same check. `allowDataLoss` tells you whether the app allows it.
+- A pending migration lists detected `dataLoss` whether or not you approved it. `allowDataLoss` is `true` only for blanket approval; it does not report approvals for individual migrations.
 - The build ships the migrations, so the app needs no migrations folder at run time. A build for a hosted provider ships the migration names and findings, and leaves out the D1 SQL text that only applying needs.
 - The result is only as new as the deployed build. A migration file that you added after the last deploy is not listed.
