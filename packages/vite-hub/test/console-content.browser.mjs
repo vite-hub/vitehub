@@ -223,6 +223,27 @@ test("Content hydrates Rich without changing stored Markdown", { timeout: 120_00
   }
 });
 
+test("The link input names internal paths and saves one", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.locator(".tiptap").waitFor();
+    await page.locator(".tiptap p").first().click({ clickCount: 3 });
+    await page.getByRole("button", { name: "Link", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Link URL", exact: true });
+    assert.equal(await input.getAttribute("placeholder"), "Paste a link, or /about");
+    await input.fill("/about");
+    await page.getByRole("button", { name: "Apply link", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.tiptap a[href="/about"]'));
+    await page.waitForFunction(() => document.body.innerText.includes("Changed"));
+    assert.match(controls.saves.at(-1).body, /\]\(\/about\)/);
+  } finally {
+    await browser.close();
+  }
+});
+
 test(
   "Sidebar counts follow local publishing and a document restored by another tab",
   { timeout: 120_000 },
@@ -855,4 +876,76 @@ test("A Markdown field commits before a save shortcut or route leave", { timeout
     await page.waitForURL(/\/content\/en$/);
     assert.equal(controls.saves.at(-1)?.data.hours, "Open daily until noon\n");
   });
+});
+
+test("Short fields that follow each other share a row when the form is wide", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const shipping = ["Shipping to continental United States", "Shipping to continental United Kingdom"];
+  const fields = {
+    properties: {
+      date: { type: "string", format: "date" },
+      summary: { type: "string", maxLength: 500 },
+      featured: { type: "boolean" },
+      accent: { type: "string", "x-vitehub-color": true },
+      publishedAt: { type: "string", format: "date-time" },
+      category: { type: "string", enum: ["guide", "release", ...shipping] },
+      stage: { type: "string", enum: ["draft", "in-review", "archived"], default: "draft" },
+      price: { type: "number" },
+    },
+    data: {
+      date: "2026-07-01",
+      summary: "Warm days and afternoon rain.",
+      accent: "#1e90ff",
+      publishedAt: "2026-07-01T09:30:00.000Z",
+      category: shipping[0],
+      stage: "in-review",
+      price: 12,
+    },
+  };
+  const names = ["description", "date", "summary", "featured", "accent", "publishedAt", "category", "stage", "price"];
+  const pairs = [["description", "date"], ["featured", "accent"], ["publishedAt", "category"]];
+  try {
+    for (const width of [1280, 1024, 390]) {
+      const { page } = await openSchemaFields(browser, { ...fields, width });
+      const layout = await page.locator("[role='group'][aria-label='Properties']").evaluate((form, names) => ({
+        form: form.getBoundingClientRect().width,
+        order: [...form.querySelectorAll("[data-vitehub-field]")].map((row) => row.dataset.vitehubField),
+        rows: Object.fromEntries(names.map((name) => {
+          const row = form.querySelector(`[data-vitehub-field='field-${name}']`);
+          const box = row.getBoundingClientRect();
+          const right = Math.max(...[...row.querySelectorAll("*")].map((child) => child.getBoundingClientRect()).filter((child) => child.width).map((child) => child.right));
+          return [name, { left: box.left, overflow: right - box.right, top: box.top, width: box.width }];
+        })),
+      }), names);
+      const { form, rows } = layout;
+      assert.deepEqual(layout.order, names.map((name) => `field-${name}`), "the rows follow the field order");
+      for (const name of names) assert.ok(rows[name].overflow <= 0.5, `${name} at ${width}px overflows its row by ${rows[name].overflow}px`);
+      const full = (name) => assert.ok(rows[name].width >= form - 1, `${name} at ${width}px is ${rows[name].width}px of ${form}px`);
+      for (const name of ["summary", "stage", "price"]) full(name);
+      if (width === 1280) assert.ok(form >= 672, `the form is ${form}px at 1280px`);
+      if (form >= 672) {
+        for (const [first, second] of pairs) {
+          assert.equal(rows[second].top, rows[first].top, `${first} and ${second} share a row at ${width}px`);
+          assert.ok(rows[second].left >= rows[first].left + rows[first].width, `${second} sits after ${first}`);
+        }
+        await page.locator("#field-description").focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await page.evaluate(() => document.activeElement.closest("[data-vitehub-field]")?.dataset.vitehubField), "field-date");
+        const category = page.locator("#field-category");
+        await category.click();
+        for (const name of shipping) {
+          const label = page.getByRole("option", { name, exact: true }).locator("[data-console='select-item-label']");
+          assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth), `${name} fits in the open menu`);
+        }
+        await page.getByRole("option", { name: shipping[1], exact: true }).click();
+        assert.match(await category.innerText(), /United Kingdom/);
+      } else {
+        for (const name of names) full(name);
+        assert.ok(rows.date.top > rows.description.top, `the fields stack in one column at ${width}px`);
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
 });
