@@ -15,6 +15,7 @@ const props = defineProps<{
   icon: string;
   label: string;
   missing?: boolean;
+  wide?: boolean;
 }>();
 
 const fieldPeople = inject<ComputedRef<Record<string, ConsoleLivePerson[]>> | undefined>("vitehubFieldPeople", undefined);
@@ -23,7 +24,8 @@ const people = computed(() => (props.control ? fieldPeople?.value[props.control]
 
 <template>
   <div
-    class="grid min-h-8 grid-cols-1 items-start gap-x-1 pb-2 sm:pb-0 sm:grid-cols-[minmax(0,var(--vh-property-label))_minmax(0,1fr)]"
+    class="grid min-h-8 grid-cols-1 items-start gap-x-1 pb-2 sm:pb-0"
+    :class="wide ? '' : 'sm:grid-cols-[minmax(0,var(--vh-property-label))_minmax(0,1fr)]'"
     :style="{ '--vh-property-label': `calc(10rem - ${depth ?? 0} * 1.5rem)` }"
     :data-vitehub-field="control"
   >

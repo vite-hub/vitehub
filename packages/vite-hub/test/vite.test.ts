@@ -819,6 +819,7 @@ describe("vitehub", () => {
       "vite-hub/result-error",
       "vite-hub/evlog-bridge",
       "vite-hub/request-policy",
+      "vite-hub/cloudflare-worker-env",
       "vite-hub/env-start-check",
       "vite-hub/stale-chunk-reload",
       "vite-hub/setup-dev",

@@ -1,10 +1,11 @@
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
-import { cdpBrowserCapabilities } from "../internal/capabilities.ts"
+import { cdpBrowserCapabilities, cdpRequestCheckBrowserCapabilities } from "../internal/capabilities.ts"
 import { attachManagedCDP } from "../internal/connections.ts"
 import { withBrowserTimeout } from "../internal/timeout.ts"
 
@@ -20,6 +21,13 @@ export interface CDPBrowserOptions {
   url: string
   /** A bearer token for the Chromium. ViteHub sends it as `Authorization: Bearer` on the HTTP and WebSocket requests. */
   token?: string
+  /**
+   * Accepts `network: "public"` with checks of request URLs only. ViteHub did not start this browser, so it cannot
+   * check the connections that the browser opens: DNS rebinding, WebSockets, service workers, and new windows are not
+   * checked. Set it only when the network of the browser service has no route to private addresses. Without it,
+   * `network: "public"` returns `BROWSER_OPERATION_UNSUPPORTED`.
+   */
+  publicNetwork?: "requests"
 }
 
 function readUrl(value: unknown): URL {
@@ -58,14 +66,45 @@ async function readJson(response: Response, operation: string): Promise<Record<s
   return value
 }
 
-async function browserSocketUrlOnEndpointHost(base: URL, headers: Record<string, string> | undefined): Promise<string> {
+const hostCheckRejection = "Host header is specified and is not an IP address or localhost."
+
+async function readVersion(base: URL, headers: Record<string, string> | undefined): Promise<Record<string, unknown> | "host refused"> {
   const operation = "read the CDP version endpoint"
   const abort = new AbortController()
-  const version = await withBrowserTimeout(
-    fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).then(response => readJson(response, operation)),
+  return await withBrowserTimeout(
+    fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).then(async (response) => {
+      if (response.status === 500 && (await response.clone().text()).trim() === hostCheckRejection) return "host refused"
+      return await readJson(response, operation)
+    }),
     () => browserProviderError("cdp", operation),
     { onTimeout: error => abort.abort(error) },
   )
+}
+
+async function readVersionByAddress(endpoint: URL, headers: Record<string, string> | undefined): Promise<{ base: URL, version: Record<string, unknown> }> {
+  const operation = "read the CDP version endpoint"
+  const abort = new AbortController()
+  return await withBrowserTimeout(
+    (async () => {
+      const { lookup } = await import("node:dns/promises")
+      for (const { address, family } of await lookup(endpoint.hostname, { all: true })) {
+        const base = new URL(endpoint)
+        base.hostname = family === 6 ? `[${address}]` : address
+        const response = await fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).catch(() => undefined)
+        if (response) return { base, version: await readJson(response, operation) }
+      }
+      throw browserProviderError("cdp", operation)
+    })(),
+    () => browserProviderError("cdp", operation),
+    { onTimeout: error => abort.abort(error) },
+  )
+}
+
+async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<string, string> | undefined): Promise<string> {
+  const direct = await readVersion(endpoint, headers)
+  const { base, version } = direct === "host refused"
+    ? await readVersionByAddress(endpoint, headers)
+    : { base: endpoint, version: direct }
   const advertised = typeof version.webSocketDebuggerUrl === "string" && URL.canParse(version.webSocketDebuggerUrl)
     ? new URL(version.webSocketDebuggerUrl)
     : undefined
@@ -134,15 +173,19 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
   const base = readUrl(options?.url)
   const http = base.protocol === "http:" || base.protocol === "https:"
   const headers = readTokenHeaders(options.token)
+  if (options.publicNetwork !== undefined && options.publicNetwork !== "requests") {
+    throw browserErrorDiagnostics.BROWSER_CDP_PUBLIC_NETWORK_INVALID()
+  }
   let nextSession = 0
   return {
-    capabilities: cdpBrowserCapabilities,
+    capabilities: options.publicNetwork ? cdpRequestCheckBrowserCapabilities : cdpBrowserCapabilities,
     features: {
       liveHandoff: false,
     },
     isolation: "provider",
     name: "cdp",
     async open(openOptions = {}) {
+      if (openOptions.network === "public") throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", "Use a Browser Definition to install request checks on a remote browser.")
       if (openOptions.idleTimeoutMs !== undefined) {
         throw browserProviderError("cdp", "configure an idle timeout for a remote CDP browser")
       }

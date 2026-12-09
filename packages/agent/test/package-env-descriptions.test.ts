@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 
 import { aiGatewayEnv } from "@vite-hub/gateways"
 import { forgeEnv } from "@vite-hub/internal/forge"
-import { builtInChannelEnv } from "../src/channel-env.ts"
+import { builtInChannelEnv } from "@vite-hub/channels/server/internal"
 import { discoverAgentChannelEnv, discoverAgentGatewayEnv } from "../src/channel-env-discovery.ts"
 
 const tables = { channel: builtInChannelEnv, forge: forgeEnv, gateway: aiGatewayEnv }

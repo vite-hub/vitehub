@@ -45,6 +45,8 @@ interface QueuedPageOperation<TResult> {
   release(): void
 }
 
+const blockedNavigationErrors: ReadonlySet<string> = new Set(["net::ERR_BLOCKED_BY_CLIENT", "net::ERR_EMPTY_RESPONSE", "net::ERR_TUNNEL_CONNECTION_FAILED"])
+
 const namedKeyMetadata: Record<string, { code: string, virtualKeyCode: number }> = {
   ArrowDown: { code: "ArrowDown", virtualKeyCode: 40 },
   ArrowLeft: { code: "ArrowLeft", virtualKeyCode: 37 },
@@ -391,6 +393,9 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       invalidatePage(error)
       pageStopped.abort(error)
     }), "intercept the requests of the browser page")
+    client.onNetworkBlocked?.((block) => {
+      lastBlocked = block
+    })
     assertPageUsable()
   }
 
@@ -643,6 +648,11 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     async goto(url, options = {}) {
       assertPageUsable()
       const timeoutMs = timeoutOf(options)
+      const { waitUntil = "load" } = options
+      if (waitUntil !== "load" && waitUntil !== "networkidle") {
+        throw browserErrorDiagnostics.BROWSER_GOTO_OPTIONS_INVALID({ reason: `\`waitUntil\` must be "load" or "networkidle", not ${JSON.stringify(waitUntil)}.` })
+      }
+      const lifecycleEvents = waitUntil === "networkidle" ? ["load", "networkIdle"] : ["load"]
       const operation = `navigate to ${JSON.stringify(url)}`
       let expired = false
       let started = false
@@ -653,7 +663,8 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
         assertPageUsable()
         started = true
         let navigationLoaderId: string | undefined
-        const loadedLoaderIds = new Set<string>()
+        const seen = new Map<string, Set<string>>()
+        const reached = (loaderId: string) => lifecycleEvents.every(name => seen.get(loaderId)?.has(name))
         let resolveLoad = () => {}
         let rejectLoad: ((error: unknown) => void) | undefined
         let waitingForLoad = false
@@ -666,9 +677,10 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
         }
         const stopLoad = client.on("Page.lifecycleEvent", (params, eventSessionId) => {
           const event = params as { loaderId?: unknown, name?: unknown }
-          if (eventSessionId !== sessionId || event.name !== "load" || typeof event.loaderId !== "string") return
-          loadedLoaderIds.add(event.loaderId)
-          if (event.loaderId === navigationLoaderId) resolveLoad()
+          if (eventSessionId !== sessionId || typeof event.name !== "string" || !lifecycleEvents.includes(event.name) || typeof event.loaderId !== "string") return
+          const names = seen.get(event.loaderId) ?? new Set()
+          seen.set(event.loaderId, names.add(event.name))
+          if (event.loaderId === navigationLoaderId && reached(event.loaderId)) resolveLoad()
         })
         signal.addEventListener("abort", abortLoad, { once: true })
         try {
@@ -679,11 +691,11 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           }
           const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(signal, "Page.navigate", { url })
           if (navigation.errorText) {
-            if (lastBlocked && navigation.errorText === "net::ERR_BLOCKED_BY_CLIENT") throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
+            if (lastBlocked && blockedNavigationErrors.has(navigation.errorText)) throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId
-          if (navigationLoaderId && !loadedLoaderIds.has(navigationLoaderId)) {
+          if (navigationLoaderId && !reached(navigationLoaderId)) {
             if (signal.aborted) throw signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
             waitingForLoad = true
             try {
