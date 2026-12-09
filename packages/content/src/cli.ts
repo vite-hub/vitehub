@@ -476,12 +476,16 @@ function renameKey(document: { collection: string, id: string, locale?: string |
   return JSON.stringify([document.collection, document.locale ?? null, document.id])
 }
 
+function referenceLabel(document: { collection: string, id: string, locale?: string }): string {
+  return `${document.collection}/${document.id}${document.locale === undefined ? "" : ` (${document.locale})`}`
+}
+
 function renamedOldIds<TDocument extends { collection: string, locale?: string | undefined, renamedFrom?: string | undefined }>(documents: readonly TDocument[]): Set<string> {
   return new Set(documents.flatMap(document => document.renamedFrom === undefined ? [] : [renameKey({ ...document, id: document.renamedFrom })]))
 }
 
 function writeStatus(result: ContentDevStatusResult, context: ContentCliContext): void {
-  if (!result.documents.length) {
+  if (!result.documents.length && !result.warnings?.length) {
     context.stderr.write("No documents.\n")
     return
   }
@@ -489,11 +493,12 @@ function writeStatus(result: ContentDevStatusResult, context: ContentCliContext)
   const documents = result.documents.filter(document => !moved.has(renameKey(document)))
   const stateOf = (document: ContentDocumentStatus) => document.renamedFrom === undefined ? document.state : "rename"
   const width = Math.max(...documents.map(document => stateOf(document).length))
-  context.stdout.write(`${documents.map((document) => {
+  if (documents.length) context.stdout.write(`${documents.map((document) => {
     const notes = statusNotes(document)
     const from = document.renamedFrom === undefined ? "" : `${document.collection}/${document.renamedFrom} to `
     return `${stateOf(document).padEnd(width)}  ${from}${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
   }).join("\n")}\n`)
+  for (const warning of result.warnings ?? []) context.stdout.write(`warning  ${referenceLabel(warning)}  ${warning.field}: ${warning.target.collection}/${warning.target.id} does not exist on draft\n`)
 }
 
 function writeList(result: ContentDevListResult, context: ContentCliContext): void {
@@ -537,7 +542,7 @@ function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext)
   const width = Math.max(0, ...result.fields.map(field => field.name.length))
   const typeWidth = Math.max(0, ...result.fields.map(field => field.type.length))
   const lines = result.fields.map((field) => {
-    const notes = [field.required ? "required" : "optional", ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
+    const notes = [field.required ? "required" : "optional", ...(field.references ? [`references ${field.references}`] : []), ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
     return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
   })
   lines.push(
@@ -700,13 +705,16 @@ function shortDigest(digest: string | null | undefined): string {
 
 function changeLines(documents: ContentDevPublishResult["documents"]): string {
   const moved = renamedOldIds(documents)
+  const deletions = new Map(documents.filter(document => document.change === "delete").map(document => [renameKey(document), document]))
   return documents.filter(document => !moved.has(renameKey(document))).map((document) => {
     const locale = document.locale === undefined ? "" : ` (${document.locale})`
     const line = document.renamedFrom === undefined
       ? `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
       : `  rename  ${document.collection}/${document.renamedFrom} to ${document.collection}/${document.id}`
     if (document.digest === undefined) return line + locale
-    return `${line}${locale}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}`
+    const uses = document.renamedFrom === undefined ? document.usedIn : deletions.get(renameKey({ ...document, id: document.renamedFrom }))?.usedIn
+    const usedIn = uses?.length ? `  (still used by ${[...new Set(uses.map(referenceLabel))].join(", ")})` : ""
+    return `${line}${locale}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}${usedIn}`
   }).join("\n")
 }
 
