@@ -81,6 +81,7 @@ export type {
   BrowserLocatorWaitOptions,
   BrowserPage,
   BrowserPageGotoOptions,
+  BrowserPageWaitOptions,
   BrowserScrapeResult,
   BrowserSnapshot,
   BrowserPageOptions,

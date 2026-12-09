@@ -62,7 +62,7 @@ If the browser cannot intercept a child target, such as a dedicated worker in Ch
 Run browser automation only from trusted server code. A session can see logged-in pages, cookies, screenshots, network responses, and private UI.
 
 > [!WARNING]
-> When a request gives the URL, checking only the first URL is not enough. Set [`network: 'public'`](#network-policy). On local Chromium it checks every connection. On the other drivers it checks request URLs only, so limit network access at the provider for what it does not cover. Treat the page as untrusted input.
+> When a request gives the URL, checking only the first URL is not enough. Set [`network: 'public'`](#network-policy). On local Chromium it checks every connection. On drivers that support request checks only, limit network access at the provider for what the checks do not cover. Treat the page as untrusted input.
 
 Do not log provider session ids, CDP endpoints, cookies, authorization headers, or raw handoff refs. Screenshots and downloads are user data: apply your artifact storage, retention, and approval rules.
 

@@ -500,8 +500,10 @@ export interface BlobStorage {
   resumeMultipartUpload(pathname: string, uploadId: string): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
   sign(pathname: string, options: BlobSignOptions): Promise<Result<BlobSignedRequest, BlobErrorCode>>
   /**
-   * The public URL of an object, or `null` when the store has none: `fs`, Netlify Blobs, an R2 binding, and a private
-   * Vercel Blob store have no public URL. Use `sign()` or `serve()` for those. It does not check that the object exists.
+   * The URL of an object, or `null` when it has none. A store with a public URL returns it. Another store that
+   * `blob.serve` serves, such as `fs`, Netlify Blobs, an R2 binding, or a private Vercel Blob store, returns its served
+   * URL: absolute with `serve.publicBaseUrl`, and otherwise the route path including the Nitro `baseURL`. A store that
+   * is not served returns `null`: use `sign()` for it. It does not check that the object exists.
    */
   url(pathname: string): Promise<Result<string | null, BlobErrorCode>>
   /**
