@@ -6,7 +6,7 @@ import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { forms } from "../src/capabilities/forms.ts"
-import { slack } from "../src/channels.ts"
+import { slack } from "@vite-hub/channels/adapters"
 import { defineAgent, runAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 

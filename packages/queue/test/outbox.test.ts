@@ -166,6 +166,16 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
     }
     expect(await useQueueOutbox().list()).toEqual([undefined, []])
   })
+
+  it("rejects custom dedupe windows before saving to the outbox", async () => {
+    const options = { dedupeFor: "1h", idempotencyKey: "audit" } as const
+    await db.transaction(async (tx) => {
+      expect(await audit.send({}, { ...options, transaction: tx })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    })
+    expect(await audit.stage({}, options)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+    expect(send).not.toHaveBeenCalled()
+  })
 })
 
 describe("without a Default Database", () => {

@@ -3,11 +3,11 @@ import { aiGatewayLanguageModel } from "@vite-hub/gateways/internal"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { readHostEnv } from "./builtin-env.ts"
+import { readHostEnv } from "@vite-hub/channels/server/internal"
 
 import type { AiGatewayLanguageModelRoute } from "@vite-hub/gateways/internal"
 import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"
-import type { BuiltInEnvContext } from "./builtin-env.ts"
+import type { BuiltInEnvContext } from "@vite-hub/channels/server/internal"
 
 declare global {
   interface ImportMeta {

@@ -23,3 +23,10 @@ describe("db.batch()", () => {
     expectTypeOf(names).toEqualTypeOf<Array<{ name: string }>>()
   })
 })
+
+describe("db.$query()", () => {
+  it("is a Postgres method", () => {
+    // @ts-expect-error SQLite, libSQL, and D1 run raw SQL with `db.run()` and `db.all()`.
+    void db.$query
+  })
+})

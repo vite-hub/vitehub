@@ -94,7 +94,7 @@ describe("agent channels", () => {
   })
 
   it("creates and updates one GitHub Agent activity comment with session history", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let stored: { body: string, id: number } | undefined
     const deleteStored = () => { stored = undefined }
     let failNextCommentsGet = false
@@ -241,7 +241,7 @@ describe("agent channels", () => {
   })
 
   it("starts each GitHub activity request deadline after its target queue", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let release!: () => void
     let entered!: () => void
     const blocked = new Promise<void>(resolve => { release = resolve })
@@ -286,7 +286,7 @@ describe("agent channels", () => {
   })
 
   it.each(["App", "resolver", "separate resolver"] as const)("serializes GitHub %s activity even when authentication mints different tokens", async credentialKind => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     let release!: () => void
     let entered!: () => void
@@ -337,7 +337,7 @@ describe("agent channels", () => {
   })
 
   it.each(["credentials", "comment lookup"])("releases the PR queue when independent %s ignore cancellation", async phase => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let release!: () => void, entered!: () => void
     const barrier = new Promise<void>(resolve => { release = resolve })
     const started = new Promise<void>(resolve => { entered = resolve })
@@ -382,7 +382,7 @@ describe("agent channels", () => {
   })
 
   it.each(["POST", "PATCH"])("retains target ownership until a non-cancelling %s settles", async method => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let release!: () => void, entered!: () => void
     const barrier = new Promise<void>(resolve => { release = resolve })
     const started = new Promise<void>(resolve => { entered = resolve })
@@ -422,7 +422,7 @@ describe("agent channels", () => {
   })
 
   it.each([undefined, "A worker will resume this review."])("renders one queued status with linked history and summary %s", async summary => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let storedBody = ""
     const channel = github({ activity: true, app: {
       token: "queued-history-token",
@@ -462,7 +462,7 @@ describe("agent channels", () => {
   })
 
   it("creates queued GitHub activity when a pull request opens", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let storedBody = ""
     let releaseIdentity: (() => void) | undefined
     let identityBlocked = true
@@ -545,7 +545,7 @@ describe("agent channels", () => {
   })
 
   it("does not post activity for a pull request opening when reconciliation excludes opened", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       activity: true,
       pullRequest: {
@@ -576,7 +576,7 @@ describe("agent channels", () => {
   })
 
   it("resolves GitHub App activity ownership with app JWT metadata", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -622,7 +622,7 @@ describe("agent channels", () => {
   })
 
   it("does not reuse owned replies that only quote the activity marker", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const methods: string[] = []
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
@@ -660,7 +660,7 @@ describe("agent channels", () => {
   })
 
   it("orders GitHub activity separately for each authenticated identity", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const posts: string[] = []
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
@@ -697,7 +697,7 @@ describe("agent channels", () => {
   })
 
   it("orders GitHub activity before resolving authenticated identity", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let storedBody = ""
     let identityCalls = 0
     let releaseFirstIdentity!: () => void
@@ -757,7 +757,7 @@ describe("agent channels", () => {
   })
 
   it("reuses GitHub Actions bot activity for the built-in Actions token", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -798,7 +798,7 @@ describe("agent channels", () => {
   })
 
   it("uses the GitHub Actions bot when the user response has no login", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
       if (url.pathname === "/user") return Response.json({})
@@ -833,7 +833,7 @@ describe("agent channels", () => {
   })
 
   it("does not treat a user token as the GitHub Actions bot", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const fetcher = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
       if (url.pathname === "/user") return Response.json({ message: "Forbidden" }, { status: 403 })
@@ -864,7 +864,7 @@ describe("agent channels", () => {
   })
 
   it("finds an owned activity comment beyond the first restart lookup page", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
       if (url.pathname === "/user") return Response.json({ login: "vitehub-bot" })
@@ -910,7 +910,7 @@ describe("agent channels", () => {
   })
 
   it("bounds the complete serialized GitHub activity comment", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     let storedBody = ""
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
@@ -973,7 +973,7 @@ describe("agent channels", () => {
   })
 
   it("uses normalized finish context text for default GitHub PR replies", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: true })
     const trigger = channel.triggers?.dev
     if (!trigger) throw new Error("Missing GitHub dev trigger.")
@@ -1065,7 +1065,7 @@ describe("agent channels", () => {
   })
 
   it("configures pull request workspaces with repository, root, custom, and disabled policies", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const pullRequestContext = {
       pullRequest: {
         apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
@@ -1127,233 +1127,11 @@ describe("agent channels", () => {
   })
 
   it("rejects pull request workspace mounts outside the Workspace", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     expect(() => github({ pullRequest: { workspace: { mount: "../portal" } } }))
       .toThrow("workspace mount must stay inside the Workspace")
     expect(() => github({ pullRequest: { workspace: { mount: "C:\\portal" } } }))
       .toThrow("workspace mount must stay inside the Workspace")
-  })
-
-  it("creates Discord adapters from provider defaults", async () => {
-    vi.resetModules()
-    const createDiscordAdapter = vi.fn(() => ({ name: "discord" }))
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    try {
-      const { discord } = await import("../src/channels.ts")
-      const channel = discord({
-        adapter: {
-          applicationId: "app-id",
-          botToken: { unseal: () => "bot-token" },
-          mentionRoleIds: ["role-1"],
-          publicKey: { unseal: () => "public-key" },
-          userName: "support",
-        },
-      })
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      await expect(channel.adapter({} as never)).resolves.toEqual({ name: "discord" })
-      expect(createDiscordAdapter).toHaveBeenCalledWith({
-        applicationId: "app-id",
-        botToken: "bot-token",
-        mentionRoleIds: ["role-1"],
-        publicKey: "public-key",
-        userName: "support",
-      })
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/discord")
-      vi.resetModules()
-    }
-  })
-
-  it("creates Telegram adapters and webhook verification from Telegram options", async () => {
-    vi.resetModules()
-    const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-    try {
-      const { telegram } = await import("../src/channels.ts")
-      const channel = telegram({
-        allowedUserIds: async () => ["123"],
-        botToken: () => ({ unseal: () => "bot-token" }),
-        mode: "webhook",
-        userName: "support",
-        webhookSecret: () => ({ unseal: () => "webhook-secret" }),
-      })
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-      await expect(channel.adapter({} as never)).resolves.toEqual({ name: "telegram" })
-      expect(createTelegramAdapter).toHaveBeenCalledWith({
-        allowedUserIds: ["123"],
-        botToken: "bot-token",
-        mode: "webhook",
-        secretToken: "webhook-secret",
-        userName: "support",
-      })
-
-      const webhooks = channel.webhooks
-      if (!webhooks || typeof webhooks !== "object" || Array.isArray(webhooks)) {
-        throw new Error("Expected Telegram webhook registration.")
-      }
-      expect(webhooks.secretHeader).toBe("x-telegram-bot-api-secret-token")
-      if (typeof webhooks.secret !== "function") throw new Error("Expected webhook secret resolver.")
-      await expect(Promise.resolve(webhooks.secret({} as never))).resolves.toBe("webhook-secret")
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/telegram")
-      vi.resetModules()
-    }
-  })
-
-  it("uses standard Telegram environment bindings when options are omitted", async () => {
-    vi.resetModules()
-    const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-    try {
-      const { telegram } = await import("../src/channels.ts")
-      const channel = telegram()
-      const context = {
-        cloudflare: {
-          env: {
-            TELEGRAM_BOT_TOKEN: "bot-token",
-            TELEGRAM_WEBHOOK_SECRET_TOKEN: "webhook-secret",
-          },
-        },
-      } as never
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-      await expect(channel.adapter(context)).resolves.toEqual({ name: "telegram" })
-      expect(createTelegramAdapter).toHaveBeenCalledWith({
-        botToken: "bot-token",
-        secretToken: "webhook-secret",
-      })
-
-      const webhooks = channel.webhooks
-      if (!webhooks || typeof webhooks !== "object" || Array.isArray(webhooks)) {
-        throw new Error("Expected Telegram webhook registration.")
-      }
-      if (typeof webhooks.secret !== "function") throw new Error("Expected webhook secret resolver.")
-      vi.stubGlobal("process", undefined)
-      await expect(Promise.resolve(webhooks.secret(context))).resolves.toBe("webhook-secret")
-      await expect(Promise.resolve(webhooks.secret({ cloudflare: { env: {} } } as never))).resolves.toBeUndefined()
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.doUnmock("@chat-adapter/telegram")
-      vi.resetModules()
-    }
-  })
-
-  it("prefers explicit Teams adapter options over Server Env", async () => {
-    vi.resetModules()
-    const createTeamsAdapter = vi.fn(() => ({ name: "teams" }))
-    vi.doMock("@chat-adapter/teams", () => ({ createTeamsAdapter }))
-    try {
-      const { teams } = await import("../src/channels.ts")
-      const channel = teams({ adapter: { appId: "option-app", appPassword: { unseal: () => "option-password" }, appType: "SingleTenant" } })
-      if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-      await channel.adapter({ cloudflare: { env: { TEAMS_APP_ID: "env-app", TEAMS_APP_TENANT_ID: "env-tenant" } } } as never)
-      expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "option-app", appPassword: "option-password", appTenantId: "env-tenant", appType: "SingleTenant" })
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/teams")
-      vi.resetModules()
-    }
-  })
-
-  it("keeps a Teams adapter factory as given", async () => {
-    const { teams } = await import("../src/channels.ts")
-    const factory = () => ({ name: "teams" }) as never
-    expect(teams({ adapter: factory }).adapter).toBe(factory)
-  })
-
-  it("uses polling Telegram channels without a webhook route", async () => {
-    const { telegram } = await import("../src/channels.ts")
-    expect(telegram({ mode: "polling" }).webhooks).toBe(false)
-  })
-
-  it("rejects ambiguous Telegram webhook configuration", async () => {
-    const { telegram } = await import("../src/channels.ts")
-    expect(() => telegram({
-      webhookSecret: "provider-secret",
-      webhooks: { secret: () => "route-secret" },
-    })).toThrow("accepts webhookSecret or webhooks, not both")
-  })
-
-  it("marks Discord adapters for long-content splitting without passing ViteHub options through", async () => {
-    vi.resetModules()
-    const adapter = { name: "discord" }
-    const createDiscordAdapter = vi.fn(() => adapter)
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    try {
-      const { discord } = await import("../src/channels.ts")
-      const channel = discord({
-        adapter: {
-          botToken: "bot-token",
-          longContent: { mode: "split" },
-        },
-      })
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      const resolved = await channel.adapter({} as never)
-      expect(resolved).toBe(adapter)
-      expect(createDiscordAdapter).toHaveBeenCalledWith({ botToken: "bot-token" })
-      expect(Reflect.get(resolved, Symbol.for("vitehub.discord.longContent.mode"))).toBe("split")
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/discord")
-      vi.resetModules()
-    }
-  })
-
-  it("adds Discord thread title support when a bot token is available", async () => {
-    vi.resetModules()
-    const adapter = { name: "discord" }
-    const createDiscordAdapter = vi.fn(() => adapter)
-    const fetch = vi.fn(async () => new Response("{}", { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-    try {
-      const { discord } = await import("../src/channels.ts")
-      const channel = discord({
-        adapter: {
-          apiUrl: "https://discord.test/api",
-          applicationId: "app-id",
-          botToken: { unseal: () => "bot-token" },
-          publicKey: "public-key",
-        },
-      })
-
-      if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      const resolved = await channel.adapter({} as never) as { setThreadTitle?: (threadId: string, title: string) => Promise<void> }
-      expect(resolved).toBe(adapter)
-      expect(typeof resolved.setThreadTitle === "function").toBe(true)
-
-      await resolved.setThreadTitle?.("discord:guild:channel:thread-1", "  New   Thread   Title  ")
-      const longTitle = `ERROR: ${"x".repeat(120)}`
-      await resolved.setThreadTitle?.("discord:guild:channel:thread-1", longTitle)
-
-      expect(fetch).toHaveBeenNthCalledWith(1, "https://discord.test/api/channels/thread-1", {
-        body: JSON.stringify({ name: "New Thread Title" }),
-        headers: {
-          Authorization: "Bot bot-token",
-          "Content-Type": "application/json",
-        },
-        method: "PATCH",
-      })
-      expect(fetch).toHaveBeenNthCalledWith(2, "https://discord.test/api/channels/thread-1", {
-        body: JSON.stringify({ name: longTitle.slice(0, 100) }),
-        headers: {
-          Authorization: "Bot bot-token",
-          "Content-Type": "application/json",
-        },
-        method: "PATCH",
-      })
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.doUnmock("@chat-adapter/discord")
-      vi.resetModules()
-    }
   })
 
   it("publishes explicit Workspace artifacts", async () => {
@@ -1485,7 +1263,7 @@ describe("agent channels", () => {
   })
 
   it("accepts GitHub issue_comment payloads without delivery facts", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       app: { fetch: async () => Response.json({}) },
       pullRequest: { reply: false },
@@ -1547,7 +1325,7 @@ describe("agent channels", () => {
     { ci: "report" as const, expected: ["- Do not wait for hosted CI. After you push, report the hosted checks that are still pending, then finish."], absent: "wait for hosted CI. Fix failures" },
     { ci: "wait" as const, expected: ["- After you push, wait for hosted CI. Fix failures until all checks pass."], absent: "Do not wait for hosted CI" },
   ])("tells PR runs how to treat hosted CI with ci: $ci", async ({ ci, expected, absent }) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       app: { fetch: async () => Response.json({}) },
       pullRequest: { ...(ci ? { ci } : {}), reply: false },
@@ -1569,7 +1347,7 @@ describe("agent channels", () => {
     { workspace: true as const, location: "The repository checkout is mounted at the workspace root." },
     { workspace: { mount: "repos/app" }, location: "The repository checkout is mounted at `repos/app/`; work inside that checkout." },
   ])("describes the configured PR checkout: $location", async ({ workspace, location }) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       app: { fetch: async () => Response.json({ head: { ref: "feature", sha: "head-sha" } }) },
       pullRequest: { workspace, reply: false },
@@ -1594,7 +1372,7 @@ describe("agent channels", () => {
   })
 
   it("keeps slash commands and adds explicit mention commands when reconciliation is enabled", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: { reconcile: { mentions: ["@agent"] }, reply: false } })
     const trigger = channel.triggers?.webhook
     if (!trigger) throw new Error("Missing GitHub webhook trigger.")
@@ -1659,7 +1437,7 @@ describe("agent channels", () => {
   })
 
   it("reconciles plain PR comments and review events through configured comment triggers", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: { reconcile: { comments: true }, reply: false } })
     const trigger = channel.triggers?.webhook
     if (!trigger) throw new Error("Missing GitHub webhook trigger.")
@@ -1748,7 +1526,7 @@ describe("agent channels", () => {
   })
 
   it("skips no-findings bot reviews and debounces a trigger's deliveries per PR", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const fetcher = vi.fn(async () => Response.json({ number: 42, title: "Improve app" }))
     const channel = github({
       app: { fetch: fetcher },
@@ -1805,7 +1583,7 @@ describe("agent channels", () => {
   })
 
   it.each([1, 4])("limits reconciled queue deliveries per PR to %i", async (limit) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { createLibsqlAgentState } = await import("../src/state/sqlite.ts")
     const queue = createLibsqlAgentState({ url: "file::memory:" })
     await queue.connect()
@@ -1863,7 +1641,7 @@ describe("agent channels", () => {
   }, 30_000)
 
   it("reconciles configured pull request lifecycle events with invocation ownership", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({ activity: true, pullRequest: { reconcile: { prompt: "Keep this pull request healthy." }, reply: false } })
     const trigger = channel.triggers?.webhook
     if (!trigger) throw new Error("Missing GitHub webhook trigger.")
@@ -1935,7 +1713,7 @@ describe("agent channels", () => {
   })
 
   it.each(["support", "team/support", ".", "\uD800", "A".repeat(512)])("links GitHub activity to the effective Agent identity %j", async (agentName) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       activity: { publicUrl: "https://agent.example.test" },
       pullRequest: { reconcile: { prompt: "Review this pull request." }, reply: false },
@@ -1964,7 +1742,7 @@ describe("agent channels", () => {
   }, 30_000)
 
   it("defaults GitHub activity links to vitehub({ publicUrl })", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { support: "https://agents.example.test" } })
     try {
       const invoke = async (agentName: string) => {
@@ -1993,7 +1771,7 @@ describe("agent channels", () => {
   })
 
   it.each(["Reviewer", "team/reviewer"])("uses the discovered public origin for an explicitly named Agent %j", async (agentName) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { support: "https://agents.example.test", [agentName]: "https://other.example.test" } })
     try {
       const channel = github({ activity: true, pullRequest: { reconcile: { prompt: "Review this pull request." }, reply: false } })
@@ -2019,7 +1797,7 @@ describe("agent channels", () => {
   })
 
   it("fetches public pull request head metadata without a token", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const tokenKeys = ["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"] as const
     const previousTokens = Object.fromEntries(tokenKeys.map(key => [key, process.env[key]]))
     tokenKeys.forEach(key => delete process.env[key])
@@ -2063,7 +1841,7 @@ describe("agent channels", () => {
   })
 
   it("fails a pull request Workspace delivery with the cause when its metadata does not load", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const pullRequest = {
       base: { ref: "main", repo: { full_name: "acme/app" }, sha: "base-sha" },
       head: { ref: "feature", repo: { full_name: "acme/app" }, sha: "head-sha" },
@@ -2109,7 +1887,7 @@ describe("agent channels", () => {
     { apiBaseUrl: undefined, webhookBaseUrl: "https://github.enterprise.test/api/v3" },
     { apiBaseUrl: "https://api.github.test", webhookBaseUrl: "https://github.enterprise.test/api/v3" },
   ])("uses token fallback to fetch GitHub PR metadata ($apiBaseUrl, $webhookBaseUrl)", async ({ apiBaseUrl, webhookBaseUrl }) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const previousToken = process.env.VITEHUB_GITHUB_TOKEN
     process.env.VITEHUB_GITHUB_TOKEN = "metadata-token"
     try {
@@ -2174,7 +1952,7 @@ describe("agent channels", () => {
   })
 
   it("filters issue comment and pull request deliveries before invocation", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const seen: unknown[] = []
     const channel = github({ app: { fetch: vi.fn(async () => Response.json({ draft: false, base: { ref: "main" }, head: { ref: "feature", repo: { full_name: "contributor/app" } } })) }, pullRequest: {
       filter: { repository: { allow: ["acme/app"] }, author: { deny: ["blocked"] }, labels: { allow: ["review"] } },
@@ -2193,7 +1971,7 @@ describe("agent channels", () => {
   })
 
   it.each(["issue_comment", "pull_request"])("hydrates PR-only filters for %s deliveries", async (event) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const pr = { draft: false, base: { ref: "main" }, head: { ref: "feature", repo: { full_name: "contributor/app" } } }
     const fetcher = vi.fn(async () => Response.json(pr))
     const when = vi.fn(async () => false)
@@ -2215,7 +1993,7 @@ describe("agent channels", () => {
   })
 
   it.each(["token", "http", "network"])("handles unavailable filter metadata after %s failure", async (failure) => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const fetcher = vi.fn(async () => {
       if (failure === "network") throw new Error("Network unavailable")
       return Response.json({ message: "Forbidden" }, { status: 403 })
@@ -2248,7 +2026,7 @@ describe("agent channels", () => {
   })
 
   it("marks disabled pull request workspaces in invocation context", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       app: {
         fetch: (async () => Response.json({
@@ -2279,7 +2057,7 @@ describe("agent channels", () => {
   })
 
   it("invokes GitHub PR dev trigger from context and raw payload", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: true })
     const trigger = channel.triggers?.dev
     if (!trigger) throw new Error("Missing GitHub dev trigger.")
@@ -2516,7 +2294,8 @@ describe("agent channels", () => {
   })
 
   it("captures rewritten image references in GitHub PR reviews and updates", async () => {
-    const { github, messageChannelDeliveredReplyBody } = await import("../src/channels.ts")
+    const { messageChannelDeliveredReplyBody } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const fetcher = vi.fn(async (url: string | URL | Request) => {
@@ -2638,7 +2417,7 @@ describe("agent channels", () => {
   it("traces rewritten GitHub review and failed update bodies through delivery", async () => {
     const { createTraceEventLog } = await import("@vite-hub/runtime")
     const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const fetcher = vi.fn(async (url: string | URL | Request) => {
@@ -2717,7 +2496,8 @@ describe("agent channels", () => {
   })
 
   it("publishes Workspace image paths before posting GitHub PR replies", async () => {
-    const { github, messageChannelDeliveredReplyBody } = await import("../src/channels.ts")
+    const { messageChannelDeliveredReplyBody } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const postedBodies: string[] = []
@@ -2829,7 +2609,8 @@ describe("agent channels", () => {
   })
 
   it("isolates rewritten GitHub reply bodies for overlapping delivery contexts", async () => {
-    const { github, messageChannelDeliveredReplyBody } = await import("../src/channels.ts")
+    const { messageChannelDeliveredReplyBody } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const postedBodies: string[] = []
@@ -2922,7 +2703,7 @@ describe("agent channels", () => {
   })
 
   it("normalizes hand-written GitHub PR status string payloads", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-github-app-key-"))
@@ -2996,7 +2777,7 @@ describe("agent channels", () => {
   })
 
   it("ignores GitHub PR delivery effects without pull request context", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       app: {
         appId: "3",

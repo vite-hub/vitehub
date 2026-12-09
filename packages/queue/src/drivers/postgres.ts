@@ -7,7 +7,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
-import { isQueueError, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { isQueueError, queueBatchOptionsError, queueDedupeError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
@@ -182,6 +182,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const location = borrowed?.location ?? (parsedUrl?.hostname ? `${parsedUrl.host}${parsedUrl.pathname}` : undefined)
   const base = `${location ? `postgres://${location}` : "Postgres"} (table ${table})`
   const t = raw(`"${table}"`)
+  /** The keys that `dedupeFor` holds after a job has run. A row stays until its `until` has passed. */
+  const dedupeName = `"${table}_dedupe"`
+  const d = raw(dedupeName)
+  let sweptAt = 0
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at`
 
   const running = new Map<string, Promise<void>>()
@@ -196,16 +200,29 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let pumpAgain = false
   let closed = false
 
+  async function existingTables(query: PostgresQueueQuery) {
+    const { rows: [row] } = await run(sql`select
+      to_regclass(${`"${table}"`}) is not null as jobs,
+      to_regclass(${dedupeName}) is not null as dedupe`, query)
+    return row
+  }
+
   function ensureTable(): Promise<void> {
     ready ??= (async () => {
       const control = await ownConnection()
-      try {
-        await run(sql`select 1 from ${t} limit 0`, control.query)
-        return
-      }
-      catch {}
+      const existing = await existingTables(control.query)
+      if (existing?.jobs && existing.dedupe) return
       await control.begin(async (tx) => {
         await run(sql`select pg_advisory_xact_lock(hashtext(${`vitehub:queue:${table}`}))`, tx)
+        const existing = await existingTables(tx)
+        if (!existing?.dedupe) await run(sql`create table if not exists ${d} (
+          queue text not null,
+          idempotency_key text not null,
+          message_id text not null,
+          until timestamptz not null,
+          primary key (queue, idempotency_key)
+        )`, tx)
+        if (existing?.jobs) return
         await run(sql`create table if not exists ${t} (
           id uuid primary key,
           message_id text not null,
@@ -419,7 +436,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   function transactionQuery(transaction: QueueTransaction) {
     const query = transaction.$query
-    if (typeof query !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    if (typeof query !== "function" || typeof transaction.rollback !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
     return async (text: string, params: readonly unknown[]) => {
       try {
         return await query.call(transaction, text, params)
@@ -450,6 +467,27 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function insertJobs(queue: string, prepared: readonly PreparedJob[], query: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>) {
     const accepted: string[] = []
     for (const { delaySeconds, entry, text } of prepared) {
+      const key = entry.idempotencyKey
+      const window = entry.dedupeSeconds
+      if (key !== undefined) {
+        const [held] = await query(window === undefined
+          ? `select message_id from ${dedupeName} where queue = $1::text and idempotency_key = $2::text and until > statement_timestamp()`
+          : `insert into ${dedupeName} as held (queue, idempotency_key, message_id, until)
+            values ($1::text, $2::text, $3::text, statement_timestamp() + make_interval(secs => $4::double precision))
+            on conflict (queue, idempotency_key) do update set
+              message_id = case when held.until <= statement_timestamp() then excluded.message_id else held.message_id end,
+              until = case when held.until <= statement_timestamp() then excluded.until else held.until end
+            returning message_id`,
+        window === undefined ? [queue, key] : [queue, key, entry.id, window])
+        if (held && (window === undefined || held.message_id !== entry.id)) {
+          accepted.push(String(held.message_id))
+          continue
+        }
+        if (window !== undefined && Date.now() - sweptAt > 60_000) {
+          sweptAt = Date.now()
+          await query(`delete from ${dedupeName} where until <= statement_timestamp()`, [])
+        }
+      }
       const [row] = await query(`with inserted as (
         insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
         values ($1::uuid, $2::text, $3::text, $4::text::jsonb, statement_timestamp() + make_interval(secs => $5::double precision), $6::text)
@@ -458,7 +496,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         returning message_id
       ) select message_id, pg_notify($7::text, $3::text) from inserted`,
       [randomUUID(), entry.id, queue, text ?? null, delaySeconds, entry.idempotencyKey ?? null, channel])
-      accepted.push(String(row?.message_id))
+      const messageId = String(row?.message_id)
+      if (window !== undefined && key !== undefined && messageId !== entry.id) {
+        await query(`update ${dedupeName} set message_id = $3::text where queue = $1::text and idempotency_key = $2::text`, [queue, key, messageId])
+      }
+      accepted.push(messageId)
     }
     return accepted
   }
@@ -489,6 +531,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           ? sql`(status = 'pending' or (status = 'running' and locked_until < now()))`
           : sql`not (status = 'running' and locked_until >= now())`
       const { count } = await run(sql`delete from ${t} where ${state}${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}`)
+      if (filter.state === undefined) await run(sql`delete from ${d} where until <= now()${filter.queue === undefined ? sql`` : sql` or queue = ${filter.queue}`}`)
       return count
     },
     async close() {
@@ -656,7 +699,10 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       if (optionsError) return [optionsError, undefined]
       const [timeError, times] = readQueueTimes(normalized.options)
       if (timeError) return [timeError, undefined]
+      const dedupeError = queueDedupeError(normalized.options, times, "postgres")
+      if (dedupeError) return [dedupeError, undefined]
       const [error, ids] = await queueProviderResult("postgres", "send", () => enqueue([{
+        dedupeSeconds: times.dedupeSeconds,
         delaySeconds: times.delaySeconds,
         id: normalized.id,
         idempotencyKey: normalized.options.idempotencyKey,

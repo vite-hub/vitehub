@@ -17,6 +17,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
       fix: "When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. Use your app's build command, then run `wrangler dev` from the app root to preview the Worker locally, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
     },
+    BROWSER_CDP_PUBLIC_NETWORK_INVALID: {
+      why: "`BROWSER_CDP_PUBLIC_NETWORK` and the `publicNetwork` option of `cdpBrowser()` accept only `requests`.",
+      fix: "Set `BROWSER_CDP_PUBLIC_NETWORK=requests` to accept `network: \"public\"` with checks of request URLs only, or remove it.",
+    },
     BROWSER_CDP_TOKEN_INVALID: {
       why: "The CDP token cannot be sent in an Authorization header.",
       fix: "Set `BROWSER_CDP_TOKEN` or the `token` option of `cdpBrowser()` to the bearer token from your Chromium provider, with no line breaks.",
