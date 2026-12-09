@@ -130,12 +130,8 @@ function staticOptionKeys(tokens: string[], start: number, empty: string, typesc
   const keys = new Set<string>()
   if (!visitObjectProperties(tokens, start, (key, value, method) => {
     if (kind === "discord" && key === "adapter") {
-      keys.delete("adapter")
-      keys.delete("adapter.applicationId")
-      keys.delete("adapter.botToken")
-      const credentials = value === undefined ? undefined : discordAdapterOptionKeys(tokens, value, typescript)
-      if (credentials === undefined) keys.add("adapter")
-      else for (const credential of credentials) keys.add(`adapter.${credential}`)
+      if (value === undefined || !isDiscordAdapterOptions(tokens, value, typescript)) keys.add("adapter")
+      else keys.delete("adapter")
       return
     }
     const omitted = value === undefined
@@ -151,23 +147,18 @@ function staticOptionKeys(tokens: string[], start: number, empty: string, typesc
   return keys
 }
 
-function discordAdapterOptionKeys(tokens: string[], start: number, typescript: boolean): Set<string> | undefined {
+function isDiscordAdapterOptions(tokens: string[], start: number, typescript: boolean): boolean {
   const end = new Set([",", "}", ")"])
   start = skipOptionAssertions(tokens, start, typescript)
   while (tokens[start] === "(" && isValueEnd(tokens, closingDelimiter(tokens, start) + 1, end)) {
     start = skipOptionAssertions(tokens, start + 1, typescript)
   }
-  const credentials = new Set<string>()
-  if (isUndefinedValue(tokens, start, end) || (tokens[start] === "true" && isValueEnd(tokens, start + 1, end))) return credentials
-  if (tokens[start] !== "{" || !isValueEnd(tokens, closingDelimiter(tokens, start) + 1, end)) return undefined
+  if (isUndefinedValue(tokens, start, end) || (tokens[start] === "true" && isValueEnd(tokens, start + 1, end))) return true
+  if (tokens[start] !== "{" || !isValueEnd(tokens, closingDelimiter(tokens, start) + 1, end)) return false
   let custom = false
-  if (!visitObjectProperties(tokens, start, (key, value) => {
+  return visitObjectProperties(tokens, start, (key) => {
     if (key === "postMessage" || key === "resolve") custom = true
-    if (key !== "applicationId" && key !== "botToken") return
-    if (value !== undefined && canResolveUndefined(tokens, value)) credentials.delete(key)
-    else credentials.add(key)
-  }) || custom) return undefined
-  return credentials
+  }) && !custom
 }
 
 /**
