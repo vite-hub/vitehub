@@ -6,7 +6,7 @@ import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { hubSchedule } from "../src/vite.ts"
 import "../src/runtime.ts"
 import registry from "#vitehub/schedule/registry"
-import type { LeaseStore } from "@vite-hub/runtime"
+import type { Duration, LeaseStore } from "@vite-hub/runtime"
 import type { ProcessScheduleRuntimeOptions, ScheduleRuntimeController } from "../src/runtime/process.ts"
 import type { ScheduleProcessRuntimeOptions } from "../src/vite.ts"
 import type { ScheduleDefinitionRegistry, ScheduleRunStore } from "../src/types.ts"
@@ -79,10 +79,10 @@ it("types the generated schedule registry module", () => {
 
 it("types the Process Schedule Runtime", () => {
   expectTypeOf<ProcessScheduleRuntimeOptions>().toEqualTypeOf<{
-    catchUpMs?: number
+    catchUp?: Duration
     concurrency?: number
-    intervalMs?: number
-    leaseTtlMs?: number
+    interval?: Duration
+    leaseTtl?: Duration
     leases?: LeaseStore
     now?: () => Date
     onError?: (error: unknown) => void
@@ -97,14 +97,14 @@ it("types the Process Schedule Runtime", () => {
 
 it("types generated Nitro Process Runtime options", () => {
   expectTypeOf<ScheduleProcessRuntimeOptions>().toEqualTypeOf<{
-    catchUpMs?: number
+    catchUp?: Duration
     concurrency?: number
     driver: "process"
-    intervalMs?: number
-    leaseTtlMs?: number
+    interval?: Duration
+    leaseTtl?: Duration
     prefix?: string
   }>()
-  hubSchedule({ retention: "30 days", runtime: { catchUpMs: 0, concurrency: 2, driver: "process", intervalMs: 5_000, prefix: "app:schedule" } })
+  hubSchedule({ retention: "30 days", runtime: { catchUp: "0s", concurrency: 2, driver: "process", interval: "5s", prefix: "app:schedule" } })
   // @ts-expect-error retention is a Duration string such as "30 days".
   hubSchedule({ retention: "a month" })
 

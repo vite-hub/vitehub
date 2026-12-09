@@ -64,6 +64,7 @@
     "test": "vp run --cache -t @vite-hub/presets#build && vp test"
   },
   "dependencies": {
+    "@vite-hub/channels": "workspace:*",
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
