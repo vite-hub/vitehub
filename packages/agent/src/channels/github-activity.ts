@@ -16,7 +16,7 @@ import { createHash } from "node:crypto"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { forgeActivityComments, forgeChannelFetch, forgeIdentity } from "../internal/forge-channel.ts"
 import { forgeActivityComment } from "../internal/forge-events.ts"
-import { loadForge } from "@vite-hub/channels/server/internal"
+import { loadForge } from "../internal/forge-module.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
   AgentActivityStatus,

@@ -15,7 +15,7 @@ import {
   forgePullRequestMetadata,
 } from "../internal/forge-channel.ts"
 import { forgeChannelMetadata, forgeChannelPullRequest } from "../internal/forge-events.ts"
-import { loadForge } from "@vite-hub/channels/server/internal"
+import { loadForge } from "../internal/forge-module.ts"
 import { matchesGitHubPullRequestFilter } from "../internal/github-pull-request-filter.ts"
 import { mergeConflictSkillName } from "../internal/merge-conflict-skill.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
