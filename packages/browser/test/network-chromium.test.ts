@@ -136,9 +136,11 @@ describe.skipIf(!findChromiumExecutable())("network: \"public\" in local Chromiu
   }, 60_000)
 
   it("refuses a redirect to a host whose DNS answer turns private", async () => {
-    await expect(executeBrowserDefinition(load("public"), `http://public.test:${port}/go-rebind`, { client: client() })).rejects.toMatchObject({
-      code: "BROWSER_NETWORK_BLOCKED",
-      message: expect.stringContaining("rebind.test resolves to 127.0.0.1"),
+    const blocks: EgressBlock[] = []
+    await expect(executeBrowserDefinition(load("public"), `http://public.test:${port}/go-rebind`, { client: client(block => blocks.push(block)) })).rejects.toMatchObject({ code: "BROWSER_NETWORK_BLOCKED" })
+    expect(blocks).toContainEqual({
+      reason: "rebind.test resolves to 127.0.0.1, a loopback address",
+      url: `http://rebind.test:${port}/private-rebind-redirect`,
     })
     expect(seen).toEqual(["public.test /go-rebind"])
   }, 60_000)
