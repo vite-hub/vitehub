@@ -51,4 +51,12 @@ describe("Console migrations", () => {
     expect((await client.execute("select account_wide from console_api_keys where id = 'k1'")).rows[0]).toMatchObject({ account_wide: 0 })
     expect(await readFile(resolve(folder, added, "migration.sql"), "utf8")).toMatch(/^(?:--[^\n]*\n)?ALTER TABLE `console_api_keys` ADD `account_wide` integer DEFAULT false NOT NULL;$/)
   })
+
+  it("approves an existing migration for self-hosted upgrades", async () => {
+    const { readFile, readdir } = await import("node:fs/promises")
+    const config = await readFile(resolve(import.meta.dirname, "../vite.config.ts"), "utf8")
+    const approved = /allowDataLoss: \[([^\]]*)\]/.exec(config)?.[1]?.match(/\d{14}_\w+/g)
+    expect(approved).toEqual(["20261204100915_drop_admin_plugin_columns"])
+    expect(await readdir(folder)).toEqual(expect.arrayContaining(approved!))
+  })
 })

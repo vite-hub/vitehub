@@ -21,7 +21,7 @@ const pageModule = "#console-page"
 const assetsModule = "#console-assets"
 
 function database() {
-  if (host === "node") return { migrateOnStart: true, connection: { url: pathToFileURL(resolve(dataDir, "database/sqlite.db")).href } }
+  if (host === "node") return { migrateOnStart: { allowDataLoss: ["20261204100915_drop_admin_plugin_columns"], backup: true }, connection: { url: pathToFileURL(resolve(dataDir, "database/sqlite.db")).href } }
   if (host === "vercel") {
     return {
       connection: {
