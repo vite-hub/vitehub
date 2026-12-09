@@ -580,7 +580,7 @@ test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
 test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
     await fixture(page);
     await page.goto(`${origin}/_vitehub/content/en`);
     await page.getByRole("button", { name: "New" }).first().click();
@@ -588,11 +588,50 @@ test("A new document shows its file path while the title is typed", { timeout: 1
     await hint.waitFor();
     assert.equal(await hint.innerText(), "content/en/hello-world.md");
     await capture(page, "new-file-path-empty", ["#field-id-hint"]);
-    await page.getByRole("textbox", { name: "Title", exact: true }).fill("My first post");
-    assert.equal(await hint.innerText(), "content/en/my-first-post.md");
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("How to plan and publish your first product launch with a small team");
+    const id = page.locator("#field-id");
+    const slug = "how-to-plan-and-publish-your-first-product-launch-with-a-small-team";
+    assert.equal(await id.inputValue(), slug);
+    assert.equal(await hint.innerText(), `content/en/${slug}.md`);
+    assert.equal(await id.getAttribute("aria-describedby"), "field-id-hint");
+    const inputBox = await id.boundingBox();
+    const hintBox = await hint.boundingBox();
+    assert.ok(inputBox && hintBox && hintBox.y >= inputBox.y + inputBox.height, "The path must sit below the ID input");
     await capture(page, "new-file-path-title", ["#field-id-hint"]);
-    await page.locator("#field-id").fill("custom");
+    const longId = "a".repeat(120);
+    await id.fill(longId);
+    assert.equal(await hint.innerText(), `content/en/${longId}.md`);
+    assert.ok(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth), "A long path must wrap within its row");
+    await id.fill("custom");
     assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("URL and email fields use their own input type without the browser bubble", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { page } = await openSchemaFields(browser, {
+      properties: { website: { type: "string", format: "uri", maxLength: 2048 }, contact: { type: "string", format: "email", maxLength: 254 } },
+      data: { website: "https://example.com", contact: "team@example.com" },
+    });
+    const attributes = (selector) => page.locator(selector).evaluate((input) => ({
+      type: input.type,
+      inputmode: input.inputMode,
+      autocomplete: input.autocomplete,
+      maxLength: input.maxLength,
+      validates: Boolean(input.form && !input.form.noValidate),
+    }));
+    assert.deepEqual(await attributes("#field-website"), { type: "url", inputmode: "url", autocomplete: "url", maxLength: 2048, validates: false });
+    assert.deepEqual(await attributes("#field-contact"), { type: "email", inputmode: "email", autocomplete: "email", maxLength: 254, validates: false });
+    await page.locator("#field-website").fill("example dot com");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-website-error").innerText(), "Website must be a valid URL.");
+    await page.locator("#field-contact").fill("team");
+    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-contact-error").innerText(), "Contact must be a valid email address.");
   } finally {
     await browser.close();
   }
