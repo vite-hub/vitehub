@@ -130,6 +130,34 @@ describe("firehose()", () => {
     expect(dropping.closed()).toBe(2)
   })
 
+  it("returns the handler failure even if closing the iterator fails", async () => {
+    const store = cursorStore()
+    const close = vi.fn(() => { throw new Error("socket close failed") })
+    const adapter = {
+      kind: "ticker",
+      async* firehose() {
+        try {
+          yield { cursor: "0" }
+          yield { cursor: "1", event: { n: 1 } }
+          yield { cursor: "2", event: { n: 2 } }
+        }
+        finally {
+          close()
+        }
+      },
+    }
+    const channel = createChannel("ticks", defineChannel({ adapter }), { store })
+    const [error] = await channel.firehose({
+      collections: ["ticks"],
+      batchSize: 1,
+      onEvents: () => { throw new Error("database down") },
+    })
+
+    expect(error?.code).toBe("CHANNEL_FIREHOSE_HANDLER_FAILED")
+    expect(close).toHaveBeenCalledOnce()
+    expect([...store.values.values()]).toEqual(["0"])
+  })
+
   it("starts a new process at the kept cursor", async () => {
     const store = cursorStore()
     const first = ticker([() => [1, 2, 3, 4]])

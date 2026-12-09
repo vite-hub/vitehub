@@ -460,7 +460,12 @@ export function createChannel(
         finally {
           signal.removeEventListener("abort", close)
           connection.abort()
-          await iterator.return?.()
+          try {
+            await iterator.return?.()
+          }
+          catch (cause) {
+            console.warn(`[vitehub] Could not close the firehose iterator of Channel "${name}".`, cause)
+          }
         }
         if (signal.aborted) break
         const failed = await flush()
