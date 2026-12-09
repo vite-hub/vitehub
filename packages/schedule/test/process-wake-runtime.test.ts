@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import { createProcessWakeDriver } from "../src/internal/process-wake-runtime.ts"
 
+import type { Duration } from "@vite-hub/runtime"
 import type { ProcessScheduleEntry, ProcessScheduleWake, ProcessWakeContext } from "../src/internal/process-wake-runtime.ts"
 
 function record(id = "daily"): ProcessScheduleEntry {
@@ -19,7 +20,7 @@ afterEach(() => {
 it("scans again after each interval", async () => {
   vi.useFakeTimers({ now: 0 })
   const wakes: ProcessScheduleWake[] = []
-  const driver = createProcessWakeDriver({ catchUpMs: 0 }, {
+  const driver = createProcessWakeDriver({ catchUp: "0s" }, {
     reportError: vi.fn(),
     async wake(input) {
       wakes.push(input)
@@ -43,7 +44,7 @@ it("starts polling after an initial scan failure is retried", async () => {
   let calls = 0
   let now = new Date(0)
   const driver = createProcessWakeDriver({
-    catchUpMs: 0,
+    catchUp: "0s",
     now() {
       calls += 1
       if (calls === 2) throw failure
@@ -65,17 +66,17 @@ it("starts polling after an initial scan failure is retried", async () => {
   expect(minutes(wakes)).toContain(60_000)
 })
 
-it.each([
-  { catchUpMs: 60 * 60_000, expected: [0, 60_000, 120_000, 180_000] },
-  { catchUpMs: 90_000, expected: [0, 120_000, 180_000] },
-  { catchUpMs: 90_000.5, expected: [0, 120_000, 180_000] },
-  { catchUpMs: 30_000, expected: [0, 180_000] },
-  { catchUpMs: 0, expected: [0, 180_000] },
-])("checks due minutes within catchUpMs=$catchUpMs when a timer fires late", async ({ catchUpMs, expected }) => {
+it.each<{ catchUp: Duration, expected: number[] }>([
+  { catchUp: "1h", expected: [0, 60_000, 120_000, 180_000] },
+  { catchUp: "90s", expected: [0, 120_000, 180_000] },
+  { catchUp: "90000.5ms", expected: [0, 120_000, 180_000] },
+  { catchUp: "30s", expected: [0, 180_000] },
+  { catchUp: "0s", expected: [0, 180_000] },
+])("checks due minutes within catchUp=$catchUp when a timer fires late", async ({ catchUp, expected }) => {
   vi.useFakeTimers()
   const wakes: ProcessScheduleWake[] = []
   let now = new Date(59_900)
-  const driver = createProcessWakeDriver({ catchUpMs, now: () => now }, {
+  const driver = createProcessWakeDriver({ catchUp, now: () => now }, {
     reportError: vi.fn(),
     async wake(input) {
       wakes.push(input)
@@ -119,7 +120,7 @@ it("reports a clock failure during a timer scan and keeps scanning", async () =>
   const wakes: ProcessScheduleWake[] = []
   let now: Date | undefined = new Date(0)
   const reportError = vi.fn<ProcessWakeContext["reportError"]>()
-  const driver = createProcessWakeDriver({ catchUpMs: 0, now: () => {
+  const driver = createProcessWakeDriver({ catchUp: "0s", now: () => {
     if (!now) throw failure
     return now
   } }, {
@@ -149,7 +150,7 @@ it("keeps scanning when reportError throws", async () => {
   const reportError = vi.fn<ProcessWakeContext["reportError"]>(() => {
     throw new Error("reporter failed")
   })
-  const driver = createProcessWakeDriver({ catchUpMs: 0 }, { reportError, wake })
+  const driver = createProcessWakeDriver({ catchUp: "0s" }, { reportError, wake })
 
   await driver.reconcile([record()])
   await vi.advanceTimersByTimeAsync(60_000)

@@ -422,7 +422,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       rawConfig = config as Record<string, unknown>
       rawEnv = env
       const prepared = await prepareCurrentSandboxTaskRuntime(false)
-      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandboxTask') !== false && integrationOptions !== false
+      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandbox') !== false && integrationOptions !== false
       generatedAliases = prepared.aliases
       generatedEntryFile = prepared.entryFile
       generatedFiles = prepared.files
@@ -470,7 +470,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       resolvedConfig = config
       startViteHubHints(config)
       const prepared = await refreshSandboxTaskRuntime()
-      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandboxTask') !== false && integrationOptions !== false
+      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandbox') !== false && integrationOptions !== false
       selectedProvider = prepared.provider
       await reportVercelCredentialsHint(config, prepared)
       const composed = await composeCloudflareSandbox(config, prepared, true)

@@ -65,6 +65,24 @@ describe("vitehub status", () => {
   })
 
   it.each([
+    ["{ host: \"node\", sandbox: { tasks: true } }", "on"],
+    ["{ host: \"node\", sandbox: { tasks: { driver: \"vercel\" } } }", "on"],
+    ["{ host: \"node\", sandbox: { driver: \"vercel\" } }", "off"],
+    ["{ host: \"node\", sandbox: false }", "off"],
+  ] as const)("reads Sandbox Tasks from sandbox.tasks (%s)", async (options, enabled) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(options) })
+    const { exitCode, json } = await runSetup<SetupStatus>(["status", "--json"], root)
+    expect(exitCode).toBe(0)
+    expect(feature(json, "sandbox").enabled).toBe(enabled)
+  })
+
+  it("asks for sandbox.tasks.driver only when the host has no Sandbox", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "netlify", sandbox: { tasks: true } }') })
+    const { json } = await runSetup<SetupStatus>(["status", "--json"], root)
+    expect(JSON.stringify(feature(json, "sandbox"))).toContain("sandbox.tasks.driver")
+  })
+
+  it.each([
     ["blob", '{ driver: "s3", bucket: "assets" }', ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]],
     ["blob", '{ stores: { default: { driver: "s3", bucket: "assets" } } }', ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]],
   ] as const)("reports missing provider packages for %s: %s", async (id, options, packages) => {

@@ -150,8 +150,8 @@ describe("discoverServerWorkspaceDefinitions", () => {
     const { default: registry }: { default: Record<string, () => Promise<{ default: { sourceRootDir?: string } }>> } = await import(pathToFileURL(registryFile).href)
     const { default: workspace } = await registry["docs"]!()
 
-    await expect(useSource(file({ path: "docs/intro.md" }), workspace).read("docs/intro.md")).resolves.toBe("Project docs\n")
-    await expect(useSource(glob({ cwd: "docs", include: "**/*.md" }), workspace).read("intro.md")).resolves.toBe("Project docs\n")
+    await expect(useSource(file({ path: "docs/intro.md" }), workspace).read("docs/intro.md")).resolves.toEqual([undefined, "Project docs\n"])
+    await expect(useSource(glob({ cwd: "docs", include: "**/*.md" }), workspace).read("intro.md")).resolves.toEqual([undefined, "Project docs\n"])
   })
 
   it.each([false, true])("preserves colocated Source roots for flat Nuxt layer Workspaces (workspace folder: %s)", async (workspaceFolder) => {
@@ -174,7 +174,7 @@ describe("discoverServerWorkspaceDefinitions", () => {
     const { default: workspace } = await registry["docs"]!()
 
     expect(workspace.sourceRootDir).toBe(sourceRootDir)
-    await expect(useSource(file({ path: "README.md" }), workspace).read("README.md")).resolves.toBe("Layer docs\n")
+    await expect(useSource(file({ path: "README.md" }), workspace).read("README.md")).resolves.toEqual([undefined, "Layer docs\n"])
     expect(definitions.find(definition => definition.name === "app")).toHaveProperty("sourceRootDir", root)
   })
 

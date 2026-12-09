@@ -11,7 +11,7 @@ import { z } from "zod"
 
 import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { pullWorkspaces, pushWorkspaces } from "@vite-hub/workspace/checkout"
 import { workspaceOperations } from "../../workspace/src/operations.ts"
 import { registerWorkspace } from "@vite-hub/workspace/test"
@@ -358,18 +358,48 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     await expect(posts.save("hello", { data: { title: "Hello again" } })).resolves.toMatchObject({ data: { title: "Hello again" } })
   })
 
-  it("names the fix when the Workspace keeps its history in Postgres", async () => {
+  it("reads sessions from a Workspace that keeps its history in Postgres", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-"))
     cleanup.push(() => rm(root, { recursive: true, force: true }))
     const workspace = `sessions-${++workspaces}`
-    const database = drizzlePostgresProxy(async () => ({ rows: [] }))
+    const queries: string[] = []
+    const database = drizzlePostgresProxy(async (query) => {
+      queries.push(query)
+      return { rows: [] }
+    })
     registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace }) })
     const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
     cleanup.push(() => content.dispose())
 
-    const error = await rejection(content.sessions.list())
+    await expect(content.sessions.list()).resolves.toEqual([])
+    expect(queries).toEqual([expect.stringContaining("statement_timestamp()")])
+  })
 
-    expect(error).toMatchObject({ code: "CONTENT_R0012" })
-    expect(String(Reflect.get(Object(error), "message"))).toContain("keeps its history in Postgres")
+  it("writes sessions in one batch on a Postgres driver without interactive transactions, such as Neon HTTP", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-"))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const workspace = `sessions-${++workspaces}`
+    const queries: string[] = []
+    const batches: number[] = []
+    const proxy = drizzlePostgresProxy(async (query) => {
+      queries.push(query)
+      return { rows: [] }
+    })
+    const database = Object.assign(proxy, {
+      batch: async (items: readonly PromiseLike<unknown>[]) => {
+        batches.push(items.length)
+        const results: unknown[] = []
+        for (const item of items) results.push(await item)
+        return results
+      },
+      transaction: () => Promise.reject(new Error("No transactions support in neon-http driver")),
+    })
+    registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace }) })
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+
+    await expect(content.sessions.report("posts", "hello", { session: "tab-neon-a", user: { id: "ana", name: "Ana" }, kind: "view" })).resolves.toMatchObject({ collection: "posts" })
+    expect(batches).toHaveLength(1)
+    expect(queries[0]).toContain("pg_advisory_xact_lock")
   })
 })

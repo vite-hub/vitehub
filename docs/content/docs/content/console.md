@@ -48,7 +48,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 
 ## Fields as properties
 
-Each field is a row built from its JSON Schema:
+Each field is a row built from its JSON Schema. The row label is the field name in sentence case, such as **Published at** for `publishedAt`. The words id, url, seo, faq, api, cta, and og stay in capitals, so `seoTitle` reads **SEO title**. A `title` in the JSON Schema replaces the label.
 
 | Schema | Input |
 | --- | --- |
