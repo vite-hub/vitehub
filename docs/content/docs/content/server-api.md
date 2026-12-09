@@ -279,7 +279,7 @@ const moved = await posts.rename('old-id', 'new-id', { ifDigest: draft?.digest }
 
 `rename()` commits one `draft` revision that adds the new path and deletes the old one, and returns the document at its new id. In a collection with [locales](/docs/content/configure#locales), it moves every locale, and a translation's `derivedFrom` points at the moved source file. It takes `ifDigest`, `message`, `metadata`, `session`, and `lease` like `save()`; `ifDigest` is the source locale draft digest. It throws `CONTENT_RENAME_TARGET_EXISTS` when the draft has `to` in any locale, `CONTENT_RENAME_SCHEDULED` while a schedule for `id` is pending or overdue, and `CONTENT_NOT_FOUND` when the draft has no `id`.
 
-The revision metadata lists the new id with `renamedFrom`. Until the next publish, `status()` gives the new id `renamedFrom` and the old id `renamedTo`, and `publish()` returns the new id with `renamedFrom`. `content.revisions(collection, to)` follows the rename and also lists the revisions of the old id.
+The revision metadata lists the new id with `renamedFrom`. Until the next publish, `status()` gives the new id `renamedFrom` and the old id `renamedTo`. When `publish()` includes both changes in one locale, it returns the new id with `renamedFrom`. `content.revisions(collection, to)` follows the rename and also lists the revisions of the old id. Use the new id to read or restore an earlier version. The read returns the document as it was stored then. The restore saves it to the new draft path.
 
 ### Conflicts
 

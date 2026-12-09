@@ -5,6 +5,8 @@
  */
 import { isPlainRecord } from "@vite-hub/internal/object"
 
+import type { WorkspaceRevision } from "@vite-hub/workspace/internal/files"
+
 interface RevisionWithMetadata {
   metadata?: Record<string, unknown> | undefined
 }
@@ -14,7 +16,7 @@ interface RevisionPage<TRevision extends RevisionWithMetadata> {
   cursor?: string | undefined
 }
 
-const followPrefix = "renamed:"
+type CanReadDocument = (collection: string, id: string) => boolean | Promise<boolean>
 
 export function revisionDocuments(revision: RevisionWithMetadata): Array<Record<string, unknown>> {
   const content = revision.metadata?.content
@@ -27,13 +29,62 @@ export function revisionEntry(revision: RevisionWithMetadata, collection: string
   return revisionDocuments(revision).find(document => document.collection === collection && document.id === id && (document.locale ?? sourceLocale) === locale)
 }
 
-/** The `[to, from]` ids of each rename that a revision records in one collection. */
-export function revisionRenames(revision: RevisionWithMetadata, collection: string): Map<string, string> {
-  const renames = new Map<string, string>()
-  for (const document of revisionDocuments(revision)) {
-    if (document.collection === collection && typeof document.id === "string" && typeof document.renamedFrom === "string") renames.set(document.id, document.renamedFrom)
+function revisionAction(revision: RevisionWithMetadata): unknown {
+  const content = revision.metadata?.content
+  return isPlainRecord(content) ? content.action : undefined
+}
+
+/** A rename revision can mention both ends in its message and metadata. */
+export async function canReadRenameRevision(revision: RevisionWithMetadata, canRead?: CanReadDocument): Promise<boolean> {
+  if (!canRead) return true
+  const documents = revisionDocuments(revision)
+  if (!documents.some(document => typeof document.renamedFrom === "string")) return true
+  for (const { collection, id, renamedFrom } of documents) {
+    if (typeof collection !== "string" || typeof id !== "string" || !await canRead(collection, id)) return false
+    if (typeof renamedFrom === "string" && !await canRead(collection, renamedFrom)) return false
   }
-  return renames
+  return true
+}
+
+export async function redactRenameRevision<T extends RevisionWithMetadata & { message?: string }>(revision: T | null, canRead: CanReadDocument): Promise<T | null> {
+  if (!revision || await canReadRenameRevision(revision, canRead)) return revision
+  const visible = { ...revision }
+  delete visible.message
+  delete visible.metadata
+  return visible
+}
+
+export async function predecessor(collection: string, id: string, entry: Record<string, unknown> | undefined, canRead?: CanReadDocument): Promise<string | undefined> {
+  const from = entry?.renamedFrom
+  if (typeof from !== "string") return id
+  return !canRead || await canRead(collection, from) ? from : undefined
+}
+
+/** Resolve lineage on the server instead of trusting an id supplied in a cursor. */
+export async function lineageAt(
+  list: (cursor: string | undefined) => Promise<RevisionPage<WorkspaceRevision>>,
+  collection: string,
+  id: string,
+  locale: string | undefined,
+  sourceLocale: string | undefined,
+  at: string,
+  after: boolean,
+  canRead?: CanReadDocument,
+): Promise<{ id: string | undefined } | undefined> {
+  let cursor: string | undefined
+  let tracked: string | undefined = id
+  do {
+    const page = await list(cursor)
+    for (const revision of page.revisions) {
+      if (revision.id === at && !after) return { id: tracked }
+      if (tracked !== undefined) {
+        const entry = revisionEntry(revision, collection, tracked, locale, sourceLocale)
+        if (typeof entry?.renamedFrom === "string") tracked = await predecessor(collection, tracked, entry, canRead)
+      }
+      if (revision.id === at) return { id: tracked }
+    }
+    cursor = page.cursor
+  } while (cursor)
 }
 
 /**
@@ -43,6 +94,8 @@ export function revisionRenames(revision: RevisionWithMetadata, collection: stri
 export async function pendingRenames<TRevision extends RevisionWithMetadata>(
   list: (cursor: string | undefined) => Promise<RevisionPage<TRevision>>,
   collection: string,
+  locale: string | undefined,
+  sourceLocale: string | undefined,
   added: Iterable<string>,
   deleted: ReadonlySet<string>,
   scanLimit: number,
@@ -55,30 +108,22 @@ export async function pendingRenames<TRevision extends RevisionWithMetadata>(
     const page = await list(cursor)
     for (const revision of page.revisions) {
       scanned++
-      for (const [to, from] of revisionRenames(revision, collection)) {
-        for (const [id, origin] of origins) {
-          if (origin !== to) continue
+      for (const [id, origin] of origins) {
+        const entry = revisionEntry(revision, collection, origin, locale, sourceLocale)
+        if (!entry) continue
+        const from = entry.renamedFrom
+        if (typeof from === "string") {
           if (deleted.has(from)) {
             found.set(id, from)
             origins.delete(id)
           }
           else origins.set(id, from)
         }
+        else if (revisionAction(revision) === "remove" || entry.removed === true) origins.delete(id)
       }
       if (!origins.size) return found
     }
     cursor = page.cursor
   } while (cursor && scanned < scanLimit)
   return found
-}
-
-/** A revisions cursor that also names the id that the history follows after a rename. */
-export function followCursor(cursor: string, id: string): string {
-  return `${followPrefix}${encodeURIComponent(id)}:${cursor}`
-}
-
-export function readFollowCursor(cursor: string | undefined): { cursor: string, id: string } | undefined {
-  if (!cursor?.startsWith(followPrefix)) return
-  const separator = cursor.indexOf(":", followPrefix.length)
-  return { cursor: cursor.slice(separator + 1), id: decodeURIComponent(cursor.slice(followPrefix.length, separator)) }
 }

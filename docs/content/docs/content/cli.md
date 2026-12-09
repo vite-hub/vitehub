@@ -156,7 +156,7 @@ pnpm vitehub content rename posts old-id new-id
 pnpm vitehub content status posts
 ```
 
-`rename` reads the draft and moves the document to the new id in one draft revision, pinned to the digest it read. In a collection with [locales](/docs/content/configure#locales), it moves every locale. The site keeps the old URL until you publish. `status` and `publish` show the move as one line:
+`rename` reads the draft and moves the document to the new id in one draft revision, pinned to the digest it read. In a collection with [locales](/docs/content/configure#locales), it moves every locale. The site keeps the old URL until you publish. `status` shows the move, and `publish` shows a rename for each locale when you select both ids:
 
 ```txt [Output]
 rename  posts/old-id to posts/new-id
@@ -231,6 +231,8 @@ Published 2 documents in revision 3f1c…:
 ```
 
 Without `--collection`, `publish` publishes every collection and singleton. `--id` picks documents of `--collection` and is repeatable. The command lists each change with the first 12 characters of its draft digest (`deleted` for a deletion), asks you to confirm, then calls [`content.publish({ expect })`](/docs/content/server-api#publish-what-was-reviewed) with those digests. Without an interactive terminal, it fails with `CONTENT_PUBLISH_UNCONFIRMED` unless you pass `--yes`. `--dry-run` only lists changes. `--json` prints `{ "dryRun", "revision", "documents" }`. In a dry run, each document has its full draft `digest` and `issues` count. When a deleted document is still [referenced](/docs/content/configure#references) on the draft, the line ends with `(still used by posts/hello)`, and `--json` adds `usedIn` to the document.
+
+`publish` includes translations of the selected ids. To publish a rename with `--id`, pass both the old and new ids. If you select only one, the plan shows an add or a deletion. `schedule` still includes only the source locale.
 
 `publish` publishes exactly the drafts it listed, also with `--yes`. If a draft changes in between, nothing is published and the command exits with status 1:
 
@@ -361,9 +363,9 @@ documents({
 })
 ```
 
-`infer` reads the frontmatter of Markdown files, or the fields of JSON and YAML files, that match a glob relative to the working folder. It needs no running app and no collection, so use it first on a folder that you already have. It writes no file. Paste the block into `defineContent({ collections })`. A glob that matches no file fails with [`CONTENT_INFER_NO_MATCH`](/docs/content/diagnostics/content_infer_no_match).
+`infer` reads the frontmatter of Markdown files, or the fields of JSON and YAML files, that match a glob relative to the working folder. It uses the same glob rules as `documents()`: `*`, `**`, and `?`, with one extension. With `@vite-hub/content` installed, it needs no project config, running app, or collection. It writes no file. Paste the block into `defineContent({ collections })`. A glob that matches no file fails with [`CONTENT_INFER_NO_MATCH`](/docs/content/diagnostics/content_infer_no_match).
 
-A field type is the most common type among the files that have the key: `string`, `number`, `boolean`, `date`, a list of strings, or an object. A key that some files do not have is `.optional()`. `titleField` is set when a string `title`, `name`, `label`, or `heading` key exists. On stderr, the command names each field whose files disagree on a type, and each file that does not parse. `--json` prints the fields, the `block`, the files for each conflicting type, and the skipped files.
+A field takes the most common non-null type. A key that some files lack is `.optional()`. An explicit `null` makes a field `.nullable()`, or `z.null()` if all its values are null. Empty lists do not count as evidence for a list of strings. `titleField` is set when a string `title`, `name`, `label`, or `heading` key exists. On stderr, the command names each field whose files disagree on a type, and each file that does not parse. `--json` prints the fields, the `block`, the files for each conflicting type, and the skipped files.
 
 ## Import a folder
 
@@ -383,7 +385,7 @@ Saved 3 drafts of posts, 0 unchanged, 0 failed.
 
 `import` saves each Markdown, JSON, or YAML file of the folder, below sub folders too, as a draft of the collection, through the same operation as `edit --file`. The id is the path of the file below the folder, without the extension, so `./posts/guide/setup.md` becomes `guide/setup`. A file with field issues is still saved as a draft, and its line lists the issues, because publishing refuses it until you fix them. A file whose content equals the stored draft is skipped, so a second run changes nothing.
 
-`--dry-run` lists what would be saved and writes nothing. `--publish` publishes the saved drafts in one revision when no write failed. The command exits 1 only when a write fails, for example while someone else holds the edit lease. `--json` prints each file with its outcome and issues. To import files from a repository for good, follow [Import existing Markdown](/docs/cms/configure#import-existing-markdown).
+`--dry-run` lists what would be saved and reports files that cannot be read or parsed. It writes nothing. `--publish` publishes the saved drafts in one revision when the import succeeds. With `publish: 'pr'`, it opens a pull request and the drafts go live when it merges. The command exits 1 if it cannot find the collection or read the folder, if a file fails to import, or if publishing fails. `--json` prints each file with its outcome and issues, and includes the pull request number and URL when publishing opens one. To import files from a repository for good, follow [Import existing Markdown](/docs/cms/configure#import-existing-markdown).
 
 ## Check
 

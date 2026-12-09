@@ -110,7 +110,7 @@ interface ParsedContentArgs {
   yes: boolean
 }
 
-interface ContentCliFailure {
+export interface ContentCliFailure {
   code?: string
   details?: unknown
   fix?: string
@@ -139,7 +139,7 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
   { description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Publish the listed draft documents in one revision, pinned to the digests shown. Asks for confirmation unless --yes. A draft saved after the list fails the publish.", name: "publish", options: ["collection", "id", "message", "dry-run", "yes"], positionals: [] },
-  { description: "Publish the listed draft documents at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
+  { description: "Publish the listed source-locale drafts at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
   { description: "List pending, overdue, and failed schedules, earliest first.", name: "scheduled", options: ["status"], positionals: ["collection?", "id?"] },
   { description: "Cancel a pending schedule, or dismiss a failed one.", name: "unschedule", options: [], positionals: ["schedule"] },
   { description: "Print the sitemap URLs of published documents of collections, and documents of Sources, with a url.", name: "sitemap", options: ["site", "xml"], positionals: [] },
@@ -702,12 +702,13 @@ function shortDigest(digest: string | null | undefined): string {
 function changeLines(documents: ContentDevPublishResult["documents"]): string {
   const moved = renamedOldIds(documents)
   return documents.filter(document => !moved.has(renameKey(document))).map((document) => {
+    const locale = document.locale === undefined ? "" : ` (${document.locale})`
     const line = document.renamedFrom === undefined
       ? `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
       : `  rename  ${document.collection}/${document.renamedFrom} to ${document.collection}/${document.id}`
-    if (document.digest === undefined) return line
+    if (document.digest === undefined) return line + locale
     const usedIn = document.usedIn?.length ? `  (still used by ${document.usedIn.map(use => `${use.collection}/${use.id}`).join(", ")})` : ""
-    return `${line}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}${usedIn}`
+    return `${line}${locale}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}${usedIn}`
   }).join("\n")
 }
 
@@ -846,7 +847,7 @@ async function runPublish(
   options: ContentCliOptions,
 ): Promise<number> {
   const scheduling = command.name === "schedule"
-  const plan = await call("publish", { ...requestBody(parsed), dryRun: true })
+  const plan = await call("publish", { ...requestBody(parsed), dryRun: true, ...(scheduling ? { sourceOnly: true } : {}) })
   if (plan.failure) return writeFailure(parsed, context, plan.failure)
   const pending = plan.result
   const verb = scheduling ? "schedule" : "publish"
@@ -864,7 +865,7 @@ async function runPublish(
     const declined = await confirmWrite(parsed, context, options, scheduling ? "Schedule" : "Publish")
     if (declined !== undefined) return declined
   }
-  const expect = pending.documents.map(({ collection, id, digest }) => ({ collection, id, digest: digest ?? null }))
+  const expect = pending.documents.map(({ collection, id, digest, locale }) => ({ collection, id, digest: digest ?? null, ...(locale === undefined || scheduling ? {} : { locale }) }))
   const message = parsed.message === undefined ? {} : { message: parsed.message }
   if (scheduling) {
     const scheduled = await call("schedule", { at: parsed.at, expect, ...message })
