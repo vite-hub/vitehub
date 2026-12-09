@@ -5,7 +5,7 @@ import type { Plugin } from "vite"
 import { useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult } from "../src/index.ts"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueuePayload, QueueSendBatchResult, QueueSendResult } from "../src/index.ts"
 import type { CloudflareQueueClient, CloudflareQueueErrorCode } from "../src/cloudflare.ts"
 import type { VercelQueueClient, VercelQueueErrorCode } from "../src/vercel.ts"
 import type { LocalQueueDriverOptions, ResolvedLocalQueueOptions } from "../src/types.ts"
@@ -154,12 +154,21 @@ it("checks dispatch against the selected Queue Definition", async () => {
     // @ts-expect-error Batch payloads also belong to the named definition.
     await client.sendBatch([{ body: { count: 1 } }])
   }
-  const selected: "welcome" | "audit" = Math.random() > 0.5 ? "welcome" : "audit"
-  // @ts-expect-error A union name cannot accept input valid for only one possible target.
-  await useQueue(selected).send({ email: "ada@example.test" })
   // @ts-expect-error Missing definition name.
   useQueue("missing")
   const name: string = "external-name"
   // @ts-expect-error A name from outside input must be checked against the registry first.
   useQueue(name)
+})
+
+it("types a union of Queue names with the union of their payloads", async () => {
+  async function publish(topic: "welcome" | "audit", payload: QueuePayload<"welcome" | "audit">) {
+    return await useQueue(topic).send(payload)
+  }
+  expectTypeOf<QueuePayload<"welcome" | "audit">>().toEqualTypeOf<{ email: string } | { payload: string, region: string, id: string }>()
+  expectTypeOf(useQueue("welcome" as "welcome" | "audit")).toEqualTypeOf<QueueHandle<{ email: string } | { payload: string, region: string, id: string }>>()
+  await publish("welcome", { email: "ada@example.test" })
+  await publish("audit", { payload: "event", region: "business", id: "row-1" })
+  // @ts-expect-error The payload must belong to one of the named Queues.
+  await publish("welcome", { count: 1 })
 })

@@ -16,10 +16,20 @@ it.each(["@vite-hub/queue", "vite-hub/queue"])("checks %s dispatch through gener
       `import { defineQueue } from ${JSON.stringify(importBase)}`,
       'export default defineQueue<{ email: string }>({ run: ({ payload }) => payload.email })',
     ].join("\n"))
-    await writeQueueTypes(root, [{ handler, name: "welcome" }], importBase)
+    const audit = join(root, "audit.queue.ts")
+    await writeFile(audit, [
+      `import { defineQueue } from ${JSON.stringify(importBase)}`,
+      'export default defineQueue<{ id: string }>({ run: ({ payload }) => payload.id })',
+    ].join("\n"))
+    await writeQueueTypes(root, [{ handler, name: "welcome" }, { handler: audit, name: "audit" }], importBase)
     const consumer = join(root, "consumer.ts")
     await writeFile(consumer, [
       `import { useQueue } from ${JSON.stringify(importBase)}`,
+      `import type { QueuePayload } from ${JSON.stringify(importBase)}`,
+      'async function publish(topic: "welcome" | "audit", payload: QueuePayload<"welcome" | "audit">) { await useQueue(topic).send(payload) }',
+      'await publish("audit", { id: "row-1" })',
+      '// @ts-expect-error A union of names accepts only the payloads of those Queues.',
+      'await publish("audit", { count: 1 })',
       'const [error, result] = await useQueue("welcome").send({ email: "ada@example.test" }, { delay: "5s" })',
       'if (error) error.code satisfies "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
       'else result.status satisfies "queued"',

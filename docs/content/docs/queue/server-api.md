@@ -453,7 +453,7 @@ const [sendError] = await queue.send({ email: 'ada@example.com' })
 if (sendError) throw sendError
 ```
 
-`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
+`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. A missing name or wrong payload is a type error. For a union of names, such as `useQueue(topic)` with `topic: 'detect' | 'capture'`, `send()` accepts the union of their payloads. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
 
 ::note
 The payload and the options are separate arguments: `useQueue(name).send(payload, options)` and `client.send(payload, options)`. An object such as `{ payload, delay }` in the payload argument is sent whole as the payload.
