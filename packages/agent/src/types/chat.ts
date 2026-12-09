@@ -3,12 +3,13 @@
  * Every type here is type-only. This module does not import `../types.ts`, and it adds no runtime code.
  */
 import type { AgentPublicError } from "../agent-error.ts"
+import type { GmailChannel } from "../channels/gmail.ts"
 import type { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
 import type { AgentInvocationRecord } from "../invocations.ts"
 import type { Message } from "../messages.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ChannelDefinition } from "@vite-hub/channels"
-import type { ChatPlatformAdapter } from "@vite-hub/channels/adapters"
+import type { ChatPlatformAdapter, GmailChannelAdapter } from "@vite-hub/channels/adapters"
 import type { MaybePromise, MaybeResolvable } from "@vite-hub/runtime"
 import type { ReadonlyWorkspaceFacade, WritableWorkspaceFacade } from "@vite-hub/workspace"
 import type { StateAdapter, AdapterPostableMessage, IdentityResolver, TranscriptsConfig } from "chat"
@@ -367,7 +368,9 @@ export type AgentChannelDefinitionOf<
 type AgentChannelInputKind<TName extends string> =
   TName extends "webChat" ? "web-chat" : TName extends "discord" | "github" | "http" | "slack" | "teams" | "telegram" ? TName : string
 
-type AgentChannelMessageDefinitionOf<TInput> = TInput extends { message?: infer TMessage } ? NonNullable<TMessage> : never
+export type AgentChannelFromAdapter<TInput> = TInput extends GmailChannelAdapter ? GmailChannel : TInput
+
+type AgentChannelMessageDefinitionOf<TInput, TChannel = AgentChannelFromAdapter<TInput>> = TChannel extends { message?: infer TMessage } ? NonNullable<TMessage> : never
 
 type AgentChannelMessageData<TInput> =
   AgentChannelMessageDefinitionOf<TInput> extends { data?: infer TSchema }

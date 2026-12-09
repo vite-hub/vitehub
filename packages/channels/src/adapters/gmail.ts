@@ -9,13 +9,12 @@ import { gmailDefaultBodyLimit, gmailSettings, normalizeGmailLabelSettings, type
 /** Options of `gmail()` that another package adds, such as `prompt` and `instructions` from `vite-hub/agent`. */
 export interface GmailAdapterExtensionOptions {}
 
-/** The Channel type of `gmail()` that another package adds, such as the typed `message` from `vite-hub/agent`. */
-export interface GmailAdapterDefinitions {}
-
-export type GmailAdapterDefinition = GmailAdapterDefinitions extends { definition: infer TDefinition } ? TDefinition : { readonly kind: "gmail" }
-
 /** The value that `gmail()` returns. An Agent that lists it turns it into an Agent Channel with history and triggers. */
-export type GmailChannelAdapter = GmailAdapterDefinition & { readonly channelCapabilities: ChannelCapabilities }
+export interface GmailChannelAdapter {
+  readonly kind: "gmail"
+  readonly channelCapabilities: ChannelCapabilities
+  readonly [gmailChannelConfig]: GmailChannelConfig
+}
 
 export interface GmailChannelOptions extends GmailAdapterExtensionOptions {
   /** Maximum characters of the plain-text body in message data. Defaults to 10000. */
@@ -58,7 +57,7 @@ export interface GmailChannelConfig {
   options: GmailChannelOptions
 }
 
-const gmailChannelConfig = Symbol.for("vitehub.channels.gmail")
+const gmailChannelConfig: unique symbol = Symbol.for("vitehub.channels.gmail")
 
 function gmailLabels(options: GmailChannelOptions): Record<string, GmailLabelSettings> {
   const invalid = (detail: string) => channelErrors.CHANNEL_GMAIL_OPTIONS_INVALID({ detail })
@@ -93,8 +92,7 @@ function gmailLabels(options: GmailChannelOptions): Record<string, GmailLabelSet
  * your own client. An Agent that lists the Channel starts one Invocation per new Inbox message, from a Pub/Sub push or
  * `pollGmailChannel()`, and `vitehub channels sync` creates the declared labels and renews the Gmail watch.
  */
-export function gmail(options?: GmailChannelOptions): GmailChannelAdapter
-export function gmail(options: GmailChannelOptions = {}): object {
+export function gmail(options: GmailChannelOptions = {}): GmailChannelAdapter {
   const labels = gmailLabels(options)
   const connection = options.connection?.trim()
   const config: GmailChannelConfig = {
@@ -103,8 +101,8 @@ export function gmail(options: GmailChannelOptions = {}): object {
     labels,
     options,
   }
-  const channel = { kind: "gmail", channelCapabilities: gmailCapabilities }
-  Object.defineProperty(channel, gmailChannelConfig, { value: config })
+  const channel: GmailChannelAdapter = { kind: "gmail", channelCapabilities: gmailCapabilities, [gmailChannelConfig]: config }
+  Object.defineProperty(channel, gmailChannelConfig, { enumerable: false, configurable: false, writable: false })
   return channel
 }
 
