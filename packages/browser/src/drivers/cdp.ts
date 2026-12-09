@@ -5,7 +5,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
-import { cdpBrowserCapabilities } from "../internal/capabilities.ts"
+import { cdpBrowserCapabilities, cdpSidecarBrowserCapabilities } from "../internal/capabilities.ts"
 import { attachManagedCDP } from "../internal/connections.ts"
 import { withBrowserTimeout } from "../internal/timeout.ts"
 
@@ -21,6 +21,12 @@ export interface CDPBrowserOptions {
   url: string
   /** A bearer token for the Chromium. ViteHub sends it as `Authorization: Bearer` on the HTTP and WebSocket requests. */
   token?: string
+  /**
+   * `"vitehub-sidecar"` when the URL is a ViteHub Browser sidecar from `startBrowserSidecar()`. Its Chromium sends every
+   * connection through the ViteHub egress proxy, so `open({ network: "public" })` checks each connection. The session
+   * first asks the sidecar to confirm it, and fails with `BROWSER_SIDECAR_UNAVAILABLE` when it does not.
+   */
+  egress?: "vitehub-sidecar"
 }
 
 function readUrl(value: unknown): URL {
@@ -115,6 +121,26 @@ async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<str
   return socket.href
 }
 
+async function confirmSidecar(base: URL, headers: Record<string, string> | undefined): Promise<void> {
+  const handshake = base.protocol === "http:" || base.protocol === "https:"
+    ? devtoolsUrl(base, "/vitehub/sidecar")
+    : new URL("/vitehub/sidecar", base.origin.replace(/^ws/, "http"))
+  const abort = new AbortController()
+  const reason = await withBrowserTimeout(
+    fetch(handshake, { headers, signal: abort.signal }).then(async (response) => {
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {})
+        return `HTTP ${response.status}`
+      }
+      const value: unknown = await response.json().catch(() => undefined)
+      return isPlainObject(value) && value.egress === "connections" ? undefined : "unexpected answer"
+    }, (error: unknown) => error instanceof Error ? error.message : "no answer"),
+    () => browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE({ reason: "timeout", url: base.origin }),
+    { onTimeout: error => abort.abort(error) },
+  )
+  if (reason) throw browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE({ reason, url: base.origin })
+}
+
 function command(client: CDPClient, method: string, params?: object) {
   return withBrowserTimeout(client.send(method, params), () => browserProviderError("cdp", method))
 }
@@ -168,14 +194,15 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
   const headers = readTokenHeaders(options.token)
   let nextSession = 0
   return {
-    capabilities: cdpBrowserCapabilities,
+    capabilities: options.egress === "vitehub-sidecar" ? cdpSidecarBrowserCapabilities : cdpBrowserCapabilities,
     features: {
       liveHandoff: false,
     },
     isolation: "provider",
     name: "cdp",
     async open(openOptions = {}) {
-      if (openOptions.network === "public") throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", "Use a Browser Definition to install request checks on a remote browser.")
+      if (openOptions.network === "public" && options.egress === "vitehub-sidecar") await confirmSidecar(base, headers)
+      else if (openOptions.network === "public") throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", "Use a Browser Definition to install request checks on a remote browser.")
       if (openOptions.idleTimeout !== undefined) {
         parseDuration(openOptions.idleTimeout, "idleTimeout")
         throw browserProviderError("cdp", "configure an idle timeout for a remote CDP browser")
@@ -219,6 +246,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
             },
             connection: { [attachManagedCDP]: () => leasePage(client, targetId), endpoint, ...(headers ? { headers } : {}), kind: "cdp", preferredTargetId: targetId },
             id,
+            ...(openOptions.network === "public" ? { networkEnforcement: "connections" as const } : {}),
           }
         }
         catch (error) {
