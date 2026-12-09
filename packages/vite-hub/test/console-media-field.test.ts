@@ -71,14 +71,15 @@ it("routes a paste targeted outside the field to the focused media button", asyn
 })
 
 it("keeps the field empty when a replacement finishes after removal", async () => {
-  const replacement = Promise.withResolvers<Awaited<ReturnType<ConsoleMediaPicker["pick"]>>>()
-  const pick = vi.fn<ConsoleMediaPicker["pick"]>(() => replacement.promise)
+  let resolveReplacement: (value: Awaited<ReturnType<ConsoleMediaPicker["pick"]>>) => void = () => {}
+  const replacement = new Promise<Awaited<ReturnType<ConsoleMediaPicker["pick"]>>>((resolve) => { resolveReplacement = resolve })
+  const pick = vi.fn<ConsoleMediaPicker["pick"]>(() => replacement)
   const { host, model } = mountField("image", pick, { value: { pathname: "images/previous.png" } })
   fire(host.firstElementChild, "drop", { dataTransfer: transfer([png()]) })
   await vi.waitFor(() => expect(host.querySelector("[role=progressbar]")).not.toBeNull())
   fire(host.querySelector('[aria-label="Remove cover"]'), "click", {})
   expect(model.value).toBeUndefined()
-  replacement.resolve([stored])
+  resolveReplacement([stored])
   await vi.waitFor(() => expect(host.querySelector("[role=progressbar]")).toBeNull())
   expect(model.value).toBeUndefined()
 })

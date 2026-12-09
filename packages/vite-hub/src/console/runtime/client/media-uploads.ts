@@ -94,7 +94,8 @@ export function useConsoleMediaUploads(client: () => ConsoleMediaClient, onUploa
   }
 
   return {
-    async add(files, folder, { onProgress, onFailure } = {}) {
+    async add(files, folder, callbacks) {
+      const { onProgress, onFailure } = callbacks ?? {}
       const added = files.map((file): ConsoleMediaUploadEntry => ({ file, folder, id: ++nextId, progress: 0, state: "queued" }))
       entries.value = [...entries.value.filter(entry => entry.state !== "done"), ...added]
       const progress = added.map(() => 0)

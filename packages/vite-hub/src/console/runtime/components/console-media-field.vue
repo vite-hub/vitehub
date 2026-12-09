@@ -205,8 +205,8 @@ const meta = computed(() => {
     </Button>
     <div v-else class="grid gap-1 py-1">
       <div class="group flex min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1 hover:bg-elevated/50">
-        <span class="vitehub-media-field__thumb" :style="{ background: details?.color }">
-          <img v-if="details?.thumbnail && kind === 'image'" :src="details.thumbnail" :alt="alt" class="size-full object-cover" :style="{ objectPosition: consoleFocalCropPosition(details.focal, details, 1) }">
+        <span class="vitehub-media-field__thumb" :style="{ '--thumb-color': details?.color }">
+          <img v-if="details?.thumbnail && kind === 'image'" :src="details.thumbnail" :alt class="vitehub-media-field__image size-full object-cover" :style="{ '--focal': consoleFocalCropPosition(details.focal, details, 1) }">
           <Icon v-else :name="missing ? 'i-lucide-triangle-alert' : kind === 'image' ? 'i-lucide-image' : 'i-lucide-file'" class="size-4" :class="missing ? 'text-warning' : 'text-dimmed'" aria-hidden="true" />
         </span>
         <span class="grid min-w-0 flex-1">
@@ -237,7 +237,7 @@ const meta = computed(() => {
 <style>
 .vitehub-media-field__thumb {
   align-items: center;
-  background: var(--muted);
+  background: var(--thumb-color, var(--muted));
   border-radius: calc(var(--radius) * 1.5);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent);
   display: inline-flex;
@@ -246,6 +246,10 @@ const meta = computed(() => {
   justify-content: center;
   overflow: hidden;
   width: 2.5rem;
+}
+
+.vitehub-media-field__image {
+  object-position: var(--focal);
 }
 
 .vitehub-media-field[data-dragging] {
