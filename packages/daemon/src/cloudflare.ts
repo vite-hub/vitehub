@@ -81,6 +81,10 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
     return Object.hasOwn(options.daemons, name) ? options.daemons[name] : undefined
   }
 
+  async function runs(definition: DaemonDefinition | undefined): Promise<boolean> {
+    return definition?.instances !== 0 && await runWithActiveCloudflareEnv(env, () => definition?.disabled?.()) === undefined
+  }
+
   async function start(name: string): Promise<DaemonHost> {
     if (host) return host
     const definition = findDefinition(name)
@@ -92,7 +96,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
 
   return {
     async ensure(name) {
-      if (findDefinition(name)?.instances === 0) return
+      if (!await runs(findDefinition(name))) return
       await start(name)
       if (await state.storage.getAlarm() === null) await state.storage.setAlarm(Date.now() + alarmMs)
     },
@@ -100,7 +104,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
       const name = await state.storage.get("name")
       if (typeof name !== "string") return
       const definition = findDefinition(name)
-      if (!definition || definition.instances === 0) return
+      if (!definition || !await runs(definition)) return
       await start(name)
       await state.storage.setAlarm(Date.now() + alarmMs)
     },
@@ -169,21 +173,27 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
   let namespace: DaemonNamespace | undefined
   const id = (name: string) => namespace!.idFromName(name)
   const stub = (name: string) => namespace!.get(id(name))
-  const enabled: string[] = []
+  const enabled: [string, DaemonDefinition][] = []
+  const reasons = new Map<string, string>()
+  const checks = new Map<string, Promise<string | undefined>>()
   for (const [name, definition] of Object.entries(options.daemons)) {
     const disabled = definition.instances === 0
-    if (!disabled) enabled.push(name)
+    if (!disabled) enabled.push([name, definition])
     installDaemonHost({
       name,
       definition,
-      read: () => stub(name).read(),
+      read: async () => {
+        await checks.get(name)
+        return await stub(name).read()
+      },
       heartbeatMs: daemonTiming.heartbeatMs,
       gracefulStop: false,
       get owner() {
         return id(name).toString()
       },
-      role: () => disabled ? "off" : "holder",
-      holder: () => disabled ? undefined : id(name).toString(),
+      role: () => disabled || reasons.has(name) ? "off" : "holder",
+      disabled: () => reasons.get(name),
+      holder: () => disabled || reasons.has(name) ? undefined : id(name).toString(),
       restart: () => stub(name).restart(name),
       stop: async () => {},
     })
@@ -194,7 +204,18 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
     namespace ??= event.env[daemonBinding] as DaemonNamespace
     if (ensured || !enabled.length) return
     ensured = true
-    event.context.waitUntil(Promise.all(enabled.map(name => stub(name).ensure(name))).catch((error: unknown) => {
+    event.context.waitUntil(runWithActiveCloudflareEnv(event.env, () => Promise.all(enabled.map(async ([name, definition]) => {
+      const check = Promise.resolve().then(async () => {
+        const reason = await definition.disabled?.()
+        if (reason !== undefined) {
+          if (!reasons.has(name)) console.info(`[vitehub:daemon] ${name} is off.${reason ? ` ${reason}` : ""}`)
+          reasons.set(name, reason)
+        }
+        return reason
+      })
+      checks.set(name, check)
+      if (await check === undefined) await stub(name).ensure(name)
+    }))).catch((error: unknown) => {
       ensured = false
       console.error("[vitehub:daemon] Could not start the Daemon objects:", error)
     }))
