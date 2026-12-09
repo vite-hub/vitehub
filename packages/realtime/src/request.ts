@@ -1,4 +1,4 @@
-import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
 import runtime from "#vitehub/realtime/availability"
 
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
@@ -49,7 +49,8 @@ export function isRealtimeDurableObjectNamespace(value: unknown): value is Realt
 /** The `$DurableObject` binding of the running Worker. Nitro's Cloudflare entry stores each request's bindings in `globalThis.__env__`. */
 export function workerDurableObjects(): RealtimeDurableObjectNamespace | undefined {
   try {
-    const binding = getActiveCloudflareBinding<unknown>("$DurableObject")
+    const env = getActiveCloudflareEnv()
+    const binding: unknown = env && Object.hasOwn(env, "$DurableObject") ? env["$DurableObject"] : undefined
     return isRealtimeDurableObjectNamespace(binding) ? binding : undefined
   }
   catch {

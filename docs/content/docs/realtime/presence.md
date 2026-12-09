@@ -84,7 +84,7 @@ room.onRequest(body => ({ title: document.title, asked: body }))
 Server code asks it with `useRealtime(definition).room(id).request(body, options?)`:
 
 ```ts fragment
-import { useRealtime } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime'
 
 const [error, answer] = await useRealtime('tabs').room(tab).request({ want: 'title' })
 if (error) console.warn(error.code, error.why)
@@ -122,7 +122,7 @@ const [error, answer] = await useRealtime('tabs').room(tab, { user: session.user
 Server code can tell every browser in a room that something changed, and not wait for an answer. Use it when the server changes data that open pages show, so they load it again:
 
 ```ts fragment
-import { useRealtime } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime'
 
 const [error, sent] = await useRealtime('tabs').room(tab).notify({ type: 'orders' })
 ```

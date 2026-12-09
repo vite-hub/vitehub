@@ -6,7 +6,7 @@ import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 
-import { discoverChannelDefinitions } from "./discovery.ts"
+import { discoverChannelDefinitions, readKnownChannelAdapter } from "./discovery.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 import { discoverInboundChannels } from "./inbound-routes.ts"
 export { discoverChannelDefinitions, isOutboundChannelSource } from "./discovery.ts"
@@ -99,6 +99,10 @@ function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannel
     agentChannels
       ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
       : "export const loadAgentChannel = undefined",
+    `export const adapters = ${JSON.stringify(Object.fromEntries(definitions.flatMap((definition) => {
+      const adapter = readKnownChannelAdapter(definition.handler)
+      return adapter ? [[definition.name, adapter]] : []
+    })))}`,
     databaseImport ? "export const store = { useLeases, withIdempotency }" : "export const store = undefined",
     receiveQueue ? `export const enqueue = job => useQueue(${JSON.stringify(CHANNELS_QUEUE_NAME)}).send(job)` : "export const enqueue = undefined",
     "export default registry",
