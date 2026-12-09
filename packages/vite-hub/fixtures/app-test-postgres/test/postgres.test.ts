@@ -27,3 +27,9 @@ test("each test starts with an empty Postgres database", async () => {
   const { db, schema } = useDatabase("default")
   expect(await db.select().from(schema.events)).toEqual([])
 })
+
+test("reads Postgres int8 as a string, as the production drivers do", async () => {
+  const { db, schema } = useDatabase("default")
+  await db.insert(schema.events).values([{ payload: { kind: "signup", tags: [] } }, { payload: { kind: "login", tags: [] } }])
+  expect(await db.$query("select count(*) from events")).toEqual([{ count: "2" }])
+})
