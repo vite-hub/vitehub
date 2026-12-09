@@ -3,8 +3,9 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 
 import type { DelayInput, Duration, Result } from "@vite-hub/runtime"
 
-/** `delay` and `retention` in seconds, as the providers take them. */
+/** `delay`, `retention` and `dedupeFor` in seconds, as the providers take them. */
 export interface QueueTimes {
+  dedupeSeconds?: number
   delaySeconds?: number
   retentionSeconds?: number
 }
@@ -15,12 +16,14 @@ export interface QueueTimes {
  * `Date` returns `RUNTIME_DELAY_INVALID`. Pass `"ceil"` for a provider that takes whole seconds, so a job never runs
  * earlier than the caller asked.
  */
-export function readQueueTimes(options: { delay?: DelayInput, retention?: Duration }, round?: "ceil"): Result<QueueTimes, "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
+export function readQueueTimes(options: { dedupeFor?: Duration, delay?: DelayInput, retention?: Duration }, round?: "ceil"): Result<QueueTimes, "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
   const seconds = (milliseconds: number) => round === "ceil" ? Math.ceil(milliseconds / 1000) : milliseconds / 1000
   try {
     const delaySeconds = options.delay === undefined ? undefined : seconds(parseDelay(options.delay, { legacyUnit: "s", option: "delay" }))
     const retentionSeconds = options.retention === undefined ? undefined : seconds(parseDuration(options.retention, "retention", undefined, "s"))
+    const dedupeSeconds = options.dedupeFor === undefined ? undefined : seconds(parseDuration(options.dedupeFor, "dedupeFor", undefined, "s"))
     return [undefined, {
+      ...(dedupeSeconds === undefined ? {} : { dedupeSeconds }),
       ...(delaySeconds === undefined ? {} : { delaySeconds }),
       ...(retentionSeconds === undefined ? {} : { retentionSeconds }),
     }]
