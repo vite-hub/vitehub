@@ -1,10 +1,9 @@
-import { forgeImportError } from "@vite-hub/internal/forge"
+/*
+ * Loads the optional Forge peer from Agent on demand. Channels does not own
+ * Agent's peer import or its diagnostic context.
+ */
+import { loadForge as loadOptionalForge } from "@vite-hub/channels/server/internal"
 
-export async function loadForge(): Promise<typeof import("@vite-hub/forge")> {
-  try {
-    return await import("@vite-hub/forge")
-  }
-  catch (error) {
-    throw forgeImportError(error, "A Forge Channel or the forge() Capability")
-  }
+export function loadForge() {
+  return loadOptionalForge(() => import("@vite-hub/forge"), "A Forge Channel or the forge() Capability")
 }

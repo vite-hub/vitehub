@@ -1,13 +1,14 @@
 import { forgeImportError } from "@vite-hub/internal/forge"
 
 /**
- * Loads the optional Forge peer only when a Forge Channel needs it.
+ * Load the optional Forge peer from its caller's package, without exposing
+ * the peer's types in Channels' declarations.
  */
-export async function loadForge(): Promise<typeof import("@vite-hub/forge")> {
+export async function loadForge<TModule>(importForge: () => Promise<TModule>, consumer = "A Forge Channel"): Promise<TModule> {
   try {
-    return await import("@vite-hub/forge")
+    return await importForge()
   }
   catch (error) {
-    throw forgeImportError(error, "A Forge Channel")
+    throw forgeImportError(error, consumer)
   }
 }
