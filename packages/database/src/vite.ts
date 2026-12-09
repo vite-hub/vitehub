@@ -95,7 +95,12 @@ export interface DBVitePluginAPI {
   deploymentEnv: DeploymentEnvContribution
   getConfig: () => ResolvedDBViteConfig | undefined
   getDefaultDatabaseName: () => string | undefined
-  getOptions: () => DatabaseOptions | undefined
+  /** Discovery inputs for this Vite root, also available before configResolved. */
+  getDiscoveryScope: (viteRoot: string) => {
+    database: DatabaseOptions | undefined
+    rootDir: string
+    serverDirs: string[] | undefined
+  }
   /** Root that Database Definitions are discovered from, after `database.projectRoot`. */
   getProjectRoot: () => string
   isEnabled: () => boolean
@@ -359,6 +364,12 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       : serverDirs
   }
 
+  function getDiscoveryScope(viteRoot: string) {
+    const database = resolvedOptions()
+    const rootDir = databaseRoot(database, viteRoot)
+    return { database, rootDir, serverDirs: databaseServerDirs(database, rootDir) }
+  }
+
   function tableNameOptions(strict = false): DatabaseTableNameOptions {
     const logger = resolved?.logger
     return {
@@ -371,10 +382,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   async function resolveConfig(config: ResolvedConfig) {
     resolved = config
     providerOutput = useProviderOutputCatalog(config)
-    const databaseOptions = resolvedOptions()
-    contributions = databaseOptions === false
+    const scope = getDiscoveryScope(config.root)
+    contributions = scope.database === false
       ? { definitions: [], tables: [], uses: [] }
-      : await collectDatabaseContributions(config.plugins, { projectRoot: resolveViteHubProjectRoot(config.root), root: config.root, database: databaseOptions, rootDir: databaseRoot(), serverDirs: databaseServerDirs() })
+      : await collectDatabaseContributions(config.plugins, { ...scope, projectRoot: resolveViteHubProjectRoot(config.root), root: config.root })
     const require = createRequire(pathToFileURL(resolve(databaseRoot(), "package.json")))
     contributionFiles = new Set(contributions.tables.flatMap(contribution => {
       try {
@@ -560,7 +571,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         const resolution = resolveDefaultDatabase(runtimeConfig?.databaseNames ?? [])
         return resolution.status === "resolved" ? resolution.name : undefined
       },
-      getOptions: resolvedOptions,
+      getDiscoveryScope,
       getProjectRoot: databaseRoot,
       isEnabled: () => resolvedOptions() !== false,
       refresh: () => refreshRuntimeConfig(),

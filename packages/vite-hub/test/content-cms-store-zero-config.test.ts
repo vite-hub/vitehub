@@ -36,20 +36,28 @@ describe("Content default store with only server/content.ts and vitehub({ host }
     ])
   }, 60_000)
 
-  it("stores in a Postgres default Database without a Definition that store.database names", async () => {
+  it.each([[".", false], ["storage", false], ["storage", true]] as const)("stores in the config-only Postgres default Database with projectRoot %s (another Definition: %s)", async (projectRoot, otherDefinition) => {
     const root = await createProject({
       "package.json": JSON.stringify({ name: "content-cms-postgres-named", private: true, type: "module" }),
       "server/content.ts": contentDefinition.replace("logger: false,", "logger: false,\n  store: { database: 'default' },"),
+      ...(otherDefinition ? {
+        "server/databases/other.ts": "import { defineDatabase } from 'vite-hub/database'\nexport default defineDatabase({ name: 'other', schema: {} })\n",
+      } : {}),
     })
-    process.chdir(root)
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
 
-    const generate = await runCli(root, vitehub({ host: "node", database: { dialect: "postgresql" } }), ["database", "generate"])
+    const database = { dialect: "postgresql" as const, ...(projectRoot === "." ? {} : { projectRoot }) }
+    const generate = await runCli(root, vitehub({ host: "node", database }), ["database", "generate"])
     expect(generate.stderr).toBe("")
     expect(generate.exitCode).toBe(0)
-    const migrationsDir = join(root, "server/databases/default/migrations")
+    const migrationsDir = join(root, projectRoot, "server/databases/default/migrations")
     const migration = (await readdir(migrationsDir)).find(file => /^\d{14}_/.test(file))!
     expect(await readFile(join(migrationsDir, migration, "migration.sql"), "utf8")).toContain('CREATE TABLE "workspace_history_objects"')
+    if (projectRoot === "storage") {
+      const definitionPath = ".vitehub/database/definition/default.ts"
+      await expect(readFile(join(root, projectRoot, definitionPath), "utf8")).resolves.toContain('dialect: "postgresql"')
+      await expect(readFile(join(root, definitionPath), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    }
   }, 60_000)
 
   it("turns on Workspace, Database, and Blob and uses the implicit default Database", async () => {
