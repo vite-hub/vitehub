@@ -9,10 +9,11 @@ import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./d
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dispatchContentRender } from "./preview.ts"
 import { renameOperation } from "./operations-rename.ts"
+import { redactRenameRevision } from "./renames.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
-import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, ref, selected, statusesOf, text, titleOf, withStatus, write } from "./operation-helpers.ts"
+import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, selected, statusesOf, text, titleOf, withStatus, write } from "./operation-helpers.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
 import type {
@@ -273,7 +274,8 @@ const show = defineOperation({
     const id = documentId(collection, input.id, "show")
     await access.allow("read-draft", collection.name, id)
     const selectedRef = input.ref ?? "draft"
-    const [raw, status] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id)])
+    const [raw, state] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id)])
+    const status = state && await readableRename(state, (name, id) => access.can("read-draft", name, id))
     if (!raw) {
       if (!input.create || selectedRef !== "draft") throw notFound(collection.name, id)
       return { collection: collection.name, digest: null, id, ref: selectedRef, ...documentTemplate(collection, id), status }
@@ -295,20 +297,21 @@ const status = defineOperation({
   run: async (input, context): Promise<ContentDevStatusResult> => attempt(async () => {
     const content = await contentRuntime()
     const access = guard(content, context)
+    const canRead = (name: string, id: string) => access.can("read-draft", name, id)
     if (input.id !== undefined) {
       if (input.collection === undefined) throw invalid("Status of one document needs its collection.", "Pass the collection before the id.")
       const collection = content.collection(input.collection)
       await access.allow("read-draft", collection.name, input.id)
       const one = await collection.status(input.id)
       if (!one) throw notFound(collection.name, input.id)
-      return { documents: [one] }
+      return { documents: [await readableRename(one, canRead)] }
     }
     const documents: ContentDocumentStatus[] = []
     for (const collection of selected(content, input.collection)) {
       if (!await access.can("read-draft", collection.name)) continue
       const statuses = await statusesOf(collection)
       const readable = await access.readable(collection.name, statuses.map(entry => entry.id))
-      documents.push(...statuses.filter(entry => readable.has(entry.id)))
+      documents.push(...await Promise.all(statuses.filter(entry => readable.has(entry.id)).map(entry => readableRename(entry, canRead))))
     }
     return { documents }
   }),
@@ -450,7 +453,7 @@ const revisions = defineOperation({
     const id = documentId(collection, input.id, "revisions")
     await access.allow("read-draft", collection.name, id)
     const selectedRef = input.ref ?? "draft"
-    const options: ContentRevisionsOptions = { ref: selectedRef }
+    const options: ContentRevisionsOptions = { ref: selectedRef, canReadDocument: (name, id) => access.can("read-draft", name, id) }
     if (input.limit !== undefined) options.limit = input.limit
     if (input.cursor !== undefined) options.cursor = input.cursor
     const page = await content.revisions(collection.name, id, options)
@@ -551,6 +554,7 @@ const restore = defineOperation({
     const options: ContentWriteOptions = { metadata: metadata(context), ...leaseOption(input.lease, context) }
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
     if (input.message !== undefined) options.message = input.message
+    options.canReadDocument = (name, id) => access.can("read-draft", name, id)
     return saveResult(await collection.restore(id, input.revision, options))
   }),
   section: "content",
@@ -565,6 +569,7 @@ const publish = defineOperation({
     expect: v.optional(expectations),
     ids: v.optional(v.pipe(v.array(text), v.minLength(1))),
     message: optionalText,
+    sourceOnly: v.optional(v.boolean()),
   }),
   kind: "destructive",
   name: "content.publish",
@@ -578,34 +583,41 @@ const publish = defineOperation({
       const documents: ContentDevPublishResult["documents"] = []
       for (const collection of selected(content, input.collection)) {
         if (!await access.can("read-draft", collection.name)) continue
-        const statuses = input.ids === undefined
-          ? await statusesOf(collection)
-          : await Promise.all(input.ids.map(async (id) => {
-              const found = await collection.status(id)
-              if (!found) throw notFound(collection.name, id)
-              return found
-            }))
+        const locales = collection.kind === "documents" && !input.sourceOnly ? collection.locales ?? [undefined] : [undefined]
+        const ids = input.ids === undefined ? undefined : await access.readable(collection.name, input.ids)
+        const statuses = (await Promise.all(locales.map(async (locale) => {
+          if (!ids) return await statusesOf(collection, locale)
+          const entries = await Promise.all([...ids].map(id => collection.kind === "documents" && locale !== undefined ? collection.status(id, { locale }) : collection.status(id)))
+          return entries.filter(entry => entry !== null)
+        }))).flat()
+        if (ids) {
+          const found = new Set(statuses.map(entry => entry.id))
+          for (const id of ids) if (!found.has(id)) throw notFound(collection.name, id)
+        }
         const readable = await access.readable(collection.name, statuses.map(entry => entry.id))
-        for (const entry of statuses) {
-          if (entry.state === "published" || !readable.has(entry.id)) continue
-          const document: ContentDevPublishResult["documents"][number] = { change: pendingChange[entry.state], collection: entry.collection, digest: entry.draft, id: entry.id }
+        const pending = statuses.filter(entry => entry.state !== "published" && readable.has(entry.id))
+        const deletions = new Set(pending.filter(entry => entry.state === "deleted").map(entry => JSON.stringify([entry.locale, entry.id])))
+        for (const entry of pending) {
+          if (entry.state === "published") continue
+          const document: ContentDevPublishResult["documents"][number] = { change: pendingChange[entry.state], collection: entry.collection, digest: entry.draft, id: entry.id, ...(entry.locale === undefined ? {} : { locale: entry.locale }) }
           if (entry.issues) document.issues = entry.issues
-          if (entry.renamedFrom !== undefined) document.renamedFrom = entry.renamedFrom
+          if (entry.renamedFrom !== undefined && deletions.has(JSON.stringify([entry.locale, entry.renamedFrom]))) document.renamedFrom = entry.renamedFrom
           documents.push(document)
         }
       }
       return { documents, dryRun: true, revision: null }
     }
     if (input.expect === undefined) throw invalid("A publish needs expect: the draft digests from a dry run that the user confirmed.", "Run it with dryRun first, then send the digests it listed as expect.")
-    if (input.collection !== undefined || input.ids !== undefined) throw invalid("A publish names its documents in expect. Do not combine it with collection or ids.")
+    if (input.collection !== undefined || input.ids !== undefined || input.sourceOnly !== undefined) throw invalid("A publish names its documents in expect. Do not combine it with collection, ids, or sourceOnly.")
     for (const document of input.expect) await access.allow("publish", document.collection, document.id)
     const options: ContentPublishOptions = { expect: input.expect, metadata: metadata(context) }
     if (input.message !== undefined) options.message = input.message
     const result = await content.publish(options)
+    const canRead = (name: string, id: string) => access.can("read-draft", name, id)
     return {
-      documents: result.documents,
+      documents: await Promise.all(result.documents.map(document => readableRename(document, canRead))),
       dryRun: false,
-      revision: result.revision,
+      revision: await redactRenameRevision(result.revision, canRead),
       ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
       ...(result.previews ? { previews: result.previews.map(preview => ({ ...preview, expiresAt: preview.expiresAt.toISOString() })) } : {}),
     }
@@ -615,7 +627,7 @@ const publish = defineOperation({
 
 const schedule = defineOperation({
   cli: { command: "schedule" },
-  description: "Publish the listed draft documents at a later time, pinned to the digests of a dry run. A Schedule Definition that calls content.publishDue() runs it.",
+  description: "Publish the listed source-locale drafts at a later time, pinned to the digests of a dry run with sourceOnly. A Schedule Definition that calls content.publishDue() runs it.",
   input: v.strictObject({ at: text, expect: expectations, message: optionalText }),
   kind: "destructive",
   name: "content.schedule",
