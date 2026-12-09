@@ -86,4 +86,14 @@ export const channelsRenames: readonly RenameRow[] = [
     .map((code): RenameRow => ({ kind: "renamed-error-code", module: "channels", from: `AGENT_GMAIL_${code}`, to: [`CHANNEL_GMAIL_${code}`] })),
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0937", to: ["CHANNEL_GMAIL_CREDENTIALS_MISSING"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0938", to: ["CHANNEL_GMAIL_RESPONSE_INVALID", "AGENT_R0938"] },
+  ...["github", "gitlab", "forgejo"].map((name): RenameRow => ({ kind: "removed-export", module: "agent/channels", name, fix: `Import \`${name}\` from \`vite-hub/channels/adapters\`.`, importOnly: true })),
+  ...["GitHubChannelOptions", "ForgeChannelOptions", "ForgejoChannelOptions"]
+    .map((name): RenameRow => ({ kind: "removed-export", module: "agent/channels", name, fix: "Import the type from `vite-hub/channels/adapters`.", importOnly: true })),
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0991", to: ["CHANNEL_FORGE_SYNC_REPOSITORIES_INVALID"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0992", to: ["CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0993", to: ["CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0994", to: ["CHANNEL_FORGE_SYNC_PERMISSION_MISSING"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0995", to: ["CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0996", to: ["CHANNEL_FORGE_SYNC_FAILED"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0997", to: ["CHANNEL_FORGE_BASE_URL_INVALID", "CHANNEL_FORGE_SYNC_PLAN_INVALID"] },
 ]

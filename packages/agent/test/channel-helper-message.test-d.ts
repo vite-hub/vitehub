@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { channelAdapter, github, webChat } from "../src/channels.ts"
+import { channelAdapter, webChat } from "../src/channels.ts"
+import { github } from "@vite-hub/channels/adapters"
 import { discord, slack, teams, telegram } from "@vite-hub/channels/adapters"
 import type { AgentChannelMessageOf, AgentRuntimeConfig } from "../src/types.ts"
 

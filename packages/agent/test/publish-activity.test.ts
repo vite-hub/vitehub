@@ -2,7 +2,8 @@ import { expect, it, vi } from "vitest";
 vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }));
 
 import { publishAgentActivity } from "../src/index.ts";
-import { github } from "../src/channels.ts";
+import { github } from "./support/forge-channels.ts"
+;
 
 it("publishes a deterministic wait without resolving an agent or starting a provider", async () => {
   const update = vi.fn();

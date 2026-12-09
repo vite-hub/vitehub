@@ -32,7 +32,7 @@ import {
   forgePullRequest,
   forgeThreadRef,
 } from "../internal/forge-channel.ts"
-import { loadForge } from "../internal/forge-module.ts"
+import { loadForge } from "@vite-hub/channels/server/internal"
 import { mergeConflictSkillContent, mergeConflictSkillPath } from "../internal/merge-conflict-skill.ts"
 import type {
   AgentCapabilityDefinition,

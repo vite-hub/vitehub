@@ -10,7 +10,7 @@ import { forgeEnv, forgeErrorStatus } from "@vite-hub/internal/forge"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { channelEnv } from "@vite-hub/channels/server"
 import { sameGitHubHost } from "../internal/forge-access.ts"
-import { loadForge } from "../internal/forge-module.ts"
+import { loadForge } from "@vite-hub/channels/server/internal"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
   AgentCallbackContext,

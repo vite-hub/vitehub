@@ -1,18 +1,29 @@
 import type { ForgeProvider, RepoRef, Webhook, WebhookInput } from "forges"
-import type { PullRequestOptions } from "../channels.ts"
-import type { ChannelSyncPlan, ChannelSyncProvider } from "@vite-hub/channels/server/internal"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { forgeErrorStatus } from "@vite-hub/internal/forge"
-import { loadForge } from "./forge-module.ts"
-import { isRuntimeRecord } from "./runtime-type.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
-interface ForgeChannelSyncOptions {
+import { channelErrors } from "../error-diagnostics.ts"
+import { loadForge } from "../runtime/forge-module.ts"
+import type { ChannelSyncPlan, ChannelSyncProvider } from "./definition.ts"
+
+type ForgeSyncEvent = "comment" | "review" | "review_comment"
+
+interface ForgeSyncPullRequestOptions {
+  reconcile?: boolean | {
+    events?: readonly string[]
+    mentions?: readonly string[]
+    comments?: boolean | { events?: readonly ForgeSyncEvent[] }
+    triggers?: readonly { events: readonly ForgeSyncEvent[] }[]
+  }
+}
+
+export interface ForgeChannelSyncOptions {
   forge: "gitlab" | "forgejo"
   baseUrl?: string
   token?: string
   webhookSecret?: string
   repositories?: readonly string[]
-  pullRequest?: boolean | PullRequestOptions
+  pullRequest?: boolean | ForgeSyncPullRequestOptions
   activity?: boolean
 }
 
@@ -72,13 +83,13 @@ function same(values: readonly string[], expected: readonly string[]): boolean {
 function repositoryNames(options: ForgeChannelSyncOptions): string[] | undefined {
   if (options.repositories === undefined) return
   if (!Array.isArray(options.repositories) || options.repositories.length === 0) {
-    throw agentDiagnostics.AGENT_R0991({ message: "Forge sync.repositories must be a non-empty repository list." })
+    throw channelErrors.CHANNEL_FORGE_SYNC_REPOSITORIES_INVALID({ detail: "must be a non-empty repository list." })
   }
   for (const repository of options.repositories) {
     if (typeof repository !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/.test(repository)
       || repository.split("/").some(part => part === "." || part === ".." || part.endsWith(".git"))
       || (options.forge === "forgejo" && repository.split("/").length !== 2)) {
-      throw agentDiagnostics.AGENT_R0991({ message: "Forge sync.repositories requires owner/name paths. GitLab paths can include nested groups." })
+      throw channelErrors.CHANNEL_FORGE_SYNC_REPOSITORIES_INVALID({ detail: "requires owner/name paths. GitLab paths can include nested groups." })
     }
   }
   return sorted(options.repositories)
@@ -112,7 +123,7 @@ async function matchingHook(provider: ForgeProvider, repository: string, url: st
     if (hook.url === url) hooks.push(hook)
   }
   if (hooks.length > 1) {
-    throw agentDiagnostics.AGENT_R0995({ message: `Forge webhook sync found duplicate hooks for ${repository} at the desired URL. Remove the duplicates before sync.` })
+    throw channelErrors.CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS({ repository })
   }
   return hooks[0]
 }
@@ -133,7 +144,7 @@ function gitlabHookFetch(fetchImpl: typeof fetch, enabled: readonly string[]): t
     const request = new Request(input, init)
     if (request.method !== "POST" && request.method !== "PUT") return await fetchImpl(input, init)
     const body: unknown = await request.json()
-    if (!isRuntimeRecord(body)) throw (await loadForge()).forgeResponseError("Invalid Forge webhook request body.")
+    if (!isRecord(body)) throw (await loadForge()).forgeResponseError("Invalid Forge webhook request body.")
     const flags = Object.fromEntries(["push_events", ...enabled].map(event => [event, false]))
     return await fetchImpl(new Request(request, { method: request.method, body: JSON.stringify({ ...flags, ...body }) }))
   }
@@ -142,14 +153,14 @@ function gitlabHookFetch(fetchImpl: typeof fetch, enabled: readonly string[]): t
 export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions): ChannelSyncProvider {
   const repositories = repositoryNames(options)
   if (repositories && !options.token) {
-    throw agentDiagnostics.AGENT_R0992({ message: `Forge webhook sync requires token or VITEHUB_${options.forge.toUpperCase()}_TOKEN.` })
+    throw channelErrors.CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING({ option: "token", variable: `VITEHUB_${options.forge.toUpperCase()}_TOKEN` })
   }
   if (repositories && !options.webhookSecret) {
-    throw agentDiagnostics.AGENT_R0993({ message: `Forge webhook sync requires webhookSecret or VITEHUB_${options.forge.toUpperCase()}_WEBHOOK_SECRET.` })
+    throw channelErrors.CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING({ option: "webhookSecret", variable: `VITEHUB_${options.forge.toUpperCase()}_WEBHOOK_SECRET` })
   }
   let instance: string | undefined
   if (repositories) {
-    const invalid = () => agentDiagnostics.AGENT_R0997({ message: "Forge baseUrl must be an instance URL without credentials, query, or fragment." })
+    const invalid = () => channelErrors.CHANNEL_FORGE_BASE_URL_INVALID()
     let url: URL
     try {
       url = new URL(options.baseUrl || (options.forge === "gitlab" ? "https://gitlab.com" : "https://codeberg.org"))
@@ -161,13 +172,14 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
     instance = url.href.replace(/\/+$/, "")
   }
   const events = channelEvents(options)
-  const subscriptions = sorted(events.flatMap(event => [...nativeEvents[options.forge][event]]))
+  const forgeEvents = options.forge === "gitlab" ? nativeEvents.gitlab : nativeEvents.forgejo
+  const subscriptions = sorted(events.flatMap(event => [...forgeEvents[event]]))
   const expectedSubscriptions = options.forge === "forgejo" ? canonicalForgejoEvents(subscriptions) : subscriptions
   const operations = new WeakMap<ChannelSyncPlan, SyncOperation>()
   async function provider(fetchImpl: typeof fetch) {
     const value = await (await loadForge()).forgeProvider({ forge: options.forge, baseUrl: options.baseUrl, token: options.token, fetch: fetchImpl })
     for (const verb of ["webhooks.list", "webhooks.create", "webhooks.update"] as const) {
-      if (!value.can(verb)) throw agentDiagnostics.AGENT_R0994({ message: `Forge cannot manage hooks with ${verb}.` })
+      if (!value.can(verb)) throw channelErrors.CHANNEL_FORGE_SYNC_PERMISSION_MISSING({ verb })
     }
     return value
   }
@@ -176,7 +188,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
     catch (error) {
       const status = forgeErrorStatus(error)
       const message = redact(error instanceof Error ? error.message : "Unknown request error.", options).replace(/\bforges?\b/gi, "Forge")
-      throw agentDiagnostics.AGENT_R0996({ message: `Forge webhook sync failed${status ? ` with HTTP ${status}` : ""}: ${message}` })
+      throw channelErrors.CHANNEL_FORGE_SYNC_FAILED({ message, status })
     }
   }
   const syncProvider: ChannelSyncProvider = {
@@ -187,7 +199,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
         action: "none", current: { repositories: [] }, desired: { repositories: [] },
         unverifiable: ["Set sync.repositories to manage Forge webhooks.", "webhookSecret"],
       }
-      if (!desiredUrl) throw agentDiagnostics.AGENT_R0997({ message: "Forge webhook sync requires a desired URL." })
+      if (!desiredUrl) throw channelErrors.CHANNEL_FORGE_SYNC_PLAN_INVALID({ detail: "a desired URL" })
       return await request(async () => {
         const client = await provider(fetch)
         const changes: RepositoryChange[] = []
@@ -228,7 +240,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
     async apply(plan, fetchImpl) {
       if (plan.action === "none") return plan.current
       const operation = operations.get(plan)
-      if (!operation) throw agentDiagnostics.AGENT_R0997({ message: "Forge webhook sync requires a plan from this Channel." })
+      if (!operation) throw channelErrors.CHANNEL_FORGE_SYNC_PLAN_INVALID({ detail: "a plan from this Channel" })
       return await request(async () => {
         const client = await provider(fetchImpl)
         const input: WebhookInput = { url: operation.url, nativeEvents: subscriptions, active: true, contentType: "json", secret: options.webhookSecret }

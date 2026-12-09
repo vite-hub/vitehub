@@ -92,9 +92,11 @@
     "@libsql/client": "catalog:database",
     "@types/node": "catalog:tooling",
     "@vite-hub/connections": "workspace:*",
+    "@vite-hub/forge": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "drizzle-orm": "catalog:database",
+    "forges": "catalog:",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
@@ -107,6 +109,7 @@
     "@chat-adapter/teams": "^4.45.0",
     "@chat-adapter/telegram": "^4.45.0",
     "@vite-hub/connections": "workspace:*",
+    "@vite-hub/forge": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "vite": "catalog:vite-compat"
   },
@@ -121,6 +124,9 @@
       "optional": true
     },
     "@vite-hub/connections": {
+      "optional": true
+    },
+    "@vite-hub/forge": {
       "optional": true
     },
     "@vite-hub/kv": {

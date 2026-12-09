@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { parseAst } from "vite"
 
 import { blob, db, transcribe, usage } from "../src/capabilities/index.ts"
-import { github } from "../src/channels.ts"
+import { github } from "@vite-hub/channels/adapters"
 import { telegram } from "@vite-hub/channels/adapters"
 import { discoverAgentDefinitions, discoverAgentOptionsStarts } from "../src/discovery.ts"
 import { defineAgent } from "../src/index.ts"

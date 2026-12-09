@@ -1,8 +1,8 @@
 import { forgeImportError } from "@vite-hub/internal/forge"
 
 /**
- * `@vite-hub/forge`, an optional peer. The github(), gitlab(), and forgejo() Channels, the forge() Capability, and
- * forge access load it on their first Forge request, so an Agent without a Forge does not need it.
+ * `@vite-hub/forge`, an optional peer. Forge Channels and the `forge()` Capability of `vite-hub/agent` load it on their
+ * first Forge request, so an app without a Forge does not need it.
  */
 export async function loadForge(): Promise<typeof import("@vite-hub/forge")> {
   try {

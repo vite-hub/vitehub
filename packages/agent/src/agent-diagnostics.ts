@@ -3716,34 +3716,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Call the Forge tool that the message names with input that matches its schema.",
     },
-    AGENT_R0991: {
-      ...dynamicError,
-      fix: "Give the Forge Channel sync.repositories a non-empty list of owner/name paths, such as [\"acme/app\"].",
-    },
-    AGENT_R0992: {
-      ...dynamicError,
-      fix: "Pass token to the Forge webhook sync, or set the VITEHUB_<FORGE>_TOKEN variable that the message names.",
-    },
-    AGENT_R0993: {
-      ...dynamicError,
-      fix: "Pass webhookSecret to the Forge webhook sync, or set the VITEHUB_<FORGE>_WEBHOOK_SECRET variable that the message names.",
-    },
-    AGENT_R0994: {
-      ...dynamicError,
-      fix: "Give the Forge token permission to manage repository webhooks, such as admin:repo_hook on GitHub.",
-    },
-    AGENT_R0995: {
-      ...dynamicError,
-      fix: "Remove the duplicate webhooks of the repository that the message names in the forge settings, then run the sync again.",
-    },
-    AGENT_R0996: {
-      ...dynamicError,
-      fix: "Check that the Forge token can manage webhooks of the repository. The message shows the HTTP status. A retry helps only for network errors and 5xx.",
-    },
-    AGENT_R0997: {
-      ...dynamicError,
-      fix: "Set the Forge baseUrl to the instance URL without credentials, query, or fragment, and pass the public app URL to the sync.",
-    },
     AGENT_R0998: {
       ...dynamicError,
       fix: "Call sandbox_exec with input that matches its schema, as the message shows.",
