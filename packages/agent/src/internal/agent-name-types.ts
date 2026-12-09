@@ -14,7 +14,7 @@ export function renderAgentNameTypes(definitions: { name: string }[], inlineChan
     ...channels.length
       ? [
           "  interface ViteHubChannelDefinitionModules {",
-          ...channels.map(name => `    ${JSON.stringify(name)}: { default: { adapter: import("@vite-hub/agent/channels").ChatConnector } }`),
+          ...channels.map(name => `    ${JSON.stringify(name)}: { default: { adapter: import("@vite-hub/channels/adapters").ChatConnector } }`),
           "  }",
         ]
       : [],

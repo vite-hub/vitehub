@@ -1,8 +1,8 @@
 import { createChannel, defineChannel } from "@vite-hub/channels"
 import { discordCapabilities } from "@vite-hub/channels/capabilities"
 
-import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "../../../channels/test/conformance/spec.ts"
-import { discord } from "../../src/channels.ts"
+import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "./spec.ts"
+import { discordConnector, withChatSend } from "../../src/server/internal.ts"
 import { fakeChat, installFakeKV } from "./fake-chat.ts"
 
 installFakeKV()
@@ -10,7 +10,7 @@ const threads = { decode: (threadId: string) => ({ threadId }), encode: ({ chann
 
 const fake = fakeChat(threads)
 const tracked = trackedHandler()
-const channel = createChannel("discord", defineChannel({ adapter: discord({ adapter: fake.adapter as never }), on: { mention: tracked.handler } }))
+const channel = createChannel("discord", defineChannel({ adapter: withChatSend({ kind: "discord" }, discordCapabilities, () => discordConnector({ adapter: fake.adapter as never })), on: { mention: tracked.handler } }))
 
 defineChannelConformanceSuite({
   calls: fake.calls,

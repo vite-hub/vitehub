@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const { createTelegramAdapter, postMessage } = vi.hoisted(() => {
+const { createTelegramAdapterFromEnv, postMessage } = vi.hoisted(() => {
   const postMessage = vi.fn(async () => ({ id: "telegram-1" }))
-  return { createTelegramAdapter: vi.fn(() => ({ postMessage })), postMessage }
+  return { createTelegramAdapterFromEnv: vi.fn<(options: { botToken?: unknown }) => Promise<{ postMessage: typeof postMessage }>>(async () => ({ postMessage })), postMessage }
 })
-vi.mock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-vi.mock("#vitehub/env/server", () => ({ useServerEnv: () => ({ telegram: { botToken: "env-token" } }) }))
+vi.mock("../src/adapters/chat.ts", async importOriginal => ({ ...await importOriginal<typeof import("../src/adapters/chat.ts")>(), createTelegramAdapterFromEnv }))
 
-import { telegram } from "../src/channels.ts"
+import { telegram } from "../src/adapters.ts"
+import { cleanSecret } from "../src/runtime/values.ts"
 
 beforeEach(() => { vi.clearAllMocks() })
 
@@ -23,12 +23,13 @@ describe("telegram() send", () => {
 
     await expect(channel.send("Build finished.", { recipient: "telegram:123" })).resolves.toEqual({ id: "telegram-1", recipient: "telegram:123" })
     expect(token).toHaveBeenCalledOnce()
-    expect(createTelegramAdapter).toHaveBeenCalledWith({
+    expect(createTelegramAdapterFromEnv).toHaveBeenCalledWith({
       apiBaseUrl: "https://telegram.example",
       apiUrl: "https://telegram.example/api",
-      botToken: "option-token",
+      botToken: { unseal: expect.any(Function) },
       userName: "option-bot",
     })
+    expect(cleanSecret(createTelegramAdapterFromEnv.mock.lastCall?.[0].botToken)).toBe("option-token")
     expect(postMessage).toHaveBeenCalledWith("telegram:123", { markdown: "Build finished." })
   })
 })

@@ -55,7 +55,7 @@ import {
   type GitHubPullRequestTriggerOptions,
   type PullRequestCiMode,
 } from "./github-options.ts"
-import { maybeNumber, maybeString, maybeStrings } from "./values.ts"
+import { maybeNumber, maybeString, maybeStrings } from "@vite-hub/channels/server/internal"
 
 const defaultGitHubPullRequestMaxBodyLength = 12_000
 const defaultGitHubPullRequestMaxCommentBodyLength = 2_000
