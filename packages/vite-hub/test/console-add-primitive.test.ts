@@ -40,7 +40,7 @@ describe("Add a primitive", () => {
     expect(withFeature.length).toBeGreaterThan(10)
     for (const entry of withFeature) {
       expect(featureIds).toContain(entry.feature)
-      expect(resolveConsoleSectionIds({ [entry.feature!]: entry.feature === "env" ? {} : true }), entry.id).toContain(entry.id)
+      expect(resolveConsoleSectionIds({ [entry.feature!]: entry.feature === "env" ? {} : entry.feature === "sandbox" ? { tasks: true } : true }), entry.id).toContain(entry.id)
       expect(entry.docs).toBe(`https://vitehub.dev${features[entry.feature!].docs}`)
     }
     expect(consolePrimitives.find(entry => entry.id === "content")?.feature).toBeUndefined()
@@ -49,7 +49,7 @@ describe("Add a primitive", () => {
   it("gives a command that `vitehub add` reads, and a prompt with the setup guide", () => {
     const rateLimits = consolePrimitives.find(entry => entry.id === "rate-limits")!
     expect(consoleAddCommand(rateLimits)).toBe("npx vite-hub add rate-limit")
-    expect(consoleAddCommand(consolePrimitives.find(entry => entry.id === "sandbox-tasks")!)).toBe("npx vite-hub add sandbox-task")
+    expect(consoleAddCommand(consolePrimitives.find(entry => entry.id === "sandbox-tasks")!)).toBe("npx vite-hub add sandbox")
     for (const entry of consolePrimitives.filter(item => item.feature)) {
       const argument = consoleAddCommand(entry)!.split(" ").at(-1)!
       expect(argument.replaceAll("-", "")).toBe(entry.feature!.toLowerCase())

@@ -17,6 +17,7 @@ vi.mock("nitro/cache", () => {
   return { defineCachedFunction }
 })
 
+const { files, useSource } = await import("../src/index.ts")
 const { cachedSource } = await import("../src/server.ts")
 
 describe("cached Source readers", () => {
@@ -60,6 +61,29 @@ describe("cached Source readers", () => {
       name: "uppercase",
       swr: false,
     })
+  })
+
+  it("rebuilds the success tuple of a Source reader after cache serialization", async () => {
+    const tuples = cachedSource(useSource(files({ "news.md": "News" })), { name: "tuples" })
+    const generic = cachedSource({ capabilities: () => ({}), get: async (key: string) => [null, key] as const }, { name: "generic" })
+
+    const miss = await tuples.get("news.md")
+    expect(miss).toEqual([undefined, expect.objectContaining({ content: "News" })])
+    const cacheKey = 'tuples:["news.md"]'
+    cache.set(cacheKey, JSON.parse(JSON.stringify(cache.get(cacheKey))))
+    await expect(tuples.get("news.md")).resolves.toEqual(miss)
+    await expect(generic.get("news")).resolves.toEqual([null, "news"])
+  })
+
+  it("returns a failed result without caching it", async () => {
+    const failure = { code: "SOURCE_FAILED" }
+    const get = vi.fn(async (key: string): Promise<[typeof failure, undefined] | [undefined, string]> => get.mock.calls.length === 1 ? [failure, undefined] : [undefined, key])
+    const source = cachedSource({ get: (key: string) => get(key) }, { name: "failure" })
+
+    await expect(source.get("news")).resolves.toEqual([failure, undefined])
+    await expect(source.get("news")).resolves.toEqual([undefined, "news"])
+    await expect(source.get("news")).resolves.toEqual([undefined, "news"])
+    expect(get).toHaveBeenCalledTimes(2)
   })
 
   it("isolates cached readers by name", async () => {

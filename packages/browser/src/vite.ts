@@ -135,7 +135,7 @@ async function warnUnloadableExtensions(
         && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === "extensions")
     })
     if (!hasExtensions) continue
-    config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${relative(config.root, definition.handler)}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` fails with BROWSER_EXTENSIONS_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
+    config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${relative(config.root, definition.handler)}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` returns BROWSER_OPERATION_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
   }
 }
 

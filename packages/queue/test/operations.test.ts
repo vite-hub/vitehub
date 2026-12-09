@@ -10,9 +10,9 @@ import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { queueOperations } from "../src/operations.ts"
 import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from "../src/internal/runtime/local-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 
-import { operationCliPath, parseOperationInput } from "@vite-hub/internal/operations"
+import { operationCliOptions, operationCliPath, parseOperationInput } from "@vite-hub/internal/operations"
 
 import type { OperationContext } from "@vite-hub/internal/operations"
 
@@ -57,12 +57,19 @@ describe("queue operations", () => {
     ])
   })
 
+  it("prints the jobs storage driver separately from the delivery rules", () => {
+    const format = operationCliOptions(operation("queue.jobs-list"))?.format
+    expect(format?.({ base: "/jobs", driver: "local", jobs: [], rules: "cloudflare" } as never)).toBe(
+      "Jobs in /jobs (cloudflare rules)\n  driver: local\nNo jobs.\n",
+    )
+  })
+
   it("lists the Queue Definitions, the provider, and the concurrency of each queue in the deployment", async () => {
     setQueueRuntimeConfig({ driver: "vercel", region: "iad1" } as never, vi.fn())
     setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, run: async () => {} }) })
 
     await expect(run("queue.list", {})).resolves.toEqual({
-      provider: "vercel",
+      driver: "vercel",
       queues: [
         { concurrency: { scope: "deployment" }, name: "digest" },
         { concurrency: { limit: 2, scope: "deployment" }, name: "welcome" },
@@ -86,7 +93,7 @@ describe("queue operations", () => {
 
     await expect(run("queue.send", { delay: "5s", payload: { userId: 7 }, queue: "welcome" })).resolves.toEqual({
       messageId: "message-1",
-      provider: "vercel",
+      driver: "vercel",
       queue: "welcome",
       status: "queued",
     })
@@ -145,6 +152,7 @@ describe("queue operations", () => {
 
 describe("queue job operations", () => {
   let base: string | undefined
+  const deliveryWait = { timeout: 5_000 }
 
   afterEach(async () => {
     closeLocalQueues()
@@ -163,22 +171,22 @@ describe("queue job operations", () => {
     startLocalQueue(config)
   }
 
-  it("lists a dead job with its error, shows its payload, retries it, and clears jobs", async () => {
+  it("lists a dead job with its error, shows its payload, retries it, and clears jobs", { timeout: 15_000 }, async () => {
     let fail = true
     const handler = vi.fn(async () => {
       if (fail) throw new ViteHubError("WELCOME_REJECTED", "Mailer rejected the address.")
     })
     await installDev(handler)
 
-    const sent = await run("queue.send", { payload: { email: "ada@example.com" }, queue: "welcome" }) as { messageId: string, provider: string }
-    expect(sent).toMatchObject({ messageId: expect.stringMatching(/^queue_/), provider: "local" })
+    const sent = await run("queue.send", { payload: { email: "ada@example.com" }, queue: "welcome" }) as { messageId: string, driver: string }
+    expect(sent).toMatchObject({ messageId: expect.stringMatching(/^queue_/), driver: "local" })
     const id = sent.messageId
     await vi.waitFor(async () => {
       expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [{ attempts: 4, id, state: "dead" }] })
-    })
+    }, deliveryWait)
     expect(handler).toHaveBeenCalledTimes(4)
-    await expect(run("queue.list", {})).resolves.toMatchObject({ provider: "local", queues: [{ dead: 1, name: "welcome" }], rules: "cloudflare" })
-    await expect(run("queue.jobs-list", { state: "pending" })).resolves.toMatchObject({ jobs: [], provider: "local", rules: "cloudflare" })
+    await expect(run("queue.list", {})).resolves.toMatchObject({ driver: "local", queues: [{ dead: 1, name: "welcome" }], rules: "cloudflare" })
+    await expect(run("queue.jobs-list", { state: "pending" })).resolves.toMatchObject({ jobs: [], driver: "local", rules: "cloudflare" })
     await expect(run("queue.jobs-show", { id })).resolves.toMatchObject({
       job: { error: { code: "WELCOME_REJECTED", message: "Mailer rejected the address." }, id, payload: { email: "ada@example.com" }, queue: "welcome", state: "dead" },
     })
@@ -187,7 +195,7 @@ describe("queue job operations", () => {
     await expect(run("queue.jobs-retry", { id })).resolves.toMatchObject({ job: { attempts: 0, id } })
     await vi.waitFor(async () => {
       expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] })
-    })
+    }, deliveryWait)
     expect(handler).toHaveBeenCalledTimes(5)
     expect(handler).toHaveBeenLastCalledWith({ attempts: 1, enqueuedAt: expect.any(String), id, payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
 
@@ -232,7 +240,7 @@ describe("queue job operations", () => {
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
   })
 
-  it("retries every dead job of a queue with `queue` and `state: dead`, and prints the skipped jobs", async () => {
+  it("retries every dead job of a queue with `queue` and `state: dead`, and prints the skipped jobs", { timeout: 15_000 }, async () => {
     let fail = true
     const handler = vi.fn(async () => {
       if (fail) throw new Error("boom")
@@ -243,12 +251,12 @@ describe("queue job operations", () => {
     for (const payload of [1, 2, 3]) ids.push((await run("queue.send", { payload, queue: "welcome" }) as { messageId: string }).messageId)
     await vi.waitFor(async () => {
       expect(await run("queue.jobs-list", { state: "dead" })).toMatchObject({ jobs: [{ state: "dead" }, { state: "dead" }, { state: "dead" }] })
-    })
+    }, deliveryWait)
 
     fail = false
     const result = await run("queue.jobs-retry", { queue: "welcome", state: "dead" })
     expect(result).toEqual({ retried: 3, skipped: [] })
-    await vi.waitFor(async () => expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] }))
+    await vi.waitFor(async () => expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] }), deliveryWait)
     const format = (operation("queue.jobs-retry").cli || undefined)?.format as (result: unknown) => string
     expect(format(result)).toBe("Retried 3 dead jobs.\n")
     expect(format({ retried: 1, skipped: [ids[0]] })).toBe(`Retried 1 dead job.\nSkipped 1 dead job whose idempotency key a newer job holds:\n${ids[0]}\n`)

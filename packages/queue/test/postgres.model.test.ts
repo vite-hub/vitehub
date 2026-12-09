@@ -6,9 +6,9 @@ import { afterAll, describe, expect, it, vi } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { createPostgresQueueEngine } from "../src/providers/postgres.ts"
+import { createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 
-import type { PostgresQueueEngine } from "../src/providers/postgres.ts"
+import type { PostgresQueueEngine } from "../src/drivers/postgres.ts"
 import type { QueueJob } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
