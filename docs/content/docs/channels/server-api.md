@@ -585,7 +585,7 @@ if (flags.send) {
 }
 ```
 
-Read `channel.capabilities` synchronously once `channel.capabilitiesLoaded` is `true`. Before that, the flags are placeholders, not a report of what the configured adapter supports.
+`channel.capabilities` reports flags on the first read if the default export is an object literal or a direct `defineChannel()` call with an object literal, and its adapter is a direct call to `webhook()`, `stripe()`, or `bluesky()`. If the build cannot tell which adapter the Channel uses, each flag is `false` with a reason until the Channel loads. `channel.capabilitiesLoaded` is `false` while the flags are that placeholder. `loadCapabilities()` loads the Channel and returns the adapter's flags.
 
 ### CHANNEL_PULL_FAILED
 
