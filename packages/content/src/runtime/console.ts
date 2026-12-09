@@ -13,6 +13,7 @@ import type {
   ViteHubConsoleDocumentChange,
   ViteHubConsoleDocumentCollection,
   ViteHubConsoleDocumentComponent,
+  ViteHubConsoleDocumentLink,
   ViteHubConsoleDocumentListInput,
   ViteHubConsoleDocumentOverviewCollection,
   ViteHubConsoleDocumentPage,
@@ -46,7 +47,7 @@ import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
 import { revisionDocuments } from "../renames.ts"
 
-type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
+type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule" | "usedIn">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
 
 const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report", "acquire", "takeover", "release"]
@@ -70,6 +71,7 @@ function isContentRuntime(value: unknown): value is ContentRuntime {
     && value.schedule instanceof Function
     && value.schedules instanceof Function
     && value.unschedule instanceof Function
+    && value.usedIn instanceof Function
 }
 
 function contentRuntime(value: unknown): ContentRuntime {
@@ -450,6 +452,18 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     return result
   }
 
+  async function linksTo(context: ViteHubConsoleDocumentActionContext, collection: AnyContentCollection, id: string): Promise<ViteHubConsoleDocumentLink[]> {
+    const referrers = await content.usedIn(collection.name, id, { ref: "draft" })
+    const links = await Promise.all([...new Set(referrers.map(referrer => referrer.collection))].map(async (name) => {
+      const source = content.collection(name)
+      const ids = await readableIds(context, source, referrers.filter(referrer => referrer.collection === name).map(referrer => referrer.id))
+      if (!ids.size) return []
+      const page = await source.list({ ref: "draft", filter: { id: [...ids] }, limit: Math.min(ids.size, 1_000) })
+      return page.items.map(item => ({ collection: name, id: item.id, title: titleOf(source, item.data, item.id) }))
+    }))
+    return links.flat()
+  }
+
   async function readable(context: ViteHubConsoleDocumentActionContext): Promise<AnyContentCollection[]> {
     const collections = content.collections()
     const allowed = await Promise.all(collections.map(async (collection) => {
@@ -602,7 +616,11 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const { locale } = localeInput(input)
       return await attempt(async () => {
         const document = await collection.get(id, locale === undefined ? { ref } : { ref, locale })
-        return document ? await view(collection, document, locale) : null
+        if (!document) return null
+        const linked = ref === "draft" && collection.kind === "documents" && !document.fallback
+        const [result, links] = await Promise.all([view(collection, document, locale), linked ? linksTo(context, collection, id) : []])
+        if (links.length) result.usedIn = links
+        return result
       })
     },
 

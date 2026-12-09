@@ -14,7 +14,7 @@ import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
-import { documents, singleton } from "../src/collections.ts"
+import { documents, optional, reference, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { contentConsoleSection, findContentPublishRunner } from "../src/vite.ts"
@@ -237,6 +237,34 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await expect(actions.get({ collection: "posts", id: "hello" }, reader)).resolves.toBeNull()
     const history = await actions.revisions({ collection: "posts", id: "hi" }, reader)
     expect(history.revisions.map(revision => [revision.action, revision.renamedFrom])).toEqual([["rename", "hello"], ["save", undefined]])
+  })
+
+  it("names the readable documents that link to a draft, with their titles", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: {
+        authors: documents({ path: "authors/*.md", fields: { name: z.string().min(1) } }),
+        posts: documents({ path: "posts/*.md", fields: { title: z.string().min(1), author: reference("authors"), related: optional(reference("posts", { many: true })) } }),
+      },
+      authorize: ({ action, id }) => action !== "read-draft" || id !== "secret",
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    await actions.save({ collection: "authors", id: "ada", data: { name: "Ada" }, body: "", ifDigest: null }, editor)
+    await actions.save({ collection: "authors", id: "alan", data: { name: "Alan" }, body: "", ifDigest: null }, editor)
+    for (const [id, title, related] of [["first", "First post", []], ["second", "Second post", ["first"]], ["secret", "Secret post", []]] as const) {
+      await actions.save({ collection: "posts", id, data: { title, author: "ada", related }, body: "", ifDigest: null }, editor)
+    }
+
+    const ada = await actions.get({ collection: "authors", id: "ada" }, editor)
+    expect(ada?.usedIn).toEqual([
+      { collection: "posts", id: "first", title: "First post" },
+      { collection: "posts", id: "second", title: "Second post" },
+    ])
+    expect((await actions.get({ collection: "posts", id: "first" }, editor))?.usedIn).toEqual([{ collection: "posts", id: "second", title: "Second post" }])
+    expect(await actions.get({ collection: "authors", id: "alan" }, editor)).not.toHaveProperty("usedIn")
+    expect(await actions.save({ collection: "authors", id: "ada", data: { name: "Ada L." }, body: "", ifDigest: ada!.digest }, editor)).not.toHaveProperty("usedIn")
   })
 
   it("publishes only the reviewed drafts and names the documents that moved", async () => {

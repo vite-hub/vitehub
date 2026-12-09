@@ -28,7 +28,7 @@ const collections = ["en", "es", "th"].map((name, index) => ({
 }));
 
 async function fixture(page) {
-  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [] };
+  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [], usedIn: {} };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
     collection: "en",
@@ -110,7 +110,8 @@ async function fixture(page) {
           nextCursor: null,
           scheduled: 0,
         };
-      } else if (action === "get") value = document ?? null;
+      } else if (action === "get")
+        value = document && controls.usedIn[document.id] ? { ...document, usedIn: controls.usedIn[document.id] } : (document ?? null);
       else if (action === "raw")
         value = document
           ? { ...document, text: `---\ntitle: ${document.data.title}\n---\n\n${document.body}` }
@@ -623,6 +624,49 @@ test("The File row renames a document with Enter, cancels with Esc, and names a 
       { id: controls.renames[0].id, to: controls.renames[0].to, ifDigest: controls.renames[0].ifDigest },
       { id: "weather", to: "rainy-season", ifDigest: `saved-${controls.saves.length}` },
     );
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The rename hint and the delete dialog name the documents that link here", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    controls.usedIn.weather = [1, 2, 3].map((index) => ({ collection: "en", id: `document-${index}`, title: `Document ${index}` }));
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    await page.getByRole("button", { name: "content/en/weather.md" }).click();
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. 3 documents link here. They keep the old name until you change them.",
+    );
+    await page.keyboard.press("Escape");
+    await capture(page, "links-rename-hint", ["#field-file-hint"]);
+
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.getByText("3 documents link here. Their links break until you change them.").waitFor();
+    const links = dialog.getByRole("list", { name: "Documents that link here" }).getByRole("link");
+    assert.deepEqual(await links.allInnerTexts(), ["Document 1", "Document 2", "Document 3"]);
+    assert.equal(await links.first().getAttribute("href"), "/_vitehub/content/en/document-1");
+    await capture(page, "links-delete-dialog", ["[role=alertdialog]"]);
+    await links.nth(1).click();
+    await page.waitForURL(`${origin}/_vitehub/content/en/document-2`);
+    await dialog.waitFor({ state: "hidden" });
+
+    await page.getByRole("button", { name: "content/en/document-2.md" }).click();
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. Links to the old name will stop working.",
+    );
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await dialog.getByText(/is removed from the draft/).waitFor();
+    assert.equal(await dialog.getByRole("list").count(), 0, "a document without links lists none");
   } finally {
     await browser.close();
   }
