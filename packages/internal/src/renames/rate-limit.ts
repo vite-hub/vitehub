@@ -8,4 +8,5 @@ export const rateLimitRenames: readonly RenameRow[] = [
   { kind: "renamed-error-code", module: "rate-limit", from: "RATE_LIMIT_R0009", to: ["RATE_LIMIT_UNAVAILABLE"] },
   { kind: "renamed-error-code", module: "rate-limit", from: "RATE_LIMIT_R0013", to: ["RATE_LIMIT_UNAVAILABLE"] },
   { kind: "tuple-result", module: "rate-limit", use: "checkRateLimit" },
+  { kind: "tuple-result", module: "rate-limit", use: "useRateLimit", receiver: "", methods: ["check", "peek", "reset"] },
 ]
