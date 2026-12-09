@@ -198,7 +198,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       }
       else if (field) followUps.push({ line: line(property), message: `The context of \`${field.call}({ ${field.option} })\` no longer has \`${field.from}\`. ${field.fix}` })
       const row = resultRows(path, node.object.name, present).find(entry => entry.from === property.name)
-      if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
+      if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. ${row.fix ?? `Read \`${row.to}\` instead.`}` })
       return
     }
     if (node.type === "ObjectProperty" && path.parentPath?.isObjectPattern()) {
