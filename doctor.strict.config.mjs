@@ -1,7 +1,10 @@
+import vitehub from "vite-hub/doctor";
+
 import changedLines from "./doctor.config.json" with { type: "json" };
 
 export default {
   ...changedLines,
+  extensions: [vitehub],
   extends: [
     "vite/strict",
     "typescript/strict",
@@ -18,5 +21,12 @@ export default {
     "packages/docs/playground/**",
     "playground/docs/**",
     "templates/nuxt/**",
+  ],
+  overrides: [
+    ...changedLines.overrides,
+    {
+      files: ["playground/_shared/**"],
+      extends: ["vitehub/recommended"],
+    },
   ],
 };

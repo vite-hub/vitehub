@@ -15,6 +15,7 @@ import { toResultError } from "@vite-hub/runtime"
 
 import { readQueueTimes } from "../duration.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
+import { unsupportedQueueOperation } from "../errors.ts"
 import { getQueueRuntimeOutbox } from "../internal/runtime/state.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -60,7 +61,13 @@ function isJsonPayload(value: unknown, ancestors: Set<object>): boolean {
   }
 }
 
-function outboxMessage(name: string, payload: unknown, options: QueueEnqueueOptions): Result<QueueOutboxMessage, "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
+function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown, options: QueueEnqueueOptions): Result<QueueOutboxMessage, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
+  if (options.dedupeFor !== undefined) {
+    const reason = "The Queue outbox does not support `dedupeFor`. It holds the `idempotencyKey` as long as the outbox row exists."
+    const error = unsupportedQueueOperation(sender.capabilities(), "idempotency", reason)
+    error.fix = "Remove `dedupeFor` to use the outbox, or send directly to the driver without an outbox."
+    return [error, undefined]
+  }
   const [timeError, times] = readQueueTimes(options)
   if (timeError) return [timeError, undefined]
   const invalid = () => toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED())
@@ -136,7 +143,7 @@ export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOut
 
 /** Saves one job in the outbox inside `transaction`. The commit sends it. */
 export async function sendInTransaction(store: QueueOutboxStore, sender: QueueOutboxSender, name: string, payload: unknown, options: QueueEnqueueOptions & { transaction: object }): Promise<Result<QueueSendResult, QueueErrorCode>> {
-  const [error, message] = outboxMessage(name, payload, options)
+  const [error, message] = outboxMessage(sender, name, payload, options)
   if (error) return [error, undefined]
   try {
     const { id } = await store.stage(options.transaction, message, outboxId => sendAfterCommit(store, sender, outboxId))
@@ -151,7 +158,7 @@ export async function sendInTransaction(store: QueueOutboxStore, sender: QueueOu
 
 /** A `db.batch()` statement that saves one job in the outbox. The commit of the batch sends it. */
 export async function stageForBatch(store: QueueOutboxStore, sender: QueueOutboxSender, name: string, payload: unknown, options: QueueEnqueueOptions): Promise<Result<{ outboxId: string, statement: object }, QueueErrorCode>> {
-  const [error, message] = outboxMessage(name, payload, options)
+  const [error, message] = outboxMessage(sender, name, payload, options)
   if (error) return [error, undefined]
   try {
     const { id, statement } = await store.statement(message, outboxId => sendAfterCommit(store, sender, outboxId))

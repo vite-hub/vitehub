@@ -320,18 +320,51 @@ A post without a mention facet is skipped before the adapter reads the Connectio
 await useChannel('bluesky').receive(event)
 ```
 
-`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. Without a cursor, it reads only the newest page. With a cursor, it also reads from five minutes before that cursor to catch late mentions. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
+`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. The Channel keeps the cursor, so a Schedule calls `pull()` and writes no cursor code. With the built-in Database integration, the cursor lives in the app Database and survives restarts and deploys. Otherwise, it lives in memory. The first pull has no cursor: it reads nothing and starts at now. Later pulls use a five-minute overlap to catch late mentions, but never read before that start time. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
 
-Save the cursor only after a successful pull. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Keep the old cursor and try a larger `limit` (up to 100 per page).
+After a long stop, `pull()` reads at most `maxReplay` back, `"1h"` by default, such as `bluesky({ connection: 'bluesky', maxReplay: '6h' })`. Mentions older than that are skipped.
+
+The Channel moves the cursor only after every event of the pull went through `receive()`. If a handler fails, the next pull reads the same events again. A `cursor` option overrides the kept cursor for one call and the Channel does not keep it. Pass a cursor returned by `pull()` unchanged, or pass an ISO timestamp to set a manual checkpoint. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. One pull reads at most 10 pages of `limit` notifications (up to 100 per page). When the backlog is longer, the cursor keeps the next page. After a continued scan drains the backlog, the next pull starts at the newest notifications and scans under the old overlap again to pick up late mentions before advancing the checkpoint. Events are oldest first within each pull, not across pulls.
 
 ```ts [server/schedules/mentions.ts] fragment
-const cursor = await kv.get('bluesky:cursor')
-const [error, pulled] = await useChannel('bluesky').pull({ cursor })
+const [error] = await useChannel('bluesky').pull()
 if (error) throw error
-await kv.set('bluesky:cursor', pulled.cursor)
 ```
 
 The Connection actor needs `read` and `write` access to `bsky.notification.listNotifications`, `atproto.repo.createRecord`, `atproto.repo.uploadBlob`, and `atproto.identity.resolveHandle`. Pass `actor` to `bluesky()` for a Schedule or Queue actor.
+
+### Read the Bluesky firehose in a Daemon
+
+`firehose()` reads the live [Jetstream](https://github.com/bluesky-social/jetstream) stream of the record collections that you name, and gives the events to `onEvents` in batches. Run it in a Daemon and pass the Daemon's `signal`:
+
+```ts [server/daemons/posts.ts] fragment
+import { defineDaemon } from 'vite-hub/daemon'
+import { useChannel } from 'vite-hub/channels'
+
+export default defineDaemon({
+  run: async ({ signal }) => {
+    const [error] = await useChannel('bluesky').firehose({
+      collections: ['app.bsky.feed.post'],
+      onEvents: async (events) => {
+        await savePosts(events)
+      },
+      signal,
+    })
+    if (error) throw error
+  },
+})
+```
+
+Each event is a Jetstream commit: `{ did, time_us, kind: 'commit', commit: { operation, collection, rkey, cid, record } }`. Pass one to `receive()` to run the `mention` handler for posts that mention the account.
+
+- A batch has at most `batchSize` events (default `100`) and waits at most `batchWait` (default `"1s"`) for more.
+- The Channel keeps the cursor of a batch only after `onEvents` resolves, in the same store as the `pull()` cursor. With the built-in Database integration, a restart or a deploy continues at that cursor.
+- When the connection drops, `firehose()` reconnects from the kept cursor, with a backoff from 1 second up to 30 seconds. Events that a batch took do not come again. The cursor names the events of its Jetstream time that a batch took, so a commit that two batches split is not lost.
+- When `onEvents` throws, `firehose()` returns `CHANNEL_FIREHOSE_HANDLER_FAILED` and keeps the cursor of the last batch that passed. Throw the error, and the Daemon restarts with backoff and reads the batch again.
+- The first run keeps its start time as the cursor before it reads, so a first batch that fails comes again. After a long stop, it reads at most `maxReplay` back.
+- When `signal` aborts, it returns `[undefined, { channel, cursor }]`. Events that no batch took yet come again on the next run.
+
+`bluesky({ jetstream })` sets another Jetstream subscribe URL. The default is `wss://jetstream2.us-east.bsky.network/subscribe`. Jetstream is public, so `firehose()` does not use the Connection. It needs a server that keeps a WebSocket open: the Node and Docker Daemon, or the Vercel Daemon.
 
 ## Send through a chat adapter
 
@@ -348,7 +381,7 @@ export default defineChannel({ adapter: teams() })
 | --- | --- | --- |
 | `teams()` | Built from `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`, and the optional `TEAMS_API_URL`. Install `@chat-adapter/teams`. | Yes |
 | `slack({ adapter })` | Required. Pass your adapter, such as `createSlackAdapter()` from `@chat-adapter/slack`. Without it, `slack()` only receives. | Yes |
-| `discord()` | Built from `DISCORD_APPLICATION_ID`, `DISCORD_BOT_TOKEN`, and `DISCORD_PUBLIC_KEY`. Install `@chat-adapter/discord`. | No |
+| `discord()` | Built from `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN`. `DISCORD_PUBLIC_KEY` is for interaction requests only; without it the Channel rejects them. Install `@chat-adapter/discord`. The build warns with `AGENT_CHANNEL_SEND_PREREQUISITES_MISSING` when the package or `@vite-hub/kv` is missing, and a send that fails for a missing package or store is not retried. | No |
 | `telegram()` | Built from `TELEGRAM_BOT_TOKEN` and `TELEGRAM_API_BASE_URL`, or the `botToken` and `apiBaseUrl` options. | No |
 
 Each adapter also accepts `{ adapter }` with your own Chat SDK adapter or a function that returns it. A send with `thread` on an adapter without thread support returns `CHANNEL_OPERATION_UNSUPPORTED`.
@@ -496,7 +529,7 @@ The Daemon:
 - keeps one automatic connection per app because the Daemon Lease runs it on one server; only one Discord Channel can have an `on.mention` handler because they share the bot token
 - sends each `MESSAGE_CREATE` that mentions the bot, or that is a direct message to it, to `useChannel(name).receive()`
 
-A message that Discord sends again after a resume runs the handler once. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.
+A message that Discord sends again after a resume runs the handler once. Without `DISCORD_BOT_TOKEN`, the Daemon stays off: the server logs `[vitehub:daemon] discord-gateway/<channel> is off. Set DISCORD_BOT_TOKEN to turn on the Discord Channel "<channel>".` once, and `vitehub daemon get discord-gateway/<channel>` shows the reason in `disabled`. The Discord variables are optional Server Env, so a build, such as a Cloudflare build, needs no Discord secret, and `vitehub daemon list` shows the Daemon as `off`. Set the token and restart the server to turn it on. In a local `wrangler dev` preview, Wrangler loads only the local secrets in `secrets.required` when the list is not empty, and the Discord token is not in it. When another secret is required, run the preview with a local copy of the Wrangler config without `secrets.required`. See [Secrets in a local preview](/docs/frameworks-hosts/cloudflare#secrets-in-a-local-preview). A deployed Worker reads every secret that you set with `wrangler secret put`. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.
 
 To read message text, turn on the Message Content intent of the bot in the Discord Developer Portal. Without it, Discord sends an empty `content` for a guild message that does not mention the bot.
 
@@ -549,7 +582,7 @@ The page uses no logo, font, or asset of the chat app and loads nothing from the
 
 ## Errors
 
-`send()`, `receive()`, `pull()`, and the `message(id)` methods return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
+`send()`, `receive()`, `pull()`, `firehose()`, and the `message(id)` methods return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
 
 ### CHANNEL_DEFINITION_FAILED
 
@@ -587,9 +620,13 @@ if (flags.send) {
 
 `channel.capabilities` reports flags on the first read if the default export is an object literal or a direct `defineChannel()` call with an object literal, and its adapter is a direct call to `webhook()`, `stripe()`, or `bluesky()`. If the build cannot tell which adapter the Channel uses, each flag is `false` with a reason until the Channel loads. `channel.capabilitiesLoaded` is `false` while the flags are that placeholder. `loadCapabilities()` loads the Channel and returns the adapter's flags.
 
+### CHANNEL_FIREHOSE_HANDLER_FAILED
+
+The `onEvents` handler of `firehose()` threw. `error.cause` keeps the reason. The Channel did not keep the cursor of that batch, so the next `firehose()` reads it again. Throw the error from the Daemon to restart it with backoff.
+
 ### CHANNEL_PULL_FAILED
 
-The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`.
+The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again. The Channel kept the last cursor. Events that `receive()` already took are `duplicate`.
 
 ### CHANNEL_RECEIVE_FAILED
 
@@ -605,7 +642,7 @@ Another `receive()` of the same event ID is still running. Receive the event aga
 
 ### CHANNEL_SEND_FAILED
 
-The adapter threw, or it returned a value that is not an object. `error.cause` keeps the adapter error. The message can still have reached the recipient, so check before you send it again.
+The adapter threw, or it returned a value that is not an object. `error.cause` keeps the adapter error. If the adapter marks the error with `isRetryable: false`, the Channel keeps that flag for Queue drivers that honor it. Otherwise, the message can still have reached the recipient, so check before you send it again.
 
 ### CHANNEL_SEND_IN_PROGRESS
 

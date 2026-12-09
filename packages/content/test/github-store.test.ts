@@ -108,6 +108,20 @@ describe("Content on the GitHub store", () => {
     expect(await posts.status("a")).toMatchObject({ state: "published" })
   })
 
+  it("lists ordinary Git edits in dashboard recency but not in activity", async () => {
+    const { content } = await setup({ authorize: () => true })
+    const actions = createContentConsoleActions({ default: content })
+    const context = { user: { id: "ada" } }
+    const date = "2026-10-20T08:00:00.000Z"
+    fake.commit("main", { "content/posts/a.md": page("Edited in Git") }, { author: { date, name: "Ada" } })
+    fake.commit("main", { "README.md": "# Edited readme\n" })
+
+    expect(await actions.get({ collection: "posts", id: "a" }, context)).toMatchObject({ updatedAt: date })
+    const overview = await actions.overview({}, context)
+    expect(overview.activity).toEqual([])
+    expect(overview.collections[0]?.recent).toEqual([{ id: "a", title: "Edited in Git", updatedAt: date }])
+  })
+
   it("reads documents and sitemap dates when GitHub file history times out", async () => {
     const { content, posts } = await setup({ url: "/posts/:id" })
     const date = "2026-10-20T08:00:00.000Z"

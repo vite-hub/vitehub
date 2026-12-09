@@ -99,6 +99,7 @@ describe.each(databases)("afterCommit on %s", (_, open) => {
     let kept: object | undefined
     await db.transaction(async (tx) => { kept = tx })
     expect(() => afterCommit(kept!, () => {})).toThrow(expect.objectContaining({ code: "DATABASE_TRANSACTION_ENDED" }))
+    expect(() => joinTransaction(db, kept)).toThrow(expect.objectContaining({ code: "DATABASE_TRANSACTION_ENDED" }))
   })
 
   it("joins an open transaction of its Database only", async () => {
@@ -116,7 +117,7 @@ describe.each(databases)("afterCommit on %s", (_, open) => {
 describe("caught statement error on node-postgres", () => {
   it.skipIf(!pool)("does not run hooks when the database rolls back", async () => {
     const raw = drizzleNodePostgres({ client: pool! })
-    trackPostgresTransactionScopes(raw, { checkForAbortedCommit: true })
+    trackPostgresTransactionScopes(raw, { queryMode: "extended", checkForAbortedCommit: true })
     const db = raw as unknown as TestDatabase
     const run = await reset(db)
     const ran: string[] = []
@@ -220,5 +221,17 @@ describe("outbox batch statement", () => {
     await db.batch([insert, statement])
     expect(committed).toEqual([id])
     expect(await outbox.list()).toEqual([expect.objectContaining({ id, payload: "batched" })])
+  })
+
+  it("keeps the first row when two provisional batch IDs share a key", async () => {
+    const db = sqlite()
+    await reset(db)
+    const outbox = createOutbox(db as never)
+    const message = { idempotencyKey: "same-job", payload: "first", topic: "jobs" }
+    const first = await outbox.statement(message, () => {})
+    const second = await outbox.statement({ ...message, payload: "second" }, () => {})
+    await db.batch([first.statement, second.statement])
+    expect(second.id).not.toBe(first.id)
+    expect(await outbox.list()).toEqual([expect.objectContaining({ id: first.id, payload: "first" })])
   })
 })

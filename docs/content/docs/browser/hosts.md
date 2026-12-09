@@ -20,6 +20,7 @@ The same Browser Definition and the same `useBrowser()` calls run on every host.
 | `idleTimeout` | Yes | No. A local Chromium runs until `session.close()`. | No. The remote browser service sets its own idle timeout. |
 | `liveHandoff` | Yes. Browser Run uses Chromium for `require: ['liveHandoff']`. | Yes | No. The session ends when it disconnects. |
 | `maxViewport` | 10000 x 10000 CSS pixels. Kitesurf takes at most 2560 x 1440. | 10000 x 10000 CSS pixels | 10000 x 10000 CSS pixels |
+| `publicNetwork` | requests on managed Definition pages. Browser Run runs on the network of Cloudflare, so ViteHub cannot check the address of a connection. A Definition needs `network: { access: 'public', enforce: 'requests' }`. | connections. Chromium sends each connection through the ViteHub egress proxy, which checks the address it connects to. | requests on managed Definition pages. ViteHub did not start the browser, so a Definition needs `network: { access: 'public', enforce: 'requests' }`. |
 | `scale` | Yes. Kitesurf supports only a scale of 1, so ViteHub asks for `require: ['scale']`. | Yes | Yes |
 
 ## Drivers

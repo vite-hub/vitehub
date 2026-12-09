@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
@@ -23,6 +23,7 @@ interface TestDatabase {
 const pglite = new PGlite()
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const server = url ? postgres(url, { onnotice: () => {} }) : undefined
+beforeAll(() => pglite.waitReady, 30_000)
 afterAll(async () => {
   await pglite.close()
   await server?.end()
@@ -165,6 +166,16 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
       expect(await audit.stage(payload, { contentType })).toMatchObject([{ code: "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" }, undefined])
     }
     expect(await useQueueOutbox().list()).toEqual([undefined, []])
+  })
+
+  it("rejects custom dedupe windows before saving to the outbox", async () => {
+    const options = { dedupeFor: "1h", idempotencyKey: "audit" } as const
+    await db.transaction(async (tx) => {
+      expect(await audit.send({}, { ...options, transaction: tx })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    })
+    expect(await audit.stage({}, options)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+    expect(send).not.toHaveBeenCalled()
   })
 })
 

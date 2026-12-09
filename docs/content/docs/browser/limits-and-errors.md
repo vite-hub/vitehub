@@ -37,31 +37,51 @@ export default defineBrowser({
 })
 ```
 
-The policy blocks the page URL, each redirect, and requests from the page and its frames when the host is a local name such as `localhost`, or a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/runtime/public-fetch). On Node, it also blocks requests when DNS verification fails. `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, or frame fails in the page, as an ad blocker does.
+The policy blocks a local name such as `localhost`, and a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/runtime/public-fetch). `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, frame, or WebSocket fails in the page, as an ad blocker does.
 
-If the browser cannot intercept a child target, such as a dedicated worker in Chromium, ViteHub does not resume it. Pending and later page steps fail with `BROWSER_NETWORK_UNSUPPORTED` instead.
+What the driver can check is different. `capabilities.publicNetwork` tells you: `connections` checks each connection that the browser opens, and `requests` checks the URL of each request.
 
-| Driver | What the policy checks |
-| --- | --- |
-| Local Chromium | The URL of each request. On Node, also each address that DNS returns for the host, before the request continues. |
-| Remote CDP | The same checks, made by your server. The remote browser resolves names on its own network, so a name that is public for your server can still be private for the browser. Limit the network of the browser service too. |
-| Cloudflare Browser Run | The URL of each request. Workers cannot read DNS answers, so a public name that resolves to a private address is not blocked by ViteHub. The session uses Chromium, because Kitesurf cannot intercept requests. |
+`network: 'public'` requires `connections`. It is the same as `{ access: 'public', enforce: 'connections' }`. On a driver without `connections`, such as Cloudflare Browser Run or a remote CDP browser, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` and does not open a page. A build for Cloudflare, Vercel, Deno, or Netlify fails with `BROWSER_NETWORK_ENFORCE_UNAVAILABLE`, because their driver checks request URLs at most.
 
-The policy does not cover:
+To accept checks of request URLs only, write it in the Definition:
 
-- DNS rebinding. Chromium resolves the name again after the check, so a name whose answer changes between the check and the connection can reach a private address. On Node, limit the network of the browser process if this matters.
-- WebSocket connections, service workers, and new windows that the page opens.
+```ts [server/browsers/scan.ts]
+import { defineBrowser } from 'vite-hub/browser'
+
+export default defineBrowser({
+  network: { access: 'public', enforce: 'requests' },
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    await session.page.goto(input.url)
+    return { url: await session.page.url() }
+  },
+})
+```
+
+Do this only when the browser has no route to your private network, as on Cloudflare Browser Run or a browser service outside your network. `enforce: 'requests'` still uses `connections` on a driver that has it. The managed session reports the check it uses in `inspect().networkEnforcement`.
+
+`createBrowser().open({ network: 'public' })` requires `connections`. Request checks are only available on a page that a Browser Definition opens.
+
+| Driver | `publicNetwork` | What the policy checks | What it does not check |
+| --- | --- | --- | --- |
+| Local Chromium (Node, Docker, dev) | `connections` | Every connection of the browser. ViteHub starts Chromium behind an egress proxy on `127.0.0.1`. For each HTTP request, HTTPS tunnel, and WebSocket, the proxy resolves the host, checks each address, and connects to the checked address. Chromium resolves no names itself, and WebRTC over UDP and QUIC are off. This covers DNS rebinding, redirects, frames, workers, service workers, and new windows. | Nothing that Chromium sends. A `localBrowser({ args })` switch that changes the proxy, such as `--proxy-server`, fails with `BROWSER_NETWORK_UNSUPPORTED`. |
+| Remote CDP (Vercel, a Docker sidecar, a browser service) | `requests` | With `enforce: 'requests'`, the URL of each request of the page and its frames. Your server also resolves the host and blocks it when an address is private or DNS fails. ViteHub did not start the browser and cannot see its network. | DNS rebinding, WebSockets, service workers, and new windows. The browser resolves names on its own network, so a name that is public for your server can be private for the browser. A Docker sidecar on your network can reach it, so do not set `enforce: 'requests'` there. |
+| Cloudflare Browser Run | `requests` | With `enforce: 'requests'`, the URL of each request of the page and its frames. The session uses Chromium, because Kitesurf cannot intercept requests. | DNS answers, because Workers cannot read them, so a public name that resolves to a private address is not blocked by ViteHub. Also DNS rebinding, WebSockets, service workers, and new windows. The browser runs on the network of Cloudflare, not on yours, so it cannot reach the private network of your servers. Cloudflare does not document that Browser Run blocks private addresses on its own network. |
+
+On every driver, the policy does not cover:
+
 - `browser.content()`. With `network: 'public'`, it returns `BROWSER_OPERATION_UNSUPPORTED`. Use `browser.open()` and `page.goto()`.
 - `useBrowser()` actions. They have no network policy.
 
-A CDP client that connects to Kitesurf throws `BROWSER_NETWORK_UNSUPPORTED` instead of opening an unguarded page.
+If the browser cannot intercept a child target, such as a dedicated worker in Chromium, ViteHub does not resume it. Pending and later page steps fail with `BROWSER_NETWORK_UNSUPPORTED` instead. A CDP client that connects to Kitesurf throws `BROWSER_NETWORK_UNSUPPORTED` instead of opening an unguarded page.
 
 ## Production checks
 
 Run browser automation only from trusted server code. A session can see logged-in pages, cookies, screenshots, network responses, and private UI.
 
 > [!WARNING]
-> When a request gives the URL, checking only the first URL is not enough. Set [`network: 'public'`](#network-policy), which checks every request, including redirects and subresources, and limit network access at the provider for what it does not cover. Treat the page as untrusted input.
+> When a request gives the URL, checking only the first URL is not enough. Set [`network: 'public'`](#network-policy). On local Chromium it checks every connection. On drivers that support request checks only, limit network access at the provider for what the checks do not cover. Treat the page as untrusted input.
 
 Do not log provider session ids, CDP endpoints, cookies, authorization headers, or raw handoff refs. Screenshots and downloads are user data: apply your artifact storage, retention, and approval rules.
 

@@ -53,6 +53,12 @@ export interface DaemonDefinitionOptions<State> {
    * How long ViteHub waits for `run()` and the `onStop()` callbacks after it aborts `signal`. Default: `"25s"`.
    */
   shutdownTimeout?: Duration
+  /**
+   * Why this server keeps the Daemon off, such as a missing variable. ViteHub calls it once when the server starts. A
+   * string keeps the Daemon off: ViteHub logs it once, does not run the Daemon, and inspection shows it in `disabled`.
+   * `undefined` runs the Daemon.
+   */
+  disabled?(): string | undefined | Promise<string | undefined>
   /** The memory of the Daemon process, on hosts that run it in its own process. The build reads the literal. */
   memory?: DaemonMemory
   /**
@@ -98,6 +104,7 @@ export function daemonMemoryBytes(memory: string): number | undefined {
  */
 export function defineDaemon<State = unknown>(options: DaemonDefinitionOptions<State>): DaemonDefinition<State> {
   if (typeof options?.run !== "function") throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: "defineDaemon() needs a `run` function." })
+  if (options.disabled !== undefined && typeof options.disabled !== "function") throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: "The Daemon `disabled` option is not a function." })
   if (options.shutdownTimeout !== undefined) parseDuration(options.shutdownTimeout, "shutdownTimeout")
   if (options.memory !== undefined && daemonMemoryBytes(options.memory) === undefined) {
     throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The Daemon memory ${JSON.stringify(options.memory)} is not a size such as "1GB" or "512MB".` })

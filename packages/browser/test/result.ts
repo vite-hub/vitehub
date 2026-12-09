@@ -16,6 +16,7 @@ export function testCapabilities(flags: { extensions?: boolean, liveHandoff?: bo
     idleTimeout: true,
     liveHandoff: flags.liveHandoff ?? false,
     maxViewport: { height: 10_000, width: 10_000 },
+    publicNetwork: ["requests"],
     scale: true,
   }, {
     extensions: "The test driver loads no extensions.",

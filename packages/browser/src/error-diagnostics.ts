@@ -57,6 +57,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ reason, url }: { reason: string, url: string }) => `The Browser Definition sets \`network: "public"\`, so the page did not load ${url}: ${reason}.`,
       fix: "If the URL comes from a user or a web page, skip it or tell the user that the address is not public. To open a page on a private network on purpose, use a Browser Definition without `network: \"public\"` for URLs that your code controls.",
     },
+    BROWSER_NETWORK_ENFORCE_UNAVAILABLE: {
+      why: ({ definition, driver, file }: { definition: string, driver: string, file: string }) => `Browser Definition "${definition}" (${file}) sets \`network: "public"\`, which needs a check of each connection, but the "${driver}" driver of this build checks request URLs only.`,
+      fix: "Build for a Node or Docker host, where `localBrowser()` checks each connection. If the browser has no route to your private network, accept checks of request URLs only with `network: { access: \"public\", enforce: \"requests\" }`.",
+    },
     BROWSER_NETWORK_UNSUPPORTED: {
       why: ({ reason }: { reason: string }) => reason,
       fix: "Use a Chromium session and a page whose child targets support request interception. Do not pass a CDP client that connects to Kitesurf.",

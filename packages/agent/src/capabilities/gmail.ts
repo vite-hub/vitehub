@@ -3,7 +3,7 @@ import * as v from "valibot"
 import { defineCapability, workspaceRetirementPathsSymbol } from "../capability-runtime.ts"
 import { connectionNameSchema, useAgentConnectionClient } from "./connection.ts"
 import { defineInternalTool } from "./internal.ts"
-import { decodeText } from "../internal/windows-1252.ts"
+import { decodeText } from "@vite-hub/internal/windows-1252"
 
 import type { AgentCapabilityContext, AgentCapabilityDefinition, AgentToolSchema } from "../types.ts"
 import type { AgentConnectionClient } from "./connection.ts"

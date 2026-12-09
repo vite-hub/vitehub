@@ -18,7 +18,7 @@ The section opens on the dashboard:
 - **Needs publishing** lists each unpublished change, newest first. **Publish** in the header publishes all of them, exactly as shown. Writers see the list without the button.
 - **Scheduled** lists [scheduled publishes](/docs/content/scheduling), soonest first, if any.
 - **Recent activity** shows who saved, deleted, restored, or published which document, and when. It shows the latest eight. **Show all** shows the rest.
-- **Collections** lists each collection with its draft, changed, and published counts, and **New** when you may edit it. A last **Settings** row counts the singletons and opens the Settings page.
+- **Collections** lists each collection with its draft, changed, and published counts, and **New** when you may edit it. Under each collection, the three documents changed last link to their editors with the time of the change. A last **Settings** row counts the singletons and opens the Settings page.
 
 The sidebar lists the dashboard, each collection with its draft and changed counts, and **Settings** and **Media** under **Manage**. **Settings** appears when you define a [singleton](/docs/content/configure#singletons-and-data-files), and lists each one with its state. Singletons are not listed with the collections. Lists name a singleton by its `label`, not its file name. **Media** appears when Blob is on and opens the [media library](#media-library).
 
@@ -45,6 +45,9 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Schedule | The arrow next to **Publish** opens **Schedule…**. The on-screen draft publishes at the date and time you pick. If you save again before then, the schedule fails, so unreviewed changes never publish. See [Scheduling](/docs/content/scheduling#console). |
 | Undo a change | **History** lists a document's saves and publishes. One person's saves in a row show as one entry, such as **Saved · 12 edits**, that expands. Open one to compare it with the saved draft, then restore it as a new draft. Invalid versions still open. On wide screens, the side panel shows History or the body's outline. |
 | Create and delete | **New** starts at the title. The id follows the title until you edit it. **Delete** removes the document from the draft. It stays published until you publish the deletion. |
+| Rename | Click the **File** row of a saved document and type a new id. <kbd>Enter</kbd> saves your pending edits, then renames the document and its translations on the draft. <kbd>Esc</kbd> cancels. An id that exists shows **Already taken**. Links to the old id stop working after you publish the rename. History of the new id keeps the old revisions and shows **Renamed from** the old id. Settings have no rename. |
+
+For a renamed document that was already published, choose **Review rename in collection** and publish the new draft and the old id's deletion together. Restoring a pre-rename version in History keeps the current id.
 
 ## Fields as properties
 
@@ -56,14 +59,15 @@ Each field is a row built from its JSON Schema. The row label is the field name 
 | `string` with `format: 'date'` | Date field with a calendar, stored as `YYYY-MM-DD`. |
 | `string` with `format: 'date-time'` | Date and time fields in UTC, stored as an ISO string. Zod date fields such as `z.coerce.date()` use this. |
 | `string` with `format: 'uri'`, `'url'`, or `'email'` | URL or email input in property rows, even with a `maxLength` over 200. The input uses the keyboard and autofill of its format. The Console checks the value when the field loses focus. |
-| `enum` | Select. |
+| `enum` | Select. A required `enum`, or one with a default, that has 3 short options or fewer shows all options as a segmented control. Click an option or use the arrow keys. A required field with no value shows no option as chosen. |
 | `number`, `integer` | Number input with `minimum` and `maximum`. |
 | `boolean` | Switch. |
 | `array` of strings | Tag input. |
+| `array` of `enum` values with `uniqueItems: true` | A checkbox for each option, for 5 options or fewer. More options show one select with search and a chip for each chosen value. The editor saves choices in schema order and lets you remove values that are no longer in the schema. Arrays that permit repeats use the row editor. |
 | `array` of any other shape, such as objects or dates | A list with one row per item. An object item shows its `label`, `title`, or `name` and opens to its fields. Rows move up, move down, or are removed. **Add item** adds one. |
 | `object` with `properties` | A one-line summary of the filled fields, such as **Label** Book a demo **To** /demo, that expands to the nested fields. |
 | `object` with `src` and `alt` strings | An image. The summary shows a thumbnail and alt text, and the expanded fields a preview. The Console loads `src` from its own origin, so images on another origin show an icon. |
-| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name with **Replace** and **Remove**, which open the [media picker](#pick-media-for-documents). An image also shows its alt text, which edits the alt text stored with the file. Without Blob, the pathname shows read-only. |
+| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name. **Replace** opens the [media picker](#pick-media-for-documents). **Remove** clears the field. An image also shows its alt text, which edits the alt text stored with the file. Drop a file on the field, or focus the Choose or **Replace** button and paste a file. The file uploads to the last folder you opened in the library. The field refuses files outside its accepted types. Without Blob, the pathname shows read-only. |
 | Anything else | A JSON text area. |
 
 A field without a Standard JSON Schema, such as a Valibot validator, has the schema `{}` and gets the JSON text area. So does a list of objects without `properties`. Empty optional fields are removed before the save, also in list items, so an empty input never saves `""` over a missing value.
@@ -122,7 +126,7 @@ The editing menu in the header switches between **Collaborative** and **Local on
 
 ## The body round-trips
 
-The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
+The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. A save keeps comments, quotes, and key order on unchanged frontmatter lines when it can edit the YAML safely. For files with CRLF line endings or frontmatter that cannot be edited safely, a save rewrites the frontmatter. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
 
 If a body uses Markdown the rich editor would drop, such as a footnote definition the base parser drops, Rich mode is read-only for it and says so. Edit it in Source. Components round-trip through the shared Comark UI schema without a collection declaration.
 
@@ -207,7 +211,7 @@ If a draft does not validate, for example after a field changed in `server/conte
 Two policies decide what an editor can do:
 
 1. [`console.authorize`](/docs/console/access#what-authorize-returns) decides which Console sections a request may use. Return `{ sections: ['content'] }` for editors.
-2. [`authorize` in `defineContent()`](/docs/content/configure#access) decides what a user may do with each collection. The Console calls `content.can()` with the signed-in user before each read, save, delete, restore, and publish.
+2. [`authorize` in `defineContent()`](/docs/content/configure#access) decides what a user may do with each collection. The Console calls `content.can()` with the signed-in user before each read, save, delete, rename, restore, and publish. A rename needs write access to the old id and the new id.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -276,7 +280,7 @@ The Console passes the user that it signed:
 | The CLI | `null`. Use `console.authorize` with `via: 'cli'` to decide which keys reach the section. |
 | `vite dev` with the default `local` access, or `console: { auth: false }` | The local developer, `{ id: 'local', name: 'You' }`. |
 
-Saves, restores, deletes, and publishes record the user's `name`, `email`, or `id` as the revision author, shown in History.
+Saves, renames, restores, deletes, and publishes record the user's `name`, `email`, or `id` as the revision author, shown in History.
 
 ## Playground
 

@@ -27,6 +27,7 @@ interface CloudflareQueueSendBatchMessage<T = unknown> extends CloudflareQueueSe
 /** One job in `sendBatch()` of a Cloudflare QueueClient. */
 export interface CloudflareQueueSendBatchItem<T = unknown> {
   payload: T
+  dedupeFor?: never
   transaction?: never
   contentType?: CloudflareQueueContentType
   /** Time before delivery, such as `"1m"`, or the `Date` to deliver at. */
@@ -163,7 +164,7 @@ export interface QueueSharedOptions {
 }
 
 /** Runs `send` once for `key` across every instance of the app. A repeat of the key does not call `send`. */
-export type CloudflareQueueIdempotency = (key: string, send: () => Promise<void>) => Promise<Result<void, string>>
+export type CloudflareQueueIdempotency = (key: string, send: () => Promise<void>, options?: { ttl: Duration }) => Promise<Result<void, string>>
 
 export interface CloudflareQueueDriverOptions extends QueueSharedOptions {
   binding?: string | CloudflareQueueBinding
@@ -397,6 +398,13 @@ export interface QueueEnqueueOptions {
    * `RUNTIME_DURATION_INVALID`. `capabilities.delay.max` is the longest delay of the driver.
    */
   delay?: DelayInput
+  /**
+   * How long `idempotencyKey` stays taken after the send, even when the job has run, such as `"24h"`. A send with
+   * the same key in that time sends nothing. The driver may return the accepted job's ID. A missing or empty
+   * `idempotencyKey` returns `QUEUE_DEDUPE_NEEDS_KEY`.
+   * Without it, a key lasts as long as the driver keeps it: see the Queue hosts page. The outbox rejects this option.
+   */
+  dedupeFor?: Duration
   idempotencyKey?: string
   region?: string
   /** How long the provider keeps the job, such as `"1h"`. A number fails with `RUNTIME_DURATION_INVALID`. */
@@ -419,11 +427,20 @@ export interface QueueTransaction {
   rollback: () => never
 }
 
+/**
+ * `queued`: the driver stored a new job, or the Default Database stored an outbox entry for dispatch after commit.
+ * `duplicate`: a job with the same `idempotencyKey` exists, or `dedupeFor` still
+ * holds the key, so the send stored nothing. `messageId` is then the ID of the first job when the driver knows it.
+ * `accepted`: the provider took the send and dedupes on its side, so ViteHub cannot tell a new job from a duplicate.
+ * Vercel returns it for a send with an `idempotencyKey`.
+ */
+export type QueueSendStatus = "accepted" | "duplicate" | "queued"
+
 export type QueueSendResult = {
   messageId?: string
   /** The outbox message of a send with `transaction` that the driver cannot join. The job is sent after the commit. */
   outboxId?: string
-  status: "queued"
+  status: QueueSendStatus
 }
 
 /**
@@ -515,6 +532,8 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 
 /** Codes that Queue operations return in the `[error, data]` tuple. Config errors throw instead. */
 export type QueueErrorCode =
+  | "QUEUE_DEDUPE_NEEDS_KEY"
+  | "QUEUE_DEDUPE_WINDOW_TOO_LONG"
   | "QUEUE_DELAY_TOO_LONG"
   | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE"
   | "QUEUE_NETLIFY_SEND_REFUSED"
@@ -528,7 +547,7 @@ export type QueueErrorCode =
   | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a Cloudflare QueueClient return. */
-export type CloudflareQueueErrorCode = "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
+export type CloudflareQueueErrorCode = "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a local QueueClient return. */
 export type LocalQueueErrorCode = CloudflareQueueErrorCode
@@ -537,7 +556,7 @@ export type LocalQueueErrorCode = CloudflareQueueErrorCode
 export type NetlifyQueueErrorCode = "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
-export type PostgresQueueErrorCode = "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
+export type PostgresQueueErrorCode = "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
 
 /** One job in `sendBatch()` of a local or postgres QueueClient. */
 export interface LocalQueueSendBatchMessage<T = unknown> {
@@ -563,7 +582,7 @@ export interface CloudflareQueueClient<TPayload = unknown> extends QueueClientBa
   readonly binding: CloudflareQueueBinding
   createBatchHandler: <TMessage = unknown>(options: CloudflareQueueBatchHandlerOptions<TMessage>) => (batch: CloudflareQueueMessageBatch<TMessage>) => Promise<void>
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, CloudflareQueueErrorCode>>
-  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<CloudflareQueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
+  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "dedupeFor" | "transaction"> & { dedupeFor?: never, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<CloudflareQueueErrorCode, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
 }
 
 /**
@@ -602,7 +621,7 @@ export interface NetlifyQueueClient<TPayload = unknown> extends QueueClientBase<
 export interface LocalQueueClient<TPayload = unknown> extends QueueClientBase<"local"> {
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, LocalQueueErrorCode>>
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: DelayInput, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<LocalQueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: DelayInput, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<LocalQueueErrorCode, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
 }
 
 /**
@@ -613,7 +632,7 @@ export interface PostgresQueueClient<TPayload = unknown> extends QueueClientBase
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, PostgresQueueErrorCode>>
   /** Inserts all jobs in one transaction. When one insert fails, no job of the batch is stored. */
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: DelayInput, transaction?: never }) => Promise<Result<QueueSendResult[], PostgresQueueErrorCode>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: DelayInput, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<PostgresQueueErrorCode, "QUEUE_DEDUPE_NEEDS_KEY">>>
 }
 
 interface QueueClientMap<TPayload> {
@@ -643,7 +662,7 @@ export interface QueueSendBatchResult {
 }
 
 /** Defaults of `sendBatch()`. The call takes no idempotency key, region or transaction. */
-export type QueueSendBatchOptions = Omit<QueueEnqueueOptions, "idempotencyKey" | "region" | "transaction"> & { idempotencyKey?: never, region?: never, transaction?: never }
+export type QueueSendBatchOptions = Omit<QueueEnqueueOptions, "dedupeFor" | "idempotencyKey" | "region" | "transaction"> & { dedupeFor?: never, idempotencyKey?: never, region?: never, transaction?: never }
 
 /** Options of `defer()`. A deferred send runs after the response, when a Database transaction has ended. */
 export type QueueDeferOptions = Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }
@@ -756,7 +775,7 @@ export interface LocalQueueDeliveryRules {
   /** The provider whose documented rules these are. */
   rules: LocalQueueRules
   /** Enqueue options that fail with `QUEUE_OPERATION_UNSUPPORTED`. */
-  unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention" | "transaction")[]
+  unsupportedOptions: readonly ("contentType" | "dedupeFor" | "idempotencyKey" | "region" | "retention" | "transaction")[]
 }
 
 export interface LocalQueueStatus {

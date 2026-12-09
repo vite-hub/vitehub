@@ -173,7 +173,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-On the memory provider, `remaining`, `used`, and `resetAt` are also set. On Cloudflare only `limit` and `windowMs` are, so do not build billing or UI on the others.
+On the memory provider, `remaining`, `used`, and `resetAt` (a `Date`) are also set. On Cloudflare only `limit` and `windowMs` are, so do not build billing or UI on the others.
 
 Read one key's counter while the dev server runs. `peek` uses no token:
 

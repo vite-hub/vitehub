@@ -125,8 +125,8 @@ describe("Rate Limit core", () => {
     const minute = createRateLimiter({ driver, limit: 1, window: "1m" })
     const hour = createRateLimiter({ driver, limit: 1, window: "1h" })
 
-    await expect(minute.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 60_000 }])
-    await expect(hour.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 3_600_000, used: 1 }])
+    await expect(minute.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: new Date(60_000) }])
+    await expect(hour.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: new Date(3_600_000), used: 1 }])
     await hour.reset({ key: "user" })
     await expect(minute.peek({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
   })
@@ -360,10 +360,10 @@ describe("Rate Limit core", () => {
   it.each(["8640000000000000ms", "100000000d", "8640000000000000.000ms", "100000000.000000000d"] as const)("keeps %s counter reset timestamps inspectable", async (window) => {
     const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => 60_001 }), limit: 1, window })
     const [, consumed] = await limiter.consume({ key: "user" })
-    expect(consumed?.resetAt).toBe(8.64e15)
+    expect(consumed?.resetAt).toEqual(new Date(8.64e15))
     const counter = await limiter.peek({ key: "user" })
-    expect(counter).toMatchObject([undefined, { resetAt: 8.64e15, used: 1 }])
-    expect(new Date(consumed!.resetAt!).toISOString()).toBe("+275760-09-13T00:00:00.000Z")
+    expect(counter).toMatchObject([undefined, { resetAt: new Date(8.64e15), used: 1 }])
+    expect(consumed!.resetAt!.toISOString()).toBe("+275760-09-13T00:00:00.000Z")
   })
 
   it.each([
@@ -402,8 +402,8 @@ describe("Rate Limit core", () => {
     }
     const limiter = createRateLimiter({ driver, limit: 2, window: "1m" })
 
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 8.64e15 }])
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: 8.64e15 }])
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: new Date(8.64e15) }])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: new Date(8.64e15) }])
   })
 
   it("gives back the request of an allowed decision in memory", async () => {
