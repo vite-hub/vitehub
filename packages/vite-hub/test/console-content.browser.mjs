@@ -27,7 +27,7 @@ const collections = ["en", "es", "th"].map((name, index) => ({
   },
 }));
 
-async function fixture(page) {
+async function fixture(page, collectionDefinitions = collections) {
   const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [] };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
@@ -79,7 +79,7 @@ async function fixture(page) {
         auth: false,
       };
     else if (operation === "definitions.list")
-      value = { section: "content", kind: "document-editor", collections };
+      value = { section: "content", kind: "document-editor", collections: collectionDefinitions };
     else if (operation === "documents.action") {
       const document = documents.find((doc) => doc.id === query.id);
       if (action === "overview")
@@ -577,6 +577,45 @@ test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
   }
 });
 
+async function captureMatrix(page, name, selectors = []) {
+  for (const scheme of ["light", "dark"])
+    for (const width of [1280, 390]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      await page.waitForTimeout(300);
+      await capture(page, `${name}-${scheme}-${width}`, selectors);
+    }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+test("A collection header opens a read-only list of its fields", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByText("July in Thailand").first().waitFor();
+    await captureMatrix(page, "fields-closed");
+    await page.getByRole("button", { name: "Fields of English" }).click();
+    const list = page.getByRole("list", { name: "Fields of English" });
+    await list.waitFor();
+    const rows = (await list.locator("li").allInnerTexts()).map((row) => row.replace(/\s+/g, " "));
+    assert.deepEqual(rows, ["Title title Text", "Description description Text, optional"]);
+    const popover = page.locator(".console-popover");
+    assert.ok((await popover.innerText()).includes("Defined in code. Change the fields of this collection to change this form."));
+    assert.ok((await popover.innerText()).includes("content/en/**/*.md"));
+    await captureMatrix(page, "fields");
+    await page.keyboard.press("Escape");
+    await list.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("URL and email fields use their own input type without the browser bubble", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -600,6 +639,38 @@ test("URL and email fields use their own input type without the browser bubble",
     await page.keyboard.press("Control+Enter");
     await page.keyboard.press("Tab");
     assert.equal(await page.locator("#field-contact-error").innerText(), "Contact must be a valid email address.");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Collection fields and metadata stay reachable on a narrow screen", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const name = "longFieldName".repeat(7);
+    const label = "LongFieldLabel".repeat(7);
+    const path = "content/guides/**/*.md, content/news/*.md";
+    const properties = Object.fromEntries(Array.from({ length: 25 }, (_, index) => [`field${index}`, { type: "string" }]));
+    await fixture(page, [{ ...collections[0], path, titleField: name, schema: { type: "object", properties: { ...properties, [name]: { type: "string", title: label } } } }]);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByText("July in Thailand").first().waitFor();
+    await page.getByRole("button", { name: "Fields of English" }).tap();
+    const popover = page.locator(".console-popover");
+    await popover.waitFor();
+    const bounds = await popover.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 844);
+    const region = popover.getByRole("region", { name: "Fields of English" });
+    if (!await region.evaluate(element => element === document.activeElement)) await page.keyboard.press("Tab");
+    assert.ok(await region.evaluate(element => element === document.activeElement));
+    await page.keyboard.press("End");
+    await page.waitForFunction(element => element.lastElementChild.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom, await region.elementHandle());
+    assert.ok(await region.evaluate(element => element.scrollTop > 0 && element.scrollWidth === element.clientWidth));
+    for (const value of [label, name, path]) {
+      const matches = popover.getByText(value, { exact: true });
+      assert.ok(await matches.count(), value);
+      for (const match of await matches.all()) assert.ok(await match.evaluate(element => element.scrollWidth === element.clientWidth), value);
+    }
   } finally {
     await browser.close();
   }
