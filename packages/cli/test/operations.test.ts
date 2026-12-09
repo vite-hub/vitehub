@@ -235,13 +235,44 @@ describe("generated operation commands", () => {
     expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
   })
 
-  it("keeps --url for the app address when an input named url is positional", async () => {
+  describe("an input named url", () => {
+    const submit = defineOperation({ description: "Submit a site.", input: v.strictObject({ url: v.string() }), kind: "write", name: "scans.submit", run: ({ url }) => ({ url }), section: "scans" })
     const fetchPage = defineOperation({ cli: { positional: ["url"] }, description: "Fetch a page.", input: v.strictObject({ url: v.string() }), kind: "read", name: "pages.fetch", run: ({ url }) => ({ url }), section: "pages" })
-    const result = await run(["pages", "fetch", "https://example.com/a", "--url", "https://app.example.com"], { fetch: server("https://app.example.com", {}, [fetchPage]), operations: [fetchPage] })
-    expect(result.code, result.stderr).toBe(0)
-    expect(JSON.parse(result.stdout)).toEqual({ url: "https://example.com/a" })
-    expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://example.com/a" }, operation: "pages.fetch" })
-    expect((await run(["pages", "fetch", "--help"], { operations: [fetchPage] })).stdout).toContain("Usage: vitehub pages fetch <url>")
+
+    it("takes --url after the command name as the input", async () => {
+      const result = await run(["scans", "submit", "--url", "https://site.example"], { fetch: server("http://localhost:5173", {}, [submit]), operations: [submit] })
+      expect(result.code, result.stderr).toBe(0)
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
+    })
+
+    it.each([
+      [["--url", "https://app.example.com", "scans", "submit", "--url", "https://site.example"]],
+      [["scans", "--url=https://app.example.com", "submit", "--url=https://site.example"]],
+    ])("takes --url before the command name as the app address: %j", async (args) => {
+      const result = await run(args, { fetch: server("https://app.example.com", {}, [submit]), operations: [submit] })
+      expect(result.code, result.stderr).toBe(0)
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
+    })
+
+    it("takes a positional url and the app address before the command name", async () => {
+      const result = await run(["--url", "https://app.example.com", "pages", "fetch", "https://example.com/a"], { fetch: server("https://app.example.com", {}, [fetchPage]), operations: [fetchPage] })
+      expect(result.code, result.stderr).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual({ url: "https://example.com/a" })
+      const help = (await run(["pages", "fetch", "--help"], { operations: [fetchPage] })).stdout
+      expect(help).toContain("Usage: vitehub [--url <origin>] pages fetch <url>")
+      expect(help).toContain("Put --url <origin> before the command name")
+    })
+
+    it.each([
+      [["pages", "fetch", "https://example.com/a", "--url", "https://app.example.com"]],
+      [["scans", "submit", "--url", "https://app.example.com", "--url", "https://site.example"]],
+    ])("rejects a second url after the command name: %j", async (args) => {
+      const result = await run(args, { operations: [submit, fetchPage] })
+      expect(result.code).toBe(1)
+      expect(result.fetch).not.toHaveBeenCalled()
+      expect(result.stderr).toContain("--url after the command name is the url input")
+      expect(result.stderr).toContain(`vitehub --url <origin> ${args[0]} ${args[1]}`)
+    })
   })
 
   it("preserves a named team input on a generated command", async () => {

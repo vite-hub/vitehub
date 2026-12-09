@@ -121,7 +121,7 @@ The built-in commands are `vitehub agent list|invoke|usage`, `vitehub blob list`
 | --- | --- |
 | `--json` | Print JSON, also for a failure: `{ "error": { "code", "message", "fix" } }`. |
 | `--yes` | Delete or publish without asking. Without it, a terminal asks first, and no terminal fails. A call marked read only (`readOnlyWhen`), such as `content publish --dry-run`, needs no `--yes`. |
-| `--url <origin>` | Call a deployed app with the credentials in the table below. |
+| `--url <origin>` | Call a deployed app with the credentials in the table below. When the operation has an input named `url`, `--url` after the command name is that input, so put the app first: `vitehub --url https://app.example.com scans submit --url https://example.com`. |
 | `--input <json>` or `--input @file.json` | Pass the whole input. Flags and positional arguments override it. |
 | `--timeout <ms>` | Set a CLI deadline. The default is 30 seconds. Operations such as `schedule run` skip the default deadline for the app request, but transport and host limits still apply. Console discovery keeps its 30-second default. |
 

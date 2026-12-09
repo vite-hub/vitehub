@@ -525,16 +525,17 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   return await runNamespace(namespace, routing, context)
 }
 
-async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, commandArgs }: ReturnType<typeof resolveViteHubCliArgs>, context: ViteHubCliContext): Promise<number> {
+async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, commandArgs, commandRoutedArgs, routedArgs }: ReturnType<typeof resolveViteHubCliArgs>, context: ViteHubCliContext): Promise<number> {
   const { stderr, stdout } = context
+  const defaultContext = { ...context, routedArgs: commandRoutedArgs }
   const featureName = args[1]
   const defaultFeature = namespace.defaultFeature ? namespace.features.find(item => item.name === namespace.defaultFeature) : undefined
-  if (defaultFeature?.name === namespace.name && namespace.features.length === 1) return await defaultFeature.run(commandArgs, context) ?? 0
+  if (defaultFeature?.name === namespace.name && namespace.features.length === 1) return await defaultFeature.run(commandArgs, defaultContext) ?? 0
   if (featureName === "-h" || featureName === "--help") {
     writeNamespaceHelp(namespace, stdout)
     return 0
   }
-  if (defaultFeature && (!featureName || featureName.startsWith("-") || !namespace.features.some(item => item.name === featureName))) return await defaultFeature.run(commandArgs, context) ?? 0
+  if (defaultFeature && (!featureName || featureName.startsWith("-") || !namespace.features.some(item => item.name === featureName))) return await defaultFeature.run(commandArgs, defaultContext) ?? 0
   if (!featureName) {
     writeNamespaceHelp(namespace, stdout)
     return 0
@@ -547,7 +548,7 @@ async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, comma
     return 1
   }
 
-  const result = await feature.run(args.slice(2), context)
+  const result = await feature.run(args.slice(2), { ...context, routedArgs })
   return result ?? 0
 }
 
