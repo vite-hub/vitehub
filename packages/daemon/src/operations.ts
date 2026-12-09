@@ -23,14 +23,15 @@ function formatList({ daemons }: DaemonListResult): string {
   if (daemons.length === 0) return "No Daemons.\n"
   return `${table([
     ["DAEMON", "STATUS", "HOLDER", "HEARTBEAT", "RESTARTS", "LAST ERROR"],
-    ...daemons.map(daemon => [daemon.name, daemon.disabled ? "off" : daemon.status, daemon.holder ?? "-", daemon.heartbeatAt ?? "-", String(daemon.restarts), daemon.lastError?.message ?? "-"]),
+    ...daemons.map(daemon => [daemon.name, daemon.disabled !== undefined ? "off" : daemon.status, daemon.holder ?? "-", daemon.heartbeatAt ?? "-", String(daemon.restarts), daemon.lastError?.message ?? "-"]),
   ])}\n`
 }
 
 function formatDaemon(daemon: DaemonInfo): string {
+  const status = daemon.disabled === undefined ? daemon.status : daemon.disabled ? `off: ${daemon.disabled}` : "off"
   return `${table([
     ["Daemon", daemon.name],
-    ["Status", daemon.disabled ? `off: ${daemon.disabled}` : daemon.status],
+    ["Status", status],
     ["Holder", daemon.holder ?? "-"],
     ["Started at", daemon.startedAt ?? "-"],
     ["Heartbeat at", daemon.heartbeatAt ?? "-"],

@@ -82,7 +82,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
   }
 
   async function runs(definition: DaemonDefinition | undefined): Promise<boolean> {
-    return definition?.instances !== 0 && !await runWithActiveCloudflareEnv(env, () => definition?.disabled?.())
+    return definition?.instances !== 0 && await runWithActiveCloudflareEnv(env, () => definition?.disabled?.()) === undefined
   }
 
   async function start(name: string): Promise<DaemonHost> {
@@ -175,13 +175,17 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
   const stub = (name: string) => namespace!.get(id(name))
   const enabled: [string, DaemonDefinition][] = []
   const reasons = new Map<string, string>()
+  const checks = new Map<string, Promise<string | undefined>>()
   for (const [name, definition] of Object.entries(options.daemons)) {
     const disabled = definition.instances === 0
     if (!disabled) enabled.push([name, definition])
     installDaemonHost({
       name,
       definition,
-      read: () => stub(name).read(),
+      read: async () => {
+        await checks.get(name)
+        return await stub(name).read()
+      },
       heartbeatMs: daemonTiming.heartbeatMs,
       gracefulStop: false,
       get owner() {
@@ -201,10 +205,16 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
     if (ensured || !enabled.length) return
     ensured = true
     event.context.waitUntil(runWithActiveCloudflareEnv(event.env, () => Promise.all(enabled.map(async ([name, definition]) => {
-      const reason = await definition.disabled?.()
-      if (!reason) return await stub(name).ensure(name)
-      if (!reasons.has(name)) console.info(`[vitehub:daemon] ${name} is off. ${reason}`)
-      reasons.set(name, reason)
+      const check = Promise.resolve().then(async () => {
+        const reason = await definition.disabled?.()
+        if (reason !== undefined) {
+          if (!reasons.has(name)) console.info(`[vitehub:daemon] ${name} is off.${reason ? ` ${reason}` : ""}`)
+          reasons.set(name, reason)
+        }
+        return reason
+      })
+      checks.set(name, check)
+      if (await check === undefined) await stub(name).ensure(name)
     }))).catch((error: unknown) => {
       ensured = false
       console.error("[vitehub:daemon] Could not start the Daemon objects:", error)

@@ -294,7 +294,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
           report(error)
           return undefined
         })
-        if (disabled) console.info(`[vitehub:daemon] ${name} is off. ${disabled}`)
+        if (disabled !== undefined) console.info(`[vitehub:daemon] ${name} is off.${disabled ? ` ${disabled}` : ""}`)
         else if (!stopping) loop = startLeaseLoop({ key: daemonLeaseKey(name), leases: options.leases, owner, ttlMs: timing.leaseTtlMs, intervalMs: timing.leaseIntervalMs, promote, demote, onError: report })
       })
     : undefined
@@ -306,7 +306,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     owner,
     heartbeatMs: timing.heartbeatMs,
     gracefulStop: true,
-    role: () => !enabled || disabled ? "off" : loop?.current() ? "holder" : "standby",
+    role: () => !enabled || disabled !== undefined ? "off" : loop?.current() ? "holder" : "standby",
     disabled: () => disabled,
     holder: () => loop?.holder(),
     restart,

@@ -297,6 +297,17 @@ describe("state", () => {
 })
 
 describe("disabled", () => {
+  it("keeps a Daemon off when its reason is an empty string", async () => {
+    const disabled = vi.fn(() => "")
+    const run = vi.fn()
+    const started = host("a", defineDaemon({ disabled, run }))
+    await vi.waitFor(() => expect(disabled).toHaveBeenCalledOnce())
+    expect(started.role()).toBe("off")
+    expect(run).not.toHaveBeenCalled()
+    installDaemonHost(started)
+    expect(await getDaemon("reader")).toMatchObject({ disabled: "", server: { role: "off" } })
+  })
+
   it("does not run a Daemon that is off, logs why once, and shows it in inspection", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const run = vi.fn()
