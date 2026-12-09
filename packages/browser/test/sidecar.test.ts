@@ -59,7 +59,7 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
   it("checks each connection after the sidecar confirms its egress proxy", async () => {
     const endpoints = stubSocket()
     const fetch = vi.fn(async (input: URL | string, _init?: RequestInit) => new URL(input).pathname === "/vitehub/sidecar"
-      ? Response.json({ egress: "connections" })
+      ? Response.json({ browser: "/devtools/browser/abc", egress: "connections" })
       : Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/abc" }))
     vi.stubGlobal("fetch", fetch)
     const driver = cdpBrowser({ egress: "vitehub-sidecar", token: "secret", url: "http://127.0.0.1:9222" })
@@ -69,14 +69,14 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
 
     expect(session.networkEnforcement).toBe("connections")
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["http://127.0.0.1:9222/vitehub/sidecar", "http://127.0.0.1:9222/json/version"])
-    expect(fetch.mock.calls[0]?.[1]).toMatchObject({ headers: { authorization: "Bearer secret" } })
+    expect(fetch.mock.calls[0]?.[1]).toMatchObject({ headers: { authorization: "Bearer secret" }, redirect: "manual" })
     expect(endpoints).toEqual(["ws://127.0.0.1:9222/devtools/browser/abc"])
     await session.close()
   })
 
   it("asks a WebSocket URL for the handshake on its HTTP origin", async () => {
     stubSocket()
-    const fetch = vi.fn(async (_input: URL | string) => Response.json({ egress: "connections" }))
+    const fetch = vi.fn(async (_input: URL | string) => Response.json({ browser: "/devtools/browser/abc", egress: "connections" }))
     vi.stubGlobal("fetch", fetch)
     const session = await cdpBrowser({ egress: "vitehub-sidecar", url: "wss://browser.example/devtools/browser/abc" }).open({ network: "public" })
     expect(String(fetch.mock.calls[0]?.[0])).toBe("https://browser.example/vitehub/sidecar")
@@ -85,13 +85,27 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
 
   it.each([
     ["a 404", () => new Response(null, { status: 404 }), "HTTP 404"],
+    ["a redirect", () => new Response(null, { headers: { location: "http://other:9222/vitehub/sidecar" }, status: 302 }), "HTTP 302"],
     ["another answer", () => Response.json({ egress: "none" }), "unexpected answer"],
+    ["no browser", () => Response.json({ egress: "connections" }), "unexpected answer"],
   ])("refuses network: \"public\" when the browser answers with %s", async (_name, answer, reason) => {
     const endpoints = stubSocket()
     vi.stubGlobal("fetch", vi.fn(async () => answer()))
     await expect(cdpBrowser({ egress: "vitehub-sidecar", url: "http://browser:9222" }).open({ network: "public" })).rejects.toMatchObject({
       code: "BROWSER_SIDECAR_UNAVAILABLE",
       message: expect.stringContaining(reason),
+    })
+    expect(endpoints).toEqual([])
+  })
+
+  it("refuses a handshake that names another browser than the endpoint", async () => {
+    const endpoints = stubSocket()
+    vi.stubGlobal("fetch", vi.fn(async (input: URL | string) => new URL(input).pathname === "/vitehub/sidecar"
+      ? Response.json({ browser: "/devtools/browser/other", egress: "connections" })
+      : Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/abc" })))
+    await expect(cdpBrowser({ egress: "vitehub-sidecar", url: "http://127.0.0.1:9222" }).open({ network: "public" })).rejects.toMatchObject({
+      code: "BROWSER_SIDECAR_UNAVAILABLE",
+      message: expect.stringContaining("another browser"),
     })
     expect(endpoints).toEqual([])
   })
@@ -111,6 +125,12 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
     expect(hostBrowserDriver("local", { ...env, BROWSER_CDP_EGRESS: "vitehub-sidecar" }).capabilities.publicNetwork).toEqual(["connections"])
     expect(hostBrowserDriver("local", env).capabilities.publicNetwork).toEqual(["requests"])
     expect(() => hostBrowserDriver("local", { ...env, BROWSER_CDP_EGRESS: "proxy" })).toThrow(expect.objectContaining({ code: "BROWSER_CDP_EGRESS_INVALID" }))
+  })
+})
+
+describe("startBrowserSidecar without a token", () => {
+  it.each([{}, { host: "10.0.0.2", token: " " }])("refuses to listen beyond loopback with %o", async (options) => {
+    await expect(startBrowserSidecarWithEgress(options, {})).rejects.toMatchObject({ code: "BROWSER_SIDECAR_TOKEN_REQUIRED" })
   })
 })
 
@@ -153,7 +173,7 @@ describe.skipIf(!findChromiumExecutable())("startBrowserSidecar", () => {
   it("refuses a request without the token, and confirms its egress proxy with it", async () => {
     expect((await fetch(`${sidecar.url}/vitehub/sidecar`)).status).toBe(401)
     const handshake = await fetch(`${sidecar.url}/vitehub/sidecar`, { headers: { authorization: `Bearer ${token}` } })
-    expect(await handshake.json()).toEqual({ egress: "connections" })
+    expect(await handshake.json()).toEqual({ browser: expect.stringMatching(/^\/devtools\/browser\//), egress: "connections" })
     expect((await fetch(`${sidecar.url}/json/list`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404)
   })
 

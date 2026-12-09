@@ -3,8 +3,9 @@
  * `cdpBrowser({ url, egress: "vitehub-sidecar" })`. Chromium sends every connection through the ViteHub egress proxy, as
  * `localBrowser()` does under `network: "public"`, so a page cannot reach a private or loopback address, the sidecar
  * included. Chromium listens on loopback only. The sidecar listens on a network port and forwards `/json/version` and
- * the DevTools WebSockets to it. `GET /vitehub/sidecar` answers `{ egress: "connections" }` while Chromium is up, and
- * 503 when it is not. With a token, every request needs `Authorization: Bearer <token>`.
+ * the DevTools WebSockets to it. `GET /vitehub/sidecar` answers `{ browser, egress: "connections" }` while Chromium is up,
+ * with `browser` the path of its DevTools WebSocket, and 503 when it is not. Every request needs
+ * `Authorization: Bearer <token>`. Only a sidecar on a loopback address can run without a token.
  * The CDP client is trusted: CDP can create a Browser Context with another proxy. The token keeps other clients out.
  * A blocked connection is a network error in the page, and the sidecar logs it. The app does not get the block.
  */
@@ -12,7 +13,10 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { createServer } from "node:http"
 import { connect } from "node:net"
 
+import { isPlainObject } from "@vite-hub/internal/object"
+
 import { localBrowserWithEgress } from "./drivers/local.ts"
+import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Duplex } from "node:stream"
@@ -24,7 +28,7 @@ export interface BrowserSidecarOptions extends LocalBrowserOptions {
   host?: string
   /** The port that the sidecar listens on. Default `9222`. `0` picks a free port. */
   port?: number
-  /** A bearer token. The app sets the same value as `BROWSER_CDP_TOKEN` or the `token` option of `cdpBrowser()`. */
+  /** A bearer token. The app sets the same value as `BROWSER_CDP_TOKEN` or the `token` option of `cdpBrowser()`. Required unless `host` is a loopback address. */
   token?: string
 }
 
@@ -44,6 +48,10 @@ function digest(value: string): Buffer {
 function authorizes(token: string | undefined): (request: IncomingMessage) => boolean {
   const expected = token?.trim() ? digest(`Bearer ${token.trim()}`) : undefined
   return request => !expected || timingSafeEqual(digest(request.headers.authorization ?? ""), expected)
+}
+
+function isLoopback(host: string): boolean {
+  return host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host)
 }
 
 function refuseUpgrade(socket: Duplex, status: string): void {
@@ -85,9 +93,17 @@ async function answer(request: IncomingMessage, response: ServerResponse, chromi
     response.writeHead(503).end()
     return
   }
-  const body = path === sidecarHandshakePath ? JSON.stringify({ egress: "connections" }) : await version.text()
-  if (path === sidecarHandshakePath) void version.body?.cancel().catch(() => {})
-  response.writeHead(200, { "content-type": "application/json" }).end(body)
+  if (path !== sidecarHandshakePath) {
+    response.writeHead(200, { "content-type": "application/json" }).end(await version.text())
+    return
+  }
+  const value: unknown = await version.json().catch(() => undefined)
+  const socket = isPlainObject(value) && typeof value.webSocketDebuggerUrl === "string" && URL.canParse(value.webSocketDebuggerUrl) ? new URL(value.webSocketDebuggerUrl) : undefined
+  if (!socket) {
+    response.writeHead(503).end()
+    return
+  }
+  response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ browser: socket.pathname, egress: "connections" }))
 }
 
 /**
@@ -101,6 +117,7 @@ export async function startBrowserSidecar(options: BrowserSidecarOptions = {}): 
 
 /** `startBrowserSidecar()` with the options of its egress proxy, such as the DNS lookup. Tests use it to fake DNS answers. */
 export async function startBrowserSidecarWithEgress({ host = "0.0.0.0", port = 9222, token, ...browser }: BrowserSidecarOptions, egress: EgressProxyOptions): Promise<BrowserSidecar> {
+  if (!token?.trim() && !isLoopback(host)) throw browserErrorDiagnostics.BROWSER_SIDECAR_TOKEN_REQUIRED({ host })
   const session = await localBrowserWithEgress(browser, egress).open({ network: "public" })
   const chromium = new URL(session.connection.endpoint)
   session.connection.onNetworkBlocked?.(block => console.warn(`[vitehub:browser] The sidecar blocked ${block.url}: ${block.reason}`))

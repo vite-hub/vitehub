@@ -76,11 +76,11 @@ BROWSER_CDP_TOKEN=<the same token>
 BROWSER_CDP_EGRESS=vitehub-sidecar
 ```
 
-For a driver that you create, use `cdpBrowser({ url, token, egress: 'vitehub-sidecar' })`. Its `capabilities.publicNetwork` is `connections`. Before a session with `network: 'public'` opens, ViteHub asks `GET /vitehub/sidecar` for the egress proxy. When the sidecar does not confirm it, the session fails with `BROWSER_SIDECAR_UNAVAILABLE`. Any other `BROWSER_CDP_EGRESS` value fails with `BROWSER_CDP_EGRESS_INVALID`.
+For a driver that you create, use `cdpBrowser({ url, token, egress: 'vitehub-sidecar' })`. Its `capabilities.publicNetwork` is `connections`. Before a session with `network: 'public'` opens, ViteHub asks `GET /vitehub/sidecar` for the egress proxy and the path of the browser WebSocket. ViteHub does not follow a redirect, and it connects only to the browser that the sidecar names. When the sidecar does not confirm it, the session fails with `BROWSER_SIDECAR_UNAVAILABLE`. Any other `BROWSER_CDP_EGRESS` value fails with `BROWSER_CDP_EGRESS_INVALID`.
 
 Limits:
 
-- A CDP client controls the browser, and it can open a Browser Context with its own proxy. The sidecar does not check CDP commands, so keep its port on the private network and set a token.
+- A CDP client controls the browser, and it can open a Browser Context with its own proxy. The sidecar does not check CDP commands, so keep its port on the private network and set a token. A sidecar on an address that is not loopback fails to start without a token, with `BROWSER_SIDECAR_TOKEN_REQUIRED`.
 - A blocked connection is a network error in the page. The sidecar logs it, but the app does not get `BROWSER_NETWORK_BLOCKED` for it. ViteHub still checks the page URL before `page.goto()`.
 - All sessions share one Chromium. Each session has its own Browser Context.
 
