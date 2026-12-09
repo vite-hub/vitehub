@@ -11,7 +11,8 @@ const usage = `Usage:
 
 Lists every directory of a materialized startup Source through an Invocation overlay, the walk a hosted session does
 before it copies files, and compares it with the same walk on the raw local store (locks: "process"). --concurrency
-runs that many overlays at once, like concurrent Agent Invocations. --baseline points at another copy of
+runs that many overlays at once, like concurrent Agent Invocations. The facade forwards the store and metadata targets
+like useWorkspaceFacade does; without them the overlay rematerializes the whole Source on the first list. --baseline points at another copy of
 packages/workspace, such as one extracted from origin/main, to compare both in one run.`
 
 const { values } = parseArgs({
@@ -32,7 +33,9 @@ const [concurrency, directories, perDirectory, rounds] = [values.concurrency, va
 const modules = {
   index: await loadVariants("packages/workspace", "index.ts", values.baseline),
   local: await loadVariants("packages/workspace", "storage/local.ts", values.baseline),
+  metadataTarget: await loadVariants("packages/workspace", "storage/metadata-target.ts", values.baseline),
   resolution: await loadVariants("packages/workspace", "sources/resolution.ts", values.baseline),
+  storeTarget: await loadVariants("packages/workspace", "storage/target.ts", values.baseline),
   workspace: await loadVariants("packages/workspace", "core/workspace.ts", values.baseline),
 }
 const files = Array.from({ length: directories * perDirectory }, (_, index) => ({
@@ -41,8 +44,8 @@ const files = Array.from({ length: directories * perDirectory }, (_, index) => (
 }))
 const invocation = { context: { entries: () => new Map().entries(), get: () => undefined, has: () => false, toJSON: () => ({}) } }
 
-function facade(workspace) {
-  return {
+function facade(label, workspace) {
+  const result = {
     fs: {
       exists: async path => await workspace.exists(path),
       glob: async (pattern, options) => await workspace.glob(pattern, options),
@@ -56,6 +59,9 @@ function facade(workspace) {
     history: workspace.history,
     tools: { inspect: () => ({}), none: () => ({}) },
   }
+  modules.metadataTarget[label].forwardWorkspaceMetadataTarget(workspace, result)
+  modules.storeTarget[label].forwardWorkspaceStoreTarget(workspace, result)
+  return result
 }
 
 async function walk(list) {
@@ -94,7 +100,7 @@ for (const label of Object.keys(modules.workspace)) {
     for (let round = 0; round < rounds; round++) {
       raw.push((await time(async () => await walk(async path => await store.list(path)))).ms)
       const result = await time(async () => {
-        const { workspace } = await modules.resolution[label].createWorkspaceSourceResolutionFacade(facade(base), definition, { invocation, overlay: true })
+        const { workspace } = await modules.resolution[label].createWorkspaceSourceResolutionFacade(facade(label, base), definition, { invocation, overlay: true })
         return await walk(async path => await workspace.fs.list(path))
       })
       overlay.push(result.ms)

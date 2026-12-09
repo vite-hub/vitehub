@@ -91,6 +91,25 @@ it("lists an Invocation overlay without rechecking every startup Source item per
   expect(counts.readFile).toBeLessThanOrEqual(files.length)
 })
 
+it("lists the store once per overlay directory listing", async () => {
+  const { counts, store } = countingStore()
+  const definition: WorkspaceDefinition = {
+    name: "support",
+    sources: { docs: custom({ files, materialize: "startup", mount: "docs" }) },
+    store,
+  }
+  const base = createWorkspace(definition)
+  await base.materializeSources?.()
+  const workspace = await overlayWorkspace(definition, base)
+  counts.list = 0
+
+  const entries = await walk(async path => await workspace.fs.list(path as never))
+  const directories = entries.filter(entry => entry.type === "directory").length + 1
+
+  expect(entries.filter(entry => entry.type === "file")).toHaveLength(files.length)
+  expect(counts.list).toBeLessThanOrEqual(directories + 1)
+})
+
 it("still rematerializes an overlay listing when another Workspace took over a listed file", async () => {
   const store = createMemoryWorkspaceStore()
   const definition: WorkspaceDefinition = {

@@ -1,7 +1,10 @@
-import type { WorkspaceStore } from "../core/types.ts"
+import type { WorkspaceEntry, WorkspaceStore } from "../core/types.ts"
 
-/** A file path checks that item only. A directory checks what its listing shows: direct children, or every item below it when recursive. Without a scope, every item is checked. */
-export type SourceSnapshotScope = string | { directory: string, recursive?: boolean }
+/**
+ * A file path checks that item only. A directory checks what its listing shows: direct children, or every item below it when recursive. Without a scope, every item is checked.
+ * `listing` returns the caller's store listing of that directory, so the check and the caller's result share one listing.
+ */
+export type SourceSnapshotScope = string | { directory: string, listing?: () => Promise<WorkspaceEntry[]>, recursive?: boolean }
 
 /** Lists a Source snapshot's items in scope with one store listing. Resolves undefined when a directory that holds scoped items is missing. */
 export async function listSnapshotScope(store: WorkspaceStore, mountPath: string, paths: string[], scope: SourceSnapshotScope | undefined) {
@@ -17,7 +20,8 @@ export async function listSnapshotScope(store: WorkspaceStore, mountPath: string
   let listRoot: string | undefined
   if (folder && (files.length || directories.size)) listRoot = folder.recursive && mountPath.startsWith(prefix) ? mountPath : folder.directory
   else if (scope === undefined && mountPath) listRoot = mountPath
-  const listed = listRoot === undefined ? undefined : new Map((await store.list(listRoot, { recursive: !folder || folder.recursive })).map(entry => [entry.path, entry]))
+  const entries = folder?.listing && listRoot !== undefined ? folder.listing() : listRoot === undefined ? undefined : store.list(listRoot, { recursive: !folder || folder.recursive })
+  const listed = entries && new Map((await entries).map(entry => [entry.path, entry]))
   if ([...directories].some(directory => listed?.get(directory)?.type !== "directory")) return
   return { files, stat: async (path: string) => listed?.get(path) ?? await store.stat(path) }
 }
