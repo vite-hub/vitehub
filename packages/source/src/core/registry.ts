@@ -9,6 +9,7 @@ export type SourceModuleLoader = () => Promise<{ default: Source }>
 interface RegisteredEntry {
   load: SourceModuleLoader
   source?: Promise<Source>
+  value?: Source
 }
 
 const registryKey: unique symbol = Symbol.for("vitehub.source.registry")
@@ -28,7 +29,7 @@ export function registerSourceLoaders(loaders: Record<string, SourceModuleLoader
 
 /** Registers a Source value by name. Tests call it. */
 export function registerSource<const TSource extends Source>(name: string, source: TSource): TSource {
-  sourceRegistry().set(name, { load: async () => ({ default: source }), source: Promise.resolve(source) })
+  sourceRegistry().set(name, { load: async () => ({ default: source }), source: Promise.resolve(source), value: source })
   return source
 }
 
@@ -43,7 +44,10 @@ export function clearSources(): void {
 
 function loadRegistered(entry: RegisteredEntry): Promise<Source> {
   if (!entry.source) {
-    const loading = entry.load().then(module => module.default)
+    const loading = entry.load().then((module) => {
+      entry.value = module.default
+      return module.default
+    })
     entry.source = loading
     loading.catch(() => {
       if (entry.source === loading) entry.source = undefined
@@ -65,5 +69,5 @@ export function useSource(input: string | Source, context?: Partial<SourceContex
     entry ??= sourceRegistry().get(input)
     if (!entry) throw sourceNotFoundError(input)
     return loadRegistered(entry)
-  }, input, { ...context, source: context?.source ?? input })
+  }, input, { ...context, source: context?.source ?? input }, () => sourceRegistry().get(input)?.value)
 }

@@ -85,7 +85,7 @@ export const optionalFeaturePackages = {
   "queue": features.queue.packages,
   "rateLimit": features.rateLimit.packages,
   "realtime": features.realtime.packages,
-  "sandboxTask": features.sandboxTask.packages,
+  "sandbox": features.sandbox.packages,
   "schedule": features.schedule.packages,
   "shell": ["@vite-hub/shell"],
   "sync": ["@vite-hub/sync"],
