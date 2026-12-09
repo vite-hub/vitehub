@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { channelAdapter, discord, github, slack, teams, telegram, webChat } from "../src/channels.ts"
+import { channelAdapter, github, webChat } from "../src/channels.ts"
+import { discord, slack, teams, telegram } from "@vite-hub/channels/adapters"
 import type { AgentChannelMessageOf, AgentRuntimeConfig } from "../src/types.ts"
 
 const schema = {
@@ -35,7 +36,7 @@ describe("built-in Channel message inference", () => {
     expectTypeOf<Message["data"]>().toEqualTypeOf<{ id: string }>()
     expectTypeOf<Message["label"]>().toEqualTypeOf<(value: string) => Promise<string | undefined>>()
     expectTypeOf<Message["subject"]>().toEqualTypeOf<() => Promise<string>>()
-    expectTypeOf(discord<AgentRuntimeConfig>().kind).toEqualTypeOf<"discord">()
+    expectTypeOf(discord().kind).toEqualTypeOf<"discord">()
   })
 
   it("preserves github message data and methods", () => {
@@ -113,7 +114,7 @@ describe("built-in Channel message inference", () => {
     expectTypeOf<Message["data"]>().toEqualTypeOf<{ id: string }>()
     expectTypeOf<Message["label"]>().toEqualTypeOf<(value: string) => Promise<string | undefined>>()
     expectTypeOf<Message["subject"]>().toEqualTypeOf<() => Promise<string>>()
-    expectTypeOf(slack<AgentRuntimeConfig>().kind).toEqualTypeOf<"slack">()
+    expectTypeOf(slack().kind).toEqualTypeOf<"slack">()
   })
 
   it("preserves teams message data and methods", () => {
@@ -139,7 +140,7 @@ describe("built-in Channel message inference", () => {
     expectTypeOf<Message["data"]>().toEqualTypeOf<{ id: string }>()
     expectTypeOf<Message["label"]>().toEqualTypeOf<(value: string) => Promise<string | undefined>>()
     expectTypeOf<Message["subject"]>().toEqualTypeOf<() => Promise<string>>()
-    expectTypeOf(teams<AgentRuntimeConfig>().kind).toEqualTypeOf<"teams">()
+    expectTypeOf(teams().kind).toEqualTypeOf<"teams">()
   })
 
   it("preserves telegram message data and methods", () => {
@@ -165,7 +166,7 @@ describe("built-in Channel message inference", () => {
     expectTypeOf<Message["data"]>().toEqualTypeOf<{ id: string }>()
     expectTypeOf<Message["label"]>().toEqualTypeOf<(value: string) => Promise<string | undefined>>()
     expectTypeOf<Message["subject"]>().toEqualTypeOf<() => Promise<string>>()
-    expectTypeOf(telegram<AgentRuntimeConfig>().kind).toEqualTypeOf<"telegram">()
+    expectTypeOf(telegram().kind).toEqualTypeOf<"telegram">()
   })
 
   it("preserves webChat message data and methods", () => {

@@ -18,6 +18,10 @@ export function installChannelKV(module: ChannelKVModule | undefined): void {
 }
 
 /** The Agent Vite plugin keeps `@vite-hub/kv` external when the host does not configure KV. */
-export async function importOptionalKV(): Promise<ChannelKVModule> {
-  return installedKV ?? await import("@vite-hub/kv")
+export async function importOptionalKV(onError: (cause: unknown) => never = rethrow): Promise<ChannelKVModule> {
+  return installedKV ?? await import("@vite-hub/kv").catch(onError)
+}
+
+function rethrow(cause: unknown): never {
+  throw cause
 }

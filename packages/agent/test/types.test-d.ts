@@ -7,7 +7,8 @@ import { runAgentInline } from "../src/internal/agent-run.ts"
 import type { Result } from "@vite-hub/runtime"
 import { createProcessAgentCapacity, type ProcessAgentCapacityOptions } from "../src/runtime/process.ts"
 import { access, chat, content, email, git, gmail, inputCommands, mcp, modelsDevPricing, openapi, transcribe, usage, webSearch, workspaceShell, type AgentUsagePricing, type EmailCapabilityOptions, type EmailCapabilityToolPolicy, type ModelsDevPricingOptions, type UsageOptions } from "../src/capabilities.ts"
-import { channelAdapter, github, pullRequest, teams, telegram, webChat, type GitHubPullRequestCommand, type GitHubPullRequestFilter, type GitHubPullRequestFilterContext, type GitHubPullRequestRunContext } from "../src/channels.ts"
+import { channelAdapter, github, pullRequest, webChat, type GitHubPullRequestCommand, type GitHubPullRequestFilter, type GitHubPullRequestFilterContext, type GitHubPullRequestRunContext } from "../src/channels.ts"
+import { teams, telegram } from "@vite-hub/channels/adapters"
 import { defineEval, hasCapabilityExtension, textContains, type AgentEvalDefinition, type AgentObservation, type AgentScorer } from "../src/eval.ts"
 import { remoteMcpServer } from "../src/mcp.ts"
 import { streamAgentOutputToEvents, toAgentRunResult } from "../src/agent-output.ts"
@@ -1536,7 +1537,9 @@ describe("agent public types", () => {
     type _PublicGithub = ChannelExports["github"]
     // @ts-expect-error streaming is delivery behavior, not a public Channel Kind.
     type _PublicStream = ChannelExports["stream"]
+    // @ts-expect-error telegram() comes from vite-hub/channels/adapters.
     type _PublicTelegram = ChannelExports["telegram"]
+    // @ts-expect-error teams() comes from vite-hub/channels/adapters.
     type _PublicTeams = ChannelExports["teams"]
 
     // @ts-expect-error Message metadata schemas belong to Agent or Channel definitions, not the legacy chat() Capability.

@@ -1273,7 +1273,7 @@ describe("defineAgent workspace option", () => {
     await writeLocalFile(join(sourceRootDir, "instructions.md"), "Use colocated workspace instructions.\n")
     readFile.mockResolvedValueOnce("Use colocated workspace instructions.\n")
     agentGenerate.mockResolvedValueOnce({ finishReason: "stop", text: "{\"title\":\"ok\"}" })
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { defineAgent } = await import("../src/index.ts")
     const { createMessage } = await import("../src/messages.ts")
     const schema = {
@@ -1772,7 +1772,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes an answer when tool loop stops without text after tool results", async () => {
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { defineAgent } = await import("../src/index.ts")
     agentGenerate.mockResolvedValueOnce({
       finishReason: "stop",
@@ -2987,7 +2987,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("keeps Channel guidance in materialized Agent inspection metadata", async () => {
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { defineAgent } = await import("../src/index.ts")
     const { materializeAgentInspectionSourceMetadata } = await import("../src/workspace-agent.ts")
     const agent = withExplicitWorkspaceName(defineAgent({

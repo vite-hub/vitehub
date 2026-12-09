@@ -9,6 +9,7 @@ export default mergeConfig(serialNodeAndTypeTests, defineConfig({
     alias: {
       "#vitehub/connections/registry": fileURLToPath(new URL("../connections/src/runtime/empty-registry.ts", import.meta.url)),
       "@vite-hub/connections/server": fileURLToPath(new URL("../connections/src/server.ts", import.meta.url)),
+      "#vitehub/env/server": fileURLToPath(new URL("./test/fixtures/server-env.ts", import.meta.url)),
       "#vitehub/queue/node-client": fileURLToPath(new URL("../queue/src/internal/runtime/postgres-client.ts", import.meta.url)),
     },
   },

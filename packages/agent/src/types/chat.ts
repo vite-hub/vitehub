@@ -3,14 +3,16 @@
  * Every type here is type-only. This module does not import `../types.ts`, and it adds no runtime code.
  */
 import type { AgentPublicError } from "../agent-error.ts"
+import type { GmailChannel } from "../channels/gmail.ts"
 import type { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
 import type { AgentInvocationRecord } from "../invocations.ts"
 import type { Message } from "../messages.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ChannelDefinition } from "@vite-hub/channels"
+import type { ChatPlatformAdapter, GmailChannelAdapter } from "@vite-hub/channels/adapters"
 import type { MaybePromise, MaybeResolvable } from "@vite-hub/runtime"
 import type { ReadonlyWorkspaceFacade, WritableWorkspaceFacade } from "@vite-hub/workspace"
-import type { Adapter, StateAdapter, AdapterPostableMessage, IdentityResolver, TranscriptsConfig } from "chat"
+import type { StateAdapter, AdapterPostableMessage, IdentityResolver, TranscriptsConfig } from "chat"
 import type { AgentCapabilityDefinition } from "./capabilities.ts"
 import type { AgentChannelDeliveryEffects, AgentChannelDeliveryReactionInput, AgentChannelDeliveryReplyInput, AgentChannelDeliveryReplyStream, AgentChannelDeliveryStatusInput, PublishedAgentDeliveryArtifact } from "./channel-delivery.ts"
 import type { AgentDriver } from "./drivers.ts"
@@ -69,22 +71,7 @@ export interface AgentChatEventHooks<_TRuntimeConfig extends AgentRuntimeConfig 
   onDirectMessage?: (args: { message: { text: string } } & AgentChatEventHookArgs<_TRuntimeConfig>) => MaybePromise<void>
 }
 
-type AgentChatVersionBoundAdapterMethod =
-  | "fetchChannelMessages"
-  | "fetchMessage"
-  | "fetchMessages"
-  | "initialize"
-  | "listThreads"
-  | "parseMessage"
-
-export type AgentChatPlatformAdapter = Omit<Adapter, AgentChatVersionBoundAdapterMethod> & {
-  fetchChannelMessages?: (...args: Parameters<NonNullable<Adapter["fetchChannelMessages"]>>) => Promise<unknown>
-  fetchMessage?: (...args: Parameters<NonNullable<Adapter["fetchMessage"]>>) => Promise<unknown>
-  fetchMessages: (...args: Parameters<Adapter["fetchMessages"]>) => Promise<unknown>
-  initialize: (chat: never) => Promise<void>
-  listThreads?: (...args: Parameters<NonNullable<Adapter["listThreads"]>>) => Promise<unknown>
-  parseMessage: (raw: never) => unknown
-}
+export type AgentChatPlatformAdapter = ChatPlatformAdapter
 
 export type AgentChatPlatformResolver<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
   MaybeResolvable<AgentChatPlatformAdapter, AgentCallbackContext<TRuntimeConfig>>
@@ -381,7 +368,9 @@ export type AgentChannelDefinitionOf<
 type AgentChannelInputKind<TName extends string> =
   TName extends "webChat" ? "web-chat" : TName extends "discord" | "github" | "http" | "slack" | "teams" | "telegram" ? TName : string
 
-type AgentChannelMessageDefinitionOf<TInput> = TInput extends { message?: infer TMessage } ? NonNullable<TMessage> : never
+export type AgentChannelFromAdapter<TInput> = TInput extends GmailChannelAdapter ? GmailChannel : TInput
+
+type AgentChannelMessageDefinitionOf<TInput, TChannel = AgentChannelFromAdapter<TInput>> = TChannel extends { message?: infer TMessage } ? NonNullable<TMessage> : never
 
 type AgentChannelMessageData<TInput> =
   AgentChannelMessageDefinitionOf<TInput> extends { data?: infer TSchema }

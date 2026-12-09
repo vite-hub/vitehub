@@ -46,6 +46,38 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ error, status }: { error: string, status: number }) => `Discord thread title update failed: ${status}${error ? ` ${error}` : ""}.`,
       fix: "Check that the Discord bot token can manage threads in the channel. The message shows the Discord status and error. A retry helps only for 429 or 5xx.",
     },
+    CHANNEL_GMAIL_CERTIFICATES_FAILED: {
+      why: ({ status }: { status: number }) => `Google OAuth certificates request failed with HTTP ${status}.`,
+      fix: "Check that the server can reach https://www.googleapis.com/oauth2/v3/certs. A retry helps when Google was only unavailable.",
+    },
+    CHANNEL_GMAIL_CONNECTION_FAILED: {
+      why: ({ connection, detail, request }: { connection: string, detail: string, request: string }) => `${request} through Connection "${connection}" failed: ${detail}`,
+      fix: "Follow the fix of the Connection error in `error.cause`. Connect the Connection again when it is not connected or needs a reconnect. When it denies the call, give the Agent's actor `agent:<name>` the rule `{ read: true, write: [\"fetch\"], approve: false }` in the `access` of the Connection Definition. Agent writes ask for approval by default, and a Channel cannot wait for one.",
+    },
+    CHANNEL_GMAIL_CREDENTIALS_MISSING: {
+      why: ({ missing }: { missing: string }) => `The Gmail Channel needs Google OAuth credentials. Set ${missing}, declare them in Server Env gmail, or pass gmail({ connection }) or gmail({ client }).`,
+      fix: "Set the Google OAuth env variables that the message names in Server Env, or pass gmail({ connection }) or gmail({ client }).",
+    },
+    CHANNEL_GMAIL_LABEL_MISSING: {
+      why: ({ name }: { name: string }) => `Gmail label "${name}" does not exist. Declare it in gmail({ labels }) or create it in Gmail.`,
+      fix: "Declare the label in `gmail({ labels })`, or create it in Gmail.",
+    },
+    CHANNEL_GMAIL_OAUTH_REFRESH_FAILED: {
+      why: ({ detail, status }: { detail?: string, status: number }) => status ? `Google OAuth token refresh failed with HTTP ${status}${detail ? `: ${detail}` : ""}.` : `Google OAuth token refresh failed: ${detail}`,
+      fix: "Check the Gmail OAuth client ID, client secret, and refresh token in Server Env `gmail`, and that Google has not revoked the refresh token. Without an HTTP status, read `error.cause` for the network failure and try again.",
+    },
+    CHANNEL_GMAIL_OPTIONS_INVALID: {
+      why: ({ detail }: { detail: string }) => `gmail() ${detail}`,
+      fix: "Change the `gmail()` option that the message names to the value that the message asks for.",
+    },
+    CHANNEL_GMAIL_REQUEST_FAILED: {
+      why: ({ reason, request, status }: { reason?: string, request: string, status: number }) => `${request} failed with HTTP ${status}${reason ? `: ${reason}` : ""}.`,
+      fix: "Read the HTTP status and the Google error in the message. For 401 or 403, check the Gmail OAuth client, refresh token, and scopes in Server Env `gmail`, or the scopes of the Connection grant. For 429 or a 5xx status, try again later.",
+    },
+    CHANNEL_GMAIL_RESPONSE_INVALID: {
+      why: ({ issues, request }: { issues: string, request: string }) => `Gmail ${request} returned an unexpected response: ${issues}`,
+      fix: "Check the Gmail API scopes of the OAuth client or the Connection grant, then run again.",
+    },
     CHANNEL_INVALID_MESSAGE: {
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass the non-empty message ID from the receipt of `send()` to `message(id)`, and an options object, such as `{ recipient }` for a chat adapter. Pass non-empty text or an object that the adapter accepts to `update()`, and a non-empty emoji to `react()`.",
@@ -98,6 +130,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
     },
+    CHANNEL_TELEGRAM_BOT_TOKEN_MISSING: {
+      why: "Telegram Channel synchronization has no bot token.",
+      fix: "Pass `telegram({ botToken })`, or set VITEHUB_TELEGRAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN.",
+    },
     CHANNEL_TELEGRAM_REQUEST_FAILED: {
       why: ({ method }: { method: string }) => `The Telegram ${method} request failed.`,
       fix: "Check that the host can reach api.telegram.org, then run the sync again. Read `error.cause` for the network error.",
@@ -105,6 +141,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
     CHANNEL_TELEGRAM_REQUEST_REJECTED: {
       why: ({ description, method, status }: { description?: string, method: string, status: number }) => `Telegram ${method} failed with HTTP ${status}${description ? `: ${description}` : ""}.`,
       fix: "Check the Telegram bot token and the webhook URL. The message shows the Telegram status and description. A retry helps only for 429 or 5xx.",
+    },
+    CHANNEL_TELEGRAM_WEBHOOK_OPTIONS_CONFLICT: {
+      why: "`telegram()` takes `webhookSecret` or `webhooks`, not both.",
+      fix: "Pass `telegram()` either `webhookSecret` or `webhooks`. Put the secret in `webhooks: { secret }` when you need more webhook options.",
     },
     CHANNEL_TELEGRAM_WEBHOOK_SECRET_INVALID: {
       why: "The Telegram `webhookSecret` is not 1 to 256 letters, numbers, underscores, or hyphens.",

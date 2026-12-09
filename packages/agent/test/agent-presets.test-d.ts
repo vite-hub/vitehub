@@ -1,8 +1,9 @@
 import { expectTypeOf, it } from "vitest"
 import { codexDriver, defineAgent, defineCapability } from "../src/index.ts"
 import { runAgentInline } from "../src/internal/agent-run.ts"
-import { github, gmail } from "../src/channels.ts"
-import type { AgentChannelDefinition, AgentRuntimeContext, WorkspaceAgentWorkspaceConfig } from "../src/index.ts"
+import { github, type GmailChannel } from "../src/channels.ts"
+import { gmail, type GmailMessage } from "@vite-hub/channels/adapters"
+import type { AgentChannelDefinition, AgentChannelMessageOf, AgentRuntimeContext, WorkspaceAgentWorkspaceConfig } from "../src/index.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
 it("selects a parent with extends and rejects preset selection", () => {
@@ -479,6 +480,20 @@ it("uses registry names instead of tuple keys for named Channels", () => {
     expectTypeOf(selected.channels.mail).toEqualTypeOf<AgentChannelDefinition | undefined>()
   }
   void check
+})
+
+it("types the raw gmail() value without fields that only the Agent Channel has", () => {
+  const raw = gmail()
+  expectTypeOf(raw).not.toHaveProperty("history")
+  expectTypeOf(raw).not.toHaveProperty("triggers")
+  expectTypeOf(raw).not.toHaveProperty("message")
+  const channels = { direct: raw, factory: () => raw }
+  const agent = defineAgent({ driver: codexDriver(), channels })
+  expectTypeOf(agent.channels.direct).toEqualTypeOf<GmailChannel>()
+  expectTypeOf(agent.channels.factory).toEqualTypeOf<GmailChannel>()
+  type HookMessage = NonNullable<AgentChannelMessageOf<typeof channels>>
+  expectTypeOf<HookMessage["data"]>().toEqualTypeOf<GmailMessage>()
+  expectTypeOf<HookMessage["archive"]>().toBeCallableWith()
 })
 
 it("preserves conditional Channel presence and replacements", () => {
