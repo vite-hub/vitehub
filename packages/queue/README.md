@@ -221,11 +221,11 @@ Keep any `--queue` and `--state` filters unchanged when passing a cursor to read
 ```ts
 type QueueSendResult = {
   messageId?: string;
-  status: "queued";
+  status: "queued" | "duplicate" | "accepted";
 };
 ```
 
-ViteHub generates the message ID; an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Pass `idempotencyKey`, and `dedupeFor` for a window such as `'24h'`, to deduplicate sends on the local, postgres, and Vercel providers, and on Cloudflare with a Default Database. When `send()` returns a `messageId`, the handler receives the same `id`. The local and postgres providers return the ID of the stored job, and Vercel returns the ID from its enqueue response. Cloudflare returns the ID that ViteHub puts in the message body, and the handler gets it as `id`. A `text` or `bytes` message has no room for it and gets the ID that Cloudflare assigns. In every case, `status: "queued"` is the portable acceptance signal. Queue handlers run later and return no value to the producer. Use a [Workflow](https://vitehub.dev/docs/workflows) when the caller needs a tracked run, durable steps, waits, or progress.
+ViteHub generates the message ID; an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Pass `idempotencyKey`, and `dedupeFor` for a window such as `'24h'`, to deduplicate sends on the local, postgres, and Vercel providers, and on Cloudflare with a Default Database. When `send()` returns a `messageId`, the handler receives the same `id`. The local and postgres providers return the ID of the stored job, and Vercel returns the ID from its enqueue response. Cloudflare returns the ID that ViteHub puts in the message body, and the handler gets it as `id`. A `text` or `bytes` message has no room for it and gets the ID that Cloudflare assigns. `status` is `"queued"` for a new job. It is `"duplicate"` when the `idempotencyKey` is taken and the send stored nothing: the local and postgres providers then return the first job's ID, and Cloudflare returns no ID. Vercel dedupes on its side, so a send with `idempotencyKey` returns `"accepted"`: the job may be new or a duplicate. Queue handlers run later and return no value to the producer. Use a [Workflow](https://vitehub.dev/docs/workflows) when the caller needs a tracked run, durable steps, waits, or progress.
 
 `useQueue(name).defer()` does not wait for provider acceptance. It schedules enqueue work through the current request's `waitUntil`, logs dispatch failures, and calls the Queue Definition's `onDispatchError` hook when present.
 

@@ -25,6 +25,7 @@ import {
   workspaceSourceRequestDescriptorPath,
   type WorkspaceSourceResolutionOptions,
 } from "../src/runtime.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { getWorkspaceSourceRequestDescriptor, isWorkspaceSourceRequestOnly, normalizeWorkspaceSources } from "../src/sources/config.ts"
 import { provideWorkspaceStoreTarget } from "../src/storage/target.ts"
@@ -1075,6 +1076,274 @@ describe("Workspace Source Resolution", () => {
 
     await expect(workspace.fs.readFile("docs/ready.md")).resolves.toBe("prepared\n")
     expect(getItem).toHaveBeenCalledTimes(provider === "local" ? 2 : 1)
+  })
+
+  describe("expired startup Source snapshots", () => {
+    const snapshotKey = "workspace:support:source:docs:snapshot"
+
+    function expiringDocs() {
+      const getKeys = vi.fn(async () => ["guide.md"])
+      const definition: WorkspaceDefinition = {
+        name: "support",
+        sources: {
+          docs: custom({
+            cache: { maxAge: 3600 },
+            materialize: "startup",
+            getKeys,
+            async getItem(key) { return { key, content: "guide\n" } },
+          }),
+          invocationDocs: custom({
+            materialize: "startup",
+            mount: "invocation",
+            async resolve() {
+              return custom({
+                cache: { maxAge: 3600 },
+                materialize: "startup",
+                mount: "invocation",
+                async getKeys() { return ["notes.md"] },
+                async getItem(key) { return { key, content: "invocation only\n" } },
+              })
+            },
+            async getKeys() { return [] },
+            async getItem(key) { throw new Error(`unresolved source read: ${key}`) },
+          }),
+        },
+        store: { driver: "memory" },
+      }
+      return { definition, getKeys }
+    }
+
+    async function materializedAt(base: ReturnType<typeof createWorkspace>) {
+      const snapshot = await base.getMeta?.(snapshotKey) as { materializedAt?: string } | undefined
+      return snapshot?.materializedAt
+    }
+
+    async function overlay(base: ReturnType<typeof createWorkspace>, definition: WorkspaceDefinition) {
+      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, { invocation, overlay: true })
+      return workspace
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("persists an overlay refresh to the base Workspace", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+      const { definition, getKeys } = expiringDocs()
+      const base = createWorkspace(definition)
+      await base.materializeSources?.({ sources: ["docs"] })
+      vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+
+      const first = await (await overlay(base, definition)).fs.materializeSources?.({ path: "" })
+      const second = await (await overlay(base, definition)).fs.materializeSources?.({ path: "" })
+
+      expect(first?.sources.find(source => source.source === "docs")?.cacheStatus).toBe("miss")
+      expect(second?.sources.find(source => source.source === "docs")?.cacheStatus).toBe("hit")
+      expect(getKeys).toHaveBeenCalledTimes(2)
+      await expect(materializedAt(base)).resolves.toBe("2026-12-08T14:00:00.000Z")
+      await expect(base.exists("invocation/notes.md")).resolves.toBe(false)
+    })
+
+    it("persists a writable overlay refresh to the local Store", async () => {
+      const root = await mkdtemp(join(tmpdir(), "vitehub-startup-overlay-"))
+      try {
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+        const { definition, getKeys } = expiringDocs()
+        definition.store = { driver: "local", root, locks: "process" }
+        const base = useWorkspaceFacade("support", { definition, mode: "write" })
+        await base.materializeSources({ sources: ["docs"] })
+        vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+
+        for (const cacheStatus of ["miss", "hit"]) {
+          const { workspace } = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
+          expect(workspace).toHaveProperty("materializeSources", expect.any(Function))
+          const result = await (workspace as WritableWorkspaceFacade).materializeSources()
+          expect(result.sources).toContainEqual(expect.objectContaining({ source: "docs", cacheStatus }))
+        }
+
+        expect(getKeys).toHaveBeenCalledTimes(2)
+        await expect(base.getMeta?.(snapshotKey)).resolves.toMatchObject({ materializedAt: "2026-12-08T14:00:00.000Z" })
+      }
+      finally {
+        await rm(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refreshes only granted files in a scoped overlay", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+      const getItem = vi.fn(async (key: string) => ({ key, content: `${key}\n` }))
+      const definition: WorkspaceDefinition = {
+        name: "support",
+        sources: {
+          docs: custom({
+            cache: { maxAge: 3600 },
+            materialize: "startup",
+            async getKeys() { return ["a.md", "b.md"] },
+            getItem,
+          }),
+        },
+        store: { driver: "memory" },
+      }
+      const base = createWorkspace(definition)
+      await base.materializeSources?.()
+      getItem.mockClear()
+      vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+
+      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
+        ...scope("docs-a", ["docs/a.md"]),
+        overlay: true,
+      })
+      const result = await workspace.fs.materializeSources?.({ details: "paths" })
+
+      expect(getItem.mock.calls.map(([key]) => key)).toEqual(["a.md"])
+      expect(result?.sources).toEqual([expect.objectContaining({ source: "docs", paths: [expect.objectContaining({ path: "docs/a.md" })] })])
+      await expect(materializedAt(base)).resolves.toBe("2026-12-08T12:00:00.000Z")
+    })
+
+    it("counts a partial overlay refresh once when the base snapshot is incomplete", async () => {
+      const { definition } = expiringDocs()
+      const base = createWorkspace(definition)
+      const path = "docs/guide.md"
+      await base.materializeSources?.({ path })
+      await expect(base.getMeta?.(snapshotKey)).resolves.toMatchObject({ status: "updating" })
+      const readBase = facade(base)
+      const materializeBase = vi.spyOn(readBase.fs, "materializeSources")
+      const { workspace } = await createWorkspaceSourceResolutionFacade(readBase, definition, { invocation, overlay: true })
+      const completed: string[] = []
+
+      const result = await workspace.fs.materializeSources?.({
+        path,
+        onProgress(event) {
+          if (event.status === "completed") completed.push(event.source)
+        },
+      })
+
+      expect(completed).toEqual(["docs"])
+      expect(result?.files).toBe(1)
+      expect(materializeBase).not.toHaveBeenCalled()
+    })
+
+    it("shares one refresh across concurrent overlays", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+      const { definition, getKeys } = expiringDocs()
+      const base = createWorkspace(definition)
+      await base.materializeSources?.({ sources: ["docs"] })
+      vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+      getKeys.mockClear()
+
+      const overlays = await Promise.all([1, 2, 3, 4].map(async () => await overlay(base, definition)))
+      await Promise.all(overlays.map(async workspace => await workspace.fs.materializeSources?.({ path: "" })))
+
+      expect(getKeys).toHaveBeenCalledOnce()
+      await expect(materializedAt(base)).resolves.toBe("2026-12-08T14:00:00.000Z")
+      for (const workspace of overlays) {
+        await expect(workspace.fs.readFile("docs/guide.md")).resolves.toBe("guide\n")
+        await expect(workspace.fs.readFile("invocation/notes.md")).resolves.toBe("invocation only\n")
+      }
+      expect(getKeys).toHaveBeenCalledOnce()
+    })
+
+    it("materializes a resolved Source once when the caller passes the resolved definition", async () => {
+      const { definition, getKeys } = expiringDocs()
+      const declaredKeys = vi.fn(async () => ["declared.md"])
+      definition.sources!.invocationDocs = custom({
+        ...definition.sources!.invocationDocs as WorkspaceSource,
+        getKeys: declaredKeys,
+        async getItem(key) { return { key, content: "declared\n" } },
+      })
+      const base = createWorkspace(definition)
+      await base.materializeSources?.({ path: "" })
+      getKeys.mockClear()
+      declaredKeys.mockClear()
+
+      const resolved = await resolveWorkspaceSources(definition, { invocation })
+      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), resolved, { invocation, overlay: true })
+      const started: string[] = []
+      const result = await workspace.fs.materializeSources?.({
+        path: "",
+        onProgress(event) { if (event.status === "started") started.push(event.source) },
+      })
+
+      expect(declaredKeys).not.toHaveBeenCalled()
+      expect(getKeys).not.toHaveBeenCalled()
+      expect(started.sort()).toEqual(["docs", "invocationDocs"])
+      expect(result?.files).toBe(2)
+      await expect(workspace.fs.readFile("invocation/notes.md")).resolves.toBe("invocation only\n")
+    })
+
+    it("finishes a shared refresh when the invocation that started it aborts", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      let blocking = false
+      const getKeys = vi.fn(async () => ["guide.md"])
+      const definition: WorkspaceDefinition = {
+        name: "support",
+        sources: {
+          docs: custom({
+            cache: { maxAge: 3600 },
+            materialize: "startup",
+            getKeys,
+            async getItem(key) {
+              if (blocking) await gate
+              return { key, content: "guide\n" }
+            },
+          }),
+        },
+        store: { driver: "memory" },
+      }
+      const base = createWorkspace(definition)
+      await base.materializeSources?.({ sources: ["docs"] })
+      vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+      getKeys.mockClear()
+      blocking = true
+
+      const controller = new AbortController()
+      const first = (await overlay(base, definition)).fs.materializeSources?.({ path: "", signal: controller.signal })
+      await vi.waitFor(() => expect(getKeys).toHaveBeenCalledOnce())
+      controller.abort(new Error("invocation stopped"))
+      release()
+      await expect(first).rejects.toThrow("invocation stopped")
+      const second = await (await overlay(base, definition)).fs.materializeSources?.({ path: "" })
+
+      expect(getKeys).toHaveBeenCalledOnce()
+      expect(second?.sources.find(source => source.source === "docs")?.cacheStatus).toBe("hit")
+      await expect(materializedAt(base)).resolves.toMatch(/^2026-12-08T14:00/)
+    })
+  })
+
+  it("hides a startup Source that resolves to nothing after a shared refresh", async () => {
+    const definition: WorkspaceDefinition = {
+      name: "support",
+      sources: {
+        docs: custom({
+          materialize: "startup",
+          async getKeys() { return ["guide.md"] },
+          async getItem(key) { return { key, content: "guide\n" } },
+        }),
+        tenant: custom({
+          materialize: "startup",
+          async resolve(): Promise<false> { return false },
+          async getKeys() { return ["default.md"] },
+          async getItem(key) { return { key, content: "default tenant\n" } },
+        }),
+      },
+      store: { driver: "memory" },
+    }
+    const base = createWorkspace(definition)
+    await base.materializeSources?.({ path: "" })
+    await expect(base.exists("tenant/default.md")).resolves.toBe(true)
+
+    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, { invocation, overlay: true })
+    await workspace.fs.materializeSources?.({ path: "" })
+
+    await expect(workspace.fs.exists("tenant/default.md")).resolves.toBe(false)
+    await expect(workspace.fs.readFile("docs/guide.md")).resolves.toBe("guide\n")
   })
 
   it("masks removed startup snapshot files after an overlay refresh", async () => {
