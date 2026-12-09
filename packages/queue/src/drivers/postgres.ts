@@ -418,7 +418,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
 
   function transactionQuery(transaction: QueueTransaction) {
-    if (typeof Reflect.get(transaction, "$query") !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    if (["$query", "rollback"].some(key => typeof Reflect.get(transaction, key) !== "function")) throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
     return async (text: string, params: readonly unknown[]) => {
       try {
         return await transaction.$query(text, params)
