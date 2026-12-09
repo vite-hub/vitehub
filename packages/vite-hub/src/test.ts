@@ -1,8 +1,8 @@
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
-import type { DeliverChannelOptions, SignInTestUser, TestEmailMessage, TestScheduleDefinition, TestScheduleRunRecord, TestSignIn } from "./internal/test-types.ts"
+import type { DeliverChannelOptions, SignInTestUser, TestBrowserInput, TestBrowserOutput, TestEmailMessage, TestScheduleDefinition, TestScheduleRunRecord, TestSignIn } from "./internal/test-types.ts"
 
-export type { DeliverChannelOptions, SignInTestUser, TestSignIn }
+export type { DeliverChannelOptions, SignInTestUser, TestBrowserInput, TestBrowserOutput, TestSignIn }
 
 export interface ViteHubTestOptions {
   /** The app folder that has `server/`. Database reads its migrations from there. Defaults to the current folder. */
@@ -26,6 +26,17 @@ export interface ViteHubTestWorkflowRun {
   workflow: string
 }
 
+/** One `useBrowser(name).run()` call that the app made during the current test. */
+export interface ViteHubTestBrowserRun {
+  browser: string
+  input: unknown
+}
+
+interface BrowserTestBackend {
+  runs: ViteHubTestBrowserRun[]
+  scripts: Map<string, (input: unknown) => unknown>
+}
+
 export interface RunScheduleTestOptions {
   /** The Schedule name in the run record. Defaults to `schedule`. */
   name?: string
@@ -40,6 +51,8 @@ export interface ViteHubTest {
   readonly jobs: readonly ViteHubTestJob[]
   /** Runs that `useWorkflow(name).start()`, `startBatch()` and `defer()` started during the current test. No `run` function runs. */
   readonly workflows: readonly ViteHubTestWorkflowRun[]
+  /** Calls of `useBrowser(name).run()` during the current test, in call order. No Chromium starts. */
+  readonly browserRuns: readonly ViteHubTestBrowserRun[]
   /**
    * Sends one webhook delivery to a Channel of an Agent, as the provider would, and waits for the work that it starts.
    * Pass the header that the Channel checks, such as `x-telegram-bot-api-secret-token`, in `options.headers`.
@@ -58,12 +71,18 @@ export interface ViteHubTest {
   signIn: (user?: SignInTestUser) => Promise<TestSignIn>
   /** Empties every in-memory backend and clears the `setEnv()` values. Call it in `beforeEach`. */
   reset: () => Promise<void>
+  /**
+   * Sets what `useBrowser(name).run(input)` returns until the next reset. `run` stands in for the Definition's `run`: it
+   * receives the input, and its value is the result. A throw gives `BROWSER_RUN_FAILED` with the error in `cause`.
+   * Without it, a run returns `BROWSER_UNAVAILABLE`, because tests start no Chromium.
+   */
+  setBrowser: <const TName extends string>(name: TName, run: (input: TestBrowserInput<TName>) => TestBrowserOutput<TName> | Promise<TestBrowserOutput<TName>>) => void
   /** Sets Server Env values until the next reset. `undefined` removes a value. They win over `process.env`. */
   setEnv: (values: Record<string, string | undefined>) => void
 }
 
 /**
- * Turns on test mode for this test file. KV, Blob, Database, Queue, Workflow, Email, Rate Limit, and Auth then use local backends that
+ * Turns on test mode for this test file. KV, Blob, Database, Queue, Workflow, Email, Rate Limit, Browser, and Auth then use local backends that
  * `reset()` empties, so a test runs the app's own server code with no mocks and no provider account.
  */
 export function setupViteHubTest(options: ViteHubTestOptions = {}): ViteHubTest {
@@ -73,6 +92,7 @@ export function setupViteHubTest(options: ViteHubTestOptions = {}): ViteHubTest 
     get emails() { return mode.peek<{ messages: TestEmailMessage[] }>("email")?.messages ?? [] },
     get jobs() { return mode.peek<ViteHubTestJob[]>("queue") ?? [] },
     get workflows() { return mode.peek<ViteHubTestWorkflowRun[]>("workflow") ?? [] },
+    get browserRuns() { return mode.peek<BrowserTestBackend>("browser")?.runs ?? [] },
     async deliverChannel(agent, channel, body, options) {
       const { deliverChannel } = await import("@vite-hub/agent/test")
       // SAFETY: Accept the Agent's structural entry without importing its optional declarations into the facade.
@@ -97,6 +117,11 @@ export function setupViteHubTest(options: ViteHubTestOptions = {}): ViteHubTest 
       return await signIn(user)
     },
     reset: () => mode.reset(),
+    setBrowser(name, run) {
+      // SAFETY: Browser calls the stand-in only for this name, with the input that the app passed to `run()`.
+      const script = run as (input: unknown) => unknown
+      mode.backend("browser", (): BrowserTestBackend => ({ runs: [], scripts: new Map() })).scripts.set(name, script)
+    },
     setEnv(values) {
       for (const [name, value] of Object.entries(values)) {
         if (value === undefined) delete mode.env[name]

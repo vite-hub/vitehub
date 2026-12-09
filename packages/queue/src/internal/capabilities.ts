@@ -123,18 +123,19 @@ export function queueCapabilities(rules: QueueDriver, local = false): QueueCapab
   return (local ? localCapabilities : capabilities)[rules]
 }
 
-export type QueueCapabilityOption = Extract<keyof QueueEnqueueOptions, "contentType" | "idempotencyKey" | "region" | "retention" | "transaction">
+export type QueueCapabilityOption = Extract<keyof QueueEnqueueOptions, "contentType" | "dedupeFor" | "idempotencyKey" | "region" | "retention" | "transaction">
 
 /** The capability flag that each enqueue option needs. */
 export const queueOptionCapabilities: Readonly<Record<QueueCapabilityOption, keyof QueueCapabilities>> = {
   contentType: "contentType",
+  dedupeFor: "idempotency",
   idempotencyKey: "idempotency",
   region: "region",
   retention: "retention",
   transaction: "transaction",
 }
 
-const optionNames: readonly QueueCapabilityOption[] = ["contentType", "idempotencyKey", "region", "retention", "transaction"]
+const optionNames: readonly QueueCapabilityOption[] = ["contentType", "dedupeFor", "idempotencyKey", "region", "retention", "transaction"]
 
 /** The enqueue options that fail with `QUEUE_OPERATION_UNSUPPORTED` under these capabilities. */
 export function queueUnsupportedEnqueueOptions(flags: QueueCapabilities): QueueCapabilityOption[] {
