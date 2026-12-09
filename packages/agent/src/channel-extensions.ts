@@ -1,7 +1,9 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
+import type { GmailMessage } from "@vite-hub/channels/adapters"
 import type { WorkspaceName } from "@vite-hub/workspace"
 
 import type { AgentChannelOptions } from "./channels/channel-adapter.ts"
+import type { GmailChannel } from "./channels/gmail.ts"
 
 import type {
   AgentCallbackContext,
@@ -43,6 +45,18 @@ declare module "@vite-hub/channels/adapters" {
       data?: StandardSchemaV1<unknown, TData>
       methods?: TMethods & AgentChannelMessageMethods<AgentRuntimeConfig, TData>
     }
+  }
+
+  interface GmailAdapterExtensionOptions {
+    capabilities?: readonly AgentCapabilityDefinition[]
+    driver?: AgentDriver
+    dryRun?: boolean
+    instructions?: string
+    prompt?: (message: GmailMessage) => string
+  }
+
+  interface GmailAdapterDefinitions {
+    definition: GmailChannel
   }
 
   interface ChatAdapterDefinitions<TKind extends string, TData, TMethods> {

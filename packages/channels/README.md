@@ -173,6 +173,8 @@ The Channel runs the `on` handler once per event ID. The IDs live with the send 
 
 ## Post to Bluesky and read mentions
 
+`gmail()` from `@vite-hub/channels/adapters` reads one mailbox. Channels owns the adapter: it checks the options and the `labels`, reads Server Env `gmail`, and holds the Gmail API client, the Google OAuth client, the Pub/Sub push check, and the label sync of `vitehub channels sync`. Bad options throw `CHANNEL_GMAIL_OPTIONS_INVALID`, and Gmail API failures throw `CHANNEL_GMAIL_*` codes. `gmail()` does not send, so `channelCapabilities.send` is `false`; send email with `vite-hub/email`. With `vite-hub/agent` installed, it also takes the Agent options `capabilities`, `driver`, `dryRun`, `instructions` and `prompt` through the empty interfaces `GmailAdapterExtensionOptions` and `GmailAdapterDefinitions`, and an Agent that lists the Channel starts one Invocation per new Inbox message.
+
 `bluesky({ connection })` from `@vite-hub/channels/adapters` posts and reads mentions through a Connection with the `bluesky()` provider of `@vite-hub/connections`. Install both packages.
 
 ```ts

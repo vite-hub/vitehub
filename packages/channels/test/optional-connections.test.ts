@@ -13,9 +13,9 @@ it("bundles the adapters without Connections and reports its absence only when B
     const entry = join(root, "entry.mjs")
     const output = join(root, "output.mjs")
     await cp(new URL("../dist/", import.meta.url), join(root, "dist"), { recursive: true })
-    await writeFile(entry, 'export { bluesky, webhook } from "./dist/adapters.js"\n')
+    await writeFile(entry, 'export { bluesky, gmail, webhook } from "./dist/adapters.js"\n')
     await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
-    for (const name of ["@vite-hub/kv", "@vite-hub/runtime", "@vite-hub/webhooks", "nostics", "pathe"]) {
+    for (const name of ["@vite-hub/kv", "@vite-hub/runtime", "@vite-hub/webhooks", "nostics", "pathe", "valibot"]) {
       const location = await realpath(new URL(`../node_modules/${name}`, import.meta.url))
       await symlink(location, join(root, "node_modules", name), "junction")
     }
@@ -23,8 +23,9 @@ it("bundles the adapters without Connections and reports its absence only when B
 
     await writeFile(join(root, "check.mjs"), `
       import assert from "node:assert/strict"
-      import { bluesky, webhook } from "./output.mjs"
+      import { bluesky, gmail, webhook } from "./output.mjs"
       assert.equal(webhook({ secret: false }).kind, "webhook")
+      assert.equal(gmail().kind, "gmail")
       await assert.rejects(bluesky({ connection: "bluesky" }).send({ text: "Hello" }), error => {
         assert.equal(error.code, "BLUESKY_CONNECTIONS_LOAD_FAILED")
         assert.equal(error.cause?.code, "ERR_MODULE_NOT_FOUND")

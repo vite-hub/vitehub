@@ -220,7 +220,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0495",
   "AGENT_R0496",
   "AGENT_R0932",
-  "AGENT_R0937",
   "AGENT_R0933",
   "AGENT_R0939",
   "AGENT_R0942",
@@ -486,8 +485,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_GMAIL_AGENT_AMBIGUOUS",
   "AGENT_GMAIL_AGENT_MISSING",
   "AGENT_GMAIL_CHANNEL_EXPECTED",
-  "AGENT_GMAIL_LABEL_MISSING",
-  "AGENT_GMAIL_OPTIONS_INVALID",
   "AGENT_GMAIL_POLL_HOST_MISSING",
   "AGENT_INVOCATIONS_DURATION_INVALID",
   "AGENT_INVOCATIONS_PRUNE_CUTOFF_INVALID",
@@ -3519,10 +3516,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Pass the cursor from the last replay result, and make the history of the Channel adapter return a new cursor for each page.",
     },
-    AGENT_R0937: {
-      ...dynamicError,
-      fix: "Set the Google OAuth env variables that the message names in Server Env, or pass gmail({ client }).",
-    },
     AGENT_R0970: {
       ...dynamicError,
       fix: "Give defineAgent({ driver: { requirements } }) a list of command names, and a launch resolver when driver.launch is set. A message about a cancellation request means that someone cancelled the Invocation, so start a new one if you need it.",
@@ -4392,14 +4385,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "GitHub activity session links require an Agent identity.",
       fix: "Run the GitHub Channel from an Agent Definition so the activity has an Agent identity, or remove `activity.publicUrl` from the GitHub Channel options.",
     },
-    AGENT_GMAIL_CERTIFICATES_FAILED: {
-      why: ({ status }: { status: number }) => `Google OAuth certificates request failed with HTTP ${status}.`,
-      fix: "Check that the server can reach https://www.googleapis.com/oauth2/v3/certs. A retry helps when Google was only unavailable.",
-    },
-    AGENT_GMAIL_CONNECTION_FAILED: {
-      why: ({ connection, detail, request }: { connection: string, detail: string, request: string }) => `${request} through Connection "${connection}" failed: ${detail}`,
-      fix: "Follow the fix of the Connection error in `error.cause`. Connect the Connection again when it is not connected or needs a reconnect. When it denies the call, give the Agent's actor `agent:<name>` the rule `{ read: true, write: [\"fetch\"], approve: false }` in the `access` of the Connection Definition. Agent writes ask for approval by default, and a Channel cannot wait for one.",
-    },
     AGENT_GMAIL_DISPATCH_FAILED: {
       why: ({ count }: { count: number }) => `Gmail message dispatch failed for ${count} message(s); saved for retry.`,
       fix: "Read the failed Invocations of the Gmail Channel for the cause. The messages are saved, and the next poll retries them.",
@@ -4411,14 +4396,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_GMAIL_MAILBOX_MISMATCH: {
       why: "Gmail notification belongs to another mailbox.",
       fix: "Point the Pub/Sub push subscription of this Gmail Channel only at the mailbox of its refresh token.",
-    },
-    AGENT_GMAIL_OAUTH_REFRESH_FAILED: {
-      why: ({ detail, status }: { detail?: string, status: number }) => status ? `Google OAuth token refresh failed with HTTP ${status}${detail ? `: ${detail}` : ""}.` : `Google OAuth token refresh failed: ${detail}`,
-      fix: "Check the Gmail OAuth client ID, client secret, and refresh token in Server Env `gmail`, and that Google has not revoked the refresh token. Without an HTTP status, read `error.cause` for the network failure and try again.",
-    },
-    AGENT_GMAIL_REQUEST_FAILED: {
-      why: ({ reason, request, status }: { reason?: string, request: string, status: number }) => `${request} failed with HTTP ${status}${reason ? `: ${reason}` : ""}.`,
-      fix: "Read the HTTP status and the Google error in the message. For 401 or 403, check the Gmail OAuth client, refresh token, and scopes in Server Env `gmail`, or the scopes of the Connection grant. For 429 or a 5xx status, try again later.",
     },
     AGENT_GMAIL_SYNC_BUSY: {
       why: "Gmail mailbox synchronization is already running; retry polling after it completes.",
@@ -5054,14 +5031,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_GMAIL_CONNECTION_HOST_MISSING: {
       why: ({ connection }: { connection: string }) => `[vitehub] gmail({ connection: ${JSON.stringify(connection)} }) needs the Agent routes of the app in the same process, because the app's Connections runtime holds the Google grant in its Database. \`vitehub channels sync\` and other code outside the app has none.`,
       fix: "Run the call in the app, such as `syncGmailChannel(channel, { apply: true })` from a server route, an Operation, or a Schedule.",
-    },
-    AGENT_GMAIL_LABEL_MISSING: {
-      why: ({ name }: { name: string }) => `[vitehub] Gmail label "${name}" does not exist. Declare it in gmail({ labels }) or create it in Gmail.`,
-      fix: "Declare the label in `gmail({ labels })`, or create it in Gmail.",
-    },
-    AGENT_GMAIL_OPTIONS_INVALID: {
-      why: ({ detail }: { detail: string }) => `[vitehub] gmail() ${detail}`,
-      fix: "Change the `gmail()` option that the message names to the value that the message asks for.",
     },
     AGENT_GMAIL_POLL_HOST_MISSING: {
       why: "[vitehub] pollGmailChannel() needs the Agent webhook routes of this app in the same process, with durable Agent State: libSQL with VITEHUB_AGENT_STATE_URL or Cloudflare Durable Objects.",

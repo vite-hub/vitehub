@@ -1,7 +1,8 @@
 import { expectTypeOf, it } from "vitest"
 import { codexDriver, defineAgent, defineCapability } from "../src/index.ts"
 import { runAgentInline } from "../src/internal/agent-run.ts"
-import { github, gmail } from "../src/channels.ts"
+import { github } from "../src/channels.ts"
+import { gmail } from "@vite-hub/channels/adapters"
 import type { AgentChannelDefinition, AgentRuntimeContext, WorkspaceAgentWorkspaceConfig } from "../src/index.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 

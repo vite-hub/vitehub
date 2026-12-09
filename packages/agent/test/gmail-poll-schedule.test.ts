@@ -20,7 +20,7 @@ it("polls from an isolated generated Netlify Schedule without loading a server p
     await mkdir(join(root, "server/agents"), { recursive: true })
     await mkdir(join(root, "server/schedules"), { recursive: true })
     await writeFile(join(root, "server/inbox.ts"), [
-      "import { gmail } from '@vite-hub/agent/channels'",
+      "import { gmail } from '@vite-hub/channels/adapters'",
       "globalThis.gmailPollCalls = []",
       "export const inbox = gmail({ client: async ({ path, query }) => {",
       "  globalThis.gmailPollCalls.push({ path, cursor: query?.startHistoryId })",
@@ -84,7 +84,7 @@ it("installs the Deno polling host before importing cron registrations", async (
     await mkdir(join(root, "server/agents"), { recursive: true })
     await mkdir(join(root, ".vitehub/schedule"), { recursive: true })
     await writeFile(join(root, "server/inbox.ts"), [
-      "import { gmail } from '@vite-hub/agent/channels'",
+      "import { gmail } from '@vite-hub/channels/adapters'",
       "export const inbox = gmail({ client: async ({ path }) => {",
       "  if (path !== 'profile') throw new Error('Unexpected Gmail request: ' + path)",
       "  globalThis.gmailPollCalls = (globalThis.gmailPollCalls || 0) + 1",

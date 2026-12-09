@@ -20,7 +20,6 @@
   "packages/agent/test/evalite-runner.test.ts": 7,
   "packages/agent/test/forge-capability.test.ts": 4,
   "packages/agent/test/forge-channel-sync.test.ts": 2,
-  "packages/agent/test/gmail-channel.test.ts": 1,
   "packages/agent/test/invocation-cancel.test.ts": 1,
   "packages/agent/test/invocation-deletion.test.ts": 1,
   "packages/agent/test/invocation-lifecycle.test.ts": 1,
