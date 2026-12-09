@@ -25,6 +25,7 @@ import {
   workspaceSourceRequestDescriptorPath,
   type WorkspaceSourceResolutionOptions,
 } from "../src/runtime.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { getWorkspaceSourceRequestDescriptor, isWorkspaceSourceRequestOnly, normalizeWorkspaceSources } from "../src/sources/config.ts"
 import { provideWorkspaceStoreTarget } from "../src/storage/target.ts"
@@ -1142,6 +1143,87 @@ describe("Workspace Source Resolution", () => {
       expect(getKeys).toHaveBeenCalledTimes(2)
       await expect(materializedAt(base)).resolves.toBe("2026-12-08T14:00:00.000Z")
       await expect(base.exists("invocation/notes.md")).resolves.toBe(false)
+    })
+
+    it("persists a writable overlay refresh to the local Store", async () => {
+      const root = await mkdtemp(join(tmpdir(), "vitehub-startup-overlay-"))
+      try {
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+        const { definition, getKeys } = expiringDocs()
+        definition.store = { driver: "local", root, locks: "process" }
+        const base = useWorkspaceFacade("support", { definition, mode: "write" })
+        await base.materializeSources({ sources: ["docs"] })
+        vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+
+        for (const cacheStatus of ["miss", "hit"]) {
+          const { workspace } = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
+          expect(workspace).toHaveProperty("materializeSources", expect.any(Function))
+          const result = await (workspace as WritableWorkspaceFacade).materializeSources()
+          expect(result.sources).toContainEqual(expect.objectContaining({ source: "docs", cacheStatus }))
+        }
+
+        expect(getKeys).toHaveBeenCalledTimes(2)
+        await expect(base.getMeta?.(snapshotKey)).resolves.toMatchObject({ materializedAt: "2026-12-08T14:00:00.000Z" })
+      }
+      finally {
+        await rm(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refreshes only granted files in a scoped overlay", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+      const getItem = vi.fn(async (key: string) => ({ key, content: `${key}\n` }))
+      const definition: WorkspaceDefinition = {
+        name: "support",
+        sources: {
+          docs: custom({
+            cache: { maxAge: 3600 },
+            materialize: "startup",
+            async getKeys() { return ["a.md", "b.md"] },
+            getItem,
+          }),
+        },
+        store: { driver: "memory" },
+      }
+      const base = createWorkspace(definition)
+      await base.materializeSources?.()
+      getItem.mockClear()
+      vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+
+      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
+        ...scope("docs-a", ["docs/a.md"]),
+        overlay: true,
+      })
+      const result = await workspace.fs.materializeSources?.({ details: "paths" })
+
+      expect(getItem.mock.calls.map(([key]) => key)).toEqual(["a.md"])
+      expect(result?.sources).toEqual([expect.objectContaining({ source: "docs", paths: [expect.objectContaining({ path: "docs/a.md" })] })])
+      await expect(materializedAt(base)).resolves.toBe("2026-12-08T12:00:00.000Z")
+    })
+
+    it("counts a partial overlay refresh once when the base snapshot is incomplete", async () => {
+      const { definition } = expiringDocs()
+      const base = createWorkspace(definition)
+      const path = "docs/guide.md"
+      await base.materializeSources?.({ path })
+      await expect(base.getMeta?.(snapshotKey)).resolves.toMatchObject({ status: "updating" })
+      const readBase = facade(base)
+      const materializeBase = vi.spyOn(readBase.fs, "materializeSources")
+      const { workspace } = await createWorkspaceSourceResolutionFacade(readBase, definition, { invocation, overlay: true })
+      const completed: string[] = []
+
+      const result = await workspace.fs.materializeSources?.({
+        path,
+        onProgress(event) {
+          if (event.status === "completed") completed.push(event.source)
+        },
+      })
+
+      expect(completed).toEqual(["docs"])
+      expect(result?.files).toBe(1)
+      expect(materializeBase).not.toHaveBeenCalled()
     })
 
     it("shares one refresh across concurrent overlays", async () => {
