@@ -2258,6 +2258,24 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it("includes Agent journal tables when Nuxt uses a separate Database root", async () => {
+    mocks.vitehub.mockReturnValue([agentInvocationsVitePlugin({ database: true, host: "node" })])
+    await writeNuxtAgentDefinition()
+    const storage = `${tmp}/vitehub-nuxt/journal-storage`
+    onTestFinished(() => rm(storage, { force: true, recursive: true }))
+    await mkdir(`${storage}/server/databases`, { recursive: true })
+    await writeFile(`${storage}/server/databases/default.ts`, 'export default defineDatabase({ dialect: "postgresql", driver: "node-postgres", schema: {} })\n')
+    const application = createNuxt(false)
+    onTestFinished(() => application.runCloseHook())
+    Object.assign(application.nuxt.options, { _prepare: true })
+    await viteHubNuxtModule({ host: "node", agent: true, database: { projectRoot: "journal-storage" } }, application.nuxt)
+
+    expect(await generatedAgentJournal(application, true)).toContain('database: "default"')
+    const schema = await readFile(`${storage}/.vitehub/database/schema/default.ts`, "utf8")
+    expect(schema).toContain("agentDefaultJournalPostgresSchema")
+    expect(schema).toContain("agentInvocationsPostgresSchema")
+  })
+
   it.each(["", 'cloudflare: { binding: "APP_DB", databaseName: "app" },'])("uses the effective Nuxt D1 Database binding with Definition config %s", async (config) => {
     await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, `export default defineDatabase({ ${config} schema: {} })\n`)
