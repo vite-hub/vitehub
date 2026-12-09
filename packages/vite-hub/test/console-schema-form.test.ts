@@ -294,7 +294,7 @@ describe("Console schema form model", () => {
     expect(consoleSchemaItemValue(hours!)).toBe("")
   })
 
-  it("pairs short fields that follow each other and keeps other fields full width", () => {
+  it("pairs short fields that follow each other and keeps strings and other fields full width", () => {
     const fields = describeConsoleSchemaFields({
       type: "object",
       properties: {
@@ -311,12 +311,39 @@ describe("Console schema form model", () => {
         tags: { type: "array", items: { type: "string" } },
         hours: { type: "string", "x-vitehub-markdown": true },
         sku: { type: "string" },
+        title: { type: "string", maxLength: 60 },
       },
     })
     expect(fields.filter(field => field.short).map(field => field.name))
-      .toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt", "author", "sku"])
-    expect([...consolePairedFields(fields)]).toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt", "author"])
-    expect([...consolePairedFields(fields.filter(field => field.name !== "date"))]).toEqual(["price", "stock", "featured", "accent", "publishedAt", "author"])
+      .toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt"])
+    expect([...consolePairedFields(fields)]).toEqual(["date", "category", "price", "stock", "featured", "accent"])
+    expect([...consolePairedFields(fields.filter(field => field.name !== "date"))]).toEqual(["price", "stock", "featured", "accent"])
+  })
+
+  it("describes document references, one and many, and pairs a single reference", () => {
+    const fields = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        author: { type: "string", minLength: 1, "x-vitehub-document": { collection: "authors" } },
+        date: { type: "string", format: "date" },
+        related: { type: "array", items: { type: "string", minLength: 1, "x-vitehub-document": { collection: "posts" } } },
+        editor: { anyOf: [{ type: "string", "x-vitehub-document": { collection: "authors" } }, { type: "null" }] },
+      },
+      required: ["author"],
+    })
+    expect(fields.map(({ collection, kind, name, short }) => ({ collection, kind, name, short }))).toEqual([
+      { collection: "authors", kind: "reference", name: "author", short: true },
+      { collection: undefined, kind: "date", name: "date", short: true },
+      { collection: "posts", kind: "reference-list", name: "related", short: undefined },
+      { collection: "authors", kind: "reference", name: "editor", short: true },
+    ])
+    expect([...consolePairedFields(fields)]).toEqual(["author", "date"])
+    const [author, , related] = fields
+    expect(consoleSchemaItemValue(author!)).toBe("")
+    expect(consoleSchemaItemValue(related!)).toEqual([])
+    expect(consoleFieldValueIssue(author!, "")).toBe("Author is required.")
+    expect(consoleFieldValueIssue(author!, "ada")).toBeUndefined()
+    expect(consoleFieldValueIssue(related!, ["gone"])).toBeUndefined()
   })
 
   it("keeps acronyms in field labels", () => {

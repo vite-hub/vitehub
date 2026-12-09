@@ -295,6 +295,26 @@ describe("hubDatabase", () => {
       }
     })
 
+    it("applies Postgres migrations after a Vercel production build, and needs a migration URL", { timeout: 30_000 }, async () => {
+      const { nitro } = await import("nitro/vite")
+      const rootDir = await createTempProject()
+      let instance: import("nitro/types").Nitro | undefined
+      vi.stubEnv("VERCEL", "1")
+      vi.stubEnv("VERCEL_ENV", "production")
+      try {
+        await resolveConfig({
+          configFile: false,
+          root: rootDir,
+          plugins: [hubDatabase({ dialect: "postgresql", migrateOnDeploy: true }), nitro({ preset: "vercel", compatibilityDate: "2026-10-01", modules: [{ setup(nitro) { instance = nitro } }] })],
+        }, "build")
+        await expect(instance!.hooks.callHook("compiled", instance!)).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING" })
+      }
+      finally {
+        vi.unstubAllEnvs()
+        await instance?.close()
+      }
+    })
+
     async function buildCommand(options: { cloudflare?: string, preset?: string, serverDir?: string } = {}) {
       const rootDir = await createTempProject()
       await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: options.cloudflare ?? "binding: 'DB', databaseName: 'app', databaseId: 'database-id'," })

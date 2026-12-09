@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { collectViteHubResourceSummaries } from "@vite-hub/internal/inspect"
+import { isPlainObject } from "@vite-hub/internal/object"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -122,13 +123,89 @@ function finalizeRateLimitTarget(target: Record<string, unknown>, root: Record<s
   target.migrations = orderCloudflareMigrations(appMigrations, [resource], project)
 }
 
+/** The file in the project root that keeps the order of the Wrangler migration tags across builds. Commit it. */
+export const cloudflareMigrationsLockFile = "vitehub.lock.json"
+
+function lockedTags(value: unknown): string[] | undefined {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || !value.every(tag => typeof tag === "string" && tag.length > 0) || new Set(value).size !== value.length) return undefined
+  return value
+}
+
+function lockMigrations(target: Record<string, unknown>, locked: readonly string[]): string[] {
+  const position = new Map(locked.map((tag, index) => [tag, index]))
+  const rank = (entry: unknown) => position.get(tagOf(entry) ?? "") ?? Number.POSITIVE_INFINITY
+  const migrations = Array.isArray(target.migrations) ? target.migrations : []
+  target.migrations = migrations.map((entry: unknown, index) => ({ entry, index }))
+    .sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
+    .map(({ entry }) => entry)
+  const added = migrations.flatMap((entry) => {
+    const tag = tagOf(entry)
+    return tag && !position.has(tag) ? [tag] : []
+  })
+  return [...locked, ...new Set(added)]
+}
+
+async function applyCloudflareMigrationsLock(config: Record<string, unknown>, rootDir: string): Promise<void> {
+  const file = join(rootDir, cloudflareMigrationsLockFile)
+  let lock: unknown = {}
+  try {
+    lock = JSON.parse(await readFile(file, "utf8"))
+  }
+  catch (error) {
+    if (error instanceof SyntaxError) lock = undefined
+    else if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+  }
+  const invalid = () => viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID({ file })
+  if (!isPlainObject(lock)) throw invalid()
+  const locked = lock.cloudflare === undefined ? {} : lock.cloudflare
+  if (!isPlainObject(locked)) throw invalid()
+  const tags = lockedTags(locked.migrations)
+  const lockedEnvs = locked.env === undefined ? {} : locked.env
+  if (!tags || !isPlainObject(lockedEnvs)) throw invalid()
+  for (const env of Object.values(lockedEnvs)) {
+    if (!isPlainObject(env) || !lockedTags(env.migrations)) throw invalid()
+  }
+  const next: Record<string, unknown> = { ...locked }
+  let changed = false
+  if (Array.isArray(config.migrations)) {
+    const updated = lockMigrations(config, tags)
+    if (updated.length > tags.length) {
+      next.migrations = updated
+      changed = true
+    }
+  }
+  const envs = new Map(Object.entries(lockedEnvs))
+  const configEnvs = section(config, "env")
+  for (const name of Object.keys(configEnvs)) {
+    const target = section(configEnvs, name)
+    if (!Array.isArray(target.migrations)) continue
+    const env = section(lockedEnvs, name)
+    const envTags = lockedTags(env.migrations)
+    if (!envTags) throw invalid()
+    const updated = lockMigrations(target, envTags)
+    if (updated.length > envTags.length) {
+      envs.set(name, { ...env, migrations: updated })
+      changed = true
+    }
+  }
+  if (!changed) return
+  const ci = process.env.CI
+  if (ci && ci !== "false" && ci !== "0" && !process.env.VITEST) {
+    throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED({ file })
+  }
+  if (envs.size) next.env = Object.fromEntries(envs)
+  await writeFile(file, `${JSON.stringify({ ...lock, cloudflare: next }, null, 2)}\n`)
+}
+
 /**
  * Checks the final `wrangler.json` against the resources that the ViteHub plugins list for this build, and throws when one
  * is missing or when it creates a SQLite Durable Object class with key-value storage. It puts the migration of each new
- * ViteHub class last. A Worker deployed without a binding fails only when code first reads it. A missing or invalid file
- * lacks every resource.
+ * ViteHub class last. With `rootDir`, it keeps the migration order of earlier builds in `vitehub.lock.json`: Wrangler applies
+ * only the migrations after the last tag that the Worker applied, and the build cannot ask Cloudflare which tag that is.
+ * A Worker deployed without a binding fails only when code first reads it. A missing or invalid file lacks every resource.
  */
-export async function assertCloudflareResources(serverDir: string, plugins: readonly unknown[], options: { project?: Record<string, unknown>, realtime?: boolean } = {}): Promise<void> {
+export async function assertCloudflareResources(serverDir: string, plugins: readonly unknown[], options: { project?: Record<string, unknown>, realtime?: boolean, rootDir?: string } = {}): Promise<void> {
   const file = join(serverDir, "wrangler.json")
   let config: Record<string, unknown> = {}
   if (existsSync(file)) {
@@ -144,15 +221,17 @@ export async function assertCloudflareResources(serverDir: string, plugins: read
   const resources = [...await collectViteHubResourceSummaries(plugins), ...options.realtime ? [realtimeDurableObject] : []]
   const missing = findMissingCloudflareResources(config, resources)
   if (missing.length) throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_RESOURCE_MISSING({ file, resources: missing.map(describe).join("; ") })
-  const rateLimit = resources.find(resource => resource.owner === "rate-limit" && resource.migration)
-  if (!rateLimit) return
   const before = JSON.stringify(config)
-  finalizeRateLimitTarget(config, config, rateLimit, entries(options.project?.migrations), file)
-  const projectEnvs = section(options.project ?? {}, "env")
-  for (const [name, value] of Object.entries(section(config, "env"))) {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) continue
-    const target = section(section(config, "env"), name)
-    finalizeRateLimitTarget(target, config, rateLimit, entries(section(projectEnvs, name).migrations), file)
+  const rateLimit = resources.find(resource => resource.owner === "rate-limit" && resource.migration)
+  if (rateLimit) {
+    finalizeRateLimitTarget(config, config, rateLimit, entries(options.project?.migrations), file)
+    const projectEnvs = section(options.project ?? {}, "env")
+    for (const [name, value] of Object.entries(section(config, "env"))) {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) continue
+      const target = section(section(config, "env"), name)
+      finalizeRateLimitTarget(target, config, rateLimit, entries(section(projectEnvs, name).migrations), file)
+    }
   }
+  if (options.rootDir) await applyCloudflareMigrationsLock(config, options.rootDir)
   if (JSON.stringify(config) !== before) await writeFile(file, `${JSON.stringify(config, null, 2)}\n`)
 }
