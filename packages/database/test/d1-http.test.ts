@@ -55,6 +55,19 @@ describe("Cloudflare D1 HTTP resolver", () => {
     expect(getDatabase).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_D1_HTTP_CONFIG", why: expect.stringContaining("`cloudflare.http.url` and `cloudflare.http.authToken`") }))
   })
 
+  it("sends db.$query() as one statement with positional parameters and maps the rows to objects", async () => {
+    vi.stubEnv("DESIGN_D1_TOKEN", "token")
+    vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/raw")
+    const request = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => Response.json({
+      success: true,
+      result: [{ success: true, results: { columns: ["id", "title"], rows: [[1, "hello"]] } }],
+    }))
+    const database = createCloudflareD1HttpResolver(configuration(), relations, request)()
+
+    await expect(database.$query("select id, title from notes where id = ?", [1])).resolves.toEqual([{ id: 1, title: "hello" }])
+    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ params: [1], sql: "select id, title from notes where id = ?" })
+  })
+
   it("keeps malformed error fields within the D1 diagnostic", async () => {
     vi.stubEnv("DESIGN_D1_TOKEN", "token")
     vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/raw")

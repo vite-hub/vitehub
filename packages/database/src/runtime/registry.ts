@@ -98,7 +98,7 @@ export const schema = deferred(() => virtualSchema) as DefaultDatabaseEntry["sch
 
 /**
  * The `tx` of `db.transaction()` on a Database, by name: `DatabaseTransaction` for the default Database, or
- * `DatabaseTransaction<"analytics">`. On Postgres it has `tx.$query()`.
+ * `DatabaseTransaction<"analytics">`. It has `tx.$query()`.
  */
 export type DatabaseTransaction<Name extends keyof RuntimeDatabaseLookup = "default"> = Parameters<Parameters<RuntimeDatabaseLookup[Name]["db"]["transaction"]>[0]>[0]
 
@@ -110,13 +110,14 @@ type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
 
 type SeedDatabase<TDatabase> = TDatabase extends { readonly $client: unknown }
   ? Omit<TDatabase, "$client" | "$query"> & { readonly $client: unknown }
-  : TDatabase
+  : Omit<TDatabase, "$query">
 
 /**
  * The default export of a seed file, which `vitehub seed` runs. Name the database for its tables:
  * `export default (async ({ db, schema }) => { ... }) satisfies DatabaseSeed<"analytics">`.
  * A Postgres seed's raw client is `unknown` because the seed target, not the server driver, selects it.
- * `db.$query()` is only on the server database. Use `db.execute()` in a Postgres seed.
+ * `db.$query()` is only on the server database. Use `db.execute()` in a Postgres seed, and `db.run()` or `db.all()` in
+ * a SQLite seed.
  */
 export type DatabaseSeed<Name extends keyof RuntimeDatabaseLookup = "default"> = (
   context: { db: SeedDatabase<RuntimeDatabaseLookup[Name]["db"]>, schema: RuntimeDatabaseLookup[Name]["schema"] },

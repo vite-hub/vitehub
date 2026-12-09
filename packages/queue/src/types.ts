@@ -419,8 +419,9 @@ export interface QueueEnqueueOptions {
 }
 
 /**
- * A live Drizzle transaction of a ViteHub Postgres Database, the `tx` of `db.transaction()`. A Drizzle Database is not a
- * transaction: it has no `rollback()`.
+ * A live Drizzle transaction of a ViteHub Postgres Database, the `tx` of `db.transaction()`. The postgres provider checks
+ * it with `isDatabaseTransaction(tx, "postgresql")` from `vite-hub/database`, so the root `db` and a SQLite `tx` return
+ * `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
  */
 export interface QueueTransaction {
   $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>

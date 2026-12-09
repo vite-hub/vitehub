@@ -1,7 +1,7 @@
 import type { AnyRelations, EmptyRelations, ExtractTablesFromSchema, ExtractTablesWithRelations } from "drizzle-orm"
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch"
 import type { PgAsyncDatabase, PgAsyncTransaction, PgQueryResultHKT, PgTransactionConfig } from "drizzle-orm/pg-core"
-import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
+import type { SQLiteAsyncDatabase, SQLiteAsyncTransaction, SQLiteTransactionConfig } from "drizzle-orm/sqlite-core"
 import type { ResolvedDatabaseContribution, ResolvedDatabaseMigrations } from "./contributions.ts"
 
 export type DatabaseDialect = "sqlite" | "postgresql"
@@ -320,10 +320,39 @@ export interface DatabaseDefinition<
   schema: TSchema
 }
 
-export type RuntimeDrizzleDatabase<
+/**
+ * A Drizzle transaction of a ViteHub SQLite or libSQL Database, with `$query()` for SQL that has positional `?`
+ * parameters. Cloudflare D1 has no interactive transaction. Name the transaction of a registered Database with
+ * `DatabaseTransaction<"name">`.
+ */
+export interface SqliteTransaction<TRelations extends AnyRelations = EmptyRelations> extends SQLiteAsyncTransaction<"async", unknown, TRelations> {
+  /** Runs `callback` in a savepoint of this transaction. */
+  transaction<T>(callback: (tx: SqliteTransaction<TRelations>) => Promise<T>): Promise<T>
+  /**
+   * Runs one SQL statement with positional `?` parameters on this transaction and returns its rows as objects. `Row`
+   * names the columns that the SQL selects; ViteHub does not check it. After the callback ends, it rejects with
+   * `DATABASE_TRANSACTION_ENDED`.
+   */
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The SQL text, not a schema, chooses the columns, so the caller names the row shape it selects.
+  $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
+}
+
+export interface RuntimeDrizzleDatabase<
   TSchema extends Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
-> = SQLiteAsyncDatabase<"async", unknown, TRelations> & {
+> extends SQLiteAsyncDatabase<"async", unknown, TRelations> {
+  /**
+   * Runs `callback` in one transaction. It commits when `callback` resolves and rolls back when it throws. On
+   * Cloudflare D1 it rejects with `DATABASE_OPERATION_UNSUPPORTED`: use `db.batch([...])`.
+   */
+  transaction<T>(callback: (tx: SqliteTransaction<TRelations>) => Promise<T>, config?: SQLiteTransactionConfig): Promise<T>
+  /**
+   * Runs one SQL statement with positional `?` parameters and returns its rows as objects. It works on local SQLite,
+   * libSQL, D1, and D1 over HTTP. Use `tx.$query()` inside `db.transaction()`. `Row` names the columns that the SQL
+   * selects; ViteHub does not check it.
+   */
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Raw SQL has no schema, so the caller names the selected columns, as with a tagged SQL client.
+  $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
   /** Execute an atomic batch on D1, D1 HTTP, or libSQL. A literal list types each result. */
   batch<U extends BatchItem<"sqlite">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
   /** Execute a list of queries that the code builds. An empty list runs nothing and resolves `[]`. */

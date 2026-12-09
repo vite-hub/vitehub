@@ -8,6 +8,7 @@ import { checkD1Limits, checkLibsqlD1Limits } from "./d1-limits.ts"
 import { useD1Session } from "./d1-sessions.ts"
 import { keepOwnClient, trackD1Database, trackLibsqlClient } from "./request-stats.ts"
 import { postgresConnectionUrl } from "./postgres-connection.ts"
+import { withSqliteQuery } from "./sqlite-query.ts"
 
 import type { Client } from "@libsql/client"
 import type { AnyRelations } from "drizzle-orm"
@@ -92,7 +93,8 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
         return cached
       }
 
-      const instance = keepOwnClient(drizzleD1(checkD1Limits(trackD1Database(client)), { relations }), client) as RuntimeDrizzleDatabase<TSchema, TRelations>
+      // SAFETY: Drizzle's D1 database with `$query()` is the runtime type of a D1 Database; D1 rejects `transaction()` before it runs.
+      const instance = keepOwnClient(withSqliteQuery(drizzleD1(checkD1Limits(trackD1Database(client)), { relations })), client) as unknown as RuntimeDrizzleDatabase<TSchema, TRelations>
       d1Instances.set(client, instance)
       return instance
     }
@@ -117,10 +119,10 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
     try {
       // SAFETY: The injected libSQL adapters expose the same Drizzle database contract as the runtime schema generic.
       // Local SQLite stands in for the D1 binding in a dev server for Cloudflare, so it rejects what D1 rejects.
-      instance = keepOwnClient(Object(options.libsql.drizzle(
+      instance = keepOwnClient(withSqliteQuery(Object(options.libsql.drizzle(
         trackLibsqlClient(config.cloudflare && config.localLimits === "d1" ? checkLibsqlD1Limits(client) : client),
         { relations },
-      )), client) as RuntimeDrizzleDatabase<TSchema, TRelations>
+      ))), client) as RuntimeDrizzleDatabase<TSchema, TRelations>
     }
     catch (error) {
       client.close()

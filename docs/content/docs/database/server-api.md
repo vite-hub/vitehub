@@ -121,6 +121,32 @@ An empty list runs nothing and resolves `[]`. D1 rejects an empty batch, so Vite
 
 Type a Postgres list with `BatchItem<'pg'>`.
 
+### Run SQL with positional parameters
+
+`db.$query(text, params)` runs one SQL statement and returns its rows as objects. `tx.$query(text, params)` does the same in `db.transaction()` and in a nested `tx.transaction()`, and rolls back with the transaction. Every dialect has it, with the same signature and the same return shape. Write the parameters in the syntax of the dialect:
+
+| Dialect | Parameters | Example |
+| --- | --- | --- |
+| SQLite, libSQL, D1 | `?` | `db.$query('select id from notes where title = ?', [title])` |
+| Postgres, PGlite | `$1`, `$2` | `db.$query('select id from notes where title = $1', [title])` |
+
+```ts [server/api/notes/search.get.ts]
+import { defineEventHandler, getQuery } from 'vite-hub/server'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineEventHandler(async (event) => {
+  const { db } = useDatabase('default')
+  const { title } = getQuery<{ title?: string }>(event)
+  return await db.$query<{ id: number, title: string }>('select id, title from notes where title = ?', [title ?? ''])
+})
+```
+
+- `$query<Row>()` types the rows as `Row[]`. ViteHub does not check that the SQL returns these columns. Without `Row`, each row is a `Record<string, unknown>`.
+- A statement with no rows, such as an `update` without `returning`, resolves `[]`.
+- D1 has no interactive transactions, so `db.transaction()` rejects with `DATABASE_OPERATION_UNSUPPORTED` and there is no `tx.$query()`. Use `db.$query()` for one statement, or `db.batch()` for statements that must commit together.
+- After the callback of `db.transaction()` ends, `tx.$query()` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).
+- `isDatabaseTransaction(value, dialect?)` from `vite-hub/database` returns `true` for a `tx` of `db.transaction()` and `false` for the root `db`. With a dialect, `'sqlite'` or `'postgresql'`, it also checks the dialect of the transaction.
+
 ### Check what the driver can do
 
 `useDatabase(name).capabilities` tells what the active driver supports. Each `false` flag has a reason.

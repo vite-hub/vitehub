@@ -5,6 +5,7 @@ import { databaseCapabilitiesKey } from "./capabilities.ts"
 import { createDrizzleSqliteAdapter } from "./drizzle-adapter.ts"
 import { postgresConnectionUrl } from "./postgres-connection.ts"
 import { runtimeConfig } from "./definition-config.ts"
+import { withSqliteQuery } from "./sqlite-query.ts"
 import { warnIgnoredUrlVariable } from "./url-variables.ts"
 
 import type { AnyRelations } from "drizzle-orm"
@@ -46,8 +47,8 @@ function withTestDatabase<TSchema extends Record<string, unknown>, TRelations ex
     return test.backend(`database:${name}`, () => {
       const directory = migrationsDir ?? `server/databases/${name}/migrations`
       const client = sqlite.createTestClient(test.root, directory)
-      // SAFETY: Drizzle's libSQL database is the runtime type of every SQLite Definition.
-      return sqlite.drizzle(client, { relations }) as RuntimeDrizzleDatabase<TSchema, TRelations>
+      // SAFETY: Drizzle's libSQL database with `$query()` is the runtime type of every SQLite Definition.
+      return withSqliteQuery(Object(sqlite.drizzle(client, { relations }))) as RuntimeDrizzleDatabase<TSchema, TRelations>
     }, db => (Reflect.get(db, "$client") as { close: () => void }).close())
   }
   // SAFETY: Every read goes to the current database, so the proxy has the full database shape.

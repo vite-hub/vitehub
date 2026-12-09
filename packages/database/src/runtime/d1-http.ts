@@ -3,6 +3,7 @@ import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy"
 import { assertD1Statement } from "./d1-limits.ts"
 import { keepOwnClient, trackDatabaseCall } from "./request-stats.ts"
 import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./sqlite-proxy.ts"
+import { withSqliteQuery } from "./sqlite-query.ts"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -172,8 +173,8 @@ export function createCloudflareD1HttpDb<TSchema extends Record<string, unknown>
   }
 
   const executors = createSqlProxyExecutors(async query => (await execute([query]))[0], execute)
-  // SAFETY: drizzleProxy returns the runtime database interface for the relations of the schema.
-  return drizzleProxy(executors, { codecs: sqliteProxyCodecs, relations }) as RuntimeDrizzleDatabase<TSchema, TRelations>
+  // SAFETY: drizzleProxy with `$query()` returns the runtime database interface for the relations of the schema.
+  return withSqliteQuery(drizzleProxy(executors, { codecs: sqliteProxyCodecs, relations })) as RuntimeDrizzleDatabase<TSchema, TRelations>
 }
 
 /** Resolves current credentials and shares the matching D1 HTTP Drizzle database. */

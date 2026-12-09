@@ -2,6 +2,9 @@ import { isRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { trackDatabaseCall } from "./request-stats.ts"
+import { trackTransactionScopes } from "./transaction.ts"
+
+import type { TransactionQuery } from "./transaction.ts"
 
 function readRows(value: unknown): Record<string, unknown>[] {
   const rows: unknown = Array.isArray(value) ? value : isRecord(value) ? value.rows : undefined
@@ -25,9 +28,8 @@ async function runClientQuery(client: unknown, text: string, params: readonly un
   throw databaseErrorDiagnostics.DATABASE_TRANSACTION_QUERY_UNSUPPORTED()
 }
 
-function createTransactionQuery(transaction: object, active: () => boolean, queryOptions?: PostgresTransactionQueryOptions) {
-  return async (text: string, params: readonly unknown[] = []): Promise<Record<string, unknown>[]> => {
-    if (!active()) throw databaseErrorDiagnostics.DATABASE_TRANSACTION_ENDED()
+function postgresTransactionQuery(queryOptions?: PostgresTransactionQueryOptions): TransactionQuery {
+  return async (transaction, text, params) => {
     const internals: unknown = Reflect.get(transaction, "_")
     const session: unknown = isRecord(internals) ? internals.session : undefined
     return await runClientQuery(isRecord(session) ? session.client : undefined, text, params, queryOptions)
@@ -45,50 +47,6 @@ export function addPostgresQuery(database: object, primary: object, queryOptions
   })
 }
 
-type TransactionHandle = Record<string, unknown>
-
-const retryCodes = new Set(["40001", "40P01"])
-const maxRetries = 3
-
-function shouldRetry(error: unknown): boolean {
-  for (let depth = 0; depth < 8 && isRecordOrFunction(error); depth++) {
-    if (typeof error.code === "string" && retryCodes.has(error.code)) return true
-    error = error.cause
-  }
-  return false
-}
-
-export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions, parentActive?: () => boolean): void {
-  const transaction: unknown = Reflect.get(database, "transaction")
-  if (typeof transaction !== "function") return
-  const run = function (this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, options: unknown[]) {
-    return Reflect.apply(transaction, this, [async (tx: TransactionHandle) => {
-      let open = true
-      const active = () => open && (parentActive?.() ?? true)
-      Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active, queryOptions) })
-      trackPostgresTransactionScopes(tx, queryOptions, active)
-      try {
-        return await callback(tx)
-      }
-      finally {
-        open = false
-      }
-    }, ...options])
-  }
-
-  Object.defineProperty(database, "transaction", {
-    configurable: true,
-    writable: true,
-    async value(this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, ...options: unknown[]) {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await run.call(this, callback, options)
-        }
-        catch (error) {
-          if (parentActive || attempt >= maxRetries || !shouldRetry(error)) throw error
-          await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt * (0.5 + Math.random())))
-        }
-      }
-    },
-  })
+export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions): void {
+  trackTransactionScopes(database, "postgresql", postgresTransactionQuery(queryOptions))
 }
