@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAgent } from "../src/index.ts"
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { registerAgentInvocationInputHandler } from "../src/internal/agent-invocation-control.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import type { AgentChatWrapUpOptions } from "../src/index.ts"

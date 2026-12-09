@@ -97,6 +97,10 @@ Drafts accept invalid fields, so the Agent can save unfinished work. `content_sa
 }
 ```
 
+## References
+
+A [reference](/docs/content/configure#references) field holds a document id. The `data` schema of `content_save_draft` marks it with `x-vitehub-document: { collection }`, so the Agent knows which collection the id comes from. A reference to a document that does not exist is not a field issue: the draft saves and publishes.
+
 ## Results the Agent can act on
 
 Digest conflicts, invalid drafts, held leases, and missing documents return `ok: false` and a `hint`, so the model can fix the input and retry:

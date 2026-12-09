@@ -47,6 +47,7 @@ import {
 } from "../client/schema-form";
 import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
+import { consoleMarkdownFieldsKey, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
@@ -153,6 +154,8 @@ const siteConflictError = ref<string>();
 const siteConflictShared = ref<ConsoleDocument>();
 const resolvingSite = ref(false);
 const bodyEditor = ref<InstanceType<typeof ConsoleMarkdownEditor>>();
+const markdownFields = new Set<ConsoleMarkdownFieldEditor>();
+provide(consoleMarkdownFieldsKey, markdownFields);
 const titleInput = ref<HTMLTextAreaElement>();
 const mode = ref<"rich" | "source">("rich");
 const storedFile = ref<string>();
@@ -637,6 +640,7 @@ let roomSaved: string | null = null;
 
 async function saveLive(): Promise<boolean> {
   if (!live) return false;
+  await commitEditors();
   saving.value = true;
   saveError.value = undefined;
   try {
@@ -656,7 +660,11 @@ async function saveLive(): Promise<boolean> {
 
 async function focusFirstInvalid(): Promise<void> {
   await nextTick();
-  const target = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const invalid = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const radio = "[role='radio']:not(:disabled):not([aria-disabled='true'])";
+  const target = invalid?.getAttribute("role") === "radiogroup"
+    ? invalid.querySelector<HTMLElement>(`${radio}[aria-checked='true']`) ?? invalid.querySelector<HTMLElement>(radio)
+    : invalid;
   target?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: "center", behavior: "instant" });
 }
@@ -690,7 +698,7 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     return;
   }
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (creating.value && !isConsoleDocumentId(id.value)) {
     fieldErrors.value = { "": [id.value ? "Id can use letters, numbers, dashes, and slashes." : "Id is required."] };
     errorSnapshot = {};
@@ -902,7 +910,7 @@ async function publish(): Promise<void> {
     return;
   }
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   if (liveActive.value && !(await saveLive())) return;
   if (liveActive.value && errorCount.value) return;
@@ -962,7 +970,7 @@ function keepLocal(): void {
 async function startLocal(): Promise<void> {
   if (local.value || !canWrite.value || creating.value || !base.value) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -988,7 +996,7 @@ async function startLocal(): Promise<void> {
 
 async function requestShared(): Promise<void> {
   if (!local.value) return;
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (localChanged.value || sharedGone.value) {
     localExitOpen.value = true;
     return;
@@ -1018,7 +1026,7 @@ async function discardLocal(): Promise<void> {
 
 async function applyLocal(ifDigest: string | null = localBase.value): Promise<void> {
   if (!local.value || applyingLocal.value || props.documentId === undefined) return;
-  await bodyEditor.value?.commit();
+  await commitEditors();
   const roomFor = Boolean(liveDefinition && hasBody.value && !liveFallback.value);
   if (!roomFor && !(await session.acquire())) {
     refuseLocal(() => void applyLocal(ifDigest));
@@ -1033,7 +1041,7 @@ async function applyLocal(ifDigest: string | null = localBase.value): Promise<vo
       session: consoleTabSession,
       ...(roomFor ? { live: true } : {}),
     });
-    await bodyEditor.value?.commit();
+    await commitEditors();
     const editedDuringApply = draft.value.body !== sent.body || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(sent.data);
     if (editedDuringApply) {
       takeState(saved);
@@ -1183,7 +1191,7 @@ let scheduleWarned: string | undefined;
 async function openSchedule(): Promise<void> {
   if (props.setup?.schedule) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   if (liveActive.value && !(await saveLive())) return;
   if (dirty.value) {
@@ -1367,7 +1375,7 @@ async function restore(): Promise<void> {
   if (!preview.value?.document) return;
   if (!(await session.claim())) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -1436,13 +1444,18 @@ async function loadStoredFile(): Promise<void> {
   }
 }
 
-async function saveFromShortcut(): Promise<void> {
+async function commitEditors(): Promise<void> {
   await bodyEditor.value?.commit();
-  if (dirty.value || conflict.value) await save();
+  for (const field of markdownFields) await field.commit();
+}
+
+async function saveFromShortcut(): Promise<void> {
+  await commitEditors();
+  if (dirty.value || conflict.value || (liveActive.value && markdownFields.size)) await save();
 }
 
 async function changeMode(next: "rich" | "source"): Promise<void> {
-  if (next === "source") await bodyEditor.value?.commit();
+  if (next === "source") await commitEditors();
   mode.value = next;
 }
 
@@ -1469,7 +1482,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
-  if (!dirty.value && !localChanged.value && !sharedGone.value) return;
+  if (!dirty.value && !localChanged.value && !sharedGone.value && ![...markdownFields].some(field => field.pending())) return;
   event.preventDefault();
 }
 
@@ -1516,7 +1529,7 @@ async function resolveSiteConflict(choice: "site" | "draft"): Promise<void> {
   }
   if (!(await session.claim())) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -1808,7 +1821,7 @@ watch(() => props.changes, (next, previous) => {
 });
 
 async function beforeLeaveDocument(): Promise<false | undefined> {
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (localChanged.value || sharedGone.value) {
     localExitOpen.value = true;
     return false;
@@ -1820,7 +1833,8 @@ async function beforeLeaveDocument(): Promise<false | undefined> {
 }
 onBeforeRouteLeave(beforeLeaveDocument);
 onBeforeRouteUpdate((to, from) => {
-  if (local.value && to.path !== from.path) return beforeLeaveDocument();
+  const leavingFields = markdownFields.size && !deleting.value && !(creating.value && saving.value);
+  if (to.path !== from.path && (local.value || leavingFields)) return beforeLeaveDocument();
   if (to.query.locale !== from.query.locale) return beforeLeaveDocument();
 });
 onMounted(() => {

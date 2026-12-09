@@ -28,7 +28,7 @@ import ${JSON.stringify(registryFile)}
 import { createLibsqlAgentState } from ${JSON.stringify(join(source, "state.ts"))}
 import { agentChannelDeliveryWorkflowResolver } from ${JSON.stringify(join(source, "server/routes.ts"))}
 import { defineAgent } from ${JSON.stringify(join(source, "index.ts"))}
-import { telegram } from ${JSON.stringify(join(source, "channels.ts"))}
+import { telegram } from ${JSON.stringify(join(source, "../../channels/src/adapters.ts"))}
 const state = createLibsqlAgentState({ url: 'file:.vitehub/data/agent-state.sqlite' })
 await state.connect()
 const key = 'chat:helper:telegram:deliveries:pending-turn'

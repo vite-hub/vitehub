@@ -1,6 +1,8 @@
 import { expectTypeOf, it } from "vitest"
-import { forgejo, gitlab, pullRequest } from "../src/channels.ts"
-import type { ForgeKind, PullRequestFilter, PullRequestOptions, ForgeChannelOptions } from "../src/channels.ts"
+import { pullRequest } from "../src/channels.ts"
+import { forgejo, gitlab } from "@vite-hub/channels/adapters"
+import type { ForgeKind, PullRequestFilter, PullRequestOptions } from "../src/channels.ts"
+import type { ForgeChannelOptions } from "@vite-hub/channels/adapters"
 
 it("keeps Forge options neutral and infers message methods", () => {
   expectTypeOf<ForgeKind>().toEqualTypeOf<"github" | "gitlab" | "forgejo">()

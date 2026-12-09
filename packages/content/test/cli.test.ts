@@ -852,10 +852,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import"])
   })
 })
 
@@ -1373,5 +1373,40 @@ describe("Content operations in a development server and for Agents", () => {
     expect(publish.readOnlyWhen?.({ dryRun: true } as never)).toBe(true)
     expect(publish.readOnlyWhen?.({ expect: [] } as never)).toBe(false)
     expect(publish.kind).toBe("destructive")
+  })
+})
+
+describe("vitehub content infer", () => {
+  it("prints the documents() call of existing files without a running app", async () => {
+    const stdout = stream()
+    const stderr = stream()
+    const cwd = fileURLToPath(new URL("./fixtures/infer", import.meta.url))
+    const code = await runContentCli(["infer", "posts/**/*.md"], { cwd, env: {}, rootDir, stderr, stdout })
+    expect(code).toBe(0)
+    expect(stdout.output()).toContain("title: z.string(),")
+    expect(stderr.output()).toContain("Read 4 files of posts/**/*.md.")
+    expect(stderr.output()).toContain("views is number in most files, but string in posts/nested.md.")
+  })
+
+  it("prints JSON with --json and fails for a pattern without files", async () => {
+    const cwd = fileURLToPath(new URL("./fixtures/infer", import.meta.url))
+    const json = stream()
+    expect(await runContentCli(["infer", "posts/*.md", "--json"], { cwd, env: {}, rootDir, stderr: stream(), stdout: json })).toBe(0)
+    expect(JSON.parse(json.output())).toMatchObject({ files: 4, titleField: "title" })
+    const stderr = stream()
+    expect(await runContentCli(["infer", "none/*.md"], { cwd, env: {}, rootDir, stderr, stdout: stream() })).toBe(1)
+    expect(stderr.output()).toContain("found no file")
+  })
+})
+
+describe("vitehub content import usage", () => {
+  it("prints the usage of import and needs a collection and a folder", async () => {
+    const stdout = stream()
+    const stderr = stream()
+    expect(await runContentCli(["import", "--help"], { cwd: rootDir, env: {}, rootDir, stderr, stdout })).toBe(0)
+    expect(stdout.output()).toContain("Usage: vitehub content import <collection> <dir> [--dry-run] [--publish] [--message <text>] [--override-lease] [--json] [--url <url>]")
+    const missing = stream()
+    expect(await runContentCli(["import", "posts"], { cwd: rootDir, env: {}, rootDir, stderr: missing, stdout: stream() })).toBe(1)
+    expect(missing.output()).toContain("Missing dir.")
   })
 })

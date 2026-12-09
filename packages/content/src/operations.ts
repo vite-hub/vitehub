@@ -9,6 +9,7 @@ import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./d
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dispatchContentRender } from "./preview.ts"
 import { renameOperation } from "./operations-rename.ts"
+import { contentMissingReferences, contentReferenceFields, contentUsedIn, documentReferences } from "./reference.ts"
 import { redactRenameRevision } from "./renames.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
@@ -23,12 +24,14 @@ import type {
   ContentListOptions,
   ContentPublishOptions,
   ContentRawDocument,
+  ContentRef,
   ContentRevisionsOptions,
   ContentWriteOptions,
 } from "./collections-types.ts"
 import type { ContentCheckResult } from "./check.ts"
 import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentModuleLoader, ContentOperationsRuntime } from "./operation-helpers.ts"
+import type { ReferenceReadPolicy } from "./reference.ts"
 import type { ContentScheduleStatus } from "./schedules.ts"
 import type { ContentSourceHead, ContentSourceHeads } from "./source-heads.ts"
 import type { ContentSourcePreviewRoutes as ContentPreviewRoutes } from "./ref-routes.ts"
@@ -244,15 +247,16 @@ const resolveDocument = defineOperation({
   section: "content",
 })
 
-async function issuesOf(collection: AnyContentCollection, id: string, selectedRef: "draft" | "published"): Promise<ContentFieldIssue[] | undefined> {
+async function documentAndIssues(collection: AnyContentCollection, id: string, selectedRef: "draft" | "published") {
   try {
-    return (await collection.get(id, { ref: selectedRef }))?.issues
+    const document = await collection.get(id, { ref: selectedRef })
+    return { document, issues: document?.issues }
   }
   catch (error) {
     if (errorCode(error) !== "CONTENT_INVALID") throw error
     const issues: unknown = Reflect.get(Object(Reflect.get(Object(error), "details")), "issues")
     // SAFETY: Content puts the ContentFieldIssue list of the invalid document in `details.issues`.
-    return Array.isArray(issues) ? issues as ContentFieldIssue[] : undefined
+    return { document: null, issues: Array.isArray(issues) ? issues as ContentFieldIssue[] : undefined }
   }
 }
 
@@ -274,21 +278,31 @@ const show = defineOperation({
     const access = guard(content, context)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "show")
+    const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
     await access.allow("read-draft", collection.name, id)
     const selectedRef = input.ref ?? "draft"
     const [raw, state] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id)])
-    const status = state && await readableRename(state, (name, id) => access.can("read-draft", name, id))
+    const status = state && await readableRename(state, canRead)
     if (!raw) {
       if (!input.create || selectedRef !== "draft") throw notFound(collection.name, id)
       return { collection: collection.name, digest: null, id, ref: selectedRef, ...documentTemplate(collection, id), status }
     }
     const result: ContentDevShowResult = { collection: collection.name, digest: raw.digest, id, path: raw.path, ref: selectedRef, status, text: raw.text }
-    const issues = await issuesOf(collection, id, selectedRef)
+    const { document, issues } = await documentAndIssues(collection, id, selectedRef)
     if (issues?.length) result.issues = issues
+    const all = content.collections()
+    if (document && contentReferenceFields(collection.schema).length) result.references = await documentReferences(all, collection, document, selectedRef, canRead)
+    if (all.some(other => contentReferenceFields(other.schema).some(field => field.collection === collection.name))) result.usedIn = await contentUsedIn(all, collection.name, id, selectedRef, canRead)
     return result
   }),
   section: "content",
 })
+
+async function withReferenceWarnings(content: ContentOperationsRuntime, collections: AnyContentCollection[], documents: ContentDocumentStatus[], canRead: ReferenceReadPolicy, id?: string): Promise<ContentDevStatusResult> {
+  const missing = await contentMissingReferences(content.collections(), "draft", collections, canRead)
+  const warnings = id === undefined ? missing : missing.filter(warning => warning.id === id)
+  return warnings.length ? { documents, warnings } : { documents }
+}
 
 const status = defineOperation({
   cli: { command: "status", positional: ["collection", "id"] },
@@ -299,23 +313,25 @@ const status = defineOperation({
   run: async (input, context): Promise<ContentDevStatusResult> => attempt(async () => {
     const content = await contentRuntime()
     const access = guard(content, context)
-    const canRead = (name: string, id: string) => access.can("read-draft", name, id)
+    const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
     if (input.id !== undefined) {
       if (input.collection === undefined) throw invalid("Status of one document needs its collection.", "Pass the collection before the id.")
       const collection = content.collection(input.collection)
       await access.allow("read-draft", collection.name, input.id)
       const one = await collection.status(input.id)
       if (!one) throw notFound(collection.name, input.id)
-      return { documents: [await readableRename(one, canRead)] }
+      return withReferenceWarnings(content, [collection], [await readableRename(one, canRead)], canRead, input.id)
     }
     const documents: ContentDocumentStatus[] = []
+    const shown: AnyContentCollection[] = []
     for (const collection of selected(content, input.collection)) {
       if (!await access.can("read-draft", collection.name)) continue
       const statuses = await statusesOf(collection)
       const readable = await access.readable(collection.name, statuses.map(entry => entry.id))
       documents.push(...await Promise.all(statuses.filter(entry => readable.has(entry.id)).map(entry => readableRename(entry, canRead))))
+      shown.push(collection)
     }
-    return { documents }
+    return withReferenceWarnings(content, shown, documents, canRead)
   }),
   section: "content",
 })
@@ -580,6 +596,7 @@ const publish = defineOperation({
     const content = await contentRuntime()
     const access = guard(content, context)
     if (input.dryRun) {
+      const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
       if (input.expect !== undefined) throw invalid("A publish dry run selects documents with collection and ids, not expect.")
       if (input.ids !== undefined && input.collection === undefined) throw invalid("Publishing documents by id requires a collection.")
       const documents: ContentDevPublishResult["documents"] = []
@@ -604,6 +621,8 @@ const publish = defineOperation({
           const document: ContentDevPublishResult["documents"][number] = { change: pendingChange(entry.state), collection: entry.collection, digest: entry.draft, id: entry.id, ...(entry.locale === undefined ? {} : { locale: entry.locale }) }
           if (entry.issues) document.issues = entry.issues
           if (entry.renamedFrom !== undefined && deletions.has(JSON.stringify([entry.locale, entry.renamedFrom]))) document.renamedFrom = entry.renamedFrom
+          const usedIn = entry.state === "deleted" ? await contentUsedIn(content.collections(), collection.name, entry.id, "draft", canRead) : []
+          if (usedIn.length) document.usedIn = usedIn
           documents.push(document)
         }
       }
@@ -800,21 +819,23 @@ const previews = defineOperation({
   section: "content",
 })
 
-function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string }) => Promise<ContentCheckResult> {
+function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string, ref?: ContentRef }, canRead: ReferenceReadPolicy) => Promise<ContentCheckResult> {
   const method: unknown = Reflect.get(Object(content), "check")
   if (typeof method !== "function") throw invalid("This Content runtime has no check(). Update @vite-hub/content.")
-  return options => Reflect.apply(method, content, [options]) as Promise<ContentCheckResult>
+  return (options, canRead) => Reflect.apply(method, content, [options, canRead]) as Promise<ContentCheckResult>
 }
 
 const check = defineOperation({
   cli: { command: "check", positional: ["source"] },
-  description: "Check the documents of the Sources: frontmatter against the schema, links to missing pages or headings, and title and description rules. A github() Source is checked at sha, or at the latest commit of its branch.",
-  input: v.strictObject({ source: sourceName, sha: v.optional(text) }),
+  description: "Check the documents of the Sources: frontmatter against the schema, links to missing pages or headings, and title and description rules. A github() Source is checked at sha, or at the latest commit of its branch. Without source, also check each document of each collection on ref (default published) against its fields, and warn about references with no target. With no github() Source, sha names the commit of the collections on the GitHub store.",
+  input: v.strictObject({ source: sourceName, sha: v.optional(text), ref: v.optional(ref) }),
   kind: "read",
   name: "content.check",
-  run: async (input): Promise<ContentCheckResult> => attempt(async () => {
-    const run = contentChecker(await contentRuntime())
-    return await run({ ...(input.source === undefined ? {} : { source: input.source }), ...(input.sha === undefined ? {} : { sha: input.sha }) })
+  run: async (input, context): Promise<ContentCheckResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const run = contentChecker(content)
+    const access = guard(content, context)
+    return await run(input, (name, id) => access.can("read-draft", name, id))
   }),
   section: "content",
 })

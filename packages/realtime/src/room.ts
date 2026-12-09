@@ -1,3 +1,4 @@
+import { unavailableCapabilities } from "@vite-hub/runtime/capabilities"
 import { parseDuration } from "@vite-hub/runtime/duration"
 import { toResultError } from "@vite-hub/runtime"
 import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagnostics"
@@ -74,7 +75,10 @@ export interface RealtimeHandle<TSchema extends RealtimeSchema = RealtimeSchema>
 }
 
 function activeCapabilities(): RealtimeCapabilities {
-  const driver = runtime.available ? runtime.driver : undefined
+  if (!runtime.available) {
+    return unavailableCapabilities({ crossInstanceNotices: false, crossInstanceRequests: false, noticeReplay: false, people: false, request: false }, runtime.reason)
+  }
+  const driver = runtime.driver
   if (driver === "cloudflare" || (!driver && roomsBinding())) return cloudflareCapabilities
   if (driver === "redis") return redisCapabilities
   if (driver === "postgres") return postgresCapabilities

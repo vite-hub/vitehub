@@ -112,11 +112,11 @@ await content.sources.unpin("docs")
 
 ### Check documents
 
-`content.check()` checks the documents of the Sources with no built HTML and no network. A `github()` Source is checked at `sha`, or at the latest commit of its branch, and its head does not move.
+`content.check()` checks the documents of the Sources with no built HTML and no network. A `github()` Source is checked at `sha`, or at the latest commit of its branch, and its head does not move. Without `source`, it also validates each document of each collection on `ref` (default `published`) against its `fields`, and warns about `reference()` values with no target. When the app has no `github()` Source, `sha` names the commit of the collections on the GitHub store, so a CI step can check a content pull request before it merges.
 
 ```ts fragment
 const result = await content.check({ source: "docs", sha })
-// { ok: false, errors: 1, warnings: 2, sources: [{ source: "docs", sha, pages: 357 }], findings: [{ source, path: "guide.md", url: "/guide", line: 12, rule: "link", code: "CONTENT_R0062", severity: "error", message }] }
+// { ok: false, errors: 1, warnings: 2, sources: [{ source: "docs", sha, pages: 357 }], collections: [], findings: [{ source, path: "guide.md", url: "/guide", line: 12, rule: "link", code: "CONTENT_R0062", severity: "error", message }] }
 ```
 
 | Rule | Code | Severity | Finds |
@@ -130,6 +130,8 @@ const result = await content.check({ source: "docs", sha })
 | `description` | `CONTENT_R0066` | warning | No description, or one outside 70 to 160 characters. |
 | `duplicate` | `CONTENT_R0067` | warning | Pages with the same title or description. |
 | `heading-order` | `CONTENT_R0068` | warning | A heading that skips a level. The page title counts as the `h1`. |
+| `fields` | `CONTENT_DOCUMENT_FIELDS_INVALID` | error | A collection document that does not match the `fields` of its collection. |
+| `reference` | `CONTENT_REFERENCE_MISSING` | warning | A `reference()` value whose target document does not exist. |
 
 The search rules and limits are those of the `@vite-hub/docs` `seoAudit`, and they skip pages with `seo.noindex`, `seo.index: false`, or a canonical URL to another page. A page is a Markdown document; its URL comes from the `url` of the Source, else its path. Links resolve in memory against the checked commits and pages from other configured Sources. A head change or a check of one Source uses the published heads of the other Sources, or their branch commits when no head exists. The checked Source never uses pages from its previous head. Links to other origins are not checked. `defineContent({ check })` sets the options:
 
@@ -317,7 +319,7 @@ const { data: page } = await useFetch("/api/content/get/docs/introduction")
 
 With the framework distribution, import from `vite-hub/ui`. There is no separate Comark UI install, component map, or stylesheet to configure. Pass `components` only to override a renderer for your application.
 
-Without Vue, `renderContentHtml(document)` renders a parsed document to an HTML string with the same Comark UI preset. Read the document with `content.get(path)` or `posts.get(id)` and check that it exists before rendering. The app does not import `@comark/html`.
+Without Vue, `renderContentHtml(document)` renders a parsed document, or a Markdown string such as a `markdown()` field value, to an HTML string with the same Comark UI preset. Read the document with `content.get(path)` or `posts.get(id)` and check that it exists before rendering. The app does not import `@comark/html`.
 
 The HTML is sanitized, so it is safe for `v-html` and `innerHTML` with Markdown from authors that you do not trust. `renderContentHtml()` removes `script`, `style`, `iframe`, `object`, `embed`, and other active elements that an author writes as a component, such as `::script`, every `on*` event handler attribute, and `javascript:`, `vbscript:`, and non-image `data:` URLs. Raw HTML in Markdown does not render. Renderers in `components` and `transformNode` are app code and are not sanitized. Pass `sanitize: false` only for documents that you trust.
 
@@ -329,7 +331,11 @@ Content leaves Vue to the UI package. Nuxt UI supplies the application's theme t
 
 ## Document collections
 
-`collections` stores Markdown documents in a Workspace with retained history, such as the Blob + Database Store. Import `documents()` and `optional()` from `@vite-hub/content/collections` and install `@vite-hub/workspace`; `@vite-hub/content` alone does not install Workspace or Database. `fields` is a record of Standard Schema validators, one per frontmatter field, so validators from different libraries mix. Wrap a validator without `.optional()` in `optional()`. `@vite-hub/content` exports every field helper: `image()` and `file()` from Blob, `seo()`, and `optional()`.
+`collections` stores Markdown documents in a Workspace with retained history, such as the Blob + Database Store. Import `documents()` and `optional()` from `@vite-hub/content/collections` and install `@vite-hub/workspace`; `@vite-hub/content` alone does not install Workspace or Database. `fields` is a record of Standard Schema validators, one per frontmatter field, so validators from different libraries mix. Wrap a validator without `.optional()` in `optional()`. `@vite-hub/content` exports `image()` and `file()` from Blob, `seo()`, `reference()`, `markdown()`, `color()`, and `optional()`.
+
+`reference("authors")` stores a document id as a string, and `reference("posts", { many: true })` a list of ids; reads return the ids. An unknown collection fails with `CONTENT_REFERENCE_COLLECTION_UNKNOWN`. A missing target is a warning, not a field issue: `content.missingReferences()` and `vitehub content status` list it. `content.references(collection, id)` and `content.usedIn(collection, id)` read the links of one document; `usedIn` lists every collection that references the target, so its cost grows with them.
+
+`markdown()` accepts Markdown text in a JSON or YAML document, and its JSON Schema carries `x-vitehub-markdown`, so the Console edits it with the body editor in a full-width row. `color()` accepts a `#rrggbb` hex string, and its JSON Schema carries `x-vitehub-color`, so the Console shows a swatch with the color picker next to a hex text input.
 
 `components` lists the Comark components that bodies may use, such as `alert` for `::alert`, and the Console editor offers them in its `/` menu. Each prop has a `type`: `string`, `number`, `boolean`, `json`, `image`, or `file`. An `image` or `file` prop opens the same Media picker as `image()` and `file()` fields, limited to `store` when set. It stores the picked file as a string attribute: the served URL, such as `/media/icons/train.webp`, or the Blob pathname when the store is not served. Content stores the Markdown as written and does not check component use.
 

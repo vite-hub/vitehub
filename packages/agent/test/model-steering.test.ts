@@ -4,7 +4,7 @@ import { MockLanguageModelV3 } from "ai/test"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { agentSteeringInput, openModelSteering } from "../src/internal/model-steering.ts"
 import { agentInvocationInputSupport, sendAgentInvocationInput, sendAgentInvocationInputResult } from "../src/internal/agent-invocation-control.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
