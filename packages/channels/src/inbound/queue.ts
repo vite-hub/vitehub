@@ -1,8 +1,8 @@
-import type { StateAdapter } from "chat"
+import { channelErrors } from "../error-diagnostics.ts"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import type { WebhookStateAdapter } from "./state.ts"
 
-export interface AgentWebhookQueueDelivery {
+export interface WebhookQueueDelivery {
   /** Earliest time the delivery may run. Defaults to `enqueuedAt`. */
   availableAt?: number
   concurrencyGroup: string
@@ -41,31 +41,31 @@ export interface AgentWebhookQueueDelivery {
   failure?: { error: string, attempts: number, invocationStarted?: false, notificationStarted?: true, publicErrorCode?: "TIMEOUT" }
 }
 
-export interface AgentWebhookQueueLease extends AgentWebhookQueueDelivery {
+export interface WebhookQueueLease extends WebhookQueueDelivery {
   attempts: number
   leaseExpiresAt: number
   leaseToken: string
 }
 
-export interface AgentWebhookQueueStateAdapter extends StateAdapter {
-  claimWebhookDelivery(scope: string): Promise<AgentWebhookQueueLease | null>
-  claimWebhookSteering(delivery: AgentWebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean>
+export interface WebhookQueueStateAdapter extends WebhookStateAdapter {
+  claimWebhookDelivery(scope: string): Promise<WebhookQueueLease | null>
+  claimWebhookSteering(delivery: WebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean>
   /** Completes the queued deliveries in one scope with this debounce key and returns them. Started deliveries keep running. */
-  cancelWebhookDeliveries?: (scope: string, debounceKey: string) => Promise<AgentWebhookQueueDelivery[]>
+  cancelWebhookDeliveries?: (scope: string, debounceKey: string) => Promise<WebhookQueueDelivery[]>
   completeWebhookDelivery(scope: string, deliveryId: string, leaseToken: string): Promise<boolean>
   /** Claims notification permanently; uncertain callback effects must not be replayed. */
   beginWebhookFailureNotification?: (scope: string, deliveryId: string, leaseToken: string) => Promise<boolean>
   markWebhookDeliveryFailure?: (scope: string, deliveryId: string, leaseToken: string, failure: { error: string, attempts: number, invocationStarted?: false, publicErrorCode?: "TIMEOUT" }) => Promise<boolean>
-  enqueueWebhookDelivery(delivery: AgentWebhookQueueDelivery, options?: { absoluteAvailableAt?: boolean }): Promise<boolean>
+  enqueueWebhookDelivery(delivery: WebhookQueueDelivery, options?: { absoluteAvailableAt?: boolean }): Promise<boolean>
   /** Completed queue rows retain their Channel identity until the superseded journal event is persisted. */
   pendingWebhookDeliverySettlements?: (scope: string) => Promise<{ channelDeliveryId: string, deliveryId: string }[]>
   completeWebhookDeliverySettlement?: (scope: string, deliveryId: string) => Promise<void>
   extendWebhookDeliveryLease(scope: string, deliveryId: string, leaseToken: string, ttlMs: number): Promise<boolean>
   retryWebhookDelivery(scope: string, deliveryId: string, leaseToken: string, availableAt: number, options?: { incrementAttempts?: boolean }): Promise<boolean>
   /** Lists the deliveries in one scope that are not complete, in queue order. */
-  webhookDeliveries(scope: string): Promise<AgentWebhookQueueDelivery[]>
+  webhookDeliveries(scope: string): Promise<WebhookQueueDelivery[]>
   /** Lists only queued deliveries in one scope, in queue order. */
-  queuedWebhookDeliveries(scope: string): Promise<AgentWebhookQueueDelivery[]>
+  queuedWebhookDeliveries(scope: string): Promise<WebhookQueueDelivery[]>
   webhookDeliveryScopes(): Promise<string[]>
 }
 
@@ -73,7 +73,7 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return typeof value === "object" && value !== null && Object.values(value).every((entry) => typeof entry === "string")
 }
 
-export function parseAgentWebhookQueueDelivery(serialized: string): AgentWebhookQueueDelivery {
+export function parseWebhookQueueDelivery(serialized: string): WebhookQueueDelivery {
   const value: unknown = JSON.parse(serialized)
   if (
     typeof value !== "object" || value === null ||
@@ -108,15 +108,15 @@ export function parseAgentWebhookQueueDelivery(serialized: string): AgentWebhook
     ("invocation" in value && value.invocation !== undefined && (typeof value.invocation !== "object" || value.invocation === null || ("requiresPrepare" in value.invocation && value.invocation.requiresPrepare !== true))) ||
     ("rehydrate" in value && value.rehydrate !== undefined && value.rehydrate !== true)
   ) {
-    throw agentDiagnostics.AGENT_R0593({ message: "[vitehub] Agent webhook queue contains an invalid delivery." })
+    throw channelErrors.CHANNEL_WEBHOOK_QUEUE_DELIVERY_INVALID()
   }
   // SAFETY: Every persisted webhook field with a runtime contract was validated above; invocation payloads remain unknown by design.
-  return value as AgentWebhookQueueDelivery
+  return value as WebhookQueueDelivery
 }
 
-export function hasAgentWebhookQueue(state: StateAdapter): state is AgentWebhookQueueStateAdapter {
+export function hasWebhookQueue<TState extends WebhookStateAdapter>(state: TState): state is TState & WebhookQueueStateAdapter {
   // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
-  const candidate = state as Partial<AgentWebhookQueueStateAdapter>
+  const candidate = state as Partial<WebhookQueueStateAdapter>
   return (
     typeof candidate.claimWebhookDelivery === "function" &&
     typeof candidate.claimWebhookSteering === "function" &&
@@ -130,46 +130,46 @@ export function hasAgentWebhookQueue(state: StateAdapter): state is AgentWebhook
   )
 }
 
-export interface AgentWebhookQueueRegistration<Options> {
+export interface WebhookQueueRegistration<Options, TState extends WebhookStateAdapter = WebhookStateAdapter> {
   backendId: string
   options: Options
   scope: string
-  state: AgentWebhookQueueStateAdapter
+  state: TState & WebhookQueueStateAdapter
 }
 
-interface AgentWebhookQueueExecution<Options> extends AgentWebhookQueueRegistration<Options> {
-  delivery: AgentWebhookQueueLease
+interface WebhookQueueExecution<Options, TState extends WebhookStateAdapter = WebhookStateAdapter> extends WebhookQueueRegistration<Options, TState> {
+  delivery: WebhookQueueLease
   lifecycleSignal: AbortSignal
 }
 
-interface AgentWebhookQueueRegistrar<Options> {
-  register: (registration: AgentWebhookQueueRegistration<Options>) => Promise<boolean>
-  track: (state: StateAdapter, options: Options, scopePrefix?: string) => void
+interface WebhookQueueRegistrar<Options, TState extends WebhookStateAdapter = WebhookStateAdapter> {
+  register: (registration: WebhookQueueRegistration<Options, TState>) => Promise<boolean>
+  track: (state: TState, options: Options, scopePrefix?: string) => void
 }
 
-export interface AgentWebhookQueue<Options> {
+export interface WebhookQueue<Options, TState extends WebhookStateAdapter = WebhookStateAdapter> {
   /**
    * Queues `delivery` and registers its scope. `enqueue` replaces `state.enqueueWebhookDelivery()`, such as to commit
    * Channel State writes in the same transaction. It returns whether the delivery was newly queued.
    */
   admit: (
-    registration: AgentWebhookQueueRegistration<Options>,
-    delivery: AgentWebhookQueueDelivery,
-    enqueue?: (delivery: AgentWebhookQueueDelivery) => Promise<boolean>,
+    registration: WebhookQueueRegistration<Options, TState>,
+    delivery: WebhookQueueDelivery,
+    enqueue?: (delivery: WebhookQueueDelivery) => Promise<boolean>,
   ) => Promise<boolean>
   idle: () => Promise<void>
-  register: (registration: AgentWebhookQueueRegistration<Options>) => Promise<boolean>
+  register: (registration: WebhookQueueRegistration<Options, TState>) => Promise<boolean>
   resume: (
-    discover: (registrar: AgentWebhookQueueRegistrar<Options>) => Promise<void>,
+    discover: (registrar: WebhookQueueRegistrar<Options, TState>) => Promise<void>,
     options?: { scopePrefix?: string },
   ) => () => Promise<void>
   stop: () => Promise<void>
 }
 
-interface AgentWebhookQueueOwnerOptions<Options> {
-  execute: (execution: AgentWebhookQueueExecution<Options>) => Promise<number | undefined>
-  settleSuperseded?: (registration: AgentWebhookQueueRegistration<Options>) => Promise<void>
-  resolveBackendId?: (state: AgentWebhookQueueStateAdapter) => Promise<string>
+interface WebhookQueueOwnerOptions<Options, TState extends WebhookStateAdapter = WebhookStateAdapter> {
+  execute: (execution: WebhookQueueExecution<Options, TState>) => Promise<number | undefined>
+  settleSuperseded?: (registration: WebhookQueueRegistration<Options, TState>) => Promise<void>
+  resolveBackendId?: (state: TState & WebhookQueueStateAdapter) => Promise<string>
   resolveWaitUntil: (options: Options) => Promise<((task: Promise<void>) => void) | undefined>
   retryMs?: number
 }
@@ -180,7 +180,6 @@ interface TrackedQueueState<Options> {
   scopes?: Map<string, string>
 }
 
-const webhookQueueStopMessage = "[vitehub] Webhook queue stopped during Agent execution."
 
 /**
  * True when a webhook queue stop caused this error. The queue keeps the delivery and runs it
@@ -190,7 +189,7 @@ export function isWebhookQueueStop(error: unknown): boolean {
   const seen = new Set<object>()
   for (let current = error; typeof current === "object" && current !== null && !seen.has(current); current = Reflect.get(current, "cause")) {
     seen.add(current)
-    if (Reflect.get(current, "code") === "AGENT_R0594") return true
+    if (Reflect.get(current, "code") === "CHANNEL_WEBHOOK_QUEUE_STOPPED") return true
   }
   return false
 }
@@ -210,14 +209,14 @@ export async function webhookQueueShutdown(): Promise<void> {
   while (stoppingWebhookQueues.size) await Promise.allSettled([...stoppingWebhookQueues])
 }
 
-export function createAgentWebhookQueue<Options>(
-  ownerOptions: AgentWebhookQueueOwnerOptions<Options>,
-): AgentWebhookQueue<Options> {
+export function createWebhookQueue<Options, TState extends WebhookStateAdapter = WebhookStateAdapter>(
+  ownerOptions: WebhookQueueOwnerOptions<Options, TState>,
+): WebhookQueue<Options, TState> {
   const retryMs = ownerOptions.retryMs ?? 1_000
   const owner = {}
   const discovered = new Map<string, number>()
-  const registrations = new Map<string, AgentWebhookQueueRegistration<Options>>()
-  const trackedStates = new Map<AgentWebhookQueueStateAdapter, TrackedQueueState<Options>>()
+  const registrations = new Map<string, WebhookQueueRegistration<Options, TState>>()
+  const trackedStates = new Map<TState & WebhookQueueStateAdapter, TrackedQueueState<Options>>()
   const draining = new Set<string>()
   const pending = new Set<string>()
   const scheduled = new Map<string, { at: number; resolve: () => void; timer: ReturnType<typeof setTimeout> }>()
@@ -226,7 +225,7 @@ export function createAgentWebhookQueue<Options>(
   const discoveries = new Set<Promise<void>>()
   let stopped = false
 
-  const queueId = (registration: AgentWebhookQueueRegistration<Options>) => `${registration.backendId}:${registration.scope}`
+  const queueId = (registration: WebhookQueueRegistration<Options, TState>) => `${registration.backendId}:${registration.scope}`
   const ownedByOtherQueue = (id: string) => {
     const named = namedScopeOwners.get(id)
     return named !== undefined && named !== owner
@@ -344,8 +343,8 @@ export function createAgentWebhookQueue<Options>(
     return task
   }
 
-  const add = async (registration: AgentWebhookQueueRegistration<Options>, discoveredByPrefix: boolean) => {
-    if (!hasAgentWebhookQueue(registration.state)) return false
+  const add = async (registration: WebhookQueueRegistration<Options, TState>, discoveredByPrefix: boolean) => {
+    if (!hasWebhookQueue(registration.state)) return false
     const id = queueId(registration)
     if (discoveredByPrefix) {
       if (ownedByOtherQueue(id)) return false
@@ -369,10 +368,10 @@ export function createAgentWebhookQueue<Options>(
     waitUntil?.(task)
     return true
   }
-  const register = async (registration: AgentWebhookQueueRegistration<Options>) => await add(registration, false)
+  const register = async (registration: WebhookQueueRegistration<Options, TState>) => await add(registration, false)
 
-  const track = (state: StateAdapter, options: Options, scopePrefix?: string) => {
-    if (!hasAgentWebhookQueue(state)) return
+  const track = (state: TState, options: Options, scopePrefix?: string) => {
+    if (!hasWebhookQueue(state)) return
     trackedStates.set(state, { options, scopePrefix })
   }
 
@@ -421,7 +420,7 @@ export function createAgentWebhookQueue<Options>(
         ])
         clearTimeout(timer)
       }
-      for (const { controller } of active.values()) controller.abort(agentDiagnostics.AGENT_R0594({ message: webhookQueueStopMessage }))
+      for (const { controller } of active.values()) controller.abort(channelErrors.CHANNEL_WEBHOOK_QUEUE_STOPPED())
       await Promise.allSettled(discoveries)
       await idle()
     })()

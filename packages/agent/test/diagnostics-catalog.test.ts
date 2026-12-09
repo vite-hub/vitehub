@@ -28,7 +28,7 @@ const tables: Record<string, Record<string, unknown[]>> = {
 const text = "x"
 const names = ["action", "agent", "agents", "archive", "channel", "channelId", "cursor", "cursorType", "database", "deliveryId", "detail", "directory", "expected", "flag", "id", "key", "kind", "label", "location", "lock", "method", "name", "need", "option", "path", "phase", "read", "reason", "request", "resolved", "root", "rootDir", "route", "step", "table", "target", "task", "thread", "trigger", "triggerId", "triggers", "value"]
 const numbers = ["busyTimeoutMs", "count", "liveBytes", "max", "ms", "next", "status", "waitMs"]
-const lists = ["available", "channels", "files", "names", "tables", "unsupported", "volumes"]
+const lists = ["available", "channels", "files", "missing", "names", "tables", "unsupported", "volumes"]
 const flags = ["allowZero", "ancestors", "arch", "capabilities", "explicit"]
 
 const params: Record<string, unknown> = {

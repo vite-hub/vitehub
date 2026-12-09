@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { ignored } from "@vite-hub/channels"
 import { defineAgent } from "../src/index.ts"
-import { drainDeferredWebhookAdmissions } from "../src/server/webhook-inbox.ts"
+import { drainDeferredWebhookAdmissions } from "@vite-hub/channels/server"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 

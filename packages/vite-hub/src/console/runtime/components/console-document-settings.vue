@@ -7,6 +7,7 @@ import { consoleDocumentStateColor, consoleDocumentStateLabel, consoleErrorMessa
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { consoleSectionRouteName } from "../sections";
+import ConsoleDocumentFields from "./console-document-fields.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 
@@ -75,10 +76,10 @@ function editorRoute(name: string) {
       <ConsoleSection v-else title="Singletons" :count="singletons.length" description="Each is one document at a fixed path. It saves as a draft and publishes like any other document.">
         <!-- The list does not clip its rows, so the focus ring around a row stays visible. The end rows take its corners. -->
         <ul class="divide-y divide-default rounded-lg border border-default" aria-label="Settings">
-          <li v-for="singleton in singletons" :key="singleton.name" class="first:*:rounded-t-md last:*:rounded-b-md">
+          <li v-for="singleton in singletons" :key="singleton.name" class="flex items-center first:*:rounded-t-md last:*:rounded-b-md hover:bg-elevated">
             <RouterLink
               :to="editorRoute(singleton.name)"
-              class="flex min-h-14 items-center gap-3 px-3 py-2 hover:bg-elevated"
+              class="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pl-3"
             >
               <span class="grid min-w-0 flex-1">
                 <span class="truncate text-sm font-medium text-highlighted">{{ singleton.label }}</span>
@@ -95,8 +96,11 @@ function editorRoute(name: string) {
               <span v-if="updatedAt(singleton.name)" class="hidden w-16 shrink-0 whitespace-nowrap text-right text-xs text-muted sm:inline">
                 <ConsoleRelativeTime :value="updatedAt(singleton.name)!" />
               </span>
-              <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
             </RouterLink>
+            <span class="flex shrink-0 items-center gap-1 pr-3 pl-2">
+              <ConsoleDocumentFields :collection="singleton" />
+              <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+            </span>
           </li>
         </ul>
       </ConsoleSection>

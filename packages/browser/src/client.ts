@@ -48,6 +48,7 @@ export type {
   BrowserFeatures,
   BrowserHandoffOptions,
   BrowserIsolation,
+  BrowserNetworkEnforcement,
   BrowserPolicy,
   BrowserDriver,
   BrowserDriverInfo,
@@ -80,6 +81,7 @@ export type {
   BrowserLocatorWaitOptions,
   BrowserPage,
   BrowserPageGotoOptions,
+  BrowserPageWaitOptions,
   BrowserScrapeResult,
   BrowserSnapshot,
   BrowserPageOptions,
@@ -172,6 +174,7 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
       expiresAt: toDate(this.providerSession.expiresAt),
       features: { ...this.features },
       id: this.id,
+      ...(this.providerSession.networkEnforcement ? { networkEnforcement: this.providerSession.networkEnforcement } : {}),
       state: this.state,
     }
   }
@@ -395,6 +398,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     try {
       // SAFETY: the rest type makes `input` optional only when the input type of the Definition accepts `undefined`.
       return [undefined, await runDefinition(definition, input as TInput, {
+        capabilities: this.capabilities,
         client: async () => this,
         content: (target, options) => options?.format === "markdown" ? actions.markdown(target) : actions.content(target),
       })]
@@ -408,13 +412,18 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     const idleTimeout = options.idleTimeout ?? this.options.policy?.idleTimeout
     const idleTimeoutMs = idleTimeout === undefined ? undefined : parseDuration(idleTimeout, "idleTimeout")
     this.assertCapabilities(idleTimeoutMs, options.require)
-    const { extensions, require, viewport } = options
+    const { extensions, network, require, viewport } = options
+    if (network === "public" && !this.capabilities.publicNetwork.includes("connections")) {
+      const reason = this.capabilities.publicNetwork.includes("requests") ? "Request checks are only available on a Browser Definition page. Use `network: \"public\"` on the Definition and call `browser.open()` in its `run`." : undefined
+      throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", reason)
+    }
     if (extensions !== undefined) assertBrowserExtensions(extensions)
     const loadExtensions = extensions !== undefined && extensions.paths.length > 0
     if (loadExtensions && !this.capabilities.extensions && extensions.required !== false) {
       throw unsupportedOperation("BROWSER", this.capabilities, "extensions", `The "${this.driver.name}" Browser driver cannot load Chromium extensions. Pass \`extensions: { required: false }\` to open without them.`)
     }
     const providerSession = await this.driver.open({
+      ...(network ? { network } : {}),
       ...(require ? { require } : {}),
       ...(viewport ? { viewport } : {}),
       ...(loadExtensions && this.capabilities.extensions ? { extensions } : {}),
