@@ -7,7 +7,7 @@ import { createLogger, resolveConfig } from "vite"
 import type { DurabilityContribution, DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { Plugin } from "vite"
 import { describe, expect, it, vi } from "vitest"
-import { defaultDatabaseD1Binding, agentJournalStateUrl, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
+import { defaultDatabaseD1Binding, agentJournalStateUrl, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
 import { vitehub } from "../src/index.ts"
 
 import type { ViteHubOptions } from "../src/index.ts"
@@ -451,6 +451,17 @@ describe("Connections database default", () => {
     try {
       const database = { binding: "APP_DB", databaseId: "app-id", databaseName: "app", driver: "cloudflare" as const }
       expect(defaultDatabaseD1Binding("cloudflare", database, { implicitDefault: true, root })).toBe("APP_DB")
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("counts a Postgres default Database without a Definition as only Postgres", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-only-postgres-"))
+    try {
+      expect(usesOnlyPostgresDatabases(root, undefined, { dialect: "postgresql" })).toBe(true)
+      expect(usesOnlyPostgresDatabases(root, undefined, {})).toBe(false)
     }
     finally {
       await rm(root, { force: true, recursive: true })

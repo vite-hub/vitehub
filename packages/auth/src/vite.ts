@@ -140,13 +140,13 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, existin
 }
 
 async function readTargetDatabase(context: AuthDatabaseContributionContext, database: string): Promise<{ dialect: "postgresql" | "sqlite", migrationsDir: string }> {
-  const { discoverDatabaseDefinitions, getDefaultMigrationsDir, readDatabaseDefinitionDialect } = await import("@vite-hub/database/config")
+  const { discoverAppDatabases, getDefaultMigrationsDir } = await import("@vite-hub/database/config")
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
   const contributions = await collectDatabaseContributions(context.plugins, context, { skipTableFactories: true })
   const serverDirs = context.serverDirs?.slice()
-  const target = discoverDatabaseDefinitions(context.rootDir, { contributions, options: context.database, serverDirs }).find(definition => definition.name === database)
+  const target = discoverAppDatabases(context.rootDir, { contributions, database: context.database, serverDirs }).get(database)
   if (!target) return { dialect: "sqlite", migrationsDir: resolve(serverDirs?.[0] ?? resolve(context.rootDir, "server"), "databases", database, "migrations") }
-  return { dialect: readDatabaseDefinitionDialect(target.handler), migrationsDir: resolve(context.rootDir, getDefaultMigrationsDir(context.rootDir, target, serverDirs)) }
+  return { dialect: target.dialect, migrationsDir: resolve(context.rootDir, getDefaultMigrationsDir(context.rootDir, target, serverDirs)) }
 }
 
 interface AuthInspectionOptions {

@@ -36,6 +36,22 @@ describe("Content default store with only server/content.ts and vitehub({ host }
     ])
   }, 60_000)
 
+  it("stores in a Postgres default Database without a Definition that store.database names", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "content-cms-postgres-named", private: true, type: "module" }),
+      "server/content.ts": contentDefinition.replace("logger: false,", "logger: false,\n  store: { database: 'default' },"),
+    })
+    process.chdir(root)
+    process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
+
+    const generate = await runCli(root, vitehub({ host: "node", database: { dialect: "postgresql" } }), ["database", "generate"])
+    expect(generate.stderr).toBe("")
+    expect(generate.exitCode).toBe(0)
+    const migrationsDir = join(root, "server/databases/default/migrations")
+    const migration = (await readdir(migrationsDir)).find(file => /^\d{14}_/.test(file))!
+    expect(await readFile(join(migrationsDir, migration, "migration.sql"), "utf8")).toContain('CREATE TABLE "workspace_history_objects"')
+  }, 60_000)
+
   it("turns on Workspace, Database, and Blob and uses the implicit default Database", async () => {
     const root = await createProject({
       "package.json": JSON.stringify({ name: "content-cms-zero-config", private: true, type: "module" }),

@@ -906,7 +906,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ? withCloudflareD1Default(
       configuredDatabase,
       resolveCloudflareNames(resolveDeploymentIdentity(viteRoot, options.name, workersBuildsName), projectRoot, workersBuildsName).resourceScope,
-      () => usesOnlyPostgresDatabases(databaseDefinitionRoot, databaseDefinitionDirs),
+      () => usesOnlyPostgresDatabases(databaseDefinitionRoot, databaseDefinitionDirs, configuredDatabase),
       explicitWranglerD1Bindings(nuxt.options.nitro, readProjectWranglerConfig(viteRoot)),
       !requireOptionalOwner(ownerModules.databaseConfig, "database").discoverDatabaseDefinitions(databaseDefinitionRoot, { serverDirs: databaseDefinitionDirs }).length,
     )

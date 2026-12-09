@@ -95,6 +95,7 @@ export interface DBVitePluginAPI {
   deploymentEnv: DeploymentEnvContribution
   getConfig: () => ResolvedDBViteConfig | undefined
   getDefaultDatabaseName: () => string | undefined
+  getOptions: () => DatabaseOptions | undefined
   /** Root that Database Definitions are discovered from, after `database.projectRoot`. */
   getProjectRoot: () => string
   isEnabled: () => boolean
@@ -559,6 +560,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         const resolution = resolveDefaultDatabase(runtimeConfig?.databaseNames ?? [])
         return resolution.status === "resolved" ? resolution.name : undefined
       },
+      getOptions: resolvedOptions,
       getProjectRoot: databaseRoot,
       isEnabled: () => resolvedOptions() !== false,
       refresh: () => refreshRuntimeConfig(),

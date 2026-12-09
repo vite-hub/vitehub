@@ -844,6 +844,17 @@ export function discoverDatabaseDefinitions(rootDir: string, options: DatabaseDi
   return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, rootDir, postgres)]
 }
 
+export interface AppDatabaseDiscoveryOptions extends Omit<DatabaseDiscoveryOptions, "options"> {
+  database: DatabaseBuildOptions | undefined
+}
+
+export type AppDatabase = DiscoveredDatabaseDefinition & { dialect: DatabaseDialect }
+
+export function discoverAppDatabases(rootDir: string, { database, ...discovery }: AppDatabaseDiscoveryOptions): Map<string, AppDatabase> {
+  const definitions = discoverDatabaseDefinitions(rootDir, { ...discovery, options: database })
+  return new Map(definitions.map(definition => [definition.name, { ...definition, dialect: readDatabaseDefinitionDialect(definition.handler) }]))
+}
+
 function discoverAppDatabaseDefinitions(rootDir: string, options: DatabaseDiscoveryOptions): DiscoveredDatabaseDefinition[] {
   const serverDirs = options.serverDirs ?? [resolve(rootDir, "server")]
   const found = [

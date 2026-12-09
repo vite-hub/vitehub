@@ -192,12 +192,11 @@ function journalDurabilityInput(setting: AgentInvocationsDefault | undefined, st
  */
 export async function agentInvocationsDatabaseContributions(context: DatabaseContributionContext, setting: AgentInvocationsDefault | undefined, host?: string): Promise<DatabaseContributionEntry[]> {
   const database = (typeof setting === "object" && "store" in setting && setting.store === "database" ? setting.database : undefined) ?? "default"
-  const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = requireOptionalOwner(ownerModules.databaseConfig, "database")
+  const { discoverAppDatabases } = requireOptionalOwner(ownerModules.databaseConfig, "database")
   const { collectDatabaseContributions } = requireOptionalOwner(ownerModules.databaseVite, "database")
   const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== agentInvocationsPluginName)
   const contributions = await collectDatabaseContributions(plugins, { ...context, plugins })
-  const target = discoverDatabaseDefinitions(context.rootDir, { contributions, options: context.database, serverDirs: context.serverDirs?.slice() }).find(definition => definition.name === database)
-  if (!target || readDatabaseDefinitionDialect(target.handler) !== "postgresql") return []
+  if (discoverAppDatabases(context.rootDir, { contributions, database: context.database, serverDirs: context.serverDirs?.slice() }).get(database)?.dialect !== "postgresql") return []
   const entries: DatabaseContributionEntry[] = [{
     name: "agent-invocations",
     database,
