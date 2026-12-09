@@ -567,13 +567,15 @@ it("does not inspect unrelated root-mounted inline Sources when listing a direct
   await materializeWorkspaceSources(definition, store)
   await store.writeFile("portal/index.ts", { path: "portal/index.ts", content: "export {}" })
   const stat = vi.spyOn(store, "stat")
+  const list = vi.spyOn(store, "list")
   const view = createWorkspaceSourceView(definition, store, { reuseStartupSnapshots: true })
 
   expect((await view.list("portal", { recursive: true })).map(({ path }) => path)).toEqual(["portal/index.ts"])
   expect(stat.mock.calls.map(([path]) => path)).not.toContain(skillPath)
+  expect(list.mock.calls.map(([path]) => path)).toEqual(["portal"])
 
   expect((await view.list(".agents/skills/coding", { recursive: true })).map(({ path }) => path)).toEqual([skillPath])
-  expect(stat.mock.calls.map(([path]) => path)).toContain(skillPath)
+  expect(list.mock.calls.map(([path]) => path)).toEqual(["portal", ".agents/skills/coding", ".agents/skills/coding"])
 })
 
 it.each([false, true])("reconciles moved inline Source paths and preserves user edits=%s", async (edited) => {

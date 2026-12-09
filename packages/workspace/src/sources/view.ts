@@ -22,9 +22,9 @@ import {
   readResolvedSourceFile,
   searchMaterializedStore,
   statVirtualSourcePath,
-  type SourceSnapshotScope,
 } from "./materialization.ts"
 import { resolveWorkspacePath } from "./resolver.ts"
+import type { SourceSnapshotScope } from "./snapshot-scope.ts"
 import { readWorkspaceSourceSyncState, sourceSyncMetaKey } from "./sync-state.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
@@ -351,12 +351,12 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     const source = sources.find(item => item.key === sourceKey)
     if (!source) return
     if (source.materialize === "startup" && completedSources.has(sourceKey)) {
-      if (await hasCurrentSourceSnapshot(store, definition.name, source, options.reuseStartupSnapshots, options.reuseStartupSnapshots ? sources : undefined, path)) return
+      if (await hasCurrentSourceSnapshot(store, definition.name, source, options.reuseStartupSnapshots, options.reuseStartupSnapshots ? sources : undefined, path)) return !!options.reuseStartupSnapshots
       completedSources.delete(sourceKey)
     }
     if (source.materialize === "startup" && options.reuseStartupSnapshots && await hasCurrentSourceSnapshot(store, definition.name, source, true, sources, path)) {
       reusedStartupSources.add(sourceKey)
-      return
+      return true
     }
     let pending = prepareBySource.get(sourceKey)
     if (!pending) {
@@ -366,7 +366,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       })
       prepareBySource.set(sourceKey, pending)
     }
-    await pending
+    return await pending
   }
 
   async function ensurePreparedSources(items = sources) {
@@ -551,8 +551,8 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     if (!isDescriptorPath(normalized)) {
       for (const source of await getLazySourcesForPath(normalized)) {
         if (source.materialize !== "startup" || isExcludedWorkspacePath(source.mountPath, options.exclude)) continue
-        await ensurePrepared(source.key, { directory: normalized })
-        if (!usesLiveProvider(source)) await ensureMaterialized(source.key, true, { directory: normalized })
+        const verified = await ensurePrepared(source.key, { directory: normalized, recursive: options.recursive })
+        if (!usesLiveProvider(source) && (!verified || pendingBySource.has(source.key))) await ensureMaterialized(source.key, true, { directory: normalized, recursive: options.recursive })
       }
     }
     const storeEntries = isDescriptorPath(normalized) ? [] : await readStore().list(path, options)
@@ -566,7 +566,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
 
     for (const source of await getLazySourcesForPath(path)) {
       if (isExcludedWorkspacePath(source.mountPath, options.exclude)) continue
-      await ensurePrepared(source.key)
+      if (source.materialize !== "startup") await ensurePrepared(source.key)
       if (usesLiveProvider(source)) {
         await pruneLiveSourceStoreEntries(result, source)
         continue
