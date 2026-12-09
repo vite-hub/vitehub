@@ -1,11 +1,13 @@
 {
   "10": {
     "responseOverListen": 2.8,
+    "listen": 2100,
     "response": 6000,
     "rediscover": 25
   },
   "100": {
     "responseOverListen": 2.8,
+    "listen": 2100,
     "response": 6000,
     "rediscover": 30
   }

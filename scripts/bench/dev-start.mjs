@@ -19,23 +19,28 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
 and counts the Definition files that the process read and parsed in each phase.
 
 --budget file compares the medians of each size with the limits in file, such as scripts/bench/dev-start.budget.json,
-prints a table, and exits 1 when a value is above its limit or a size has none. The limits are the response/listen ratio,
-which does not depend on the speed of the machine, and ms ceilings for response and rediscover.
+prints a table, and exits 1 when a value is above its limit or a size has none. The limits are the median of the
+per-run response/listen ratios and ms ceilings for listen, response, and rediscover.
 
 --config-file moves the ViteHub options from vite.config.ts to vitehub.config.ts.`
 
 /**
- * @typedef {{ definitions: number, listen: { median: number }, response: { median: number }, rediscover: { median: number } }} Result
+ * @typedef {{ definitions: number, listen: { median: number }, response: { median: number }, rediscover: { median: number }, samples: { listenMs: number, responseMs: number }[] }} Result
  * @typedef {{ definitions: number, metric: string, value: number, limit?: number, unit: string, ok: boolean, raw: string }} BudgetRow
  */
 
 const round = value => Math.round(value * 100) / 100
 
+/** @param {Result["samples"]} samples */
+function medianResponseOverListen(samples) {
+  const ratios = samples.map(({ listenMs, responseMs }) => responseMs / listenMs).sort((left, right) => left - right)
+  const middle = Math.floor(ratios.length / 2)
+  return ratios.length % 2 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2
+}
+
 /**
- * The response time of a runner is about 2.4 times its listen time, whatever the speed of the runner, so the
- * limit on response/listen holds on a fast and on a slow runner. The ms limits are ceilings far above runner noise.
  * @param {Result[]} results
- * @param {Record<string, { responseOverListen?: number, response?: number, rediscover?: number }>} budget
+ * @param {Record<string, { responseOverListen?: number, listen?: number, response?: number, rediscover?: number }>} budget
  * @returns {BudgetRow[]}
  */
 export function checkBudget(results, budget) {
@@ -43,9 +48,10 @@ export function checkBudget(results, budget) {
   return results.flatMap((result) => {
     const limits = budget[result.definitions]
     const { listen, rediscover, response } = result
-    const raw = `response ${response.median} ms, listen ${listen.median} ms`
+    const raw = `response ${response.median} ms, listen ${listen.median} ms (medians)`
     return [
-      check(result.definitions, "response/listen", round(response.median / listen.median), limits?.responseOverListen, "", raw),
+      check(result.definitions, "response/listen", medianResponseOverListen(result.samples), limits?.responseOverListen, "", raw),
+      check(result.definitions, "listen", listen.median, limits?.listen, " ms", raw),
       check(result.definitions, "response", response.median, limits?.response, " ms", raw),
       check(result.definitions, "rediscover", rediscover.median, limits?.rediscover, " ms", `rediscover ${rediscover.median} ms`),
     ]
@@ -55,11 +61,12 @@ export function checkBudget(results, budget) {
 /** @param {BudgetRow[]} rows */
 export function formatBudget(rows) {
   const lines = rows.map((row) => {
-    const result = row.ok ? "ok" : typeof row.limit === "number" ? `over by ${round(row.value - row.limit)}${row.unit}` : "no budget"
+    const over = typeof row.limit === "number" ? row.value - row.limit : undefined
+    const result = row.ok ? "ok" : over === undefined ? "no budget" : `over by ${over < 0.01 ? "<0.01" : round(over)}${row.unit}`
     return [
       String(row.definitions).padStart(11),
       row.metric.padEnd(15),
-      `${row.value}${row.unit}`.padStart(10),
+      `${round(row.value)}${row.unit}`.padStart(10),
       (typeof row.limit === "number" ? `${row.limit}${row.unit}` : "none").padStart(10),
       result.padEnd(14),
       row.raw,
