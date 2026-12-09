@@ -82,7 +82,7 @@ Call `content.preview.run(event, callback)` yourself only for requests outside N
 
 ## Preview frames
 
-A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The Content page preview of the Console that the app served used it, and is removed. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
+A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The side preview in the Content page of the Console uses it when the Console runs on your app or on the same origin. A Console for an app on another origin does not show it. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
 
 ```ts [server/content.ts] fragment
 posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),

@@ -3,6 +3,7 @@ import type { Duration } from "@vite-hub/runtime"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
+import { blockedBrowserUrl, guardPublicNetwork } from "./network-guard.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
 import { fitsKitesurfViewport, KITESURF_MAX_SIDE, KITESURF_MIN_SIDE } from "./kitesurf.ts"
@@ -261,7 +262,11 @@ class CDPBrowserLocator implements BrowserLocator {
 /** Controls the page target that the connection names, else the first page target of the browser, or a new one. */
 export async function attachCDPPage(client: CDPClient, options: BrowserPageOptions = {}): Promise<AttachedPage> {
   const kitesurf = client.engine === "kitesurf"
+  const { network } = options
   if (kitesurf && options.viewport) assertKitesurfViewport(options.viewport)
+  if (kitesurf && network === "public") {
+    throw browserErrorDiagnostics.BROWSER_NETWORK_UNSUPPORTED({ reason: "Kitesurf cannot intercept the requests of a page, so it cannot enforce `network: \"public\"`." })
+  }
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
@@ -298,12 +303,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     pageFailure ??= error
   }
   let crashFailure: Error | undefined
-  const crashed = new AbortController()
+  const pageStopped = new AbortController()
   const crashPage = (reason?: string) => {
     if (crashFailure) return crashFailure
     crashFailure = browserErrorDiagnostics.BROWSER_PAGE_CRASHED({ engine: kitesurf ? "kitesurf" : "chromium", reason })
-    pageFailure = crashFailure
-    crashed.abort(crashFailure)
+    invalidatePage(crashFailure)
+    pageStopped.abort(crashFailure)
     return crashFailure
   }
   const checkCommand = async <TResponse extends EvaluateResponse & { errorText?: string }>(method: string, sendCommand: () => Promise<TResponse>): Promise<TResponse> => {
@@ -355,7 +360,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       )
     })
   }
-  const send = <TResult>(method: string, params?: object) => sendWithSignal<TResult>(crashed.signal, method, params)
+  const send = <TResult>(method: string, params?: object) => sendWithSignal<TResult>(pageStopped.signal, method, params)
   await setup(send("Page.enable"), "enable the browser page")
   await setup(send("Page.setLifecycleEventsEnabled", { enabled: true }), "enable browser page lifecycle events")
   const frameTree = await setup(
@@ -374,6 +379,19 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   }
   if (options.userAgent) {
     await setup(send("Emulation.setUserAgentOverride", { userAgent: options.userAgent }), "set the browser page user agent")
+  }
+  let lastBlocked: { reason: string, url: string } | undefined
+  if (network === "public") {
+    await setup(guardPublicNetwork(client, sessionId, (url, reason) => {
+      lastBlocked = { reason, url }
+    }, (targetType) => {
+      const error = browserErrorDiagnostics.BROWSER_NETWORK_UNSUPPORTED({
+        reason: `The browser could not enforce \`network: "public"\` on a child target of type ${JSON.stringify(targetType)}. The Browser Page cannot run more steps.`,
+      })
+      invalidatePage(error)
+      pageStopped.abort(error)
+    }), "intercept the requests of the browser page")
+    assertPageUsable()
   }
 
   client.on("Inspector.targetCrashed", (_params, eventSessionId) => {
@@ -468,7 +486,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       assertPageUsable()
       if (clickFailure) throw clickFailure
       started = true
-      await runClick(locator, AbortSignal.any([controller.signal, crashed.signal]))
+      await runClick(locator, AbortSignal.any([controller.signal, pageStopped.signal]))
     })
     pageQueue = barrier.catch(() => {})
     return withBrowserTimeout(
@@ -625,17 +643,23 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     async goto(url, options = {}) {
       assertPageUsable()
       const timeoutMs = timeoutOf(options)
+      const { waitUntil = "load" } = options
+      if (waitUntil !== "load" && waitUntil !== "networkidle") {
+        throw browserErrorDiagnostics.BROWSER_GOTO_OPTIONS_INVALID({ reason: `\`waitUntil\` must be "load" or "networkidle", not ${JSON.stringify(waitUntil)}.` })
+      }
+      const lifecycleEvents = waitUntil === "networkidle" ? ["load", "networkIdle"] : ["load"]
       const operation = `navigate to ${JSON.stringify(url)}`
       let expired = false
       let started = false
       const controller = new AbortController()
-      const signal = AbortSignal.any([controller.signal, crashed.signal])
+      const signal = AbortSignal.any([controller.signal, pageStopped.signal])
       const barrier = pageQueue.then(async () => {
         if (expired) return
         assertPageUsable()
         started = true
         let navigationLoaderId: string | undefined
-        const loadedLoaderIds = new Set<string>()
+        const seen = new Map<string, Set<string>>()
+        const reached = (loaderId: string) => lifecycleEvents.every(name => seen.get(loaderId)?.has(name))
         let resolveLoad = () => {}
         let rejectLoad: ((error: unknown) => void) | undefined
         let waitingForLoad = false
@@ -648,18 +672,25 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
         }
         const stopLoad = client.on("Page.lifecycleEvent", (params, eventSessionId) => {
           const event = params as { loaderId?: unknown, name?: unknown }
-          if (eventSessionId !== sessionId || event.name !== "load" || typeof event.loaderId !== "string") return
-          loadedLoaderIds.add(event.loaderId)
-          if (event.loaderId === navigationLoaderId) resolveLoad()
+          if (eventSessionId !== sessionId || typeof event.name !== "string" || !lifecycleEvents.includes(event.name) || typeof event.loaderId !== "string") return
+          const names = seen.get(event.loaderId) ?? new Set()
+          seen.set(event.loaderId, names.add(event.name))
+          if (event.loaderId === navigationLoaderId && reached(event.loaderId)) resolveLoad()
         })
         signal.addEventListener("abort", abortLoad, { once: true })
         try {
+          if (network === "public") {
+            const reason = await blockedBrowserUrl(url)
+            if (reason) throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED({ reason, url })
+            lastBlocked = undefined
+          }
           const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(signal, "Page.navigate", { url })
           if (navigation.errorText) {
+            if (lastBlocked && navigation.errorText === "net::ERR_BLOCKED_BY_CLIENT") throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId
-          if (navigationLoaderId && !loadedLoaderIds.has(navigationLoaderId)) {
+          if (navigationLoaderId && !reached(navigationLoaderId)) {
             if (signal.aborted) throw signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
             waitingForLoad = true
             try {
