@@ -25,6 +25,7 @@ import {
   warnUntypedFields,
 } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { prepareDocumentSave } from "./frontmatter.ts"
 import { contentKV } from "./kv.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { isContentSeoField } from "./seo.ts"
@@ -32,7 +33,7 @@ import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
 import { mergeContentDocument } from "./merge.ts"
 import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./sessions.ts"
 import { publishBranchPrefix } from "./source-access.ts"
-import { canReadRenameRevision, lineageAt, pendingRenames, predecessor, revisionDocuments, revisionEntry } from "./renames.ts"
+import { canReadRenameRevision, lineageAt, markPublishedRenames, pendingRenames, predecessor, revisionDocuments, revisionEntry } from "./renames.ts"
 
 import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
@@ -181,6 +182,8 @@ export interface ContentReadOptions {
   ref?: ContentRef
   /** Read from one history revision instead of a ref head, for example one returned by `revisions()`. */
   revision?: string
+  /** Restrict which document ids a historical read may follow across renames. */
+  canReadDocument?: ContentRevisionsOptions["canReadDocument"]
   /**
    * The locale to read in a collection with `locales`. Defaults to the source locale. `get()` returns the source locale
    * version with `fallback: true` when the locale has no translation; `raw()` returns null.
@@ -365,6 +368,8 @@ export interface ContentPublishOptions<TCollection extends string = string> {
    * `WORKSPACE_CONFLICT` instead of being published. Confirm and approve flows must publish this way.
    */
   expect?: readonly ContentPublishExpectation[]
+  /** Refuse to publish either side of a pending rename without the other in the same locale. */
+  requireRenamePairs?: boolean
   /** Expected `published` head revision id, or null before the first publish. A different head throws `WORKSPACE_CONFLICT`. */
   ifHead?: string | null
   message?: string
@@ -1660,7 +1665,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (target?.path === path) return await withLocales(await frameDraft(target, true), (await refState("draft")).opened)
       const opened = await openFor("get", options)
       if (!opened) return null
-      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale)
+      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale, options.canReadDocument)
       if (historical === undefined) return null
       if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale), opened)
       if (locale === sourceLocale) return null
@@ -1719,7 +1724,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       pathFor(id, locale)
       const opened = await openFor("raw", options)
       if (!opened) return null
-      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale)
+      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale, options.canReadDocument)
       if (historical === undefined) return null
       const path = pathFor(historical, locale)
       const digest = opened.files.get(path)
@@ -1868,9 +1873,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           if (derivedFrom) frontmatter.derivedFrom = derivedFrom
         }
       }
-      const validated = await validateFields(definition.fields, frontmatter)
-      const text = renderDocumentFile(orderFrontmatter(frontmatter, fieldNames), body, format)
-      const stored = parseDocumentFile(text, format)
+      const previous = format === "markdown" ? (await raw(id, { ref: "draft", ...localeKey(locale) }))?.text : undefined
+      const { text, validated, stored } = await prepareDocumentSave(definition.fields, fieldNames, frontmatter, body, format, previous)
       if ("issues" in stored) throw contentInvalid(name, id, path, stored.issues)
       const derivedFrom = derivedFromOf(stored.frontmatter)
       const lineage = derivedFrom ? { derivedFrom } : {}
@@ -2106,9 +2110,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
     else {
       const components = (definition.kind === "documents" ? definition.components : undefined) ?? {}
-      const singularLabel = definition.kind === "documents" ? definition.singularLabel : undefined
-      const defaultSort = definition.kind === "documents" ? definition.sort : undefined
-      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(defaultSort ? { sort: defaultSort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, restore, status }
+      const { singularLabel, sort } = definition.kind === "documents" ? definition : {}
+      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(sort ? { sort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, restore, status }
     }
 
     let warnedUrl = false
@@ -2336,18 +2339,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       if (invalid.length) throw contentInvalidDocuments("publish", invalid)
       if (!documents.length) return { revision: null, documents: [] }
-      for (const collection of new Set(documents.map(document => document.collection))) {
-        const group = documents.filter(document => document.collection === collection)
-        for (const locale of new Set(group.map(document => document.locale))) {
-          const localized = group.filter(document => document.locale === locale)
-          const ids = (change: ContentPublishedDocument["change"]) => localized.filter(document => document.change === change).map(document => document.id)
-          const renamed = await draftRenames(collection, locale, ids("add"), new Set(ids("delete")))
-          for (const document of localized) {
-            const from = document.change === "add" ? renamed.get(document.id) : undefined
-            if (from !== undefined) document.renamedFrom = from
-          }
-        }
-      }
+      await markPublishedRenames(documents, (collection, locale, added, deleted) => {
+        if (!publishOptions.requireRenamePairs) return draftRenames(collection, locale, [...added], deleted)
+        const runtime = requireCollection(collection)
+        const draftEntries = runtime.entries(draft.files, locale)
+        const publishedEntries = published ? runtime.entries(published.files, locale) : new Map<string, CollectionEntry>()
+        return draftRenames(collection, locale, [...draftEntries.keys()].filter(id => !publishedEntries.has(id)), new Set([...publishedEntries.keys()].filter(id => !draftEntries.has(id))))
+      })
       const commitMessage = publishOptions.message ?? `Publish ${documents.length} Content document${documents.length === 1 ? "" : "s"}`
       const commitMetadata = writeMetadata(publishOptions.metadata, {
         action: "publish",

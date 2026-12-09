@@ -103,7 +103,7 @@ it("stops a packed Agent webhook queue through Nitro 3 Node shutdown and resumes
       `
 import { appendFile, readFile } from "node:fs/promises"
 import { defineAgent } from "@vite-hub/agent"
-import { github } from "@vite-hub/agent/channels"
+import { github } from "@vite-hub/channels/adapters"
 
 export default defineAgent({
   channels: {

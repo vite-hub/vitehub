@@ -22,7 +22,7 @@ import type { AgentInvocationReference, AgentRunMetadata, AgentRuntimeConfig, Ag
 import type { RuntimeDiagnosticError, TraceEvent, TraceEventContentPolicy, TraceEventLog, TraceEventLogEntry, TraceEventPayload } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
-import { isWebhookQueueStop } from "./internal/webhook-queue.ts"
+import { isWebhookQueueStop } from "@vite-hub/channels/server/internal"
 
 const bindAgentInvocationsSymbol = Symbol.for("vitehub.bindAgentInvocations")
 const recoverInterruptedAgentInvocationsSymbol = Symbol.for("vitehub.recoverInterruptedAgentInvocations")

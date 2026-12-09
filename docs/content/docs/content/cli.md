@@ -1,6 +1,6 @@
 ---
 title: Content CLI
-description: List, read, infer, import, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues and pinned digests.
+description: List, read, edit, rename, delete, restore, publish, and schedule Content documents with pinned digests. Infer collection fields and import drafts from files.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square

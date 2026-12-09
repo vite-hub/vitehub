@@ -96,6 +96,12 @@ export const db = deferred(() => getRuntimeDatabases().databases.default.db, tru
 // SAFETY: the generated registry gives the schema type of the default database.
 export const schema = deferred(() => virtualSchema) as DefaultDatabaseEntry["schema"]
 
+/**
+ * The `tx` of `db.transaction()` on a Database, by name: `DatabaseTransaction` for the default Database, or
+ * `DatabaseTransaction<"analytics">`. On Postgres it has `tx.$query()`.
+ */
+export type DatabaseTransaction<Name extends keyof RuntimeDatabaseLookup = "default"> = Parameters<Parameters<RuntimeDatabaseLookup[Name]["db"]["transaction"]>[0]>[0]
+
 type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
 
 type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
@@ -103,13 +109,14 @@ type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
   : true extends IsUnion<keyof RuntimeDatabaseRegistry> ? never : keyof RuntimeDatabaseRegistry
 
 type SeedDatabase<TDatabase> = TDatabase extends { readonly $client: unknown }
-  ? Omit<TDatabase, "$client"> & { readonly $client: unknown }
+  ? Omit<TDatabase, "$client" | "$query"> & { readonly $client: unknown }
   : TDatabase
 
 /**
  * The default export of a seed file, which `vitehub seed` runs. Name the database for its tables:
  * `export default (async ({ db, schema }) => { ... }) satisfies DatabaseSeed<"analytics">`.
  * A Postgres seed's raw client is `unknown` because the seed target, not the server driver, selects it.
+ * `db.$query()` is only on the server database. Use `db.execute()` in a Postgres seed.
  */
 export type DatabaseSeed<Name extends keyof RuntimeDatabaseLookup = "default"> = (
   context: { db: SeedDatabase<RuntimeDatabaseLookup[Name]["db"]>, schema: RuntimeDatabaseLookup[Name]["schema"] },
@@ -152,7 +159,7 @@ export const agentDb = createAgentDatabase(databases)
  * The connection URL of the Postgres Database `name`, as its client resolves it outside a request: the Hyperdrive
  * binding, then `connection.url`. It is `undefined` for a Database that is not Postgres, and for a Postgres Database
  * that connects through PG* environment variables. It throws `DATABASE_MISSING_CONNECTION` when a Postgres Database
- * has none of these. Use it in a package that opens its own Postgres client, so that it uses the same database.
+ * has none of these, and `DATABASE_CONNECTION_URL_ON_PGLITE` when the Database runs on PGlite, as in app tests. Use it in a package that opens its own Postgres client, so that it uses the same database.
  */
 export function getPostgresConnectionUrl(name = "default"): string | undefined {
   return readPostgresConnectionUrl(databases, name)

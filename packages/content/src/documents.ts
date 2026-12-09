@@ -887,7 +887,7 @@ export interface ParsedDocumentFile {
   body: string
 }
 
-const yamlOptions = { lineWidth: 0 } as const
+export const yamlOptions = { lineWidth: 0 } as const
 
 function yamlIssue(cause: unknown, what: string): ContentFieldIssue {
   return { message: `${what} is not valid YAML: ${cause instanceof Error ? cause.message.split("\n")[0] : String(cause)}`, path: [] }
