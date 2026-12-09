@@ -9,12 +9,12 @@ import { gmailDefaultBodyLimit, gmailSettings, normalizeGmailLabelSettings, type
 /** Options of `gmail()` that another package adds, such as `prompt` and `instructions` from `vite-hub/agent`. */
 export interface GmailAdapterExtensionOptions {}
 
-/** The Channel type of `gmail()` that another package adds, such as the Agent Channel from `vite-hub/agent`. */
+/** The Channel type of `gmail()` that another package adds, such as the typed `message` from `vite-hub/agent`. */
 export interface GmailAdapterDefinitions {}
 
 export type GmailAdapterDefinition = GmailAdapterDefinitions extends { definition: infer TDefinition } ? TDefinition : { readonly kind: "gmail" }
 
-/** The value that `gmail()` returns. */
+/** The value that `gmail()` returns. An Agent that lists it turns it into an Agent Channel with history and triggers. */
 export type GmailChannelAdapter = GmailAdapterDefinition & { readonly channelCapabilities: ChannelCapabilities }
 
 export interface GmailChannelOptions extends GmailAdapterExtensionOptions {

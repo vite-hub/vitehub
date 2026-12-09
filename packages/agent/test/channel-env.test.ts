@@ -1367,6 +1367,7 @@ it.each(["gitlab", "forgejo"] as const)("discovers and reads the shared %s Chann
 describe("Gmail Channel Env", () => {
   it.each([
     ["a Gmail Channel shared from the Agent file", `import { defineAgent } from "vite-hub/agent"\nimport { gmail } from "vite-hub/channels/adapters"\nexport const inbox = gmail({ dryRun: true })\nexport default defineAgent({ channels: { gmail: inbox } })`],
+    ["a Gmail Channel from the scoped adapter entry", `import { defineAgent } from "vite-hub/agent"\nimport { gmail } from "@vite-hub/channels/adapters"\nexport default defineAgent({ channels: { gmail: gmail() } })`],
     ["an Agent that extends the labeller preset", `import { defineAgent } from "vite-hub/agent"\nimport { labeller } from /* presets */ "vite-hub/presets/labeller"\nexport default defineAgent({ extends: labeller, options: { labels: {} } })`],
     ["an Agent that extends the scoped labeller preset", `import { defineAgent } from "vite-hub/agent"\nimport { labeller as base } from "@vite-hub/presets/labeller"\nexport default defineAgent({ extends: base })`],
   ])("declares the optional Gmail keys for %s", async (_name, source) => {
