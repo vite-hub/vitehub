@@ -196,7 +196,7 @@ export async function agentInvocationsDatabaseContributions(context: DatabaseCon
   const { collectDatabaseContributions } = requireOptionalOwner(ownerModules.databaseVite, "database")
   const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== agentInvocationsPluginName)
   const contributions = await collectDatabaseContributions(plugins, { ...context, plugins })
-  const target = discoverDatabaseDefinitions(context.rootDir, { contributions, serverDirs: context.serverDirs?.slice() }).find(definition => definition.name === database)
+  const target = discoverDatabaseDefinitions(context.rootDir, { contributions, options: context.database, serverDirs: context.serverDirs?.slice() }).find(definition => definition.name === database)
   if (!target || readDatabaseDefinitionDialect(target.handler) !== "postgresql") return []
   const entries: DatabaseContributionEntry[] = [{
     name: "agent-invocations",
