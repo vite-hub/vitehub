@@ -30,6 +30,7 @@ import { getChatChannelDefaults } from "@vite-hub/channels/server/internal"
 import { parseDuration } from "@vite-hub/runtime"
 
 import { assertWebhookRegistrationNames, channelAdapter, type AgentChannelOptions } from "./channels/channel-adapter.ts"
+import { agentGmailChannel } from "./channels/gmail.ts"
 import { customTitleEffectChannels } from "./channels/message-delivery.ts"
 export { channelHasCustomTitleEffect, messageChannelSupportsTitleEffect } from "./channels/message-delivery.ts"
 export { channelAdapter, defineChannelTrigger } from "./channels/channel-adapter.ts"
@@ -70,10 +71,9 @@ export type {
   PullRequestTrigger,
 } from "./channels/github-options.ts"
 export { forgejo, github, gitlab } from "./channels/forge-channels.ts"
-export { gmail, gmailChannelStatus, gmailClient, pollGmailChannel, syncGmailChannel } from "./channels/gmail.ts"
+export { agentGmailChannel, gmailChannelStatus, gmailClient, pollGmailChannel, syncGmailChannel } from "./channels/gmail.ts"
 export type {
   GmailChannel,
-  GmailChannelOptions,
   GmailChannelStatusOptions,
   GmailClientOptions,
   GmailMessageMethods,
@@ -90,17 +90,6 @@ export {
   rewriteDeliveryArtifactMarkdown,
 } from "./delivery-artifacts.ts"
 export type { AgentChannelRetryingMessage, AgentChannelSkippedMessage, AgentChannelStatus } from "./internal/channel-status.ts"
-export { createGmailOAuthClient, gmailEnvNames, gmailLabelPalette } from "./internal/gmail-channel.ts"
-export type {
-  GmailClient,
-  GmailLabelColor,
-  GmailLabelSettings,
-  GmailMessage,
-  GmailModifyInput,
-  GmailOAuthCredentials,
-  GmailRequest,
-  GmailSettings,
-} from "./internal/gmail-channel.ts"
 export type {
   AgentDeliveryArtifactPublisher,
   AgentDeliveryArtifactPublishInput,
@@ -294,8 +283,8 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
  */
 export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeConfig>(definition: ChannelDefinition): AgentChannelDefinition<TRuntimeConfig> {
   const { adapter, on = {}, ...extensions } = definition
-  // SAFETY: agentChatChannel() builds chat Channels that read no runtime config, so they fit every TRuntimeConfig.
-  const chatChannel = agentChatChannel(adapter) as AgentChannelDefinition<TRuntimeConfig> | undefined
+  // SAFETY: Adapter factories build Agent Channels for the default runtime config, and the definition fixes the caller runtime config.
+  const chatChannel = (agentChatChannel(adapter) ?? agentGmailChannel(adapter)) as AgentChannelDefinition<TRuntimeConfig> | undefined
   const handlers: Record<string, ChannelHandler> = {}
   const triggers: Record<string, AgentChannelTriggerDefinition<TRuntimeConfig, any, any>> = {}
   for (const [name, target] of Object.entries(on)) {
@@ -340,7 +329,7 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
 
 /** Turns `defineAgent({ channels })` values into Agent Channels. A value that is already one stays. */
 export function normalizeAgentChannelInput<TRuntimeConfig extends AgentRuntimeConfig>(value: unknown): unknown {
-  return isChannelDefinitionValue(value) ? agentChannelFromDefinition<TRuntimeConfig>(value) : agentChatChannel(value) ?? value
+  return isChannelDefinitionValue(value) ? agentChannelFromDefinition<TRuntimeConfig>(value) : agentChatChannel(value) ?? agentGmailChannel(value) ?? value
 }
 
 export function webChat<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TBody extends AgentChannelChatRouteBody = AgentChannelChatRouteBody, TAuth = unknown, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: AgentWebChatChannelOptions<TRuntimeConfig, TBody, TAuth, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): AgentChannelDefinitionOf<TRuntimeConfig, "web-chat", TData, TMethods>

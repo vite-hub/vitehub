@@ -78,4 +78,11 @@ export const channelsRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "agent/channels", name: "TelegramChannelOptions", fix: "Import the type from `vite-hub/channels/adapters`.", importOnly: true },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0373", to: ["CHANNEL_TELEGRAM_WEBHOOK_OPTIONS_CONFLICT"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0374", to: ["CHANNEL_TELEGRAM_BOT_TOKEN_MISSING"] },
+  ...["gmail", "createGmailOAuthClient", "gmailEnvNames", "gmailLabelPalette"].map((name): RenameRow => ({ kind: "removed-export", module: "agent/channels", name, fix: `Import \`${name}\` from \`vite-hub/channels/adapters\`.`, importOnly: true })),
+  ...["GmailChannelOptions", "GmailClient", "GmailLabelColor", "GmailLabelSettings", "GmailMessage", "GmailModifyInput", "GmailOAuthCredentials", "GmailRequest", "GmailSettings"]
+    .map((name): RenameRow => ({ kind: "removed-export", module: "agent/channels", name, fix: "Import the type from `vite-hub/channels/adapters`.", importOnly: true })),
+  ...(["CERTIFICATES_FAILED", "CONNECTION_FAILED", "LABEL_MISSING", "OAUTH_REFRESH_FAILED", "OPTIONS_INVALID", "REQUEST_FAILED"] as const)
+    .map((code): RenameRow => ({ kind: "renamed-error-code", module: "channels", from: `AGENT_GMAIL_${code}`, to: [`CHANNEL_GMAIL_${code}`] })),
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0937", to: ["CHANNEL_GMAIL_CREDENTIALS_MISSING"] },
+  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0938", to: ["CHANNEL_GMAIL_RESPONSE_INVALID", "AGENT_R0938"] },
 ]

@@ -1,13 +1,12 @@
 /*
- * The Gmail Channel and its server helpers.
- * Owns: `gmail()`, `syncGmailChannel()`, `pollGmailChannel()`, `gmailChannelStatus()`, and `gmailClient()`, plus the
- * Server Env read of the Gmail settings.
+ * The Agent side of the Gmail Channel and its server helpers.
+ * Owns: `agentGmailChannel()`, `syncGmailChannel()`, `pollGmailChannel()`, `gmailChannelStatus()`, and `gmailClient()`.
  * Invariants: push and poll share the history cursor, the mailbox lock, and the Invocation IDs, so both can run together.
  * A push syncs for at most `gmailPushSyncBudgetMs`, then saves a checkpoint and answers 503.
- * Does not: hold the Gmail API client. `../internal/gmail-channel.ts` does that.
+ * Does not: hold the Gmail API client or check the options. `gmail()` in `@vite-hub/channels/adapters` does that.
  */
 import { invariant } from "@vite-hub/internal/invariant"
-import { getActiveCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createExecutionContext, createRuntimeContext } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { useAgentConnectionClient } from "../capabilities/connection.ts"
@@ -22,33 +21,31 @@ import { getChannelSyncDefinition, withChannelSyncDefinition } from "@vite-hub/c
 import { defineMessageChannelInstructions } from "../internal/channels.ts"
 import { agentEnvIdentity } from "../internal/env-identity.ts"
 import {
-  clearGmailSkippedMessages,
   createGmailChannelSyncProvider,
   createGmailConnectionClient,
+  getGmailChannelConfig,
   getGmailMessage,
   getGmailThread,
   gmailClientFromSettings,
-  gmailConnectionHistory,
-  gmailDefaultBodyLimit,
-  gmailHistoryCollection,
   gmailMailboxAddress,
   gmailMailboxHistoryId,
   gmailMailboxProfile,
-  gmailMessagePrompt,
   gmailMessageSchema,
-  gmailSettings,
-  isGmailNotificationCovered,
   modifyGmailMessage,
-  normalizeGmailLabelSettings,
-  readGmailChannelStatus,
   readGmailPush,
-  syncGmailMailbox,
+  readGmailSettings,
   trashGmailMessage,
-  type GmailClient,
-  type GmailLabelSettings,
-  type GmailMessage,
-  type GmailModifyInput,
-  type GmailSettings,
+  type GmailChannelConfig,
+} from "@vite-hub/channels/server/internal"
+import type { GmailChannelAdapter, GmailClient, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailSettings } from "@vite-hub/channels/adapters"
+import {
+  clearGmailSkippedMessages,
+  gmailConnectionHistory,
+  gmailHistoryCollection,
+  gmailMessagePrompt,
+  isGmailNotificationCovered,
+  readGmailChannelStatus,
+  syncGmailMailbox,
 } from "../internal/gmail-channel.ts"
 import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
@@ -64,74 +61,6 @@ import type {
   AgentRuntimeContext,
 } from "../types.ts"
 import { channelAdapter, defineChannelTrigger } from "./channel-adapter.ts"
-
-function runtimeEnv<TRuntimeConfig extends AgentRuntimeConfig>(
-  name: string,
-  context: AgentCallbackContext<TRuntimeConfig>,
-): unknown {
-  return context.cloudflare?.env?.[name]
-    ?? globalThis.process?.env?.[name]
-}
-
-const serverEnvModuleId = "#vitehub/env/server"
-
-async function serverEnvNamespace(name: string, cloudflareEnv?: Record<string, unknown>): Promise<Record<string, unknown>> {
-  try {
-    // SAFETY: The generated server env module exposes the optional useServerEnv entrypoint.
-    const module = await import(/* @vite-ignore */ /* @vitehub-env */ serverEnvModuleId) as { useServerEnv?: () => unknown }
-    const useServerEnv = module.useServerEnv
-    const env = useServerEnv && (cloudflareEnv ? runWithActiveCloudflareEnv(cloudflareEnv, () => useServerEnv()) : useServerEnv())
-    const namespace = isRuntimeRecord(env) ? env[name] : undefined
-    return isRuntimeRecord(namespace)
-      ? Object.fromEntries(Object.entries(namespace).filter(([, value]) => value !== undefined))
-      : {}
-  }
-  catch {
-    return {}
-  }
-}
-
-export interface GmailChannelOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> {
-  /** Maximum characters of the plain-text body in message data. Defaults to 10000. */
-  bodyLimit?: number
-  capabilities?: AgentChannelDefinition<TRuntimeConfig>["capabilities"]
-  /** Driver that runs the Invocations started by this Channel, instead of the Agent Driver. */
-  driver?: AgentChannelDefinition<TRuntimeConfig>["driver"]
-  /**
-   * Gmail client that replaces the Google OAuth refresh token client,
-   * for example a client that calls Gmail through a credential broker.
-   */
-  client?: GmailClient
-  /**
-   * Name of the Google Connection in `server/connections/` that Gmail requests go through, instead of the OAuth refresh
-   * token in Server Env `gmail`. The Agent that uses the Channel is the actor, so its `access` rule needs
-   * `{ read: true, write: ["fetch"], approve: false }`. The Pub/Sub settings still come from Server Env `gmail`.
-   */
-  connection?: string
-  /** Record message writes for pushed messages in the trace instead of changing Gmail. */
-  dryRun?: boolean
-  /** `fetch` for Google OAuth, certificates, and the Gmail API. Defaults to the global `fetch`. */
-  fetch?: typeof fetch
-  /** Instructions added to Invocations started by this Channel. */
-  instructions?: AgentChannelDefinition<TRuntimeConfig>["instructions"]
-  /**
-   * Hide user labels that `labels` does not declare from Gmail's label list when `vitehub channels sync` applies.
-   * Messages keep the hidden labels, and Gmail search still finds them. Parents of declared nested labels stay visible.
-   */
-  hideUnmanagedLabels?: boolean
-  /**
-   * Labels that the Channel manages. `vitehub channels sync` creates them and sets their color and visibility,
-   * and message methods create a missing one on first use. Colors must come from `gmailLabelPalette`.
-   */
-  labels?: Record<string, GmailLabelSettings>
-  /**
-   * Syncs that try one failing message before the Channel skips it, so that later mail is not blocked.
-   * `vitehub channels status` lists skipped messages. Defaults to 5.
-   */
-  maxAttempts?: number
-  /** Builds the Invocation prompt from a message. The default prompt lists the headers, then the body. */
-  prompt?: (message: GmailMessage) => string
-}
 
 type GmailMessageContext<TRuntimeConfig extends AgentRuntimeConfig> = AgentChannelMessageContext<TRuntimeConfig, GmailMessage>
 
@@ -150,7 +79,7 @@ export type GmailMessageMethods<TRuntimeConfig extends AgentRuntimeConfig = Agen
   trash: (context: GmailMessageContext<TRuntimeConfig>) => Promise<void>
 }
 
-/** The Channel that `gmail()` returns. */
+/** The Agent Channel of a `gmail()` value from `vite-hub/channels/adapters`. */
 export type GmailChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
   AgentChannelDefinitionOf<TRuntimeConfig, "gmail", GmailMessage, GmailMessageMethods<TRuntimeConfig>>
 
@@ -164,51 +93,32 @@ function gmailInstructions(labels: Record<string, GmailLabelSettings>): string {
   ].join("\n")
 }
 
-async function gmailChannelSettings<TRuntimeConfig extends AgentRuntimeConfig>(context?: AgentCallbackContext<TRuntimeConfig>): Promise<GmailSettings> {
-  return gmailSettings(await serverEnvNamespace("gmail", context?.cloudflare?.env), name => context ? runtimeEnv(name, context) : globalThis.process?.env?.[name])
-}
-
-function gmailOptionLabels<TRuntimeConfig extends AgentRuntimeConfig>(options: GmailChannelOptions<TRuntimeConfig>): Record<string, GmailLabelSettings> {
-  const invalid = (detail: string) => agentDiagnostics.AGENT_GMAIL_OPTIONS_INVALID({ detail })
-  if (options.bodyLimit !== undefined && (!Number.isSafeInteger(options.bodyLimit) || options.bodyLimit < 1)) {
-    throw invalid("bodyLimit must be a positive integer.")
-  }
-  if (options.maxAttempts !== undefined && (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts < 1)) {
-    throw invalid("maxAttempts must be a positive integer.")
-  }
-  if (options.hideUnmanagedLabels !== undefined && typeof options.hideUnmanagedLabels !== "boolean") {
-    throw invalid("hideUnmanagedLabels must be a boolean.")
-  }
-  if (options.connection !== undefined && (typeof options.connection !== "string" || !options.connection.trim())) {
-    throw invalid("connection must be the non-empty name of a Connection.")
-  }
-  if (options.connection !== undefined && options.client) {
-    throw invalid("takes client or connection, not both.")
-  }
-  const labels: Record<string, GmailLabelSettings> = Object.create(null)
-  for (const [name, label] of Object.entries(options.labels || {})) {
-    if (!name.trim()) throw invalid("labels must have non-empty names.")
-    if (!isRuntimeRecord(label)) throw invalid(`label "${name}" must be an object.`)
-    const normalized = normalizeGmailLabelSettings(name, label)
-    if (typeof normalized === "string") throw invalid(normalized)
-    labels[name] = normalized
-  }
-  return labels
+async function gmailChannelSettings(context?: AgentCallbackContext): Promise<GmailSettings> {
+  return await readGmailSettings(context)
 }
 
 const gmailPushSyncBudgetMs = 5_000
 
 const gmailClientKey = Symbol("vitehub.gmail.client")
 
+const agentGmailChannels = new WeakMap<object, GmailChannel>()
+
 /**
- * Gmail Channel. A Pub/Sub push or `pollGmailChannel()` starts one Invocation per new Inbox message, hooks act on the message
- * through `event.message`, and `history` replays past messages through the same trigger.
- * Authentication uses a Google OAuth refresh token over `fetch`, so it runs on Node.js, Cloudflare Workers, and Vercel.
+ * Turns a Channel from `gmail()` in `vite-hub/channels/adapters` into an Agent Channel, once per value. A Pub/Sub push or
+ * `pollGmailChannel()` starts one Invocation per new Inbox message, hooks act on the message through `event.message`,
+ * and `history` replays past messages through the same trigger. Other values return `undefined`.
  */
-export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>(options: GmailChannelOptions<TRuntimeConfig> = {}): GmailChannel<TRuntimeConfig> {
-  const labels = gmailOptionLabels(options)
-  const connection = options.connection?.trim()
-  const bodyLimit = options.bodyLimit ?? gmailDefaultBodyLimit
+export function agentGmailChannel(value: unknown): GmailChannel | undefined {
+  const config = getGmailChannelConfig(value)
+  if (!config || !isRuntimeRecord(value)) return undefined
+  const known = agentGmailChannels.get(value)
+  if (known) return known
+  const channel = gmailChannel(config)
+  agentGmailChannels.set(value, channel)
+  return channel
+}
+
+function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelConfig): GmailChannel<AgentRuntimeConfig> {
   let verifiedMailbox: { address: string, key: string } | undefined
   const cursors = new Map<string, string>()
   const mailboxKey = (settings: GmailSettings): string | undefined => {
@@ -227,19 +137,19 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     if (key !== undefined) verifiedMailbox = { address: profile.emailAddress, key }
     return { address: profile.emailAddress, historyId: profile.historyId }
   }
-  const resolveClient = async (context?: AgentCallbackContext<TRuntimeConfig>): Promise<GmailClient> => {
+  const resolveClient = async (context?: AgentCallbackContext<AgentRuntimeConfig>): Promise<GmailClient> => {
     if (options.client) return options.client
     if (connection) return await gmailConnectionClient(connection, resolveClient, context)
     return gmailClientFromSettings(await gmailChannelSettings(context), options.fetch)
   }
-  const settingsClient = async (settings: GmailSettings, context: AgentCallbackContext<TRuntimeConfig>): Promise<GmailClient> => {
+  const settingsClient = async (settings: GmailSettings, context: AgentCallbackContext<AgentRuntimeConfig>): Promise<GmailClient> => {
     if (options.client) return options.client
     if (connection) return await gmailConnectionClient(connection, resolveClient, context)
     return gmailClientFromSettings(settings, options.fetch)
   }
-  const modify = async (context: AgentCallbackContext<TRuntimeConfig>, id: string, input: GmailModifyInput) =>
+  const modify = async (context: AgentCallbackContext<AgentRuntimeConfig>, id: string, input: GmailModifyInput) =>
     await modifyGmailMessage(await resolveClient(context), id, input, labels)
-  const dispatchReceived = (context: Pick<AgentChannelTriggerContext<TRuntimeConfig>, "dispatch">) => async (messages: GmailMessage[]) =>
+  const dispatchReceived = (context: Pick<AgentChannelTriggerContext<AgentRuntimeConfig>, "dispatch">) => async (messages: GmailMessage[]) =>
     await context.dispatch(
       messages.map(message => ({ input: message, key: message.id })),
       { trigger: "received", ...(options.dryRun ? { dryRun: true } : {}) },
@@ -271,7 +181,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     },
     messages: false,
     triggers: {
-      push: defineChannelTrigger<unknown, TRuntimeConfig>({
+      push: defineChannelTrigger<unknown, AgentRuntimeConfig>({
         async invoke(context, input) {
           const settings = await gmailChannelSettings(context)
           const push = await readGmailPush(input, settings, options.fetch ?? globalThis.fetch)
@@ -324,7 +234,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
           return new Response(null, { status: 204 })
         },
       }),
-      poll: defineChannelTrigger<unknown, TRuntimeConfig>({
+      poll: defineChannelTrigger<unknown, AgentRuntimeConfig>({
         durableState: true,
         async invoke(context) {
           const settings = await gmailChannelSettings(context)
@@ -346,7 +256,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
         },
         webhooks: [],
       }),
-      received: defineChannelTrigger<GmailMessage, TRuntimeConfig>({
+      received: defineChannelTrigger<GmailMessage, AgentRuntimeConfig>({
         input: gmailMessageSchema,
         invoke: (context, message) => ({
           input: { prompt: options.prompt ? options.prompt(message) : gmailMessagePrompt(message) },
@@ -361,7 +271,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
         webhooks: [],
       }),
     },
-    webhooks: untrackedChannelWebhook<AgentChannelWebhookRegistrationDefinition<TRuntimeConfig>>({
+    webhooks: untrackedChannelWebhook<AgentChannelWebhookRegistrationDefinition<AgentRuntimeConfig>>({
       ackTimeoutMs: false,
       durableState: true,
       signature: {
@@ -378,11 +288,11 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     }),
   })
   Object.defineProperty(channel, gmailClientKey, { enumerable: true, value: resolveClient })
-  const described = withAgentChannelStatusDefinition<TRuntimeConfig, typeof channel>(defineMessageChannelInstructions(channel, gmailInstructions(labels)), {
+  const described = withAgentChannelStatusDefinition<AgentRuntimeConfig, typeof channel>(defineMessageChannelInstructions(channel, gmailInstructions(labels)), {
     clear: clearGmailSkippedMessages,
     read: readGmailChannelStatus,
   })
-  return withChannelSyncDefinition<typeof channel, AgentCallbackContext<TRuntimeConfig>>(described, {
+  return withChannelSyncDefinition<typeof channel, AgentCallbackContext<AgentRuntimeConfig>>(described, {
     provider: "gmail",
     async resolve(context) {
       const settings = await gmailChannelSettings(context)
@@ -435,7 +345,8 @@ export interface SyncGmailChannelResult {
  * Runs the `vitehub channels sync` logic for a Gmail Channel from server code.
  * Call it from a Schedule at least once a day: Gmail stops push notifications seven days after the last watch renewal.
  */
-export async function syncGmailChannel(channel: AgentChannelDefinition, options: SyncGmailChannelOptions = {}): Promise<SyncGmailChannelResult> {
+export async function syncGmailChannel(input: AgentChannelDefinition | GmailChannelAdapter, options: SyncGmailChannelOptions = {}): Promise<SyncGmailChannelResult> {
+  const channel: AgentChannelDefinition = agentGmailChannel(input) ?? input
   const definition = getChannelSyncDefinition(channel)
   if (channel.kind !== "gmail" || definition?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "syncGmailChannel" })
@@ -463,7 +374,8 @@ export interface PollGmailChannelOptions {
  * cursor, the mailbox lock, and the Invocation IDs with push, so both can run together. The first poll only stores the
  * cursor. It also renews the watch when the Pub/Sub topic is set.
  */
-export async function pollGmailChannel(channel: AgentChannelDefinition, options: PollGmailChannelOptions = {}): Promise<void> {
+export async function pollGmailChannel(input: AgentChannelDefinition | GmailChannelAdapter, options: PollGmailChannelOptions = {}): Promise<void> {
+  const channel: AgentChannelDefinition = agentGmailChannel(input) ?? input
   if (channel.kind !== "gmail" || getChannelSyncDefinition(channel)?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "pollGmailChannel" })
   }
@@ -501,7 +413,8 @@ export interface GmailChannelStatusOptions {
  * failure streak, and the messages that it retries or skipped. Use it for a health route or an alert. Returns
  * `undefined` when no Agent of the app uses the Channel.
  */
-export async function gmailChannelStatus(channel: AgentChannelDefinition, options: GmailChannelStatusOptions = {}): Promise<AgentChannelStatus | undefined> {
+export async function gmailChannelStatus(input: AgentChannelDefinition | GmailChannelAdapter, options: GmailChannelStatusOptions = {}): Promise<AgentChannelStatus | undefined> {
+  const channel: AgentChannelDefinition = agentGmailChannel(input) ?? input
   if (channel.kind !== "gmail" || getChannelSyncDefinition(channel)?.provider !== "gmail") {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "gmailChannelStatus" })
   }
@@ -531,7 +444,8 @@ export interface GmailClientOptions {
  * The Gmail REST client of a Channel from `gmail()`, with the Channel's credentials. Use it for Gmail requests that the
  * Channel does not make itself, such as a cleanup search. Paths are relative to `users/me/`.
  */
-export async function gmailClient(channel: AgentChannelDefinition, options: GmailClientOptions = {}): Promise<GmailClient> {
+export async function gmailClient(input: AgentChannelDefinition | GmailChannelAdapter, options: GmailClientOptions = {}): Promise<GmailClient> {
+  const channel: AgentChannelDefinition = agentGmailChannel(input) ?? input
   const resolveClient = (channel as { [gmailClientKey]?: (context: AgentCallbackContext) => Promise<GmailClient> })[gmailClientKey]
   if (channel.kind !== "gmail" || !resolveClient) {
     throw agentDiagnostics.AGENT_GMAIL_CHANNEL_EXPECTED({ method: "gmailClient" })

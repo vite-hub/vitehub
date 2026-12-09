@@ -84,6 +84,22 @@ export const blueskyCapabilities: ChannelCapabilities = defineDriverCapabilities
   react: "Bluesky has likes, not reactions, and the bluesky() adapter does not like posts yet.",
 })
 
+export const gmailCapabilities: ChannelCapabilities = defineDriverCapabilities("gmail", {
+  send: false,
+  pull: false,
+  thread: false,
+  update: false,
+  delete: false,
+  react: false,
+}, {
+  send: "The gmail() adapter reads a mailbox and does not send email. Send email with `vite-hub/email`.",
+  pull: "The gmail() adapter reads new mail with `pollGmailChannel()` from `vite-hub/agent/channels`.",
+  thread: "The gmail() adapter does not send email.",
+  update: "Sent email cannot be edited.",
+  delete: "The gmail() adapter changes messages through the Agent message methods, such as `trash`.",
+  react: "Gmail has no reactions.",
+})
+
 export const webhookCapabilities: ChannelCapabilities = defineDriverCapabilities("webhook", {
   send: false,
   pull: false,

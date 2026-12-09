@@ -126,6 +126,23 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("CHANNEL_CHAT_RECIPIENT_MISSING")
   })
 
+  it("reports the Gmail adapter, its types, and its codes that moved from Agent to Channels", async () => {
+    const files = {
+      "server/channels/inbox.ts": lines(
+        "import { gmail, gmailLabelPalette, type GmailMessage } from \"vite-hub/agent/channels\"",
+        "export const inbox = gmail({ labels: { Work: { color: { backgroundColor: gmailLabelPalette[0], textColor: \"#ffffff\" } } } })",
+        "export type Message = GmailMessage",
+        "export const revoked = (error: { code: string }) => error.code === \"AGENT_GMAIL_OAUTH_REFRESH_FAILED\" || error.code === \"AGENT_R0937\"",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("`gmail()` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("Import `gmailLabelPalette` from `vite-hub/channels/adapters`.")
+    expect(text).toContain("`GmailMessage` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("CHANNEL_GMAIL_OAUTH_REFRESH_FAILED")
+    expect(text).toContain("CHANNEL_GMAIL_CREDENTIALS_MISSING")
+  })
+
   it("does not report the error code still used for Agent webhook delivery options", async () => {
     const files = {
       "server/api/hook.ts": "export const invalidOptions = (error: { code: string }) => error.code === \"AGENT_R0776\"",

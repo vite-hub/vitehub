@@ -82,7 +82,8 @@
     "@vite-hub/webhooks": "workspace:*",
     "chat": "catalog:chat",
     "nostics": "catalog:runtime",
-    "pathe": "catalog:unjs"
+    "pathe": "catalog:unjs",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@atproto/api": "^0.33.1",

@@ -1671,6 +1671,9 @@ importers:
       pathe:
         specifier: catalog:unjs
         version: 2.0.3
+      valibot:
+        specifier: catalog:runtime
+        version: 1.5.0(typescript@6.0.3)
     devDependencies:
       '@atproto/api':
         specifier: ^0.33.1

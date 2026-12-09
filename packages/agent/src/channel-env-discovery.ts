@@ -11,7 +11,7 @@ import { builtInGatewayEnv } from "./internal/gateway-env.ts"
 
 import type { ChannelEnvField } from "@vite-hub/channels/server/internal"
 
-const channelFactoryModules = new Set(["@vite-hub/agent/channels", "vite-hub/channels/adapters", "vite-hub/agent/channels"])
+const channelFactoryModules = new Set(["@vite-hub/agent/channels", "@vite-hub/channels/adapters", "vite-hub/channels/adapters", "vite-hub/agent/channels"])
 const capabilityFactoryModules = new Set(["@vite-hub/agent/capabilities", "vite-hub/agent/capabilities"])
 const gatewayFactoryModules = new Set(["@vite-hub/gateways", "vite-hub/gateways"])
 const agentModules = new Set(["@vite-hub/agent", "vite-hub/agent"])
