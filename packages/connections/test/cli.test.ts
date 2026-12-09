@@ -301,6 +301,7 @@ describe("vitehub connections", () => {
     expect(output.stderr).toContain(message)
     expect(output.stderr).toContain("If the management route is not mounted")
     expect(output.stderr).toContain("`connections: { management: { actor } }`")
+    expect(output.stderr).not.toContain("CONNECTIONS_CLI_MANAGEMENT_OFF")
   })
 
   it("keeps the actor's fix for an uncoded 404", async () => {
@@ -318,9 +319,23 @@ describe("vitehub connections", () => {
     const context = { env: { ...devServerEnv }, stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) }, stdout: { write: () => true } }
     const fetch = (async () => Response.json({ code: "CONSOLE_NOT_FOUND", fix: "Reload the Console to see the current data.", message: "Nothing serves this path. ViteHub routes below /_vitehub have their own paths.", ok: false, status: 404 }, { status: 404 })) as typeof globalThis.fetch
     expect(await runConnectionsCli("list", ["--url", "https://app.example.com"], context, { fetch })).toBe(1)
-    expect(output.stderr).toContain("(CONSOLE_NOT_FOUND)")
-    expect(output.stderr).toContain("`connections: { management: { actor } }`")
+    expect(output.stderr).toContain("CONNECTIONS_CLI_MANAGEMENT_OFF")
+    expect(output.stderr).toContain("does not serve the Connections management route")
+    expect(output.stderr).toContain("https://vitehub.dev/docs/connections/server-api#management-routes")
+    expect(output.stderr).toContain("--cookie")
+    expect(output.stderr).toContain("VITEHUB_CONNECTIONS_COOKIE")
+    expect(output.stderr).toContain("connections: { management: { actor: './server/connections-actor.ts' } }")
+    expect(output.stderr).not.toContain("CONSOLE_NOT_FOUND")
     expect(output.stderr).not.toContain("Reload the Console")
+  })
+
+  it.each([["inspect", ["mail"]], ["activity", ["mail"]]])("names the management route and its fix for %s", async (command, args) => {
+    const output = { stderr: "", stdout: "" }
+    const context = { env: { ...devServerEnv }, stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) }, stdout: { write: () => true } }
+    const fetch = (async () => Response.json({ code: "CONSOLE_NOT_FOUND", message: "Nothing serves this path.", ok: false, status: 404 }, { status: 404 })) as typeof globalThis.fetch
+    expect(await runConnectionsCli(command, [...args, "--url", "https://app.example.com"], context, { fetch })).toBe(1)
+    expect(output.stderr).toContain("(CONNECTIONS_CLI_MANAGEMENT_OFF)")
+    expect(output.stderr).toContain("management: { actor:")
   })
 
   it("shows the code and message of a ViteHub error from the app, such as a missing Env value", async () => {

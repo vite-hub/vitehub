@@ -1,5 +1,6 @@
 import { glob as tinyglobby } from "tinyglobby"
 
+import { globSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
 import { normalizeSafeSourcePath, normalizeSourcePath } from "../core/path.ts"
 import { createPathMatcher } from "./path.ts"
@@ -151,6 +152,7 @@ export function glob(input: GlobInput): FileSource<string> {
 
   const source: FileSource<string> = {
     name: "glob",
+    capabilities: globSourceCapabilities,
     async prepare(ctx: SourceContext) {
       cacheFor(ctx).snapshot = undefined
       await getCachedListing(ctx)

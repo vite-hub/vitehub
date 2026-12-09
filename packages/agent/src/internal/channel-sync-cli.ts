@@ -8,7 +8,7 @@ import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { discoverAgentDefinitions } from "../discovery.ts"
 import { getAgentChannelHistoryDefinition } from "./channel-history.ts"
 import { getAgentChannelSyncDefinition, agentChannelSyncProviderHeader } from "./channel-sync.ts"
-import { serverVariable } from "./server-variable.ts"
+import { serverVariable } from "@vite-hub/webhooks/verify"
 import { createViteAgentDiscoveryContext, loadViteAgent } from "../vite/runtime-adapter.ts"
 
 import type { ViteStageServerConfig } from "@vite-hub/internal/vite-stage"
