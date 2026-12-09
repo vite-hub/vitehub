@@ -79,7 +79,7 @@ afterAll(async () => {
   if (consumerRoot) await rm(consumerRoot, { force: true, recursive: true })
 })
 
-it("accepts the pinned Chat SDK adapter from the published package", { timeout: 25_000 }, async () => {
+it("accepts Agent's public adapter type in the published chat factories", { timeout: 25_000 }, async () => {
   try {
     await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", consumerRoot!], {
       cwd: packageRoot,
@@ -91,6 +91,17 @@ it("accepts the pinned Chat SDK adapter from the published package", { timeout: 
     const output = error as Error & { stderr?: string, stdout?: string }
     throw new Error([output.message, output.stdout, output.stderr].filter(Boolean).join("\n"), { cause: error })
   }
+})
+
+it("loads the Telegram SDK from packed Channels without an app dependency", { timeout: 25_000 }, async () => {
+  await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+    import assert from "node:assert/strict";
+    import { telegram } from "@vite-hub/channels/adapters";
+    assert.equal(import.meta.resolve("@vite-hub/channels/adapters").includes("node_modules"), true);
+    assert.throws(() => import.meta.resolve("@chat-adapter/telegram"), { code: "ERR_MODULE_NOT_FOUND" });
+    const adapter = await telegram({ botToken: "test-token", mode: "webhook", webhookSecret: false }).adapter({});
+    assert.equal(adapter.name, "telegram");
+  `], { cwd: consumerRoot!, timeout: childProcessTimeout, killSignal: "SIGKILL" });
 })
 
 it("shares private authority across packed Agent, Connections, and Env", { timeout: 25_000 }, async () => {

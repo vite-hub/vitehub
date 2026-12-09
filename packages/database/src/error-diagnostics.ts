@@ -157,7 +157,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Await every `tx.$query()` inside the `db.transaction()` callback, and do not keep `tx` after it.",
     },
     DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
-      why: "The driver client of this transaction has no `query` or `unsafe` function, so `tx.$query()` cannot run on it.",
+      why: "The driver client of this database or transaction has no `query` or `unsafe` function, so `db.$query()` and `tx.$query()` cannot run on it.",
       fix: "Use a ViteHub Postgres Database on postgres.js, node-postgres, drizzle-postgres, or PGlite.",
     },
     DATABASE_WRITE_INSIDE_TRANSACTION: {

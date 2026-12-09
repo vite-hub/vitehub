@@ -1,9 +1,8 @@
-import { readBuiltInEnv } from "./internal/builtin-env.ts"
+import { readBuiltInEnv } from "./server-env.ts"
 
 import { forgeEnv, type ForgeEnv } from "@vite-hub/internal/forge"
 
-import type { BuiltInEnvContext, BuiltInEnvField } from "./internal/builtin-env.ts"
-import type { AgentCallbackContext, AgentRuntimeConfig } from "./types.ts"
+import type { BuiltInEnvContext, BuiltInEnvField } from "./server-env.ts"
 
 /** One Server Env value that a built-in Channel reads when its options omit the value. */
 export type ChannelEnvField = BuiltInEnvField
@@ -69,7 +68,7 @@ async function readChannelEnv(
   fields: readonly string[],
   context: BuiltInEnvContext,
 ): Promise<Partial<Record<string, unknown>>> {
-  return await readBuiltInEnv(channel, channelEnvFields[channel] ?? {}, fields, context)
+  return await readBuiltInEnv(channel, Object.hasOwn(channelEnvFields, channel) ? channelEnvFields[channel] : {}, fields, context)
 }
 
 /**
@@ -86,13 +85,10 @@ export async function channelEnv<TChannel extends keyof BuiltInChannelEnv>(
 }
 
 /** Read one field of `env.server.<channel>` with the rules of `channelEnv()`. */
-export async function channelEnvValue<
-  TChannel extends keyof BuiltInChannelEnv,
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
->(
+export async function channelEnvValue<TChannel extends keyof BuiltInChannelEnv>(
   channel: TChannel,
   field: keyof BuiltInChannelEnv[TChannel] & string,
-  context: AgentCallbackContext<TRuntimeConfig> | BuiltInEnvContext,
+  context: BuiltInEnvContext,
 ): Promise<unknown> {
   return (await readChannelEnv(channel, [field], context))[field]
 }

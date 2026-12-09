@@ -7,7 +7,7 @@ import { runPostgresBatch } from "./postgres-batch.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { postgresConnectionUrl } from "./postgres-connection.ts"
 import { readPostgresEnvKey } from "./postgres-env.ts"
-import { trackPostgresTransactionScopes } from "./postgres-transaction.ts"
+import { addPostgresQuery, trackPostgresTransactionScopes } from "./postgres-transaction.ts"
 import { keepOwnClient } from "./request-stats.ts"
 
 import type { AnyRelations } from "drizzle-orm"
@@ -158,6 +158,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     for (const { db, transactionQueryOptions } of [primary, ...replicas]) trackPostgresTransactionScopes(db, transactionQueryOptions)
     const [first, ...rest] = replicas.map(replica => replica.db)
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db
+    addPostgresQuery(db, primary.db, primary.transactionQueryOptions)
     return { clients: [primary, ...replicas], db, key: connection.key }
   }
 

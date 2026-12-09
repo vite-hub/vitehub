@@ -23,7 +23,9 @@ import type { Alias, ConfigEnv, UserConfig } from "vite"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { blob, inputCommands, mcp, title, transcribe } from "../src/capabilities.ts"
-import { channelAdapter, discord, github, telegram, webChat } from "../src/channels.ts"
+import { channelAdapter, webChat } from "../src/channels.ts"
+import { github } from "@vite-hub/channels/adapters"
+import { discord, telegram } from "@vite-hub/channels/adapters"
 import { agentWorkflow, defineAgent, defineCapability, loadAgent } from "../src/index.ts"
 import { agentChatApprovedTools } from "../src/internal/chat-approvals.ts"
 import { createWebhookRequest, createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
@@ -178,7 +180,7 @@ function githubSignature(secret: string, body: string) {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
 }
 
-function testTelegram(telegram: (typeof import("../src/channels.ts"))["telegram"], options: NonNullable<Parameters<typeof telegram>[0]>) {
+function testTelegram(telegram: (typeof import("@vite-hub/channels/adapters"))["telegram"], options: NonNullable<Parameters<typeof telegram>[0]>) {
   return telegram({
     ...options,
     ...(options.webhooks === undefined && options.webhookSecret === undefined ? { webhooks: { secret: false } } : {}),
@@ -676,7 +678,7 @@ describe("agent Vite plugin", () => {
       : undefined
 
     expect(result ? mergeConfig(environment, result).resolve.noExternal : undefined).toEqual(
-      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@t3tools/provider-runtime"])],
+      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])],
     )
   })
 
@@ -2690,7 +2692,7 @@ describe("agent Vite plugin", () => {
         join(root, "server", "agents", "calories", "agent.ts"),
         `
 import { defineAgent } from "@vite-hub/agent"
-import { telegram } from "@vite-hub/agent/channels"
+import { telegram } from "@vite-hub/channels/adapters"
 
 export default defineAgent({
   channels: {
