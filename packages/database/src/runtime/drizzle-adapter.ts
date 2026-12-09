@@ -2,6 +2,8 @@ import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflar
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 
 import { resolveConfigValue } from "../config-value.ts"
+import { runBatchWithCommitHooks, transactionDatabaseKey, withCommitHooks } from "./after-commit.ts"
+import type { TransactionOwner } from "./after-commit.ts"
 import { d1DatabaseCapabilities, d1HttpDatabaseCapabilities, databaseCapabilitiesKey, libsqlDatabaseCapabilities, sqliteDatabaseCapabilities, unsupportedDatabaseOperation } from "./capabilities.ts"
 import { createCloudflareD1HttpResolver } from "./d1-http.ts"
 import { checkD1Limits, checkLibsqlD1Limits } from "./d1-limits.ts"
@@ -50,6 +52,20 @@ interface DrizzleSqliteAdapterOptions {
   requireRemoteUrl: boolean
   resolveLocalUrl?: (url: string) => string
   missingConnection: string
+}
+
+const trackedTransactions = new WeakMap<object, unknown>()
+
+function commitTrackedTransaction(instance: TransactionOwner): unknown {
+  let transaction = trackedTransactions.get(instance)
+  if (!transaction) {
+    const original: unknown = Reflect.get(instance, "transaction")
+    if (typeof original !== "function") return original
+    // SAFETY: `original` is the Drizzle `transaction` method of a SQLite database.
+    transaction = withCommitHooks(original as (...args: never[]) => unknown).bind(instance)
+    trackedTransactions.set(instance, transaction)
+  }
+  return transaction
 }
 
 export function isRemoteSqliteUrl(url: string) {
@@ -156,6 +172,9 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
         if (!active.transaction) return async () => { throw unsupportedDatabaseOperation(active, "transaction") }
       }
       const instance = getDb()
+      if (prop === transactionDatabaseKey) return instance
+      if (prop === "transaction") return commitTrackedTransaction(instance)
+      if (prop === "batch") return (statements: readonly unknown[]) => runBatchWithCommitHooks(statements, () => Reflect.apply(Reflect.get(instance, "batch"), instance, [statements]))
       const value = instance[prop as keyof RuntimeDrizzleDatabase<TSchema, TRelations>]
       return typeof value === "function" ? value.bind(instance) : value
     },

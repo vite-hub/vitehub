@@ -18,6 +18,7 @@ import { defineDatabase } from "../src/definition.ts"
 import { hubDatabase as hubDatabaseNuxt } from "../src/nuxt.ts"
 import { withDevPglite } from "../src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
+import { readPostgresConnectionUrl } from "../src/runtime/postgres-connection.ts"
 import { postgresEnvNames } from "../src/runtime/postgres-env.ts"
 import { runWithDatabaseRequestStats } from "../src/runtime/request-stats.ts"
 import { hubDatabase } from "../src/vite.ts"
@@ -177,7 +178,7 @@ describe("a Postgres Database without a server in development", () => {
       dataDir: join(root, "pglite"),
       migrationsDir: join(root, "migrations"),
     })
-    expect(await db.execute(sql`select 1 as one`)).toMatchObject({ rows: [{ one: 1 }] })
+    expect(await db.execute(sql`select 1 as one, count(*) as count`)).toMatchObject({ rows: [{ one: 1, count: "1" }] })
     expect(existsSync(join(root, "pglite/PG_VERSION"))).toBe(true)
     await (db.$client as PGlite).close()
   }, 60_000)
@@ -749,6 +750,28 @@ describe("a Postgres Database on PGlite in app tests", () => {
 
     expect(await db.select().from(notes)).toEqual([])
     expect(existsSync(join(root, ".vitehub/data/database/pglite"))).toBe(false)
+  }, 60_000)
+
+  it.each(["postgres-js", "drizzle-postgres", "node-postgres", undefined] as const)("uses the in-memory PGlite with a URL and `driver: %s`, and never connects to the server", async (driver) => {
+    const name = `server${driver ?? "default"}`.replaceAll("-", "")
+    const migrations = join(root, `server/databases/${name}/migrations`)
+    await writeMigrationFolders(migrations, { "20260101000000_notes": notesSql("\"notes\"") })
+    const db = createDevPostgresDatabase({ connection: { url: "postgres://vitehub:unused@127.0.0.1:9/unreachable" }, dialect: "postgresql", ...driver ? { driver } : {}, name, relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
+      dataDir: join(root, `.vitehub/data/database/${name}`),
+      migrationsDir: migrations,
+    })
+    const mode = enableViteHubTestMode({ root })
+    expect(() => readPostgresConnectionUrl({ [name]: { db } }, name)).toThrowError(expect.objectContaining({ code: "DATABASE_CONNECTION_URL_ON_PGLITE" }))
+
+    await db.insert(notes).values({ title: "first" })
+    expect(await db.select({ title: sql<string>`jsonb_build_object('title', ${notes.title})->>'title'` }).from(notes).where(sql`jsonb_build_array(${notes.title}) @> '["first"]'::jsonb`)).toEqual([{ title: "first" }])
+    expect(await db.transaction(tx => tx.$query("select jsonb_build_object('title', $1::text) as value", ["first"]))).toEqual([{ value: { title: "first" } }])
+    expect(await db.$query("select count(*) as count, 9007199254740993::int8 as big, array[1, 2]::int8[] as ids from notes")).toEqual([driver === "drizzle-postgres"
+      ? { count: 1n, big: 9007199254740993n, ids: [1n, 2n] }
+      : { count: "1", big: "9007199254740993", ids: ["1", "2"] }])
+
+    await mode.reset()
+    expect(await db.select().from(notes)).toEqual([])
   }, 60_000)
 
   it.each(appSchemaCases.map((value, index) => ({ ...value, index })))("creates migrationsSchema in the in-memory PGlite when $case, on the first query and after each reset", async ({ index, migrations, notes }) => {

@@ -1,14 +1,17 @@
 import { isRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { runTransactionWithCommitHooks, transactionDatabaseKey } from "./after-commit.ts"
 import { trackDatabaseCall } from "./request-stats.ts"
+
+import type { TransactionOwner } from "./after-commit.ts"
 
 function readRows(value: unknown): Record<string, unknown>[] {
   const rows: unknown = Array.isArray(value) ? value : isRecord(value) ? value.rows : undefined
   return Array.isArray(rows) ? rows.filter(isRecord) : []
 }
 
-export type PostgresTransactionQueryOptions = { mode: "object" } | { queryMode: "extended" }
+export type PostgresTransactionQueryOptions = { mode: "object" } | { queryMode?: "extended", checkForAbortedCommit?: true }
 
 async function runClientQuery(client: unknown, text: string, params: readonly unknown[], queryOptions?: PostgresTransactionQueryOptions): Promise<Record<string, unknown>[]> {
   if (isRecord(client) && typeof client.query === "function") {
@@ -16,7 +19,7 @@ async function runClientQuery(client: unknown, text: string, params: readonly un
     if (queryOptions && "mode" in queryOptions) {
       return readRows(await trackDatabaseCall(() => query.call(client, text, params, queryOptions)))
     }
-    if (queryOptions) return readRows(await query.call(client, { text, values: params, ...queryOptions }))
+    if (queryOptions?.queryMode) return readRows(await query.call(client, { text, values: params, queryMode: queryOptions.queryMode }))
     return readRows(await query.call(client, text, params))
   }
   if (typeof client === "function" && isRecordOrFunction(client) && typeof client.unsafe === "function") {
@@ -58,22 +61,35 @@ function shouldRetry(error: unknown): boolean {
   return false
 }
 
-export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions, parentActive?: () => boolean): void {
+export function trackPostgresTransactionScopes(database: TransactionOwner, queryOptions?: PostgresTransactionQueryOptions, parentActive?: () => boolean): void {
   const transaction: unknown = Reflect.get(database, "transaction")
   if (typeof transaction !== "function") return
+  if (!parentActive) Object.defineProperty(database, transactionDatabaseKey, { value: database })
   const run = function (this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, options: unknown[]) {
-    return Reflect.apply(transaction, this, [async (tx: TransactionHandle) => {
+    return runTransactionWithCommitHooks(this, mark => Reflect.apply(transaction, this, [async (tx: TransactionHandle) => {
       let open = true
       const active = () => open && (parentActive?.() ?? true)
-      Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active, queryOptions) })
+      const query = createTransactionQuery(tx, active, queryOptions)
+      Object.defineProperty(tx, "$query", { value: query })
+      const hooks = mark(tx)
       trackPostgresTransactionScopes(tx, queryOptions, active)
       try {
-        return await callback(tx)
+        const result = await callback(tx)
+        if (!parentActive && queryOptions && "checkForAbortedCommit" in queryOptions && queryOptions.checkForAbortedCommit && hooks.length > 0) {
+          try {
+            await query("SELECT 1")
+          }
+          catch (error) {
+            if (!isRecord(error) || error.code !== "25P02") throw error
+            hooks.length = 0
+          }
+        }
+        return result
       }
       finally {
         open = false
       }
-    }, ...options])
+    }, ...options]))
   }
 
   Object.defineProperty(database, "transaction", {

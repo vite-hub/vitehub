@@ -144,6 +144,31 @@ it("removes the batch and its owners when the batch write fails", { timeout: 30_
   await expect(store.readFile("repo/dir1/file-5.md")).resolves.toMatchObject({ content: new TextEncoder().encode("external") })
 })
 
+it.each([false, true])("reuses a startup snapshot when a shallow listing hides its directory (overlay reuse: %s)", async (reuseStartupSnapshots) => {
+  const root = await tempRoot()
+  await execFileAsync("git", ["init", "-q", root])
+  await writeFile(join(root, ".gitignore"), "docs/ignored/\n")
+  const store = createLocalWorkspaceStore(root, { ignore: "git", locks: "process" })
+  const getKeys = vi.fn(async () => ["ignored/file.md"])
+  const source = custom({
+    materialize: "startup",
+    mount: "docs",
+    getKeys,
+    async getItem(key) { return { key, content: "source" } },
+  })
+  const definition = { name: "support", sources: { docs: source } }
+  const base = createWorkspaceSourceView(definition, store)
+  await expect(base.materializeSources()).resolves.toMatchObject({ sources: [{ status: "ready" }] })
+  await expect(store.stat("docs/ignored")).resolves.toMatchObject({ type: "directory" })
+  const view = reuseStartupSnapshots ? createWorkspaceSourceView(definition, store, { reuseStartupSnapshots }) : base
+  getKeys.mockClear()
+
+  await expect(view.list("docs")).resolves.toEqual([])
+  await expect(view.list("docs")).resolves.toEqual([])
+
+  expect(getKeys).not.toHaveBeenCalled()
+})
+
 it("preserves ignored files and does not claim ignored directories", async () => {
   const root = await tempRoot()
   await execFileAsync("git", ["init", "-q", root])
@@ -221,11 +246,12 @@ it("checks only the Source files below a listed folder", { timeout: 30_000 }, as
   const view = createWorkspaceSourceView({ name: "docs", sources: { repo: custom({ files: sourceFiles(40), materialize: "startup", mount: "repo" }) } }, store)
   await view.materializeSources()
   await view.list("repo/dir1")
-  const readFile = vi.spyOn(store, "readFile")
+  const getMeta = vi.spyOn(store, "getMeta")
 
   await expect(view.list("repo/dir1")).resolves.toHaveLength(10)
 
-  expect(new Set(readFile.mock.calls.map(([path]) => path.split("/")[1]))).toEqual(new Set(["dir1"]))
+  const owners = getMeta.mock.calls.map(([key]) => key).filter(key => key.startsWith("workspace-file-owner:"))
+  expect(new Set(owners.map(key => decodeURIComponent(key.slice("workspace-file-owner:".length)).split("/")[1]))).toEqual(new Set(["dir1"]))
 })
 
 it.each([

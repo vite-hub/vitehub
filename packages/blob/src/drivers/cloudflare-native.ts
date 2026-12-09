@@ -1,5 +1,6 @@
 import { downloadDisposition } from "../internal/active-content.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
+import { readBlobBytes } from "../internal/bounded-read.ts"
 import { getActiveCloudflareBinding } from "../runtime/state.ts"
 import { cloudflareBindingCapabilities, r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
 
@@ -280,6 +281,12 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     async getArrayBuffer(pathname) {
       const object = await getBucket(options).get(pathname)
       return object ? await readArrayBuffer(object) : null
+    },
+    async getBounded(pathname, maxBytes) {
+      const object = await getBucket(options).get(pathname)
+      if (!object?.body) return null
+      const bytes = await readBlobBytes(pathname, maxBytes, object.body, object.size)
+      return new Blob([bytes], { type: object.httpMetadata?.contentType ?? "" })
     },
     async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
       const onlyIf = etag ? { etagMatches: etag.replace(/^"|"$/g, "") } : undefined

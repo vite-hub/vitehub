@@ -15,8 +15,8 @@ type RateLimitRuntimeDriver = RateLimitRuntimeConfig["driver"]
 export interface RateLimitCounterSnapshot {
   limit: number
   remaining: number
-  /** End of the current window in epoch milliseconds. Absent when the key has no active counter. */
-  resetAt?: number
+  /** End of the current window. Absent when the key has no active counter. */
+  resetAt?: Date
   used: number
   window: Duration
   windowMs: number
@@ -25,7 +25,7 @@ export interface RateLimitCounterSnapshot {
 interface RateLimitCounterTarget {
   key: string
   name: string
-  provider: RateLimitRuntimeDriver
+  driver: RateLimitRuntimeDriver
 }
 
 export type RateLimitPeekInspection =
@@ -66,8 +66,8 @@ async function counterTarget(name: string, key: string): Promise<RateLimitCounte
   assertTarget(name, key)
   name = name.trim()
   const driver = await resolveRateLimitDriver()
-  const provider = driver === "cloudflare-binding" && getRateLimitRuntimeConfig().durableObjectPolicies?.includes(name) ? "durable-object" : driver
-  return { key, name, provider }
+  const counter = driver === "cloudflare-binding" && getRateLimitRuntimeConfig().durableObjectPolicies?.includes(name) ? "durable-object" : driver
+  return { driver: counter, key, name }
 }
 
 function durableObjectFor(target: RateLimitCounterTarget): RateLimitDurableObjectStub | undefined {
@@ -91,7 +91,7 @@ async function peekDurableObject(target: RateLimitCounterTarget): Promise<RateLi
     const counters = windows.map(window => ({
       limit: window.limit,
       remaining: Math.max(0, window.limit - window.admitted),
-      resetAt: window.resetAt,
+      resetAt: new Date(window.resetAt),
       used: window.admitted + window.rejected,
       window: windowDuration(window.windowMs),
       windowMs: window.windowMs,
@@ -117,14 +117,14 @@ async function resetDurableObject(target: RateLimitCounterTarget): Promise<RateL
 
 /**
  * Reads the counter of one key without consuming a token. The result reports `unsupported` when the configured
- * provider cannot read counters, and `unused` when no request used the Rate Limit in this process.
+ * driver cannot read counters, and `unused` when no request used the Rate Limit in this process.
  */
 export async function peekRateLimit(name: string, key: string): Promise<RateLimitPeekInspection> {
   const target = await counterTarget(name, key)
-  if (target.provider === "durable-object") return await peekDurableObject(target)
-  if (target.provider === "cloudflare-binding") return { ...target, reason: cloudflareRateLimitCounterUnsupportedReason, status: "unsupported" }
+  if (target.driver === "durable-object") return await peekDurableObject(target)
+  if (target.driver === "cloudflare-binding") return { ...target, reason: cloudflareRateLimitCounterUnsupportedReason, status: "unsupported" }
   const limiters = listRuntimeRateLimiters(target.name)
-  if (limiters.length === 0) return { ...target, reason: target.provider === "kv" ? unusedKVReason : unusedReason, status: "unused" }
+  if (limiters.length === 0) return { ...target, reason: target.driver === "kv" ? unusedKVReason : unusedReason, status: "unused" }
   const counters: RateLimitCounterSnapshot[] = []
   for (const limiter of limiters) {
     const [error, result] = await limiter.peek({ key })
@@ -144,14 +144,14 @@ export async function peekRateLimit(name: string, key: string): Promise<RateLimi
 
 /**
  * Deletes the counter of one key, so the next request starts a new window. A key without a counter also returns
- * `reset`. The result reports `unsupported` when the configured provider cannot reset counters.
+ * `reset`. The result reports `unsupported` when the configured driver cannot reset counters.
  */
 export async function resetRateLimit(name: string, key: string): Promise<RateLimitResetInspection> {
   const target = await counterTarget(name, key)
-  if (target.provider === "durable-object") return await resetDurableObject(target)
-  if (target.provider === "cloudflare-binding") return { ...target, reason: cloudflareRateLimitCounterUnsupportedReason, status: "unsupported" }
+  if (target.driver === "durable-object") return await resetDurableObject(target)
+  if (target.driver === "cloudflare-binding") return { ...target, reason: cloudflareRateLimitCounterUnsupportedReason, status: "unsupported" }
   const limiters = listRuntimeRateLimiters(target.name)
-  if (limiters.length === 0 && target.provider === "kv") return { ...target, reason: unusedKVReason, status: "unsupported" }
+  if (limiters.length === 0 && target.driver === "kv") return { ...target, reason: unusedKVReason, status: "unsupported" }
   for (const limiter of limiters) {
     const [error] = await limiter.reset({ key })
     if (error?.code === "RATE_LIMIT_OPERATION_UNSUPPORTED") return { ...target, reason: error.why, status: "unsupported" }

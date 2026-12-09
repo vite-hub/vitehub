@@ -12,7 +12,7 @@ import { defaultD1MigrationsTable, readD1LedgerOf } from "../internal/d1-ledger.
 import { matchLedger, numberMigrationFolders } from "../internal/migration-ledger.ts"
 import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
-import { isD1HttpClient, postgresLedgerHasNames, postgresTarget, readLibsqlApplied, readPostgresLedgerRows, reconcilePostgresHistory } from "./migrate-on-start.ts"
+import { isD1HttpClient, postgresLedgerHasNames, postgresTarget, readLibsqlApplied, readPostgresLedgerRows, reconcilePostgresHistory, resolveDataLossApproval } from "./migrate-on-start.ts"
 
 import type { D1Query } from "../internal/d1-ledger.ts"
 import type { LedgerMigration } from "../internal/migration-ledger.ts"
@@ -28,7 +28,7 @@ export interface MigrationStatusEntry {
 }
 
 export interface DatabaseMigrationStatus {
-  /** The app allows data loss (`migrateOnStart.allowDataLoss`), so a start applies pending migrations that lose data. */
+  /** The app allows data loss (`migrateOnStart.allowDataLoss: true`), so a start applies pending migrations that lose data. A list of migration names leaves it `false`. */
   allowDataLoss: boolean
   database: string
   dialect?: "postgresql" | "sqlite"
@@ -121,6 +121,6 @@ export async function readMigrationStatus(context: EnsureMigrationsContext, name
   const unknown = selected.find(name => !Object.hasOwn(context.databases, name))
   if (unknown !== undefined) throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ database: unknown })
   const shipped = await context.load()
-  const allowDataLoss = shipped.allowDataLoss || process.env.VITEHUB_DATABASE_ALLOW_DATA_LOSS === "1"
+  const allowDataLoss = resolveDataLossApproval(shipped.allowDataLoss) === true
   return Promise.all(selected.map(name => readDatabaseStatus(context, name, Object.hasOwn(shipped.databases, name) ? shipped.databases[name] : undefined, allowDataLoss)))
 }
