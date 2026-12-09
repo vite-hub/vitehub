@@ -4,6 +4,7 @@
  */
 import type { EnvVariableDeclaration } from "@vite-hub/env"
 import type { MaybePromise } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime/duration"
 import type { AgentAdapter } from "./adapter.ts"
 import type { AgentExecution, AgentRuntime, AgentRuntimeContext } from "./runtime.ts"
 
@@ -85,7 +86,7 @@ export interface ResolvedAgentRoutesOptions {
 export interface AgentPreparationOptions {
   workspace: string
   requireNonEmpty?: boolean
-  retryDelayMs?: number
+  retryDelay?: Duration
   /** Readiness probe path. Defaults to /_vitehub/ready. */
   route?: string
 }
