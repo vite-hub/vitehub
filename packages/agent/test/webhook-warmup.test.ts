@@ -181,6 +181,11 @@ describe("generated readiness route", () => {
     await expect(read("ready-route.ts")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it("passes the preparation retry delay to Workspace preparation", async () => {
+    const { read } = await generate({ preparation: { retryDelay: "60s", workspace: "docs" } })
+    expect(await read("preparation.ts")).toContain('"retryDelay":"60s"')
+  })
+
   it("registers /_vitehub/ready with Nitro unless preparation or the application owns it", async () => {
     expect(await nitroHandlers({})).toContainEqual({ handler: join(hostedAgentRoot, ".vitehub/agent/ready-route.ts"), lazy: true, route: "/_vitehub/ready" })
 
