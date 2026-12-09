@@ -91,7 +91,9 @@ async function renderPage(request: Request): Promise<Response | undefined> {
 
 const expectations = v.pipe(v.array(expectation), v.minLength(1))
 
-const pendingChange = { draft: "add", changed: "update", deleted: "delete" } as const
+function pendingChange(state: Exclude<ContentDocumentState, "published">) {
+  return state === "draft" ? "add" : state === "changed" ? "update" : "delete"
+}
 
 const collections = defineOperation({
   cli: { command: "collections" },
@@ -599,7 +601,7 @@ const publish = defineOperation({
         const deletions = new Set(pending.filter(entry => entry.state === "deleted").map(entry => JSON.stringify([entry.locale, entry.id])))
         for (const entry of pending) {
           if (entry.state === "published") continue
-          const document: ContentDevPublishResult["documents"][number] = { change: pendingChange[entry.state], collection: entry.collection, digest: entry.draft, id: entry.id, ...(entry.locale === undefined ? {} : { locale: entry.locale }) }
+          const document: ContentDevPublishResult["documents"][number] = { change: pendingChange(entry.state), collection: entry.collection, digest: entry.draft, id: entry.id, ...(entry.locale === undefined ? {} : { locale: entry.locale }) }
           if (entry.issues) document.issues = entry.issues
           if (entry.renamedFrom !== undefined && deletions.has(JSON.stringify([entry.locale, entry.renamedFrom]))) document.renamedFrom = entry.renamedFrom
           documents.push(document)
