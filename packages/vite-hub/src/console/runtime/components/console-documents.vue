@@ -120,20 +120,18 @@ if (hasMedia) {
 }
 
 provideConsoleReferences({
-  async search(collection, query) {
-    const page = await client.value.list(collection, query.trim() ? { limit: 20, search: query.trim() } : { limit: 20 });
-    return page.items.map(item => ({ id: item.id, title: item.title }));
+  async search(collection, query, cursor) {
+    const search = query.trim();
+    const page = await client.value.list(collection, { limit: 20, ...(search ? { search } : {}), ...(cursor ? { cursor } : {}) });
+    return { items: page.items.map(item => ({ id: item.id, title: item.title })), nextCursor: page.nextCursor };
   },
-  async titles(collection, ids) {
-    const page = await client.value.list(collection, { limit: 200 });
-    const titles = new Map(page.items.map(item => [item.id, item.title]));
-    const titleField = collections.value.find(entry => entry.name === collection)?.titleField;
-    await Promise.all(ids.filter(id => page.nextCursor && !titles.has(id)).map(async (id) => {
-      const document = await client.value.get(collection, id);
-      const title = titleField ? document?.data[titleField] : undefined;
-      if (document) titles.set(id, String(title) === title && title ? title : id);
-    }));
-    return titles;
+  async title(collection, id) {
+    const document = await client.value.get(collection, id);
+    if (!document) return null;
+    const target = collections.value.find(entry => entry.name === collection);
+    if (target?.kind === "singleton") return target.label;
+    const title = target?.titleField ? document.data[target.titleField] : undefined;
+    return String(title) === title && title.trim() ? title : id;
   },
   location: (collection, id) => ({ name: mainRouteName(), params: { collection, document: id.split("/") }, query: {} }),
 });

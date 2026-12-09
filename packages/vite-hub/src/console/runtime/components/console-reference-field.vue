@@ -17,6 +17,7 @@ const props = defineProps<{
   invalid?: boolean;
   label: string;
   multiple?: boolean;
+  required?: boolean;
 }>();
 
 const model = defineModel<unknown>();
@@ -26,23 +27,33 @@ const ids = computed(() => {
   const values = props.multiple ? (Array.isArray(model.value) ? model.value : []) : [model.value];
   return values.filter((id): id is string => String(id) === id && id !== "");
 });
-const titles = ref(new Map<string, string>());
-const checked = ref(new Set<string>());
-const missing = (id: string) => checked.value.has(id) && !titles.value.has(id);
+const titles = ref(new Map<string, string | null>());
+const pending = new Set<string>();
+const missing = (id: string) => titles.value.get(id) === null;
+const readable = (id: string) => typeof titles.value.get(id) === "string";
 const title = (id: string) => titles.value.get(id) ?? id;
 
-watch(ids, async (current) => {
-  const unknown = current.filter(id => !checked.value.has(id));
-  if (!references || !unknown.length) return;
-  const found = await references.titles(props.collection, unknown).catch(() => undefined);
-  if (!found) return;
-  titles.value = new Map([...titles.value, ...found]);
-  checked.value = new Set([...checked.value, ...unknown]);
+watch(ids, (current) => {
+  if (!references) return;
+  for (const id of current) {
+    if (titles.value.has(id) || pending.has(id)) continue;
+    pending.add(id);
+    void references.title(props.collection, id).catch(() => undefined).then((found) => {
+      pending.delete(id);
+      if (found !== undefined && !titles.value.has(id)) titles.value.set(id, found);
+    });
+  }
 }, { immediate: true });
 
 const query = ref("");
-const { state: results, setQuery, reload } = useAsyncOptions<ConsoleReferenceTarget>(
-  search => references?.search(props.collection, search) ?? Promise.resolve([]),
+let nextCursor: string | null = null;
+const { state: results, setQuery, reload, loadMore } = useAsyncOptions<ConsoleReferenceTarget>(
+  async (search, { page, signal }) => {
+    if (!references) return [];
+    const result = await references.search(props.collection, search, page ? nextCursor ?? undefined : undefined);
+    if (!signal.aborted) nextCursor = result.nextCursor;
+    return { items: result.items, hasMore: Boolean(result.nextCursor) };
+  },
   { debounce: 150 },
 );
 const items = computed(() => results.value.items.map(item => ({ label: item.title, value: item.id })));
@@ -58,9 +69,7 @@ function onQuery(next: string): void {
 
 function remember(value: string | string[] | null): void {
   const found = results.value.items.filter(item => value === item.id || (Array.isArray(value) && value.includes(item.id)));
-  if (!found.length) return;
-  titles.value = new Map([...titles.value, ...found.map(item => [item.id, item.title] as const)]);
-  checked.value = new Set([...checked.value, ...found.map(item => item.id)]);
+  for (const item of found) titles.value.set(item.id, item.title);
 }
 
 function choose(value: string | string[] | null): void {
@@ -74,9 +83,30 @@ function remove(id: string): void {
 }
 
 const trigger = useTemplateRef<{ $el: HTMLElement }>("trigger");
+const searchInput = useTemplateRef<{ $el: HTMLElement }>("searchInput");
+const moreButton = useTemplateRef<{ $el: HTMLElement }>("moreButton");
 const container = computed(() => trigger.value?.$el.closest('[role="dialog"], [role="alertdialog"], dialog') ?? trigger.value?.$el.ownerDocument.body);
 const noun = computed(() => props.label.toLowerCase());
 const single = computed(() => (props.multiple ? undefined : ids.value[0]));
+
+function showMore(): void {
+  searchInput.value?.$el.focus();
+  loadMore();
+}
+
+function tabBetweenSearchAndMore(event: KeyboardEvent): void {
+  const search = searchInput.value?.$el;
+  const more = moreButton.value?.$el;
+  if (!search || !more || event.target !== (event.shiftKey ? more : search)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  (event.shiftKey ? search : more).focus();
+}
+
+function clear(): void {
+  model.value = undefined;
+  trigger.value?.$el.focus();
+}
 </script>
 
 <template>
@@ -93,7 +123,7 @@ const single = computed(() => (props.multiple ? undefined : ids.value[0]));
     <template v-if="multiple">
       <div v-for="id in ids" :key="id" data-console="reference-row" class="group flex h-8 min-w-0 items-center gap-2 rounded-md px-2.5 hover:bg-elevated/50">
         <Icon :name="missing(id) ? 'i-lucide-triangle-alert' : 'i-lucide-file-text'" class="size-3.5 shrink-0" :class="missing(id) ? 'text-warning' : 'text-dimmed'" aria-hidden="true" />
-        <span v-if="missing(id)" class="min-w-0 truncate font-mono text-xs text-highlighted">{{ id }}</span>
+        <span v-if="!readable(id)" class="min-w-0 truncate font-mono text-xs text-highlighted">{{ id }}</span>
         <RouterLink v-else :to="references.location(collection, id)" class="min-w-0 truncate text-sm text-highlighted hover:underline">{{ title(id) }}</RouterLink>
         <span v-if="missing(id)" class="shrink-0 text-xs text-warning">Missing</span>
         <Button v-if="!disabled" class="ms-auto shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" :aria-label="`Remove ${title(id)}`" data-variant="ghost" data-size="xs" data-square @click="remove(id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
@@ -128,9 +158,9 @@ const single = computed(() => (props.multiple ? undefined : ids.value[0]));
         <SelectValue v-else data-console="select-value" />
         <span data-console="select-trailing"><Icon name="i-lucide-chevron-down" data-console="select-trailing-icon" /></span>
       </SelectTrigger>
-      <SelectContent data-console="select-content" data-size="sm" data-search="" side="bottom" align="start" :side-offset="8" :collision-padding="8">
-        <SelectInput data-console="select-search" :placeholder="`Search ${collection}…`" :aria-label="`Search ${collection}`" />
-        <SelectEmpty data-console="select-empty">{{ results.status === 'loading' ? 'Loading…' : results.status === 'error' ? `Couldn't load ${collection}.` : 'No documents' }}</SelectEmpty>
+      <SelectContent data-console="select-content" data-size="sm" data-search="" side="bottom" align="start" :side-offset="8" :collision-padding="8" @keydown.tab.capture="tabBetweenSearchAndMore">
+        <SelectInput ref="searchInput" data-console="select-search" :placeholder="`Search ${collection}…`" :aria-label="`Search ${collection}`" />
+        <SelectEmpty data-console="select-empty">{{ results.status === 'loading' ? 'Loading…' : results.status === 'error' ? (query ? 'Search failed. Clear the search to browse.' : `Couldn't load ${collection}.`) : 'No documents' }}</SelectEmpty>
         <SelectList data-console="select-viewport">
           <div v-if="items.length" data-console="select-group">
             <SelectItem v-for="item in items" :key="item.value" data-console="select-item" :value="item.value" :label="item.label">
@@ -144,6 +174,9 @@ const single = computed(() => (props.multiple ? undefined : ids.value[0]));
             </SelectItem>
           </div>
         </SelectList>
+        <Button v-if="results.hasMore" ref="moreButton" type="button" class="m-1" data-variant="ghost" data-size="sm" :aria-disabled="results.status === 'loading' || undefined" @keydown.enter.stop @keydown.space.stop @click="showMore">
+          {{ results.status === 'loading' ? 'Loading…' : results.status === 'error' ? 'Try again' : 'Load more' }}
+        </Button>
       </SelectContent>
     </Select>
     <template v-if="single">
@@ -151,13 +184,16 @@ const single = computed(() => (props.multiple ? undefined : ids.value[0]));
         <Icon name="i-lucide-triangle-alert" class="size-3.5" aria-hidden="true" />Missing
       </span>
       <RouterLink
-        v-else
+        v-else-if="readable(single)"
         :to="references.location(collection, single)"
         class="grid size-7 shrink-0 place-items-center rounded-md text-dimmed hover:bg-elevated hover:text-highlighted"
         :aria-label="`Open ${title(single)}`"
       >
         <Icon name="i-lucide-arrow-up-right" class="size-3.5" aria-hidden="true" />
       </RouterLink>
+      <Button v-if="!required && !disabled" type="button" :aria-label="`Clear ${noun}`" data-variant="ghost" data-size="xs" data-square @click="clear">
+        <Icon name="i-lucide-x" data-slot="leadingIcon" />
+      </Button>
     </template>
   </div>
 </template>

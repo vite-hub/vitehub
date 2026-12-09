@@ -1,3 +1,4 @@
+/* Provides reference fields with paged document options, stored ID lookups, and links. */
 import { inject, provide } from "vue"
 
 import type { InjectionKey } from "vue"
@@ -14,10 +15,10 @@ export interface ConsoleReferenceTarget {
  * section provides it with `provideConsoleReferences()`. Without one, reference fields show the stored ids as text.
  */
 export interface ConsoleReferences {
-  /** The documents of `collection` that match `query`. An empty query lists its first documents. */
-  search(collection: string, query: string): Promise<ConsoleReferenceTarget[]>
-  /** The title of each id that names a document of `collection`. An id with no document is not in the result. */
-  titles(collection: string, ids: readonly string[]): Promise<Map<string, string>>
+  /** One page of options. An empty query browses the collection without search. */
+  search(collection: string, query: string, cursor?: string): Promise<{ items: ConsoleReferenceTarget[], nextCursor: string | null }>
+  /** A title, null for a confirmed missing document, or a rejected promise if the lookup fails. */
+  title(collection: string, id: string): Promise<string | null>
   /** The Console location that opens a document. */
   location(collection: string, id: string): RouteLocationRaw
 }

@@ -547,10 +547,12 @@ function updateChild(name: string, value: unknown): void {
     </TagsInput>
     <ConsoleReferenceField
       v-else-if="field.collection && (field.kind === 'reference' || field.kind === 'reference-list')"
+      :key="field.collection"
       v-model="model"
       :input-id
       :collection="field.collection"
       :multiple="field.kind === 'reference-list'"
+      :required="field.required && !parentOptional"
       :label="field.label"
       :invalid="Boolean(error)"
       :disabled
