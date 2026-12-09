@@ -160,18 +160,15 @@ export function isChatAdapter(value: unknown): value is Adapter {
   return isRecord(value) && typeof value.postMessage === "function"
 }
 
-async function importChatAdapter<TModule>(call: string, name: string, load: () => Promise<TModule>): Promise<TModule> {
-  try {
-    return await load()
-  }
-  catch (error) {
-    throw channelErrors.CHANNEL_CHAT_PACKAGE_MISSING({ call, cause: error, name })
+export function chatPackageMissing(call: string, name: string): (cause: unknown) => never {
+  return (cause) => {
+    throw channelErrors.CHANNEL_CHAT_PACKAGE_MISSING({ call, cause, name })
   }
 }
 
 export async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, context: BuiltInEnvContext): Promise<Adapter> {
   const { longContent, ...adapterOptions } = options
-  const { createDiscordAdapter } = await importChatAdapter("discord({ adapter: true })", "@chat-adapter/discord", () => import("@chat-adapter/discord"))
+  const { createDiscordAdapter } = await import("@chat-adapter/discord").catch(chatPackageMissing("discord({ adapter: true })", "@chat-adapter/discord"))
   const applicationId = cleanSecret(adapterOptions.applicationId ?? await channelEnvValue("discord", "applicationId", context))
   const botToken = cleanSecret(adapterOptions.botToken ?? await channelEnvValue("discord", "botToken", context))
   const publicKey = cleanSecret(adapterOptions.publicKey ?? await channelEnvValue("discord", "publicKey", context))
@@ -191,7 +188,7 @@ export async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions
 }
 
 export async function createTeamsAdapterFromEnv(options: Omit<TeamsConnectorAdapterOptions, "appId"> & { appId?: string }, context: BuiltInEnvContext): Promise<Adapter> {
-  const { createTeamsAdapter } = await importChatAdapter("teams()", "@chat-adapter/teams", () => import("@chat-adapter/teams"))
+  const { createTeamsAdapter } = await import("@chat-adapter/teams").catch(chatPackageMissing("teams()", "@chat-adapter/teams"))
   const env = await channelEnv("teams", context)
   const adapterConfig: Record<string, unknown> = { ...options, appId: options.appId ?? env.appId }
   for (const field of ["apiUrl", "appId", "appPassword", "appTenantId"] as const) {
@@ -204,7 +201,7 @@ export async function createTeamsAdapterFromEnv(options: Omit<TeamsConnectorAdap
 
 export async function createTelegramAdapterFromEnv(input: TelegramConnectorAdapterOptions = {}): Promise<Adapter> {
   const context = {}
-  const { createTelegramAdapter } = await import("@chat-adapter/telegram")
+  const { createTelegramAdapter } = await import("@chat-adapter/telegram").catch(chatPackageMissing("telegram()", "@chat-adapter/telegram"))
   const adapterOptions: Parameters<typeof createTelegramAdapter>[0] = {}
   const apiBaseUrl = cleanSecret(input.apiBaseUrl ?? await channelEnvValue("telegram", "apiBaseUrl", context))
   const botToken = cleanSecret(input.botToken ?? await channelEnvValue("telegram", "botToken", context))

@@ -15,7 +15,7 @@ it("bundles the adapters without Connections and reports its absence only when B
     await cp(new URL("../dist/", import.meta.url), join(root, "dist"), { recursive: true })
     await writeFile(entry, 'export { bluesky, webhook } from "./dist/adapters.js"\n')
     await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
-    for (const name of ["@vite-hub/runtime", "nostics", "pathe"]) {
+    for (const name of ["@vite-hub/kv", "@vite-hub/runtime", "@vite-hub/webhooks", "nostics", "pathe"]) {
       const location = await realpath(new URL(`../node_modules/${name}`, import.meta.url))
       await symlink(location, join(root, "node_modules", name), "junction")
     }

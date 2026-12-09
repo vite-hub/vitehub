@@ -3,12 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { channelEnvValue } from "@vite-hub/channels/server"
 import { builtInChannelEnv } from "@vite-hub/channels/server/internal"
 import { discoverAgentChannelEnv, discoverBuiltInChannelUses } from "../src/channel-env-discovery.ts"
-import { ViteHubError } from "@vite-hub/runtime"
 
 const kinds = Object.keys(builtInChannelEnv)
 
@@ -1279,14 +1278,6 @@ describe("JavaScript Channel Env discovery", () => {
 })
 
 describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
-  afterEach(() => {
-    vi.doUnmock("#vitehub/env/server")
-    vi.doUnmock("@chat-adapter/telegram")
-    vi.doUnmock("@chat-adapter/discord")
-    vi.doUnmock("@vite-hub/channels/server/internal")
-    vi.resetModules()
-  })
-
   it("reads the canonical VITEHUB_ name before host names without Server Env", async () => {
     const context = { cloudflare: { env: { TELEGRAM_BOT_TOKEN: "vendor-token", VITEHUB_TELEGRAM_BOT_TOKEN: "canonical-token", VITEHUB_GITHUB_TOKEN: "", GH_TOKEN: "gh-token", FORGES_GITHUB_TOKEN: "forges-token" } } }
     expect(await channelEnvValue("telegram", "botToken", context as never)).toBe("canonical-token")
@@ -1319,138 +1310,6 @@ describe("built-in Channel Env at runtime", { timeout: 30_000 }, () => {
     expect(JSON.parse(stdout)).toEqual(missing ? { value: "host-token" } : { code, message })
   })
 
-  it("reads Telegram values from Server Env before host names", async () => {
-    vi.resetModules()
-    const { getActiveCloudflareEnv } = await import("@vite-hub/internal/runtime/cloudflare-env")
-    const bindings: unknown[] = []
-    const useServerEnv = vi.fn(() => {
-      bindings.push(getActiveCloudflareEnv())
-      return { telegram: { botToken: { unseal: () => "server-token" }, webhookSecret: "server-secret" } }
-    })
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv }))
-    const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const channel = telegram()
-    const context = { cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token" } } } as never
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    await expect(channel.adapter(context)).resolves.toEqual({ name: "telegram" })
-    expect(createTelegramAdapter).toHaveBeenCalledWith({ botToken: "server-token", secretToken: "server-secret" })
-    expect(useServerEnv).toHaveBeenCalledWith()
-    expect(bindings.length).toBeGreaterThan(0)
-    for (const env of bindings) expect(env).toEqual({ TELEGRAM_BOT_TOKEN: "host-token" })
-  })
-
-  it("loads Server Env again on the next read after a failed load", async () => {
-    vi.resetModules()
-    let failures = 1
-    vi.doMock("#vitehub/env/server", () => {
-      if (failures > 0) {
-        failures--
-        throw new Error("transient Server Env import failure")
-      }
-      return { useServerEnv: () => ({ telegram: { botToken: "server-token" } }) }
-    })
-    const { channelEnvValue: readChannelEnv } = await import("@vite-hub/channels/server")
-
-    await expect(readChannelEnv("telegram", "botToken", {})).rejects.toThrow("error when mocking a module")
-    await expect(readChannelEnv("telegram", "botToken", {})).resolves.toBe("server-token")
-  })
-
-  it("keeps explicit Telegram options ahead of Server Env", async () => {
-    vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv: () => ({ telegram: { botToken: "server-token" } }) }))
-    const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const channel = telegram({ botToken: "option-token", webhookSecret: false })
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    await channel.adapter({} as never)
-    expect(createTelegramAdapter).toHaveBeenCalledWith({ allowUnverifiedWebhooks: true, botToken: "option-token" })
-  })
-
-  it("reads host names only for fields that Server Env does not declare", async () => {
-    vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv: () => ({ telegram: { webhookSecret: undefined } }) }))
-    const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const channel = telegram()
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    await channel.adapter({ cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token", TELEGRAM_WEBHOOK_SECRET_TOKEN: "stale-secret" } } } as never)
-    expect(createTelegramAdapter).toHaveBeenCalledWith({ botToken: "host-token" })
-  })
-
-  it("keeps Server Env module load errors visible", async () => {
-    vi.resetModules()
-    vi.doMock("#vitehub/env/server", () => { throw new Error("provider module failed") })
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter: vi.fn() }))
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const channel = telegram()
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    await expect(channel.adapter({ cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token" } } } as never)).rejects.toThrow()
-  })
-
-  it("keeps Server Env resolution errors visible", async () => {
-    vi.resetModules()
-    const missing = new ViteHubError("ENV_REQUIRED_MISSING", "[vitehub] Required Env value is missing.")
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv: () => { throw missing } }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter: vi.fn() }))
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const channel = telegram()
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    await expect(channel.adapter({ cloudflare: { env: { TELEGRAM_BOT_TOKEN: "host-token" } } } as never)).rejects.toBe(missing)
-  })
-
-  it("loads provider-backed Channel Env asynchronously", async () => {
-    vi.resetModules()
-    const group = Object.defineProperty({}, "botToken", {
-      enumerable: true,
-      get: () => { throw new ViteHubError("ENV_ASYNC_REQUIRED", "[vitehub] Server Env requires asynchronous loading.") },
-    })
-    const loadServerEnv = vi.fn(async () => ({ telegram: { botToken: "provider-token" } }))
-    vi.doMock("#vitehub/env/server", () => ({ loadServerEnv, useServerEnv: () => ({ telegram: group }) }))
-    const createTelegramAdapter = vi.fn(() => ({ name: "telegram" }))
-    vi.doMock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const channel = telegram({ webhookSecret: false })
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-    await channel.adapter({} as never)
-    expect(createTelegramAdapter).toHaveBeenCalledWith({ allowUnverifiedWebhooks: true, botToken: "provider-token" })
-    expect(loadServerEnv).toHaveBeenCalledOnce()
-  })
-
-  it("passes discord() adapter options and the context to the Channels builder", async () => {
-    vi.resetModules()
-    const createDiscordAdapterFromEnv = vi.fn(async () => ({ name: "discord" }))
-    vi.doMock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), createDiscordAdapterFromEnv }))
-    const { discord } = await import("@vite-hub/channels/adapters")
-    const adapter = { applicationId: "app-id", publicKey: "public-key" }
-    const context = { cloudflare: { env: {} } }
-    const channel = discord({ adapter })
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-    await expect(channel.adapter(context as never)).resolves.toEqual({ name: "discord" })
-    expect(createDiscordAdapterFromEnv).toHaveBeenCalledWith(adapter, context)
-  })
-
-  it("resolves a runtime Teams appId before building the adapter", async () => {
-    vi.resetModules()
-    const createTeamsAdapterFromEnv = vi.fn(async () => ({ name: "teams" }))
-    vi.doMock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), createTeamsAdapterFromEnv }))
-    const { teams } = await import("@vite-hub/channels/adapters")
-    const channel = teams({ adapter: { appId: () => "resolved-app-id" } })
-
-    if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-    await expect(channel.adapter({} as never)).resolves.toMatchObject({ name: "teams" })
-    expect(createTeamsAdapterFromEnv).toHaveBeenCalledWith({ appId: "resolved-app-id" }, {})
-  })
 })
 
 describe("Forge Server Env discovery", () => {

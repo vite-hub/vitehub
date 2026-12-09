@@ -7,7 +7,7 @@ import { defineChannel, sendChannelTrigger } from "@vite-hub/channels"
 import { stripe, webhook } from "@vite-hub/channels/adapters"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { defineChannelTrigger } from "../src/channels.ts"
+import { agentChatChannel, defineChannelTrigger } from "../src/channels.ts"
 import { slack, teams } from "@vite-hub/channels/adapters"
 import { ignored } from "@vite-hub/channels"
 import { defineAgent } from "../src/index.ts"
@@ -199,7 +199,7 @@ describe("defineChannel() on the Agent webhook route", () => {
 
   it("passes Agent options and keeps a chat adapter as the Agent Channel", () => {
     const adapter = teams({ adapter: { userName: "Bot" } })
-    expect(hostAgent(defineChannel({ adapter })).channels!.payments).toBe(adapter)
+    expect(hostAgent(defineChannel({ adapter })).channels!.payments).toBe(agentChatChannel(adapter))
     const withInstructions = hostAgent(defineChannel({ adapter: webhook({ secret: false }), instructions: "Triage the failure." })).channels!.payments!
     expect(withInstructions).toMatchObject({ instructions: "Triage the failure.", kind: "webhook", messages: false })
   })
@@ -215,7 +215,7 @@ describe("defineChannel() on the Agent webhook route", () => {
     const adapter = teams({ adapter: { userName: "Bot" } })
     registerAgentChannels({ support: { default: defineChannel({ adapter }) }, payments: defineChannel({ adapter: stripe() }) })
     const agent = defineAgent({ name: "support", channels: ["support", "payments"], driver: { run: () => "ok" } })
-    expect(agent.channels!.support).toBe(adapter)
+    expect(agent.channels!.support).toBe(agentChatChannel(adapter))
     expect(agent.channels!.payments).toMatchObject({ kind: "stripe", messages: false })
     expect(namedChannelHosts({ support: agent })).toEqual({ payments: "support", support: "support" })
     expect(() => namedChannelHosts({ a: agent, b: defineAgent({ name: "b", channels: ["support"], driver: { run: () => "ok" } }) })).toThrow('both list the Channel "support"')
@@ -310,7 +310,7 @@ describe("defineChannel() on the Agent webhook route", () => {
     expect(namedChannelHosts({ support: child })).toEqual({ inherited: "support", added: "support" })
     const replacement = teams({ adapter: { userName: "Bot" } })
     const inline = defineAgent({ extends: child, channels: { inherited: defineChannel({ adapter: replacement }) } })
-    expect(inline.channels!.inherited).toBe(replacement)
+    expect(inline.channels!.inherited).toBe(agentChatChannel(replacement))
     expect(namedChannelHosts({ support: inline })).toEqual({ added: "support" })
   })
 

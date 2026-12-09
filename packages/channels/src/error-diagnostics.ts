@@ -98,6 +98,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
     },
+    CHANNEL_TELEGRAM_BOT_TOKEN_MISSING: {
+      why: "Telegram Channel synchronization has no bot token.",
+      fix: "Pass `telegram({ botToken })`, or set VITEHUB_TELEGRAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN.",
+    },
     CHANNEL_TELEGRAM_REQUEST_FAILED: {
       why: ({ method }: { method: string }) => `The Telegram ${method} request failed.`,
       fix: "Check that the host can reach api.telegram.org, then run the sync again. Read `error.cause` for the network error.",
@@ -106,6 +110,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ description, method, status }: { description?: string, method: string, status: number }) => `Telegram ${method} failed with HTTP ${status}${description ? `: ${description}` : ""}.`,
       fix: "Check the Telegram bot token and the webhook URL. The message shows the Telegram status and description. A retry helps only for 429 or 5xx.",
     },
+    CHANNEL_TELEGRAM_WEBHOOK_OPTIONS_CONFLICT: {
+      why: "`telegram()` takes `webhookSecret` or `webhooks`, not both.",
+      fix: "Pass `telegram()` either `webhookSecret` or `webhooks`. Put the secret in `webhooks: { secret }` when you need more webhook options.",
+    },
     CHANNEL_TELEGRAM_WEBHOOK_SECRET_INVALID: {
       why: "The Telegram `webhookSecret` is not 1 to 256 letters, numbers, underscores, or hyphens.",
       fix: "Set `telegram({ webhookSecret })` to 1 to 256 letters, numbers, underscores, or hyphens.",
@@ -113,14 +121,6 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
     CHANNEL_TELEGRAM_WEBHOOK_URL_INVALID: {
       why: "The Telegram webhook URL does not use HTTPS on port 443, 80, 88, or 8443.",
       fix: "Use an HTTPS origin on port 443, 80, 88, or 8443 for the Telegram webhook, such as `--url https://app.example.com`.",
-    },
-    CHANNEL_TELEGRAM_BOT_TOKEN_MISSING: {
-      why: "Telegram Channel synchronization has no bot token.",
-      fix: "Pass `telegram({ botToken })`, or set VITEHUB_TELEGRAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN.",
-    },
-    CHANNEL_TELEGRAM_WEBHOOK_OPTIONS_CONFLICT: {
-      why: "`telegram()` takes `webhookSecret` or `webhooks`, not both.",
-      fix: "Pass `telegram()` either `webhookSecret` or `webhooks`. Put the secret in `webhooks: { secret }` when you need more webhook options.",
     },
     CHANNEL_TELEGRAM_WEBHOOK_URL_MISSING: {
       why: "Telegram webhook sync has no URL for the webhook.",

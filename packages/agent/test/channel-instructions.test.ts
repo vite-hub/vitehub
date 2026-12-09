@@ -2,7 +2,7 @@ import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handle
 import { describe, expect, it } from "vitest"
 
 import { createAiSdkAdapter } from "../src/ai-sdk.ts"
-import { channelAdapter } from "../src/channels.ts"
+import { agentChatChannel, channelAdapter } from "../src/channels.ts"
 import { discord, teams, telegram } from "@vite-hub/channels/adapters"
 import { defineAgent, runAgentTrigger } from "../src/index.ts"
 import { createAgentInspectionMetadata, resolveAgentInspectionMetadata } from "../src/workspace-agent.ts"
@@ -182,7 +182,7 @@ describe("Channel instructions", () => {
 
   it("retains Channel guidance for opaque adapter definitions", async () => {
     const agent = {
-      channels: { support: telegram() },
+      channels: { support: agentChatChannel(telegram()) },
       async resolve() {
         return createAiSdkAdapter({ model: createModel() as never })
       },
@@ -195,7 +195,7 @@ describe("Channel instructions", () => {
 
   it("retains consumer classification when an opaque definition decorates an adapter", async () => {
     const agent = {
-      channels: { support: telegram() },
+      channels: { support: agentChatChannel(telegram()) },
       async resolve() {
         return {
           ...createAiSdkAdapter({ model: createModel() as never }),
@@ -211,7 +211,7 @@ describe("Channel instructions", () => {
 
   it("omits guidance for opaque custom adapters that do not consume it", async () => {
     const agent = {
-      channels: { support: telegram() },
+      channels: { support: agentChatChannel(telegram()) },
       async resolve() {
         return { generate: () => "ok" }
       },
@@ -227,14 +227,14 @@ describe("Channel instructions", () => {
       resolved = true
       throw new Error("resolver must not run")
     }
-    const agent = { channels: { discord: discord() }, resolve } as never
+    const agent = { channels: { discord: agentChatChannel(discord()) }, resolve } as never
 
     expect(await resolveAgentInspectionMetadata(agent)).not.toHaveProperty("instructions")
     expect(resolved).toBe(false)
   })
 
   it("preserves instructions when an internal runtime wraps a Channel", () => {
-    const source = telegram()
+    const source = agentChatChannel(telegram())!
     const wrapped = inheritMessageChannelInstructions({ ...source, [channelDeliveryHandlers]: {} }, source)
     const context = createAgentInvocationContextStore()
 
@@ -244,7 +244,7 @@ describe("Channel instructions", () => {
   })
 
   it("preserves instructions when an app decorates a Channel", () => {
-    const decorated = { ...telegram(), capabilities: [] }
+    const decorated = { ...agentChatChannel(telegram()), capabilities: [] }
     const context = createAgentInvocationContextStore()
 
     bindMessageChannelInstructions(context, decorated)
@@ -481,7 +481,7 @@ describe("Channel instructions", () => {
       model: model as never,
     })
     const context = createAgentInvocationContextStore()
-    bindMessageChannelInstructions(context, telegram())
+    bindMessageChannelInstructions(context, agentChatChannel(telegram())!)
     const invoker = { id: "channel-test", kind: "user" }
 
     await adapter.generate(markAuxiliaryMessageChannelInstructionContext({

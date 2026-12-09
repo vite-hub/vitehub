@@ -6,6 +6,7 @@
   "dependencies": {
     "@chat-adapter/telegram": "4.45.0",
     "@vite-hub/agent": "file:./vite-hub-agent-0.0.1.tgz",
+    "@vite-hub/channels": "file:./vite-hub-channels-0.0.1.tgz",
     "@libsql/client": "0.18.0",
     "drizzle-orm": "1.0.0-rc.6",
     "vue": "3.5.46",

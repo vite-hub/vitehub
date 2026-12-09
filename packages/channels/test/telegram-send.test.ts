@@ -4,10 +4,10 @@ const { createTelegramAdapterFromEnv, postMessage } = vi.hoisted(() => {
   const postMessage = vi.fn(async () => ({ id: "telegram-1" }))
   return { createTelegramAdapterFromEnv: vi.fn<(options: { botToken?: unknown }) => Promise<{ postMessage: typeof postMessage }>>(async () => ({ postMessage })), postMessage }
 })
-vi.mock("@vite-hub/channels/server/internal", async importOriginal => ({ ...await importOriginal<typeof import("@vite-hub/channels/server/internal")>(), createTelegramAdapterFromEnv }))
+vi.mock("../src/adapters/chat.ts", async importOriginal => ({ ...await importOriginal<typeof import("../src/adapters/chat.ts")>(), createTelegramAdapterFromEnv }))
 
-import { cleanSecret } from "@vite-hub/channels/server/internal"
-import { telegram } from "@vite-hub/channels/adapters"
+import { telegram } from "../src/adapters.ts"
+import { cleanSecret } from "../src/runtime/values.ts"
 
 beforeEach(() => { vi.clearAllMocks() })
 

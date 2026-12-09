@@ -202,14 +202,14 @@ function isAgentChannelAdapter(adapter: ChannelAdapter<never, never>): adapter i
 
 const agentChatChannels = new WeakMap<object, AgentChannelDefinition>()
 
+function isChatChannelValue(value: unknown): value is AgentChannelDefinition {
+  return isRuntimeRecord(value) && typeof value.kind === "string" && getChatChannelDefaults(value) !== undefined
+}
+
 /**
  * Turns a Channel from `slack()`, `discord()`, `teams()` or `telegram()` in `vite-hub/channels/adapters` into an Agent
  * Channel, once per value. Other values return `undefined`.
  */
-function isChatChannelValue(value: unknown): value is AgentChannelDefinition {
-  return isRuntimeRecord(value) && typeof value.kind === "string" && !("messages" in value) && getChatChannelDefaults(value) !== undefined
-}
-
 export function agentChatChannel(value: unknown): AgentChannelDefinition | undefined {
   if (!isChatChannelValue(value)) return undefined
   const known = agentChatChannels.get(value)

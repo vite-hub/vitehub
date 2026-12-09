@@ -5,12 +5,12 @@ import type { Adapter } from "chat"
 
 import { discordCapabilities, slackCapabilities, teamsCapabilities, telegramCapabilities } from "../capabilities.ts"
 import { channelEnvValue } from "../env/channel-env.ts"
-import type { BuiltInEnvContext } from "../env/server-env.ts"
 import { channelErrors } from "../error-diagnostics.ts"
 import { cleanSecret } from "../runtime/values.ts"
 import { withChannelSyncDefinition } from "../sync/definition.ts"
 import { createTelegramChannelSyncProvider } from "../sync/telegram.ts"
 import {
+  chatPackageMissing,
   createDiscordAdapterFromEnv,
   createTeamsAdapterFromEnv,
   createTelegramAdapterFromEnv,
@@ -141,7 +141,7 @@ export function slack<TData = unknown, const TMethods = Record<never, never>, TH
 export function slack(options: SlackChannelOptions = {}): object {
   const adapter = sendAdapter(options.adapter)
   const canSend = typeof adapter === "function" || isChatAdapter(adapter)
-  return withChatSend({ ...options, kind: "slack" }, canSend ? slackCapabilities : receiveOnlySlackCapabilities, () => slackConnector({ adapter: adapter! }))
+  return withChatChannelDefaults(withChatSend({ ...options, kind: "slack" }, canSend ? slackCapabilities : receiveOnlySlackCapabilities, () => slackConnector({ adapter: adapter! })), {})
 }
 
 /** The Discord adapter. An Agent that lists the Channel answers its messages, and `useChannel(name).send()` posts to Discord. */
@@ -151,7 +151,7 @@ export function discord(options: DiscordChannelOptions = {}): object {
   const custom = input !== undefined && input !== true && isAdapterInput(input) ? input : undefined
   const adapterOptions: DiscordAdapterOptions = input === undefined || input === true || isAdapterInput(input) ? {} : input
   const adapter: ChatAdapterInput | undefined = input === undefined ? undefined : custom ?? (context => createDiscordAdapterFromEnv(adapterOptions, context))
-  return withChatSend({ ...options, kind: "discord", adapter }, discordCapabilities, () => discordConnector({ adapter: custom ? sendAdapter(custom) : adapterOptions }))
+  return withChatChannelDefaults(withChatSend({ ...options, kind: "discord", adapter }, discordCapabilities, () => discordConnector({ adapter: custom ? sendAdapter(custom) : adapterOptions })), {})
 }
 
 /** The Microsoft Teams adapter. An Agent that lists the Channel answers its messages, and `useChannel(name).send()` posts to Teams. */
@@ -199,7 +199,7 @@ function telegramAdapter(options: TelegramChannelOptions): ChatAdapterInput {
       options.userName === undefined ? undefined : resolveRuntimeValue(options.userName, context),
       options.webhookSecret === undefined ? channelEnvValue("telegram", "webhookSecret", context) : resolveRuntimeValue(options.webhookSecret, context),
     ])
-    const { createTelegramAdapter } = await import("@chat-adapter/telegram")
+    const { createTelegramAdapter } = await import("@chat-adapter/telegram").catch(chatPackageMissing("telegram()", "@chat-adapter/telegram"))
     const adapterOptions: Parameters<typeof createTelegramAdapter>[0] = {}
     if (allowedUserIds) adapterOptions.allowedUserIds = allowedUserIds
     if (apiBaseUrl) adapterOptions.apiBaseUrl = cleanSecret(apiBaseUrl)

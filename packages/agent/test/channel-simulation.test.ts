@@ -362,11 +362,12 @@ describe("simulated chat Channels", () => {
   })
 
   it("keeps the Channel instructions and turns off provider listeners and webhook verification", () => {
-    const polling = telegram({ mode: "polling" })
+    const channels = defineAgent({ channels: { polling: telegram({ mode: "polling" }), webhook: telegram() }, driver: { run: () => "ok" } }).channels
+    const polling = channels.polling
     expect(inspectMessageChannelInstructions({ telegram: polling }).join("\n")).toContain("Telegram")
     expect(polling.listener).toBeUndefined()
     expect(polling.webhooks).toEqual({ secret: false })
-    expect(telegram().webhooks).toMatchObject({ secret: false })
+    expect(channels.webhook.webhooks).toMatchObject({ secret: false })
   })
 
   it.each([undefined, true])("keeps buffered replies in the request with an active Workflow (durable: %s)", async (durable) => {

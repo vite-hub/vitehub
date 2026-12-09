@@ -1,5 +1,5 @@
 import { createTelegramAdapter } from "@chat-adapter/telegram"
-import { telegram } from "@vite-hub/agent/channels"
+import { telegram } from "@vite-hub/channels/adapters"
 import { createAgentChatData } from "@vite-hub/agent/messages"
 import type { AgentChatPlatformAdapter } from "@vite-hub/agent"
 
