@@ -14,8 +14,8 @@ import type {
 } from "../types.ts"
 import type { ReplayChannelResult } from "../channel-replay.ts"
 import type { AgentStateCacheMutation } from "./state-lock.ts"
-import type { AgentWebhookQueue, AgentWebhookQueueDelivery, AgentWebhookQueueRegistration } from "./webhook-queue.ts"
-import { hasAgentWebhookQueue } from "./webhook-queue.ts"
+import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal"
+import { hasWebhookQueue } from "@vite-hub/channels/server/internal"
 import { isResponse } from "./response.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
@@ -25,7 +25,7 @@ export const channelStateLockWaitMs: number = 10_000
 /** The writes that a State commits with one queue admission, or alone. */
 export interface AgentChannelStateWrites {
   /** Queued unless a delivery with the same ID is already queued. */
-  delivery?: AgentWebhookQueueDelivery
+  delivery?: WebhookQueueDelivery
   /** Every lock must still be held, or nothing is written or queued. */
   locks: readonly Lock[]
   /** Applied even when `delivery` was already queued. */
@@ -88,7 +88,7 @@ export async function commitChannelStateWrites(state: StateAdapter, writes: Agen
   }
   let queued = true
   if (writes.delivery) {
-    if (!hasAgentWebhookQueue(state)) throw agentDiagnostics.AGENT_CHANNEL_STATE_QUEUE_MISSING()
+    if (!hasWebhookQueue(state)) throw agentDiagnostics.AGENT_CHANNEL_STATE_QUEUE_MISSING()
     queued = await state.enqueueWebhookDelivery(writes.delivery)
   }
   if (queued) {
@@ -127,9 +127,9 @@ export async function settleAgentChannelStateCommit(commit: AgentChannelStateCom
 /** Admits `delivery` to the webhook queue and commits the staged writes with it. */
 export async function admitAgentChannelStateCommit<Options>(
   commit: AgentChannelStateCommit | undefined,
-  webhookQueue: AgentWebhookQueue<Options>,
-  registration: AgentWebhookQueueRegistration<Options>,
-  delivery: AgentWebhookQueueDelivery,
+  webhookQueue: WebhookQueue<Options, StateAdapter>,
+  registration: WebhookQueueRegistration<Options, StateAdapter>,
+  delivery: WebhookQueueDelivery,
 ): Promise<boolean> {
   try {
     if (!commit || commit.closed || (!commit.locks.length && !commit.mutations.length)) return await webhookQueue.admit(registration, delivery)

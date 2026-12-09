@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => ({
     resolveId: id => id === "#app-mode" ? "\0app-mode" : undefined,
   }, vitehub({
     auth: true,
+    blob: true,
+    browser: true,
     database: true,
     email: { driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) } },
     env: {
