@@ -1,4 +1,6 @@
 export { env } from "./core/declarations.ts"
+export { defineEnv } from "./define-env.ts"
+export type { EnvDefinition } from "./define-env.ts"
 export { openWorkflowEnv, typesafeEnv } from "./presets.ts"
 export type { OpenWorkflowEnvOptions, TypesafeEnvOptions } from "./presets.ts"
 export { parseSchema } from "./schema.ts"
@@ -17,6 +19,7 @@ export type { SealOptions, SealUsesDatabase, UnsealErrorCode, UnsealOptions, Uns
 export type { EnvErrorCode, EnvErrorDetails, EnvSourceIdentifier } from "./core/errors.ts"
 export type {
   EnvDeclarations,
+  EnvDeclared,
   EnvDiagnosticEntry,
   EnvDiagnostics,
   EnvOptions,
@@ -35,6 +38,7 @@ export type {
   EnvValueSchema,
   EnvVariableDeclaration,
   EnvVariableOptions,
+  InferServerEnv,
   LoadServerEnvOptions,
   DeepReadonly,
   PublicEnv,
