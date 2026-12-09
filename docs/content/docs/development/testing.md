@@ -135,7 +135,7 @@ Database applies the Drizzle Kit migrations in the Definition's migrations folde
 
 ## Test a Postgres Database
 
-A Postgres Definition gets an in-memory [PGlite](https://pglite.dev), a Postgres in the test process, with its migrations applied. Postgres SQL, such as `jsonb` operators and `tx.$query()`, runs as on a Postgres server. A test never connects to `connection.url`, a Hyperdrive binding, or the PG* variables, whatever the `driver` is. Install PGlite in the app:
+A Postgres Definition gets an in-memory [PGlite](https://pglite.dev), a Postgres in the test process, with its migrations applied. Postgres SQL, such as `jsonb` operators and `tx.$query()`, runs as on a Postgres server. An `int8` value, such as `bigint` or `count(*)`, is a string, as with the Postgres drivers. A test never connects to `connection.url`, a Hyperdrive binding, or the PG* variables, whatever the `driver` is. Install PGlite in the app:
 
 ```bash
 pnpm add -D @electric-sql/pglite

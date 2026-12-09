@@ -178,7 +178,7 @@ describe("a Postgres Database without a server in development", () => {
       dataDir: join(root, "pglite"),
       migrationsDir: join(root, "migrations"),
     })
-    expect(await db.execute(sql`select 1 as one`)).toMatchObject({ rows: [{ one: 1 }] })
+    expect(await db.execute(sql`select 1 as one, count(*) as count`)).toMatchObject({ rows: [{ one: 1, count: "1" }] })
     expect(existsSync(join(root, "pglite/PG_VERSION"))).toBe(true)
     await (db.$client as PGlite).close()
   }, 60_000)
@@ -766,6 +766,7 @@ describe("a Postgres Database on PGlite in app tests", () => {
     await db.insert(notes).values({ title: "first" })
     expect(await db.select({ title: sql<string>`jsonb_build_object('title', ${notes.title})->>'title'` }).from(notes).where(sql`jsonb_build_array(${notes.title}) @> '["first"]'::jsonb`)).toEqual([{ title: "first" }])
     expect(await db.transaction(tx => tx.$query("select jsonb_build_object('title', $1::text) as value", ["first"]))).toEqual([{ value: { title: "first" } }])
+    expect(await db.$query("select count(*) as count, 9007199254740993::int8 as big, array[1, 2]::int8[] as ids from notes")).toEqual([{ count: "1", big: "9007199254740993", ids: ["1", "2"] }])
 
     await mode.reset()
     expect(await db.select().from(notes)).toEqual([])
