@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { deployedChannelWebhookUrl, loadChannelTargets, type ChannelTargetSignature, type LoadedChannelTarget } from "./channel-sync-cli.ts"
 import { agentChannelHistoryHeader } from "./channel-history.ts"
-import { agentChannelSyncProviderHeader } from "./channel-sync.ts"
+import { channelSyncProviderHeader } from "@vite-hub/channels/server/internal"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { decodeViteHubBase64Key } from "@vite-hub/internal/secret"
 import { inboundWebhookSignatureHeader } from "@vite-hub/webhooks/verify"
@@ -135,8 +135,8 @@ async function verifyHistoryDeployment(url: string, provider: string, fetchImpl:
   catch {
     throw agentDiagnostics.AGENT_R0525({ message: "Channel history deployment preflight request failed." })
   }
-  if (!response.ok || response.headers.get(agentChannelSyncProviderHeader) !== provider) {
-    throw agentDiagnostics.AGENT_R0526({ message: `Channel history deployment preflight failed; expected ${agentChannelSyncProviderHeader}: ${provider}.` })
+  if (!response.ok || response.headers.get(channelSyncProviderHeader) !== provider) {
+    throw agentDiagnostics.AGENT_R0526({ message: `Channel history deployment preflight failed; expected ${channelSyncProviderHeader}: ${provider}.` })
   }
 }
 

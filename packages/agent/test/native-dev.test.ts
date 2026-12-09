@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { transformWithOxc } from "vite"
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
-import { importOptionalKV, installAgentKV } from "../src/internal/optional-kv.ts"
+import { importOptionalKV, installChannelKV } from "@vite-hub/channels/server/internal"
 import { agentRuntimeModule, hubAgent } from "../src/vite.ts"
 
 const execFileAsync = promisify(execFile)
@@ -25,8 +25,8 @@ describe("Agent package in vite dev", () => {
   it("lets Node load the package in the Nitro environment of vite dev", () => {
     const configEnvironment = hubAgent().configEnvironment as ConfigEnvironmentHook
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "serve" }).resolve).toBeUndefined()
-    expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
-    expect(configEnvironment("ssr", { consumer: "server" }, { command: "serve" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
+    expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])
+    expect(configEnvironment("ssr", { consumer: "server" }, { command: "serve" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])
   })
 
   it("reads the registry that the vite dev Nitro plugin installs when Node loads the package", async () => {
@@ -76,8 +76,8 @@ describe("Agent package in vite dev", () => {
           'if (appRoot !== undefined) Reflect.set(globalThis, ["__VITEHUB_", "AGENT_APP_ROOT", "__"].join(""), appRoot)',
           `import { installAgentRegistry as viteHubInstall0 } from ${JSON.stringify(registryModule)}`,
           'import * as viteHubModule0 from "./registry.mjs"',
-          `import { installAgentKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
-          `import { installAgentServerEnv as viteHubInstall2 } from ${JSON.stringify(registryModule)}`,
+          `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
+          `import { installChannelServerEnv as viteHubInstall2 } from ${JSON.stringify(registryModule)}`,
           "",
           "viteHubInstall0(viteHubModule0)",
           "viteHubInstall1(undefined)",
@@ -157,14 +157,14 @@ describe("Agent package in vite dev", () => {
     const resolvedConfig = { root, command: "serve", plugins: [{ name: "@vite-hub/kv/vite" }], build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
     expect(await readFile(join(root, ".vitehub/agent/registry-dev-plugin.ts"), "utf8")).toContain([
-      `import { installAgentKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
+      `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
       'import * as viteHubModule1 from "vite-hub/kv"',
     ].join("\n"))
 
     const module = { kv: { get: async () => "installed" } } as never
-    installAgentKV(module)
+    installChannelKV(module)
     expect(await importOptionalKV()).toBe(module)
-    installAgentKV(undefined)
+    installChannelKV(undefined)
   })
 
   it("hands the generated Server Env module to the native Agent and clears it when Env is removed", async () => {

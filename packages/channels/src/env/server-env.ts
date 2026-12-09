@@ -33,15 +33,15 @@ interface ServerEnvModule {
 let serverEnvModule: Promise<ServerEnvModule | undefined> | undefined
 let loadedServerEnv = new WeakMap<object, Promise<Record<PropertyKey, unknown> | undefined>>()
 
-/** Hands Vite's generated Server Env to the native Agent, replacing it after each dev reload. */
-export function installAgentServerEnv(module: ServerEnvModule | undefined): void {
+/** Hands Vite's generated Server Env to Channels, replacing it after each dev reload. */
+export function installChannelServerEnv(module: ServerEnvModule | undefined): void {
   serverEnvModule = module ? Promise.resolve(module) : undefined
   loadedServerEnv = new WeakMap()
 }
 
 function isMissingModule(error: unknown): boolean {
   const code = isRecord(error) ? error.code : undefined
-  const message = error instanceof Error ? error.message : ""
+  const message = isRecord(error) && typeof error.message === "string" ? error.message : ""
   if (code === "ERR_MODULE_NOT_FOUND") return /^Cannot find (?:package|module) ['"]#vitehub\/env\/server['"]/.test(message)
   if (code === "ERR_PACKAGE_IMPORT_NOT_DEFINED") return /^Package import specifier ["']#vitehub\/env\/server["'] is not defined/.test(message)
   if (message.startsWith('Missing "#vitehub/env/server" specifier in ')) return true
@@ -113,7 +113,8 @@ export async function readBuiltInEnv(
       }
       continue
     }
-    const names = specs[field] ? [...new Set([canonicalBuiltInEnvName(group, field), ...specs[field].names])] : []
+    const spec = Object.hasOwn(specs, field) ? specs[field] : undefined
+    const names = spec ? [...new Set([canonicalBuiltInEnvName(group, field), ...spec.names])] : []
     values[field] = readHostEnv(names, context)
   }
   return values

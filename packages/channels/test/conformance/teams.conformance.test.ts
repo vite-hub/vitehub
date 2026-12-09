@@ -1,8 +1,8 @@
 import { createChannel, defineChannel } from "@vite-hub/channels"
 import { teamsCapabilities } from "@vite-hub/channels/capabilities"
 
-import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "../../../channels/test/conformance/spec.ts"
-import { teams } from "../../src/channels.ts"
+import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "./spec.ts"
+import { teamsConnector, withChatSend } from "../../src/server/internal.ts"
 import { fakeChat, installFakeKV } from "./fake-chat.ts"
 
 installFakeKV()
@@ -17,7 +17,7 @@ const threads = {
 
 const fake = fakeChat(threads)
 const tracked = trackedHandler()
-const channel = createChannel("teams", defineChannel({ adapter: teams({ adapter: fake.adapter as never }), on: { mention: tracked.handler } }))
+const channel = createChannel("teams", defineChannel({ adapter: withChatSend({ kind: "teams" }, teamsCapabilities, () => teamsConnector({ adapter: fake.adapter as never })), on: { mention: tracked.handler } }))
 
 defineChannelConformanceSuite({
   calls: fake.calls,
