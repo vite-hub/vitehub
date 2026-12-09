@@ -33,7 +33,7 @@ Install the Channels package in the app. An Agent with a Channel needs it, also 
 pnpm add @vite-hub/channels
 ```
 
-Define the Channel in `server/channels` with an adapter from `vite-hub/channels/adapters`:
+Define the Channel in `server/channels`. Import Web Chat from `vite-hub/agent/channels` and host adapters like GitHub from `vite-hub/channels/adapters`:
 
 ```ts [server/channels/portal.ts]
 import { webChat } from 'vite-hub/agent/channels'

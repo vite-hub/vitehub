@@ -339,7 +339,7 @@ afterEach(async () => {
 })
 
 const unknownAgentMessage = "No Agent has this name. Check the name that you pass to useAgent() or put in the route path."
-const missingChatRouteMessage = "The Agent \"broken\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/channels/adapters."
+const missingChatRouteMessage = "The Agent \"broken\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/agent/channels."
 
 describe("generated Agent deployment catalog", () => {
   beforeEach(async () => {

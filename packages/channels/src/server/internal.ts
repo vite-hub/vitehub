@@ -25,6 +25,5 @@ export { createGmailChannelSyncProvider, createGmailConnectionClient, getGmailIn
 export type { GmailPushResult, GmailSyncProviderOptions, GoogleOidcExpectation } from "../adapters/gmail-client.ts"
 export { getForgeChannelConfig } from "../adapters/forge.ts"
 export type { ForgeChannelConfig } from "../adapters/forge.ts"
-export { loadForge } from "../runtime/forge-module.ts"
 export { createForgeChannelSyncProvider } from "../sync/forge.ts"
 export type { ForgeChannelSyncOptions } from "../sync/forge.ts"
