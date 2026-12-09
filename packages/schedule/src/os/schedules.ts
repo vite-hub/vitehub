@@ -1,5 +1,6 @@
 import { isPlainObject } from "@vite-hub/internal/object"
 import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
+import { parseDuration } from "@vite-hub/runtime"
 
 import { parseCronFields } from "./cron.ts"
 import { osScheduleErrors } from "./errors.ts"
@@ -7,7 +8,7 @@ import { createLaunchdDriver } from "./launchd.ts"
 import { createSystemdDriver } from "./systemd.ts"
 import { createTaskSchedulerDriver } from "./task-scheduler.ts"
 
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import type { OsScheduleErrorCode, OsSchedulePlatform, OsScheduleScope } from "./errors.ts"
 import type { OsDriver, OsHost, OsScheduleRemoval, OsScheduleStatus, OsTimerSpec } from "./host.ts"
 
@@ -41,8 +42,8 @@ export interface InstallOsScheduleOptions {
    * `%ProgramData%\<name>\Logs` for `"system"`).
    */
   logDir?: string
-  /** Start each run up to this many seconds late, at random. systemd and Task Scheduler only. */
-  randomDelaySeconds?: number
+  /** Start each run up to this long late, at random, in whole seconds, such as `"5m"`. systemd and Task Scheduler only. */
+  randomDelay?: Duration
   /** Defaults to `<name> (ViteHub schedule)`. */
   description?: string
 }
@@ -66,7 +67,7 @@ export interface OsScheduleUnit {
   uninstall(): Promise<Result<OsScheduleRemoval, OsScheduleErrorCode>>
 }
 
-const optionKeys = new Set(["catchUp", "command", "cwd", "description", "env", "logDir", "randomDelaySeconds", "scope"])
+const optionKeys = new Set(["catchUp", "command", "cwd", "description", "env", "logDir", "randomDelay", "scope"])
 const namePattern = /^[A-Za-z0-9][\w.-]{0,99}$/
 const variableName = /^[A-Z_a-z]\w*$/
 const platforms = new Set<string>(["darwin", "linux", "win32"])
@@ -108,7 +109,7 @@ function readSpec(platform: OsSchedulePlatform, name: string, schedule: unknown,
   if (!isPlainObject(options)) return invalid("pass options with `command`.")
   const unknownKey = Object.keys(options).find(key => !optionKeys.has(key))
   if (unknownKey) return invalid(`\`${unknownKey}\` is not an option.`)
-  const { catchUp = true, command, cwd, description = `${name} (ViteHub schedule)`, env = {}, logDir, randomDelaySeconds } = options
+  const { catchUp = true, command, cwd, description = `${name} (ViteHub schedule)`, env = {}, logDir, randomDelay } = options
   if (!Array.isArray(command) || !command.length || !command.every(isString)) return invalid("`command` must be a list of strings: the program and its arguments.")
   if (!isAbsolute(platform, command[0])) return invalid(`\`command[0]\` must be an absolute path, such as process.execPath. ${JSON.stringify(command[0])} is not.`)
   const [scopeError, scope] = checkScope(options.scope)
@@ -124,7 +125,17 @@ function readSpec(platform: OsSchedulePlatform, name: string, schedule: unknown,
   for (const [option, path] of [["cwd", cwd], ["logDir", logDir]] as const) {
     if (path !== undefined && (!isString(path) || !isAbsolute(platform, path))) return invalid(`\`${option}\` must be an absolute path.`)
   }
-  if (randomDelaySeconds !== undefined && !(Number.isInteger(randomDelaySeconds) && Number(randomDelaySeconds) >= 0)) return invalid("`randomDelaySeconds` must be a whole number of seconds, 0 or more.")
+  let randomDelaySeconds: number | undefined
+  if (randomDelay !== undefined) {
+    try {
+      // SAFETY: parseDuration() checks the value at runtime and throws RUNTIME_DURATION_INVALID for a wrong one.
+      randomDelaySeconds = parseDuration(randomDelay as Duration, "randomDelay") / 1000
+    }
+    catch {
+      return invalid("`randomDelay` must be a duration such as \"5m\". A bare number is not a duration.")
+    }
+    if (!Number.isInteger(randomDelaySeconds)) return invalid("`randomDelay` must be a whole number of seconds, such as \"5m\".")
+  }
   if (!isString(description)) return invalid("`description` must be a string.")
   const spec = {
     name,

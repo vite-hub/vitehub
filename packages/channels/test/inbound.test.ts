@@ -65,19 +65,46 @@ describe("handleChannelWebhook()", () => {
   })
 
   it("gives each custom verification attempt a readable request during rotation", async () => {
-    vi.stubEnv("WEBHOOK_SECRET", "old, current")
+    const resolveSecret = vi.fn(() => "old, current")
     const handler = vi.fn<ChannelHandler>()
     const verify = vi.fn(async ({ request, secret }: { request: Request, secret: string }) => {
       return await request.text() === "{}" && secret === "current"
     })
-    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ secret: "WEBHOOK_SECRET", signature: { verify } }), on: { webhook: handler } })) })
+    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ secret: resolveSecret, signature: { verify } }), on: { webhook: handler } })) })
     const request = new Request("https://app.test/_vitehub/channels/builds", { method: "POST", body: "{}" })
 
     const response = await handleChannelWebhook("builds", request, { requireSignature: true })
 
     expect(response.status).toBe(200)
+    expect(resolveSecret).toHaveBeenCalledOnce()
     expect(verify).toHaveBeenCalledTimes(2)
     expect(handler).toHaveBeenCalledOnce()
+  })
+
+  it("rejects disabled verification on a signed-only route", async () => {
+    const resolveSecret = vi.fn(() => false as const)
+    const handler = vi.fn<ChannelHandler>()
+    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ secret: resolveSecret, signature: "bearer" }), on: { webhook: handler } })) })
+
+    const response = await handleChannelWebhook("builds", new Request("https://app.test/", { method: "POST", body: "{}" }), { requireSignature: true })
+
+    expect(response.status).toBe(401)
+    expect(resolveSecret).toHaveBeenCalledOnce()
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it("answers 401 without calling a custom verifier when its header is missing", async () => {
+    vi.stubEnv("WEBHOOK_SECRET", "current")
+    const handler = vi.fn<ChannelHandler>()
+    const verify = vi.fn(() => true)
+    setChannelRuntimeRegistry({ builds: () => Promise.resolve(defineChannel({ adapter: webhook({ header: "x-signature", secret: "WEBHOOK_SECRET", signature: { verify } }), on: { webhook: handler } })) })
+
+    const response = await handleChannelWebhook("builds", new Request("https://app.test/_vitehub/channels/builds", { method: "POST", body: "{}" }))
+
+    expect(response.status).toBe(401)
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "CHANNEL_WEBHOOK_UNVERIFIED" } })
+    expect(verify).not.toHaveBeenCalled()
+    expect(handler).not.toHaveBeenCalled()
   })
 
   it("answers 500 when the secret variable is unset", async () => {

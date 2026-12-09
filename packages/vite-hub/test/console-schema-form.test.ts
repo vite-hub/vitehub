@@ -22,6 +22,7 @@ import {
   consoleFieldValueIssue,
   consoleSchemaDefaults,
   consoleSchemaItemValue,
+  consoleTextInputAttributes,
   consoleValueParts,
   consoleValueSummary,
   describeConsoleSchemaFields,
@@ -173,6 +174,26 @@ describe("Console schema form model", () => {
     expect(isConsoleDocumentId("2026/launch")).toBe(true)
     for (const id of ["", "/a", "a/", "a//b", "../a", "a\\b"]) expect(isConsoleDocumentId(id), id).toBe(false)
     expect(consoleFieldLabel("readingTime")).toBe("Reading time")
+  })
+
+  it("gives url and email fields their own input type", () => {
+    const fields = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        website: { type: "string", format: "uri", maxLength: 2048 },
+        link: { type: ["string", "null"], format: "url", maxLength: 2048 },
+        email: { type: "string", format: "email", maxLength: 254 },
+        title: { type: "string" },
+        description: { type: "string", maxLength: 201 },
+      },
+    })
+    expect(fields.map(field => field.kind)).toEqual(["string", "string", "string", "string", "text"])
+    expect(fields.filter(field => field.kind === "string").map(consoleTextInputAttributes)).toEqual([
+      { autocomplete: "url", inputmode: "url", type: "url" },
+      { autocomplete: "url", inputmode: "url", type: "url" },
+      { autocomplete: "email", inputmode: "email", type: "email" },
+      { type: "text" },
+    ])
   })
 
   it("keeps acronyms in field labels", () => {

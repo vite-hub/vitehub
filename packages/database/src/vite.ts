@@ -370,9 +370,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   async function resolveConfig(config: ResolvedConfig) {
     resolved = config
     providerOutput = useProviderOutputCatalog(config)
-    contributions = resolvedOptions() === false
+    const databaseOptions = resolvedOptions()
+    contributions = databaseOptions === false
       ? { definitions: [], tables: [], uses: [] }
-      : await collectDatabaseContributions(config.plugins, { projectRoot: resolveViteHubProjectRoot(config.root), root: config.root, database: resolvedOptions(), rootDir: databaseRoot(), serverDirs: databaseServerDirs() })
+      : await collectDatabaseContributions(config.plugins, { projectRoot: resolveViteHubProjectRoot(config.root), root: config.root, database: databaseOptions, rootDir: databaseRoot(), serverDirs: databaseServerDirs() })
     const require = createRequire(pathToFileURL(resolve(databaseRoot(), "package.json")))
     contributionFiles = new Set(contributions.tables.flatMap(contribution => {
       try {
