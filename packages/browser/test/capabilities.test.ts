@@ -46,6 +46,14 @@ describe("Browser capabilities", () => {
     expect(createBrowser({ driver }).capabilities).toBe(cdpBrowserCapabilities)
   })
 
+  it.each([
+    localBrowser(),
+    cdpBrowser({ url: "ws://127.0.0.1:9222/devtools/browser/id" }),
+  ])("validates the idle timeout before $name rejects the unsupported option", async (driver) => {
+    await expect(driver.open({ idleTimeout: 120_000 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    await expect(driver.open({ idleTimeout: "2m" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+  })
+
   it("refuses a session that needs a capability that the driver lacks", async () => {
     const open = vi.fn()
     const driver: BrowserDriver = { ...cdpBrowser({ url: "ws://127.0.0.1:9222/devtools/browser/id" }), open }

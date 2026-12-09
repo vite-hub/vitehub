@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { Message } from "chat"
 import { expect, it, vi } from "vitest"
 
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { defineAgent } from "../src/index.ts"
 import { agentChannelDeliveryPayloadFingerprint, readAgentChannelDeliveries } from "../src/internal/channel-delivery.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"

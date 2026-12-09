@@ -10,7 +10,7 @@ export type { WithIdempotencyErrorCode, WithIdempotencyOptions } from "./idempot
 export type { UseLeasesOptions } from "./leases.ts"
 export type { UseDatabaseRateLimitOptions } from "./rate-limit.ts"
 export type { DatabaseRateLimit } from "./runtime/rate-limit.ts"
-export type { DatabaseRegistry, DatabaseSeed, RuntimeDatabaseEntry } from "@vite-hub/database/runtime/registry"
+export type { DatabaseRegistry, DatabaseSeed, DatabaseTransaction, RuntimeDatabaseEntry } from "@vite-hub/database/runtime/registry"
 export type {
   CloudflareD1BindingConfig,
   CloudflareD1HttpConfig,

@@ -23,14 +23,15 @@ function formatList({ daemons }: DaemonListResult): string {
   if (daemons.length === 0) return "No Daemons.\n"
   return `${table([
     ["DAEMON", "STATUS", "HOLDER", "HEARTBEAT", "RESTARTS", "LAST ERROR"],
-    ...daemons.map(daemon => [daemon.name, daemon.status, daemon.holder ?? "-", daemon.heartbeatAt ?? "-", String(daemon.restarts), daemon.lastError?.message ?? "-"]),
+    ...daemons.map(daemon => [daemon.name, daemon.disabled !== undefined ? "off" : daemon.status, daemon.holder ?? "-", daemon.heartbeatAt ?? "-", String(daemon.restarts), daemon.lastError?.message ?? "-"]),
   ])}\n`
 }
 
 function formatDaemon(daemon: DaemonInfo): string {
+  const status = daemon.disabled === undefined ? daemon.status : daemon.disabled ? `off: ${daemon.disabled}` : "off"
   return `${table([
     ["Daemon", daemon.name],
-    ["Status", daemon.status],
+    ["Status", status],
     ["Holder", daemon.holder ?? "-"],
     ["Started at", daemon.startedAt ?? "-"],
     ["Heartbeat at", daemon.heartbeatAt ?? "-"],
@@ -60,7 +61,7 @@ const list = defineDaemonOperation<Record<string, never>, DaemonListResult>({
 
 const get = defineDaemonOperation<{ name: string }, DaemonInfo>({
   cli: { command: "get", format: formatDaemon, namespace: "daemon", positional: ["name"] },
-  description: "Show one Daemon with its stored state. `status` is `running`, `restarting`, or `stopped`. `server.role` tells if the server that answered holds it (`holder`), waits to take over (`standby`), or has `DAEMONS=false` (`off`).",
+  description: "Show one Daemon with its stored state. `status` is `running`, `restarting`, or `stopped`. `server.role` tells if the server that answered holds it (`holder`), waits to take over (`standby`), or has `DAEMONS=false` or a `disabled()` reason (`off`). `disabled` tells why this server keeps the Daemon off.",
   input: v.object({ name }),
   kind: "read",
   name: "daemon.get",

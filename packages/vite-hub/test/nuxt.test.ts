@@ -1518,7 +1518,7 @@ describe("ViteHub Nuxt integration", () => {
       }
       for (const [name, body] of Object.entries(sources)) {
         const file = resolve(root, "custom-server/agents", name === "flat" ? "flat.ts" : `${name}/agent.ts`)
-        const source = `import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/agent/channels'\n${body}`
+        const source = `import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/channels/adapters'\n${body}`
         await mkdir(dirname(file), { recursive: true })
         await writeFile(file, source)
         const transformed: { code: string } | undefined = await Reflect.apply(transform, {}, [source, file])

@@ -29,8 +29,8 @@ describe("renderAgentNameTypes", () => {
   it("declares inline Agent Channels as Channel names with Chat SDK send options", () => {
     expect(renderAgentNameTypes([{ name: "support" }], ["slack", "discord", "slack"])).toContain([
       "  interface ViteHubChannelDefinitionModules {",
-      '    "discord": { default: { adapter: import("@vite-hub/agent/channels").ChatConnector } }',
-      '    "slack": { default: { adapter: import("@vite-hub/agent/channels").ChatConnector } }',
+      '    "discord": { default: { adapter: import("@vite-hub/channels/adapters").ChatConnector } }',
+      '    "slack": { default: { adapter: import("@vite-hub/channels/adapters").ChatConnector } }',
       "  }",
     ].join("\n"))
   })

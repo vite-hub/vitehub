@@ -64,7 +64,7 @@ Each field is a row built from its JSON Schema. The row label is the field name 
 | `array` of any other shape, such as objects or dates | A list with one row per item. An object item shows its `label`, `title`, or `name` and opens to its fields. Rows move up, move down, or are removed. **Add item** adds one. |
 | `object` with `properties` | A one-line summary of the filled fields, such as **Label** Book a demo **To** /demo, that expands to the nested fields. |
 | `object` with `src` and `alt` strings | An image. The summary shows a thumbnail and alt text, and the expanded fields a preview. The Console loads `src` from its own origin, so images on another origin show an icon. |
-| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name with **Replace** and **Remove**, which open the [media picker](#pick-media-for-documents). An image also shows its alt text, which edits the alt text stored with the file. Without Blob, the pathname shows read-only. |
+| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name. **Replace** opens the [media picker](#pick-media-for-documents). **Remove** clears the field. An image also shows its alt text, which edits the alt text stored with the file. Drop a file on the field, or focus the Choose or **Replace** button and paste a file. The file uploads to the last folder you opened in the library. The field refuses files outside its accepted types. Without Blob, the pathname shows read-only. |
 | Anything else | A JSON text area. |
 
 A field without a Standard JSON Schema, such as a Valibot validator, has the schema `{}` and gets the JSON text area. So does a list of objects without `properties`. Empty optional fields are removed before the save, also in list items, so an empty input never saves `""` over a missing value.
@@ -123,7 +123,7 @@ The editing menu in the header switches between **Collaborative** and **Local on
 
 ## The body round-trips
 
-The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
+The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. A save keeps comments, quotes, and key order on unchanged frontmatter lines when it can edit the YAML safely. For files with CRLF line endings or frontmatter that cannot be edited safely, a save rewrites the frontmatter. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
 
 If a body uses Markdown the rich editor would drop, such as a footnote definition the base parser drops, Rich mode is read-only for it and says so. Edit it in Source. Components round-trip through the shared Comark UI schema without a collection declaration.
 

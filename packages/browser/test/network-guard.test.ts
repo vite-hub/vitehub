@@ -241,7 +241,7 @@ describe("network: \"public\" per driver", () => {
       },
     })
     expect(await client.run(definition)).toEqual([undefined, "requests"])
-    expect(opened).toEqual([{ idleTimeoutMs: undefined, require: ["fullChromium"] }])
+    expect(opened).toStrictEqual([{ idleTimeout: undefined, require: ["fullChromium"] }])
   })
 
   it.each([

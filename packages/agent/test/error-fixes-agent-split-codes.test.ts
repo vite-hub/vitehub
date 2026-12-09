@@ -1,10 +1,10 @@
 import { expect, it } from "vitest"
 
-import { agentDiagnostics, isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts"
+import { agentDiagnostics } from "../src/agent-diagnostics.ts"
 
 import { enqueueChannelTask } from "../src/channel-tasks.ts"
 
-import { channelAdapter, gmail, gmailClient } from "../src/channels.ts"
+import { channelAdapter, gmailClient } from "../src/channels.ts"
 
 it("keeps the message of the call site", () => {
   expect(agentDiagnostics.AGENT_FORGE_WEBHOOK_SECRET_MISSING({ kind: "gitlab" }).message).toBe("[vitehub] gitlab() requires webhookSecret or GITLAB_WEBHOOK_SECRET.")
@@ -17,14 +17,6 @@ it("puts the fix on a bad channelAdapter() message option", () => {
     code: "AGENT_CHANNEL_MESSAGE_INVALID",
     fix: expect.stringContaining("channelAdapter(kind, { message })"),
   }))
-})
-
-it("puts the fix on a bad gmail() option and keeps its input-error status", () => {
-  let caught: unknown
-  try { gmail({ bodyLimit: 0 }) }
-  catch (error) { caught = error }
-  expect(caught).toMatchObject({ code: "AGENT_GMAIL_OPTIONS_INVALID", message: "[vitehub] gmail() bodyLimit must be a positive integer.", fix: expect.stringContaining("gmail()") })
-  expect(isAgentTypeDiagnostic(caught)).toBe(true)
 })
 
 it("puts the fix on a Gmail helper that gets another Channel", async () => {
