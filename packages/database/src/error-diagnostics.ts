@@ -178,6 +178,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
 
     // Config errors. ViteHub throws them when code first uses the database, because the code or the deployment must change.
+    DATABASE_CONNECTION_URL_ON_PGLITE: {
+      why: ({ database }: { database: string }) => `The database "${database}" runs on PGlite in this process, so it has no connection URL that another Postgres client can open.`,
+      fix: "Query it through `useDatabase().db` in this process. App tests run every Postgres Database on an in-memory PGlite, so a package that opens its own client needs its own test setup.",
+    },
     DATABASE_DISABLED: {
       why: "Database is not configured in this runtime.",
       fix: "If the app has only Named Databases, read one with `useDatabase('<name>')`, or add a Default Database. Otherwise, set `database` in `vitehub()`. With `@vite-hub/database` alone, add `hubDatabase()` to the Vite plugins and do not pass `false` to it.",

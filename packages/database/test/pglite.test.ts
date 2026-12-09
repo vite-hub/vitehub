@@ -18,6 +18,7 @@ import { defineDatabase } from "../src/definition.ts"
 import { hubDatabase as hubDatabaseNuxt } from "../src/nuxt.ts"
 import { withDevPglite } from "../src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
+import { readPostgresConnectionUrl } from "../src/runtime/postgres-connection.ts"
 import { postgresEnvNames } from "../src/runtime/postgres-env.ts"
 import { runWithDatabaseRequestStats } from "../src/runtime/request-stats.ts"
 import { hubDatabase } from "../src/vite.ts"
@@ -760,6 +761,7 @@ describe("a Postgres Database on PGlite in app tests", () => {
       migrationsDir: migrations,
     })
     const mode = enableViteHubTestMode({ root })
+    expect(() => readPostgresConnectionUrl({ [name]: { db } }, name)).toThrowError(expect.objectContaining({ code: "DATABASE_CONNECTION_URL_ON_PGLITE" }))
 
     await db.insert(notes).values({ title: "first" })
     expect(await db.select({ title: sql<string>`jsonb_build_object('title', ${notes.title})->>'title'` }).from(notes).where(sql`jsonb_build_array(${notes.title}) @> '["first"]'::jsonb`)).toEqual([{ title: "first" }])

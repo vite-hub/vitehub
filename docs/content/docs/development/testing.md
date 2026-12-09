@@ -163,7 +163,7 @@ test('finds the signup events', async () => {
 })
 ```
 
-Without PGlite, the first query fails with [`DATABASE_PGLITE_NOT_INSTALLED`](/docs/database/limits-and-errors#database_pglite_not_installed). In a test, `db.$client` is the PGlite client, so `db.execute()` returns PGlite's `{ rows }` result, not the array of postgres.js. Use Drizzle queries and `tx.$query()` for SQL that runs the same on every driver.
+Without PGlite, the first query fails with [`DATABASE_PGLITE_NOT_INSTALLED`](/docs/database/limits-and-errors#database_pglite_not_installed). In a test, `db.$client` is the PGlite client, so `db.execute()` returns PGlite's `{ rows }` result, not the array of postgres.js. Use Drizzle queries and `tx.$query()` for SQL that runs the same on every driver. `getPostgresConnectionUrl()` fails with [`DATABASE_CONNECTION_URL_ON_PGLITE`](/docs/database/diagnostics/database_connection_url_on_pglite), because no other client can open the in-memory PGlite.
 
 To run a Queue handler, import its Definition and call the handler with a job from `hub.jobs`.
 

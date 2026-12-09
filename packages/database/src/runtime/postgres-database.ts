@@ -191,6 +191,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   return new Proxy({} as RuntimePostgresDatabase<TSchema, TRelations>, {
     get(_, property) {
       if (property === postgresConnectionUrl) return () => {
+        if (local?.always()) throw databaseErrorDiagnostics.DATABASE_CONNECTION_URL_ON_PGLITE({ database: definition.name })
         const connection = resolveConnection(false)
         if (!connection) throw missingConnection(false)
         return connection.url
