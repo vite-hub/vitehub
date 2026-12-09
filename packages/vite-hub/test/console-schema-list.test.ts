@@ -22,37 +22,38 @@ vi.mock("@vite-hub/ui", () => ({
 it("updates the submitted values before Undo expires and restores rows in list order", async () => {
   const [field] = describeConsoleSchemaFields({
     type: "object",
-    properties: { authors: { type: "array", items: { type: "string", enum: ["Ada", "Lin", "Cora"] } } },
+    properties: { authors: { type: "array", items: { type: "object", properties: { name: { type: "string" } } } } },
   })
-  const values = ref(["Ada", "Lin", "Cora"])
+  const [ada, lin, cora] = [{ name: "Ada" }, { name: "Lin" }, { name: "Cora" }]
+  const values = ref([ada, lin, cora])
   const wrapper = mount(defineComponent({
     setup: () => () => h(ConsoleSchemaList, {
       depth: 0,
       field: { ...field!, item: field!.item! },
       inputId: "authors",
       modelValue: values.value,
-      "onUpdate:modelValue": (next: unknown) => { values.value = next as string[] },
+      "onUpdate:modelValue": (next: unknown) => { values.value = next as typeof values.value },
     }),
   }), { global: { stubs: { UButton: true, Icon: true } } })
   try {
-    const [ada, lin, cora] = wrapper.findAllComponents({ name: "HoldToDelete" })
-    ada!.vm.$emit("delete")
-    expect(values.value).toEqual(["Lin", "Cora"])
+    const [adaRow, linRow, coraRow] = wrapper.findAllComponents({ name: "HoldToDelete" })
+    adaRow!.vm.$emit("delete")
+    expect(values.value).toEqual([lin, cora])
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).toContain("Removed Ada")
 
-    lin!.vm.$emit("delete")
+    linRow!.vm.$emit("delete")
     await wrapper.vm.$nextTick()
-    ada!.vm.$emit("undo")
+    adaRow!.vm.$emit("undo")
     await wrapper.vm.$nextTick()
-    lin!.vm.$emit("undo")
+    linRow!.vm.$emit("undo")
     await wrapper.vm.$nextTick()
-    expect(values.value).toEqual(["Ada", "Lin", "Cora"])
+    expect(values.value).toEqual([ada, lin, cora])
 
-    cora!.vm.$emit("delete")
+    coraRow!.vm.$emit("delete")
     await wrapper.vm.$nextTick()
     const submitted = values.value
-    cora!.props("commit")()
+    coraRow!.props("commit")()
     await wrapper.vm.$nextTick()
     expect(values.value).toBe(submitted)
     expect(wrapper.text()).not.toContain("Removed Cora")

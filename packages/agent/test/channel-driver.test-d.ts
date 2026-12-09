@@ -2,7 +2,8 @@ import { describe, expectTypeOf, it } from "vitest"
 import { z } from "zod"
 
 import { claudeCodeDriver, codexDriver, defineAgent } from "../src/index.ts"
-import { channelAdapter, teams } from "../src/channels.ts"
+import { channelAdapter } from "../src/channels.ts"
+import { teams } from "@vite-hub/channels/adapters"
 
 describe("Channel Driver types", () => {
   it("accepts the Drivers that the Agent accepts", () => {

@@ -3,12 +3,14 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncre
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
-import { consoleFieldValueIssue, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
+import { consoleEnumControl, consoleEnumListValue, consoleFieldValueIssue, consoleHexColor, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
 import Icon from "./console-icon.vue";
+import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleRadioGroup from "./console-radio-group.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleSwitch from "./console-switch.vue";
 import ConsoleTextarea from "./console-textarea.vue";
@@ -19,6 +21,7 @@ defineOptions({ name: "ConsoleSchemaField" });
 
 // Date fields carry the date, time and calendar parts. They load when a form has one.
 const ConsoleSchemaDateInput = defineAsyncComponent(() => import("./console-schema-date-input.vue"));
+const ConsoleMarkdownEditor = defineAsyncComponent(() => import("./console-markdown-editor.vue"));
 
 const props = defineProps<{
   depth?: number;
@@ -53,12 +56,15 @@ const missing = computed(() => props.field.required && !props.parentOptional && 
 const icons: Record<ConsoleSchemaFieldKind, string> = {
   blob: "i-lucide-image",
   boolean: "i-lucide-square-check",
+  color: "i-lucide-palette",
   date: "i-lucide-calendar",
   "date-time": "i-lucide-calendar-clock",
   enum: "i-lucide-circle-chevron-down",
+  "enum-list": "i-lucide-list-checks",
   integer: "i-lucide-hash",
   json: "i-lucide-braces",
   list: "i-lucide-list",
+  markdown: "i-lucide-pilcrow",
   number: "i-lucide-hash",
   object: "i-lucide-list-tree",
   string: "i-lucide-type",
@@ -71,7 +77,7 @@ const icon = computed(() => {
 });
 const level = computed(() => props.depth ?? 0);
 
-const blurValidated = computed(() => ["integer", "number", "string", "string-list", "text"].includes(props.field.kind));
+const blurValidated = computed(() => ["color", "integer", "number", "string", "string-list", "text"].includes(props.field.kind));
 const blurIssue = ref<string>();
 const labelled = computed(() => (props.parentLabel ? { ...props.field, label: `${props.parentLabel} ${consoleLabelInSentence(props.field.label)}` } : props.field));
 
@@ -124,6 +130,14 @@ const list = computed({
   },
 });
 
+const hexColor = computed(() => consoleHexColor(model.value));
+const swatch = computed({
+  get: () => hexColor.value ?? "",
+  set: (value: string) => {
+    model.value = value;
+  },
+});
+
 const enumItems = computed(() => (props.field.enum ?? []).map(option => ({ label: String(option), value: option })));
 const enumValue = computed({
   get: () => (String(model.value) === model.value || Number(model.value) === model.value ? model.value : undefined),
@@ -131,6 +145,32 @@ const enumValue = computed({
     model.value = value;
   },
 });
+const enumSegmentKey = (option: string | number) => `${typeof option}:${String(option)}`;
+const enumSegments = computed(() => enumItems.value.map(item => ({ ...item, value: enumSegmentKey(item.value) })));
+const enumSegment = computed({
+  get: () => (enumValue.value === undefined ? undefined : enumSegmentKey(enumValue.value)),
+  set: (value: string | undefined) => {
+    model.value = props.field.enum?.find(option => enumSegmentKey(option) === value);
+  },
+});
+
+const unavailableEnums = computed((): unknown[] => {
+  const value = model.value;
+  return Array.isArray(value) ? value.filter(entry => !props.field.enum?.includes(entry)) : [];
+});
+const enumList = computed(() => consoleEnumListValue(props.field, model.value));
+function updateEnumList(value: unknown): void {
+  model.value = [...consoleEnumListValue(props.field, value), ...unavailableEnums.value];
+}
+function toggleEnum(option: string | number, checked: boolean): void {
+  updateEnumList(checked ? [...enumList.value, option] : enumList.value.filter(entry => entry !== option));
+}
+function removeUnavailableEnum(index: number): void {
+  model.value = [...enumList.value, ...unavailableEnums.value.filter((_, position) => position !== index)];
+}
+function unavailableEnumLabel(value: unknown): string {
+  return typeof value === "string" && value ? value : JSON.stringify(value) ?? String(value);
+}
 
 const jsonText = ref("");
 const jsonError = ref<string>();
@@ -312,6 +352,7 @@ function updateChild(name: string, value: unknown): void {
     :depth="level"
     :error="error"
     :missing="missing && !error"
+    :wide="field.kind === 'markdown'"
     @focusout="validate"
   >
     <ConsoleInput
@@ -327,6 +368,37 @@ function updateChild(name: string, value: unknown): void {
       :maxlength="field.maxLength"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="error ? `${inputId}-error` : undefined"
+    />
+    <div v-else-if="field.kind === 'color'" class="flex w-full items-center gap-1 ps-2.5">
+      <input
+        v-model="swatch"
+        type="color"
+        data-console="color-swatch"
+        :data-empty="hexColor ? undefined : ''"
+        :disabled
+        :aria-label="`Pick ${consoleLabelInSentence(field.label)}`"
+      >
+      <ConsoleInput
+        :id="inputId"
+        v-model="text"
+        class="w-full max-w-40 font-mono"
+        variant="ghost"
+        placeholder="Empty"
+        spellcheck="false"
+        autocomplete="off"
+        :invalid="Boolean(error)"
+        :disabled
+        :aria-invalid="error ? 'true' : undefined"
+        :aria-describedby="error ? `${inputId}-error` : undefined"
+      />
+    </div>
+    <ConsoleMarkdownEditor
+      v-else-if="field.kind === 'markdown'"
+      v-model="text"
+      active
+      :field="inputId"
+      :label="field.label"
+      :disabled
     />
     <ConsoleTextarea
       v-else-if="field.kind === 'text'"
@@ -379,17 +451,64 @@ function updateChild(name: string, value: unknown): void {
     <div v-else-if="field.kind === 'boolean'" class="flex h-8 items-center px-2.5">
       <ConsoleSwitch :id="inputId" v-model="boolean" size="sm" :disabled="disabled" />
     </div>
+    <div v-else-if="field.kind === 'enum' && consoleEnumControl(field) === 'segmented'" class="flex min-h-8 items-center px-1">
+      <ConsoleRadioGroup
+        :id="inputId"
+        v-model="enumSegment"
+        variant="segmented"
+        :items="enumSegments"
+        :invalid="Boolean(error)"
+        :disabled="disabled"
+        :aria-label="field.label"
+        :aria-invalid="error ? 'true' : undefined"
+        :aria-describedby="error ? `${inputId}-error` : undefined"
+      />
+    </div>
     <ConsoleSelect
       v-else-if="field.kind === 'enum'"
       :id="inputId"
       v-model="enumValue"
       class="w-full max-w-64"
+      content-class="console-schema-enum-options"
       variant="ghost"
       :items="enumItems"
       :invalid="Boolean(error)"
       :disabled="disabled"
       :placeholder="field.required ? 'Choose…' : 'None'"
       :aria-invalid="error ? 'true' : undefined"
+    />
+    <div
+      v-else-if="field.kind === 'enum-list' && consoleEnumControl(field) === 'checkboxes'"
+      :id="inputId"
+      role="group"
+      class="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 px-2.5 py-1.5"
+      :aria-label="field.label"
+      :aria-describedby="error ? `${inputId}-error` : undefined"
+    >
+      <ConsoleCheckbox
+        v-for="option in field.enum"
+        :key="enumSegmentKey(option)"
+        :label="String(option)"
+        :model-value="enumList.includes(option)"
+        :disabled="disabled"
+        @update:model-value="toggleEnum(option, $event)"
+      />
+    </div>
+    <ConsoleSelect
+      v-else-if="field.kind === 'enum-list'"
+      :id="inputId"
+      :model-value="enumList"
+      class="w-full"
+      variant="ghost"
+      multiple
+      chips
+      search
+      :items="enumItems"
+      :invalid="Boolean(error)"
+      :disabled="disabled"
+      placeholder="Empty"
+      :aria-invalid="error ? 'true' : undefined"
+      @update:model-value="updateEnumList"
     />
     <ConsoleSchemaDateInput
       v-else-if="field.kind === 'date' || field.kind === 'date-time'"
@@ -447,6 +566,18 @@ function updateChild(name: string, value: unknown): void {
       @update:model-value="updateJson(String($event ?? ''))"
       @keydown="onTextKeydown"
     />
+    <ul v-if="field.kind === 'enum-list' && unavailableEnums.length" class="space-y-1 px-2.5 py-1.5 text-sm">
+      <li v-for="(entry, index) in unavailableEnums" :key="index" class="flex flex-wrap items-center gap-x-2">
+        <span class="min-w-0 wrap-anywhere text-error">{{ unavailableEnumLabel(entry) }} (not in schema)</span>
+        <button
+          type="button"
+          class="rounded-sm text-muted underline hover:text-default disabled:opacity-50"
+          :aria-label="`Remove ${unavailableEnumLabel(entry)}`"
+          :disabled="disabled"
+          @click="removeUnavailableEnum(index)"
+        >Remove</button>
+      </li>
+    </ul>
   </ConsolePropertyRow>
 </template>
 

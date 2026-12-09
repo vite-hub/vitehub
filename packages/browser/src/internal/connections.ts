@@ -8,6 +8,8 @@ export interface CDPBrowserConnection {
   endpoint: string
   headers?: Record<string, string>
   kind: "cdp"
+  /** Subscribes to the connections that the egress proxy of the browser refuses. Returns a function that stops it. */
+  onNetworkBlocked?: (listener: (block: { reason: string, url: string }) => void) => () => void
   preferredTargetId?: string
 }
 

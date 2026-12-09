@@ -7,6 +7,7 @@ import type { AgentPresetOptions, AgentPresetConfig, ConfiguredAgentDefinition }
 import { colocatedAgentSkillsSymbol, type ColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"
 import { baseAgentCapabilitiesResolver } from "../capability-runtime.ts"
 import type { WorkspaceAgentDefinition, WorkspaceAgentOptions } from "../workspace-agent.ts"
+import type { AgentChannelFromAdapter } from "../types/chat.ts"
 import type {
   AgentCapabilityDefinition,
   AgentCapabilityTypeContract,
@@ -296,9 +297,9 @@ type ConfiguredCapabilitiesWorkspace<TCapabilities> = TCapabilities extends read
 type ConfiguredChannelsWorkspace<TChannels> = TChannels extends object
   ? { [K in keyof TChannels]: TChannels[K] extends (...args: any[]) => infer TResult
     ? ConfiguredChannelsWorkspace<{ value: TResult }>
-    : TChannels[K] extends { capabilities: infer TCapabilities }
+    : AgentChannelFromAdapter<TChannels[K]> extends { capabilities: infer TCapabilities }
       ? ConfiguredCapabilitiesWorkspace<TCapabilities>
-      : TChannels[K] extends { workspace: object | ((...args: any[]) => any) }
+      : AgentChannelFromAdapter<TChannels[K]> extends { workspace: object | ((...args: any[]) => any) }
         ? true
         : never }[keyof TChannels]
   : never
@@ -314,8 +315,8 @@ type DeclaredChannelInputs<TChannels> = { [K in keyof TChannels as K extends str
 type DeclaredAgentChannel<TInput> = [TInput] extends [never]
   ? AgentChannelDefinition
   : TInput extends (...args: never[]) => infer TChannel
-    ? TChannel
-    : TInput extends { kind: string } | undefined ? TInput : AgentChannelDefinition
+    ? AgentChannelFromAdapter<TChannel>
+    : TInput extends { kind: string } | undefined ? AgentChannelFromAdapter<TInput> : AgentChannelDefinition
 
 type KnownChannelKeys<TChannels> = TChannels extends object ? keyof DeclaredChannelInputs<TChannels> : never
 
