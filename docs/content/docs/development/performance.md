@@ -24,12 +24,16 @@ Each value is the median of 5 runs after 1 warmup run. The spread between runs w
 
 ## Target
 
-The CI check fails when a median is above its budget in `scripts/bench/dev-start.budget.json`. The budget is about 10 percent above the medians. Rediscovery has a higher floor, because a few milliseconds of noise are more than 10 percent of 10 ms.
+The CI check compares the first response with the listen time of the same run, because a CI runner can be 1.8 times slower than another one. The listen time was between 1.0 s and 1.9 s on 65 runs of 10 and 100 Definitions, and a fixed limit in ms failed about 1 run in 8 on a slow runner. The first response was 2.34 to 2.64 times the listen time on every runner.
 
-| Definitions | First response | Rediscovery |
-| --- | --- | --- |
-| 10 | 4,300 ms | 25 ms |
-| 100 | 4,500 ms | 30 ms |
+| Definitions | Ratio, 65 CI runs: median, highest | Ratio limit | First response ceiling | Rediscovery ceiling |
+| --- | --- | --- | --- | --- |
+| 10 | 2.43, 2.60 | 2.8 | 6,000 ms | 25 ms |
+| 100 | 2.43, 2.64 | 2.8 | 6,000 ms | 30 ms |
+
+The ratio limit is 6 percent above the highest ratio that we saw and 15 percent above the median. A change that makes the response 15 percent slower while the listen time stays the same fails, and so does a 20 percent change, even on the fastest runner. The ceilings are 30 percent above the slowest median that we saw, so noise cannot reach them.
+
+The ratio cannot see a change that slows the listen phase and the first request by the same share. Only the ceiling catches a large change like that.
 
 ## Goal
 
@@ -54,7 +58,12 @@ vp run -t vite-hub#build
 vp run bench dev-start --sizes 10,100 --runs 5 --warmup 1 --budget scripts/bench/dev-start.budget.json
 ```
 
-The command prints a table with the median and the budget of each size. It exits with code 1 when a median is above its budget, or when a size has no budget.
+The command prints a table with the value and the limit of each size, and the raw listen and response times. It exits with code 1 when a value is above its limit, or when a size has no limit. A failure looks like this:
+
+```text [Terminal]
+Definitions  metric           value       limit  result          raw times
+         10  response/listen   2.91         2.8  over by 0.11    response 4900 ms, listen 1684 ms
+```
 
 ## CI check
 

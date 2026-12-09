@@ -18,35 +18,54 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
 and counts the Definition files that the process read and parsed in each phase.
 
---budget file compares the response and rediscover medians of each size with the ms in file, such as
-scripts/bench/dev-start.budget.json, prints a table, and exits 1 when a median is above its budget or a size has none.
+--budget file compares the medians of each size with the limits in file, such as scripts/bench/dev-start.budget.json,
+prints a table, and exits 1 when a value is above its limit or a size has none. The limits are the response/listen ratio,
+which does not depend on the speed of the machine, and ms ceilings for response and rediscover.
 
 --config-file moves the ViteHub options from vite.config.ts to vitehub.config.ts.`
 
-const budgetMetrics = /** @type {const} */ (["response", "rediscover"])
+/**
+ * @typedef {{ definitions: number, listen: { median: number }, response: { median: number }, rediscover: { median: number } }} Result
+ * @typedef {{ definitions: number, metric: string, value: number, limit?: number, unit: string, ok: boolean, raw: string }} BudgetRow
+ */
+
+const round = value => Math.round(value * 100) / 100
 
 /**
- * @param {{ definitions: number, response: { median: number }, rediscover: { median: number } }[]} results
- * @param {Record<string, Partial<Record<"response" | "rediscover", number>>>} budget
+ * The response time of a runner is about 2.4 times its listen time, whatever the speed of the runner, so the
+ * limit on response/listen holds on a fast and on a slow runner. The ms limits are ceilings far above runner noise.
+ * @param {Result[]} results
+ * @param {Record<string, { responseOverListen?: number, response?: number, rediscover?: number }>} budget
+ * @returns {BudgetRow[]}
  */
 export function checkBudget(results, budget) {
-  return results.flatMap(result => budgetMetrics.map((metric) => {
-    const limit = budget[result.definitions]?.[metric]
-    const median = result[metric].median
-    return { budget: limit, definitions: result.definitions, median, metric, ok: typeof limit === "number" && median <= limit }
-  }))
+  const check = (definitions, metric, value, limit, unit, raw) => ({ definitions, limit, metric, ok: typeof limit === "number" && value <= limit, raw, unit, value })
+  return results.flatMap((result) => {
+    const limits = budget[result.definitions]
+    const { listen, rediscover, response } = result
+    const raw = `response ${response.median} ms, listen ${listen.median} ms`
+    return [
+      check(result.definitions, "response/listen", round(response.median / listen.median), limits?.responseOverListen, "", raw),
+      check(result.definitions, "response", response.median, limits?.response, " ms", raw),
+      check(result.definitions, "rediscover", rediscover.median, limits?.rediscover, " ms", `rediscover ${rediscover.median} ms`),
+    ]
+  })
 }
 
-/** @param {ReturnType<typeof checkBudget>} rows */
+/** @param {BudgetRow[]} rows */
 export function formatBudget(rows) {
-  const lines = rows.map(row => [
-    String(row.definitions).padStart(11),
-    row.metric.padEnd(10),
-    `${row.median} ms`.padStart(11),
-    (typeof row.budget === "number" ? `${row.budget} ms` : "none").padStart(11),
-    row.ok ? "ok" : typeof row.budget === "number" ? `over by ${Math.round((row.median - row.budget) * 10) / 10} ms` : "no budget",
-  ].join("  "))
-  return [`${"Definitions".padStart(11)}  ${"metric".padEnd(10)}  ${"median".padStart(11)}  ${"budget".padStart(11)}  result`, ...lines].join("\n")
+  const lines = rows.map((row) => {
+    const result = row.ok ? "ok" : typeof row.limit === "number" ? `over by ${round(row.value - row.limit)}${row.unit}` : "no budget"
+    return [
+      String(row.definitions).padStart(11),
+      row.metric.padEnd(15),
+      `${row.value}${row.unit}`.padStart(10),
+      (typeof row.limit === "number" ? `${row.limit}${row.unit}` : "none").padStart(10),
+      result.padEnd(14),
+      row.raw,
+    ].join("  ")
+  })
+  return [`${"Definitions".padStart(11)}  ${"metric".padEnd(15)}  ${"value".padStart(10)}  ${"limit".padStart(10)}  ${"result".padEnd(14)}  raw times`, ...lines].join("\n")
 }
 
 const kinds = [

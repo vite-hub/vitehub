@@ -1,10 +1,12 @@
 {
   "10": {
-    "response": 4300,
+    "responseOverListen": 2.8,
+    "response": 6000,
     "rediscover": 25
   },
   "100": {
-    "response": 4500,
+    "responseOverListen": 2.8,
+    "response": 6000,
     "rediscover": 30
   }
 }

@@ -65,23 +65,22 @@ it("samples only the edited route after the last environment's hot update hooks"
   }
 })
 
-it("fails the budget when a median is above it or a size has no budget", () => {
-  const result = (definitions: number, response: number, rediscover: number) => ({ definitions, rediscover: { median: rediscover }, response: { median: response } })
-  const rows = checkBudget([result(10, 900, 40), result(100, 1300, 60), result(1000, 2000, 90)], {
-    10: { rediscover: 50, response: 1000 },
-    100: { rediscover: 50, response: 1300 },
-  })
+it("gates the response on its ratio to the listen time and fails with the raw times", () => {
+  const result = (definitions: number, listen: number, response: number, rediscover: number) => ({ definitions, listen: { median: listen }, rediscover: { median: rediscover }, response: { median: response } })
+  const budget = {
+    10: { rediscover: 50, response: 6000, responseOverListen: 2.8 },
+    100: { rediscover: 50, response: 6000, responseOverListen: 2.8 },
+  }
+  const gate = (...results: ReturnType<typeof result>[]) => checkBudget(results, budget).map(({ definitions, metric, ok }) => `${definitions} ${metric} ${ok}`)
 
-  expect(rows.map(({ definitions, metric, ok }) => `${definitions} ${metric} ${ok}`)).toEqual([
-    "10 response true",
-    "10 rediscover true",
-    "100 response true",
-    "100 rediscover false",
-    "1000 response false",
-    "1000 rediscover false",
-  ])
+  expect(gate(result(10, 1000, 2400, 10), result(10, 1900, 4560, 10))).toEqual(["10 response/listen true", "10 response true", "10 rediscover true", "10 response/listen true", "10 response true", "10 rediscover true"])
+  expect(gate(result(10, 1000, 2900, 10))).toContain("10 response/listen false")
+
+  const rows = checkBudget([result(10, 1000, 2400, 10), result(100, 1500, 4500, 60), result(1000, 1000, 2000, 5)], budget)
+  expect(rows.filter(row => !row.ok).map(({ definitions, metric }) => `${definitions} ${metric}`)).toEqual(["100 response/listen", "100 rediscover", "1000 response/listen", "1000 response", "1000 rediscover"])
   const table = formatBudget(rows).split("\n")
-  expect(table[0]).toMatch(/Definitions\s+metric\s+median\s+budget\s+result/)
-  expect(table[4]).toMatch(/100\s+rediscover\s+60 ms\s+50 ms\s+over by 10 ms/)
-  expect(table[5]).toMatch(/1000\s+response\s+2000 ms\s+none\s+no budget/)
+  expect(table[0]).toMatch(/Definitions\s+metric\s+value\s+limit\s+result\s+raw times/)
+  expect(table[4]).toMatch(/100\s+response\/listen\s+3\s+2\.8\s+over by 0\.2\s+response 4500 ms, listen 1500 ms/)
+  expect(table[6]).toMatch(/100\s+rediscover\s+60 ms\s+50 ms\s+over by 10 ms/)
+  expect(table[7]).toMatch(/1000\s+response\/listen\s+2\s+none\s+no budget/)
 })
