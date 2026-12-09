@@ -106,6 +106,21 @@ describe("hubBrowser", () => {
     else await expect(build).resolves.toBeUndefined()
   })
 
+  it.each([
+    ["a later spread can replace the policy", "export default defineBrowser({ network: { access: 'public', enforce: 'connections' }, ...overrides, run: async () => undefined })\n"],
+    ["a strict helper is not the exported definition", "const strict = defineBrowser({ network: { access: 'public', enforce: 'connections' }, run: async () => undefined })\nexport default defineBrowser({ network: 'public', run: async () => undefined })\n"],
+  ])("leaves the check to run time when %s", async (_case, source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-enforce-"))
+    roots.push(root)
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, "server", "browsers"), { recursive: true })
+    await writeFile(join(root, "server", "browsers", "scan.ts"), source)
+    const plugin = hubBrowser({})
+    const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn: vi.fn() }, mode: "production", nitro: { preset: "cloudflare-module" }, root }
+    await runHook(plugin.config, config, { command: "build" })
+    await expect(runBrowserProviderOutput(plugin, config)).resolves.toBeUndefined()
+  })
+
   it("serializes shared Provider Output finalization", () => {
     expect(hubBrowser().closeBundle).toMatchObject({ order: "post", sequential: true })
   })

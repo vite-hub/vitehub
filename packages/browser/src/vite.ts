@@ -117,11 +117,19 @@ const hostDriverModule = ownModule(import.meta.url, "internal/host-driver")
 
 type ObjectProperties = Extract<ReturnType<typeof unwrapExpression>, { type: "ObjectExpression" }>["properties"]
 
-function propertyValue(properties: ObjectProperties, name: string) {
-  const property = properties.find(property => property.type === "Property"
-    && !property.computed
-    && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === name)
-  return property?.type === "Property" ? unwrapExpression(property.value) : undefined
+function knownProperty(properties: ObjectProperties, name: string) {
+  for (const property of properties.toReversed()) {
+    if (property.type !== "Property" || property.computed) return
+    if ((property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === name) return unwrapExpression(property.value)
+  }
+}
+
+function definitionOptions(node: Parameters<Parameters<typeof walk>[1]>[0]) {
+  if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || node.callee.name !== "defineBrowser") return
+  const argument = node.arguments[0]
+  if (!argument || argument.type === "SpreadElement") return
+  const options = unwrapExpression(argument)
+  return options.type === "ObjectExpression" ? options : undefined
 }
 
 async function checkDefinitionsForDriver(
@@ -132,21 +140,18 @@ async function checkDefinitionsForDriver(
   const { parseSync } = await import("vite")
   for (const definition of definitions) {
     const source = await readFile(definition.handler, "utf8")
+    const { program } = parseSync(definition.handler, source, { preserveParens: false, sourceType: "module" })
     let hasExtensions = false
-    let enforcesConnections = false
-    walk(parseSync(definition.handler, source, { preserveParens: false, sourceType: "module" }).program, (node) => {
-      if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || node.callee.name !== "defineBrowser") return
-      const argument = node.arguments[0]
-      if (!argument || argument.type === "SpreadElement") return
-      const options = unwrapExpression(argument)
-      if (options.type !== "ObjectExpression") return
-      hasExtensions ||= propertyValue(options.properties, "extensions") !== undefined
-      const network = propertyValue(options.properties, "network")
-      const enforce = network?.type === "ObjectExpression" ? propertyValue(network.properties, "enforce") : undefined
-      enforcesConnections ||= enforce?.type === "Literal" && enforce.value === "connections"
+    walk(program, (node) => {
+      const options = definitionOptions(node)
+      if (options) hasExtensions ||= knownProperty(options.properties, "extensions") !== undefined
     })
+    const exported = program.body.find(statement => statement.type === "ExportDefaultDeclaration")
+    const options = exported && exported.declaration.type === "CallExpression" ? definitionOptions(exported.declaration) : undefined
+    const network = options && knownProperty(options.properties, "network")
+    const enforce = network?.type === "ObjectExpression" ? knownProperty(network.properties, "enforce") : undefined
     const file = relative(config.root, definition.handler)
-    if (enforcesConnections) throw browserErrorDiagnostics.BROWSER_NETWORK_ENFORCE_UNAVAILABLE({ definition: definition.name, driver, file })
+    if (enforce?.type === "Literal" && enforce.value === "connections") throw browserErrorDiagnostics.BROWSER_NETWORK_ENFORCE_UNAVAILABLE({ definition: definition.name, driver, file })
     if (!hasExtensions) continue
     config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${file}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` returns BROWSER_OPERATION_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
   }
