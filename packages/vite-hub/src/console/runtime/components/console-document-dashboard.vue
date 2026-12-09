@@ -139,6 +139,10 @@ const firstLoad = computed(() => props.loading && !props.overview);
 const failed = computed(() => Boolean(props.error) && !props.loading && !props.overview);
 const noAccess = computed(() => !props.collections.length ? props.setup?.access : undefined);
 
+function recentOf(name: string) {
+  return props.overview?.collections.find(entry => entry.name === name)?.recent ?? [];
+}
+
 function key(collection: string, id: string): string {
   return `${collection}\u0000${id}`;
 }
@@ -337,28 +341,38 @@ async function publishAll(): Promise<void> {
              />
             <!-- min-w-0 lets the grid narrow the list, so long names truncate instead of pushing the counts past the column. -->
             <ul v-else class="min-w-0 divide-y divide-default rounded-lg border border-default">
-              <li v-for="collection in listed" :key="collection.name" class="flex h-11 items-center gap-3 px-3">
-                <RouterLink :to="collectionRoute(collection.name)" class="flex min-w-0 flex-1 items-baseline gap-2 hover:text-highlighted">
-                  <span class="truncate text-sm font-medium text-highlighted">{{ collection.label }}</span>
-                  <span class="hidden truncate font-mono text-xs text-dimmed sm:inline">{{ collection.path }}</span>
-                </RouterLink>
-                <!-- Counts show only when the overview is known. While it loads, a placeholder holds their place. -->
-                <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="h-4 w-20" />
-                <span v-else-if="overview" class="flex shrink-0 items-center gap-3 text-xs text-muted tabular-nums">
-                  <Status v-for="count in collectionCounts([collection.name])" :key="count.state" class="hidden sm:inline-flex" :tone="consoleDocumentStateColor(count.state)" :label="count.label" />
-                  <span>{{ statesOf([collection.name]).published }} published</span>
-                </span>
-                <RouterLink
-                  v-if="collection.access.write"
-                  data-slot="button"
-                  :aria-label="`New ${consoleSingularLabel(collection).toLowerCase()}`"
-                  data-variant="outline"
-                  data-size="xs"
-                  :to="newRoute(collection.name)"
-                >
-                  <Icon name="i-lucide-plus" data-slot="leadingIcon" />
-                  <span data-slot="label">{{ consoleSingularLabel(collection) }}</span>
-                </RouterLink>
+              <li v-for="collection in listed" :key="collection.name" class="grid">
+                <div class="flex h-11 items-center gap-3 px-3">
+                  <RouterLink :to="collectionRoute(collection.name)" class="flex min-w-0 flex-1 items-baseline gap-2 hover:text-highlighted">
+                    <span class="truncate text-sm font-medium text-highlighted">{{ collection.label }}</span>
+                    <span class="hidden truncate font-mono text-xs text-dimmed sm:inline">{{ collection.path }}</span>
+                  </RouterLink>
+                  <!-- Counts show only when the overview is known. While it loads, a placeholder holds their place. -->
+                  <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="h-4 w-20" />
+                  <span v-else-if="overview" class="flex shrink-0 items-center gap-3 text-xs text-muted tabular-nums">
+                    <Status v-for="count in collectionCounts([collection.name])" :key="count.state" class="hidden sm:inline-flex" :tone="consoleDocumentStateColor(count.state)" :label="count.label" />
+                    <span>{{ statesOf([collection.name]).published }} published</span>
+                  </span>
+                  <RouterLink
+                    v-if="collection.access.write"
+                    data-slot="button"
+                    :aria-label="`New ${consoleSingularLabel(collection).toLowerCase()}`"
+                    data-variant="outline"
+                    data-size="xs"
+                    :to="newRoute(collection.name)"
+                  >
+                    <Icon name="i-lucide-plus" data-slot="leadingIcon" />
+                    <span data-slot="label">{{ consoleSingularLabel(collection) }}</span>
+                  </RouterLink>
+                </div>
+                <ul v-if="recentOf(collection.name).length" class="grid gap-px px-3 pb-2" :aria-label="`Recently edited in ${collection.label}`">
+                  <li v-for="recent in recentOf(collection.name)" :key="recent.id">
+                    <RouterLink :to="documentRoute(collection.name, recent.id)" class="flex min-w-0 items-baseline gap-3 rounded-md px-2 py-1 text-xs hover:bg-elevated">
+                      <span class="min-w-0 flex-1 truncate text-muted">{{ recent.title }}</span>
+                      <span class="shrink-0 whitespace-nowrap text-dimmed"><ConsoleRelativeTime :value="recent.updatedAt" /></span>
+                    </RouterLink>
+                  </li>
+                </ul>
               </li>
               <li v-if="singletons.length && settingsRoute" class="flex h-11 items-center gap-3 px-3">
                 <RouterLink :to="settingsRoute" class="flex min-w-0 flex-1 items-baseline gap-2">

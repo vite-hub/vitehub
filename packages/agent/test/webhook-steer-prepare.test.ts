@@ -156,7 +156,7 @@ it.each([false, true])(
 )
 
 it("rejects webhook steering into a named task", async () => {
-  const { github } = await import("../src/channels.ts")
+  const { github } = await import("@vite-hub/channels/adapters")
   const run = vi.fn()
   const prepare = vi.fn()
   const agent = defineAgent({

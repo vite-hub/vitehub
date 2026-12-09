@@ -25,6 +25,7 @@ import {
   warnUntypedFields,
 } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { prepareDocumentSave } from "./frontmatter.ts"
 import { contentKV } from "./kv.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { isContentSeoField } from "./seo.ts"
@@ -1865,9 +1866,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           if (derivedFrom) frontmatter.derivedFrom = derivedFrom
         }
       }
-      const validated = await validateFields(definition.fields, frontmatter)
-      const text = renderDocumentFile(orderFrontmatter(frontmatter, fieldNames), body, format)
-      const stored = parseDocumentFile(text, format)
+      const previous = format === "markdown" ? (await raw(id, { ref: "draft", ...localeKey(locale) }))?.text : undefined
+      const { text, validated, stored } = await prepareDocumentSave(definition.fields, fieldNames, frontmatter, body, format, previous)
       if ("issues" in stored) throw contentInvalid(name, id, path, stored.issues)
       const derivedFrom = derivedFromOf(stored.frontmatter)
       const lineage = derivedFrom ? { derivedFrom } : {}

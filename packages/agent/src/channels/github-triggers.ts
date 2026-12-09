@@ -79,7 +79,7 @@ import {
   pullRequestCommandInput,
   readGitHubPullRequest,
 } from "./github-pull-request.ts"
-import { maybeNumber, maybeString } from "./values.ts"
+import { maybeNumber, maybeString } from "@vite-hub/channels/server/internal"
 
 function githubPullRequestDevPrompt(input: Record<string, unknown>, pullRequest: GitHubPullRequestRunContext): string {
   const command = maybeString(pullRequest.trigger.command)

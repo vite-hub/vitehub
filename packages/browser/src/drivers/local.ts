@@ -332,7 +332,8 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
     isolation: "trusted-host",
     name: "local",
     async open(openOptions = {}) {
-      if (openOptions.idleTimeoutMs !== undefined) {
+      if (openOptions.idleTimeout !== undefined) {
+        parseDuration(openOptions.idleTimeout, "idleTimeout")
         throw browserProviderError("local", "configure an idle timeout for a local Chromium")
       }
       if (openOptions.network === "public") assertNoProxySwitches(options.args ?? [])

@@ -529,7 +529,7 @@ The Daemon:
 - keeps one automatic connection per app because the Daemon Lease runs it on one server; only one Discord Channel can have an `on.mention` handler because they share the bot token
 - sends each `MESSAGE_CREATE` that mentions the bot, or that is a direct message to it, to `useChannel(name).receive()`
 
-A message that Discord sends again after a resume runs the handler once. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.
+A message that Discord sends again after a resume runs the handler once. Without `DISCORD_BOT_TOKEN`, the Daemon stays off: the server logs `[vitehub:daemon] discord-gateway/<channel> is off. Set DISCORD_BOT_TOKEN to turn on the Discord Channel "<channel>".` once, and `vitehub daemon get discord-gateway/<channel>` shows the reason in `disabled`. Set the token and restart the server to turn it on. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.
 
 To read message text, turn on the Message Content intent of the bot in the Discord Developer Portal. Without it, Discord sends an empty `content` for a guild message that does not mention the bot.
 
