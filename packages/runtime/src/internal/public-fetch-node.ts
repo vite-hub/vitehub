@@ -40,10 +40,10 @@ export function createNodeTransport({ addressRange = privateAddressRange, lookup
   }
 
   let agent: Agent | undefined
-  return async ({ body, headers, method, signal, url }) => {
+  return async ({ body, cache, headers, method, signal, url }) => {
     agent ??= new Agent({ connect: { lookup: publicLookup } })
     try {
-      const response = await undiciFetch(url, { body, dispatcher: agent, headers: Array.from(headers), method, redirect: "manual", signal })
+      const response = await undiciFetch(url, { body, cache, dispatcher: agent, headers: Array.from(headers), method, redirect: "manual", signal })
       return new Response(nullBodyStatuses.has(response.status) ? null : response.body, {
         headers: Array.from(response.headers),
         status: response.status,

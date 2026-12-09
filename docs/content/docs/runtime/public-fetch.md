@@ -1,7 +1,7 @@
 ---
 title: Fetch URLs that users supply
 navigation.title: Public fetch
-description: Use publicFetch() from vite-hub/runtime/fetch so a URL from a user, a post, or a web page cannot reach your private network.
+description: Use publicFetch() from vite-hub/runtime/fetch to check each URL before sending it. On Node.js, it also checks DNS answers.
 navigation.order: 3
 navigation.group: Start
 icon: i-lucide-shield-check
@@ -9,7 +9,7 @@ icon: i-lucide-shield-check
 
 When your server fetches a URL that a user supplies, the user chooses where your server connects. A link to `http://169.254.169.254/` reads the cloud metadata service. A public name with a DNS record that points to `10.0.0.5`, or a public page that redirects to `http://localhost:5432/`, reaches a service that only your server can reach. This is server-side request forgery (SSRF).
 
-`publicFetch()` has the same signature as `fetch()` and reaches only servers on the public internet.
+`publicFetch()` checks the URL of each request and redirect. On Node.js it also checks the addresses returned by DNS. On hosts without DNS access, it cannot stop a public name that resolves to a private address.
 
 ```ts [server/api/preview.post.ts]
 import { publicFetch } from 'vite-hub/runtime/fetch'
@@ -25,6 +25,8 @@ export default defineEventHandler(async (event) => {
 
 Replace `fetch(url, { redirect: 'follow' })` with `publicFetch(url)`. Keep `fetch()` for URLs that your code controls, such as your own API or a provider endpoint.
 
+Pass a URL string, a `URL`, or a `Request`. The supported options are `body`, `cache`, `headers`, `method`, `redirect`, and `signal`. Cache modes depend on the host. `only-if-cached` is not supported because it requires the `mode` option. Non-empty `integrity` metadata throws [`RUNTIME_FETCH_INTEGRITY_UNSUPPORTED`](/docs/runtime/diagnostics/runtime_fetch_integrity_unsupported) before the request is sent.
+
 ## What it refuses
 
 `publicFetch()` checks each request before it sends it, and again for each redirect:
@@ -38,7 +40,7 @@ Replace `fetch(url, { redirect: 'follow' })` with `publicFetch(url)`. Keep `fetc
 
 The URL parser turns decimal, octal, and hexadecimal forms such as `http://2130706433/`, `http://0177.0.0.1/`, and `http://0x7f.1/` into `127.0.0.1` before the check, so these forms are refused too.
 
-`publicFetch()` follows at most 10 redirects. It follows them itself with the rules of `fetch()`: a `303`, or a `301` or `302` after a `POST`, becomes a `GET` without a body, and a redirect to another origin drops the `Authorization`, `Cookie`, and `Proxy-Authorization` headers. `response.url` is the final URL and `response.redirected` is `true` after a redirect. With `redirect: 'manual'` it returns the redirect response, and with `redirect: 'error'` it throws on a redirect, as `fetch()` does.
+`publicFetch()` follows at most 10 redirects. It follows them itself with the rules of `fetch()`: a `303`, or a `301` or `302` after a `POST`, becomes a `GET` without a body, and a redirect to another origin drops the `Authorization`, `Cookie`, and `Proxy-Authorization` headers. `response.url` is the final URL and `response.redirected` is `true` after a redirect. With `redirect: 'manual'` it returns the redirect response, with `redirect: 'error'` it throws [`RUNTIME_FETCH_REDIRECT_REFUSED`](/docs/runtime/diagnostics/runtime_fetch_redirect_refused) on a redirect, and a chain of more than 10 throws [`RUNTIME_FETCH_TOO_MANY_REDIRECTS`](/docs/runtime/diagnostics/runtime_fetch_too_many_redirects).
 
 A refused request throws [`RUNTIME_FETCH_BLOCKED`](/docs/runtime/diagnostics/runtime_fetch_blocked) before it connects. Catch it as you catch a network error:
 

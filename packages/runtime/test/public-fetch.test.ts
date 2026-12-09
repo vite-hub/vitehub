@@ -30,31 +30,30 @@ const seen: IncomingMessage[] = []
 interface Route { status: number, headers?: Record<string, string>, body?: string }
 const routes = new Map<string, (request: IncomingMessage) => Route>()
 
-beforeAll(async () => {
-  server = createServer((request, response) => {
-    seen.push(request)
-    let body = ""
-    request.on("data", (chunk: Buffer) => body += chunk.toString())
-    request.on("end", () => {
-      const route = routes.get(request.url ?? "/") ?? ((): Route => ({ status: 200, body: `${request.method} ${request.headers.host} ${body}` }))
-      const { status, headers, body: payload } = route(request)
-      response.writeHead(status, headers).end(payload)
-    })
-  })
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  port = (server.address() as AddressInfo).port
-})
-
-afterAll(() => new Promise<void>(resolve => server.close(() => resolve())))
-
-afterEach(() => {
-  dnsAnswers.clear()
-  routes.clear()
-  seen.length = 0
-  vi.unstubAllGlobals()
-})
-
 describe("publicFetch() on Node.js", () => {
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      seen.push(request)
+      let body = ""
+      request.on("data", (chunk: Buffer) => body += chunk.toString())
+      request.on("end", () => {
+        const route = routes.get(request.url ?? "/") ?? ((): Route => ({ status: 200, body: `${request.method} ${request.headers.host} ${body}` }))
+        const { status, headers, body: payload } = route(request)
+        response.writeHead(status, headers).end(payload)
+      })
+    })
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
+    port = (server.address() as AddressInfo).port
+  })
+
+  afterAll(() => new Promise<void>(resolve => server.close(() => resolve())))
+
+  afterEach(() => {
+    dnsAnswers.clear()
+    routes.clear()
+    seen.length = 0
+  })
+
   it("fetches a public name and connects to the address that it checked", async () => {
     dnsAnswers.set("public.test", "127.0.0.1")
     const response = await publicFetch(`http://public.test:${port}/hello`)
@@ -113,7 +112,7 @@ describe("publicFetch() on Node.js", () => {
   it("stops after 10 redirects", async () => {
     dnsAnswers.set("public.test", "127.0.0.1")
     routes.set("/loop", () => ({ status: 302, headers: { location: "/loop" } }))
-    await expect(publicFetch(`http://public.test:${port}/loop`)).rejects.toThrow("redirected more than 10 times")
+    await expect(publicFetch(`http://public.test:${port}/loop`)).rejects.toMatchObject({ code: "RUNTIME_FETCH_TOO_MANY_REDIRECTS" })
     expect(seen).toHaveLength(11)
   })
 
@@ -132,6 +131,34 @@ describe("publicFetch() on Node.js", () => {
 })
 
 describe("publicFetch() without DNS access", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("rejects integrity metadata from a Request or init before sending", async () => {
+    const url = "https://public.example/"
+    const init = { method: "GET", integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+    const hostFetch = vi.fn(async () => new Response("unchecked"))
+    vi.stubGlobal("fetch", hostFetch)
+
+    await expect(webPublicFetch(new Request(url, init))).rejects.toMatchObject({ code: "RUNTIME_FETCH_INTEGRITY_UNSUPPORTED" })
+    await expect(webPublicFetch(url, init)).rejects.toMatchObject({ code: "RUNTIME_FETCH_INTEGRITY_UNSUPPORTED" })
+    expect(hostFetch).not.toHaveBeenCalled()
+  })
+
+  it("passes the cache option to the host on every hop", async () => {
+    const url = "https://public.example/start"
+    const hostFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/end" } }))
+      .mockResolvedValueOnce(new Response("ok"))
+    vi.stubGlobal("fetch", hostFetch)
+
+    await webPublicFetch(new Request(url, { cache: "no-store" }))
+
+    expect(hostFetch).toHaveBeenNthCalledWith(1, url, expect.objectContaining({ cache: "no-store" }))
+    expect(hostFetch).toHaveBeenNthCalledWith(2, "https://public.example/end", expect.objectContaining({ cache: "no-store" }))
+  })
+
   it("checks every redirect hop before it calls the host fetch", async () => {
     const hostFetch = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => String(url) === "https://short.example/x"
       ? new Response(null, { status: 302, headers: { location: "http://[::ffff:a9fe:a9fe]/latest/meta-data/" } })

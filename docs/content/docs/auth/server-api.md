@@ -10,7 +10,7 @@ icon: i-lucide-code-2
 
 | Import | Use |
 | --- | --- |
-| `createDatabaseAuthEventStore` from `vite-hub/auth` | Create the opt-in SQLite or D1 [event log](/docs/auth/events). |
+| `createDatabaseAuthEventStore` from `vite-hub/auth` | Create the opt-in SQLite, D1, or Postgres [event log](/docs/auth/events). |
 | `getAuthEvents`, `listAuthEvents`, `aggregateAuthEvents` from `vite-hub/auth/server` | Read events and daily counts from server code. |
 | `defineAuth` from `vite-hub/auth` | Declare the Primary Auth Definition. |
 | `checkGitHubOrgMember` from `vite-hub/auth` | Check that a GitHub token belongs to an active [organization member](#github-organization-membership). It returns `[error]` with the reason when it fails. |

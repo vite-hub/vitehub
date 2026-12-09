@@ -8,9 +8,15 @@ import { privateDestination } from "./egress.ts"
 
 import type { Diagnostic } from "nostics"
 
+export type PublicFetch = (
+  input: Request | URL | string,
+  init?: Pick<RequestInit, "body" | "cache" | "headers" | "method" | "redirect" | "signal">,
+) => Promise<Response>
+
 /** One request without redirects. `publicFetch()` calls it once for each hop. */
 export interface PublicFetchHop {
   body: ArrayBuffer | undefined
+  cache: RequestInit["cache"]
   headers: Headers
   method: string
   signal: AbortSignal
@@ -44,9 +50,11 @@ function finalResponse(response: Response, url: URL, redirects: number): Respons
  * Build a `fetch` that follows redirects itself and checks the scheme and host of every hop before the transport
  * sends it. The transport must also refuse a public name that resolves to a private address when it can.
  */
-export function createPublicFetch(transport: PublicFetchTransport): typeof fetch {
-  return async (input, init) => {
+export function createPublicFetch(transport: PublicFetchTransport): PublicFetch {
+  return async (input, init?: RequestInit) => {
     const request = new Request(input, init)
+    if (init?.integrity || request.integrity) throw runtimeErrorDiagnostics.RUNTIME_FETCH_INTEGRITY_UNSUPPORTED()
+    const cache = init?.cache ?? request.cache
     const headers = new Headers(request.headers)
     let body = request.body ? await request.arrayBuffer() : undefined
     let method = request.method
@@ -54,12 +62,12 @@ export function createPublicFetch(transport: PublicFetchTransport): typeof fetch
     for (let redirects = 0; ; redirects++) {
       const reason = privateDestination(url)
       if (reason) throw blockedFetch(url.href, reason)
-      const response = await transport({ body, headers, method, signal: request.signal, url: url.href })
+      const response = await transport({ body, cache: cache === "default" ? undefined : cache, headers, method, signal: request.signal, url: url.href })
       const location = response.headers.get("location")
       if (request.redirect === "manual" || !redirectStatuses.has(response.status) || location === null) return finalResponse(response, url, redirects)
       await response.body?.cancel()
-      if (request.redirect === "error") throw new TypeError(`${url.href} redirected, and the request sets \`redirect: "error"\`.`)
-      if (redirects === maxPublicFetchRedirects) throw new TypeError(`${request.url} redirected more than ${maxPublicFetchRedirects} times.`)
+      if (request.redirect === "error") throw runtimeErrorDiagnostics.RUNTIME_FETCH_REDIRECT_REFUSED({ url: url.href })
+      if (redirects === maxPublicFetchRedirects) throw runtimeErrorDiagnostics.RUNTIME_FETCH_TOO_MANY_REDIRECTS({ counter: String(maxPublicFetchRedirects), url: request.url })
       const next = new URL(location, url)
       if (next.origin !== url.origin) for (const name of credentialHeaders) headers.delete(name)
       if ((response.status === 303 && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {

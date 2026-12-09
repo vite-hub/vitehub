@@ -288,7 +288,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
   }
 
   async function getFile(key: string, ctx: SourceContext | undefined, token: string | undefined) {
-    if (ctx?.abortSignal) return await loadFile(key, token, ctx.abortSignal, ctx.revision?.id)
+    if (ctx?.signal) return await loadFile(key, token, ctx.signal, ctx.revision?.id)
     const file = (await getFiles(token, undefined, ctx?.revision?.id)).find(file => file.key === key)
     if (!file) {
       throw sourceError(`[vitehub] github(${JSON.stringify(options.repo)}) could not find ${JSON.stringify(key)}.`)
@@ -393,14 +393,14 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     },
     async resolveRevision(ctx) {
       const token = await contextAuth(ctx)
-      return await resolveSourceRevision(token, ctx.abortSignal)
+      return await resolveSourceRevision(token, ctx.signal)
     },
     async getKeys(ctx) {
-      return (await getFiles(await contextAuth(ctx), ctx.abortSignal, ctx.revision?.id)).map(file => file.key)
+      return (await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).map(file => file.key)
     },
     async getItems(ctx) {
       const token = await contextAuth(ctx)
-      return (await getFiles(token, ctx.abortSignal, ctx.revision?.id)).map(file => ({
+      return (await getFiles(token, ctx.signal, ctx.revision?.id)).map(file => ({
         key: file.key,
         path: file.path,
         content: fetchContent(file.key, file),
@@ -412,7 +412,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     },
     async getMeta(key, ctx) {
       const token = await contextAuth(ctx)
-      const file = await waitForCachedGitHubResult(() => cachedLoadFileMetadata(key, ctx.revision?.id, token), ctx?.abortSignal)
+      const file = await waitForCachedGitHubResult(() => cachedLoadFileMetadata(key, ctx.revision?.id, token), ctx?.signal)
       if (!file) return
       return {
         ref: file.ref,

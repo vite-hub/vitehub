@@ -51,6 +51,11 @@
       "import": "./dist/database.js",
       "default": "./dist/database.js"
     },
+    "./database/postgres": {
+      "types": "./dist/database/postgres.d.ts",
+      "import": "./dist/database/postgres.js",
+      "default": "./dist/database/postgres.js"
+    },
     "./editor": {
       "types": "./dist/editor.d.ts",
       "import": "./dist/editor.js",
@@ -129,6 +134,7 @@
     "comark-ui": "catalog:markdown-ui",
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",
+    "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "valibot": "catalog:runtime",
