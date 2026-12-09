@@ -73,7 +73,7 @@ export interface DatabaseDaemonStoreOptions {
    * Throws unless `tx` is an open transaction of `db`. With it, `state.set(value, { transaction: tx })` writes in `tx`.
    * The generated plugin passes `joinTransaction` of `@vite-hub/database`.
    */
-  joinTransaction?: (db: object, tx: unknown) => void
+  joinTransaction?: (db: DaemonDatabase, tx: unknown) => void
 }
 
 function isDaemonDatabase(value: unknown): value is DaemonDatabase {

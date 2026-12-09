@@ -73,7 +73,7 @@ export function openTransactionRoot(tx: unknown): object {
  * Throws unless `tx` is the `tx` of an open `transaction()` callback on `db`, or of a transaction nested in it. A
  * primitive that writes in the transaction of the caller, such as Daemon state, calls it before it writes.
  */
-export function joinTransaction(db: object, tx: unknown): void {
+export function joinTransaction<Database extends object>(db: Database, tx: unknown): void {
   if (openTransactionRoot(tx) !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
 }
 

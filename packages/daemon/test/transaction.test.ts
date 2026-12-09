@@ -12,6 +12,7 @@ import { createDatabaseDaemonStore } from "../src/database.ts"
 import { defineDaemon } from "../src/index.ts"
 import { createFileDaemonStore, startDaemonHost } from "../src/runtime.ts"
 
+import type { DaemonDatabase } from "../src/database.ts"
 import type { DaemonState } from "../src/index.ts"
 import type { DaemonHost, DaemonStore } from "../src/runtime.ts"
 
@@ -21,7 +22,7 @@ const db = drizzle({ client: pglite })
 const open = new WeakSet<object>()
 const hosts: DaemonHost[] = []
 
-function joinTransaction(database: object, tx: unknown): void {
+function joinTransaction(database: DaemonDatabase, tx: unknown): void {
   if (database !== db || typeof tx !== "object" || tx === null || !open.has(tx)) throw Object.assign(new Error("not a transaction of the Database"), { code: "DATABASE_AFTER_COMMIT_NO_TRANSACTION" })
 }
 
