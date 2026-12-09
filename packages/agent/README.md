@@ -986,7 +986,7 @@ agent: {
   preparation: {
     workspace: "support",
     requireNonEmpty: true,
-    retryDelayMs: 10_000,
+    retryDelay: "10s",
   },
 }
 ```

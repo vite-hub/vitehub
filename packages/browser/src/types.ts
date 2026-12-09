@@ -396,9 +396,15 @@ export interface BrowserPageOptions {
   viewport?: BrowserViewport
   /** The `User-Agent` header and `navigator.userAgent` of the page. */
   userAgent?: string
+  /**
+   * Which servers the page may reach. `"public"` fails navigation and every request of the page, its frames, and its
+   * workers to a scheme other than `http:` and `https:`, a local name, or a private, loopback, link-local, or other
+   * non-public address. Use it when the page URL comes from a user. Default `"any"`.
+   */
+  network?: "any" | "public"
 }
 
-/** A Browser Definition: `defineBrowser({ run, viewport, userAgent, extensions })`. */
+/** A Browser Definition: `defineBrowser({ run, viewport, userAgent, network, extensions })`. */
 export interface BrowserDefinition<TInput = unknown, TResult = unknown> extends BrowserPageOptions {
   /** Unpacked Chromium extensions for each session that `browser.open()` opens. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
