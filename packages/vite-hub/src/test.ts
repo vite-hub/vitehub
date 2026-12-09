@@ -74,7 +74,8 @@ export interface ViteHubTest {
   /**
    * Sets what `useBrowser(name).run(input)` returns until the next reset. `run` stands in for the Definition's `run`: it
    * receives the input, and its value is the result. A throw gives `BROWSER_RUN_FAILED` with the error in `cause`.
-   * Without it, a run returns `BROWSER_UNAVAILABLE`, because tests start no Chromium.
+   * Without it, a run returns `BROWSER_UNAVAILABLE`, because tests start no Chromium. It runs even when the registry has no
+   * Definition of this name, such as under `node --test` without `vite-hub/test/register`.
    */
   setBrowser: <const TName extends string>(name: TName, run: (input: TestBrowserInput<TName>) => TestBrowserOutput<TName> | Promise<TestBrowserOutput<TName>>) => void
   /** Sets Server Env values until the next reset. `undefined` removes a value. They win over `process.env`. */

@@ -2,7 +2,7 @@
 import { Button } from "@ui-sdk/vue/button";
 import { computed, ref } from "vue";
 
-import { describeConsoleSchemaFields } from "../client/schema-form";
+import { consolePairedFields, describeConsoleSchemaFields } from "../client/schema-form";
 import Icon from "./console-icon.vue";
 import ConsoleSchemaField from "./console-schema-field.vue";
 
@@ -32,6 +32,7 @@ function empty(value: unknown): boolean {
 const folded = computed(() => props.unfolded ? [] : fields.value.filter(field => !field.required && field.kind !== "boolean" && !touched.value.has(field.name) && empty(model.value[field.name])
   && !Object.keys(formErrors.value).some(key => key === field.name || key.startsWith(`${field.name}.`))));
 const visible = computed(() => (showAll.value ? fields.value : fields.value.filter(field => !folded.value.includes(field))));
+const paired = computed(() => consolePairedFields(visible.value));
 
 function update(name: string, value: unknown): void {
   if (!touched.value.has(name)) touched.value = new Set(touched.value).add(name);
@@ -43,18 +44,21 @@ function update(name: string, value: unknown): void {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-px" role="group" aria-label="Properties">
+  <div class="@container grid grid-cols-1 gap-px" role="group" aria-label="Properties">
     <slot />
-    <ConsoleSchemaField
-      v-for="field in visible"
-      :key="field.name"
-      :disabled="disabled"
-      :errors="formErrors"
-      :field="field"
-      :model-value="model[field.name]"
-      @update:model-value="update(field.name, $event)"
-      @submit="emit('submit')"
-    />
+    <div v-if="visible.length" class="grid grid-cols-1 gap-px @2xl:grid-cols-2 @2xl:gap-x-4">
+      <ConsoleSchemaField
+        v-for="field in visible"
+        :key="field.name"
+        :class="paired.has(field.name) ? '' : '@2xl:col-span-2'"
+        :disabled="disabled"
+        :errors="formErrors"
+        :field="field"
+        :model-value="model[field.name]"
+        @update:model-value="update(field.name, $event)"
+        @submit="emit('submit')"
+      />
+    </div>
     <Button
       v-if="folded.length"
       class="w-fit"

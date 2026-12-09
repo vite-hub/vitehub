@@ -4,8 +4,8 @@ import { createChannel, defineChannel } from "@vite-hub/channels"
 import type { ChannelMessage } from "@vite-hub/channels"
 import { channelDelivery } from "../src/capabilities/index.ts"
 import type { ChannelDeliveryOptions } from "../src/capabilities/index.ts"
-import { slack, teams } from "../src/channels.ts"
-import type { ChatMessage, ChatSendOptions, TeamsChatMessage } from "../src/channels.ts"
+import { slack, teams } from "@vite-hub/channels/adapters"
+import type { ChatMessage, ChatSendOptions, TeamsChatMessage } from "@vite-hub/channels/adapters"
 
 const adapter = teams()
 const channel = createChannel("teams", defineChannel({ adapter }))

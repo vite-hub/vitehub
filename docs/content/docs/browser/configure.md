@@ -59,6 +59,7 @@ These variables configure the driver at runtime on Node, Docker, Vercel, and in 
 | --- | --- | --- |
 | `BROWSER_CDP_URL` | Node, Vercel, dev | A remote Chromium. Required on Vercel. On Node, it wins over local Chromium. |
 | `BROWSER_CDP_TOKEN` | Node, Vercel, dev | A bearer token for the remote Chromium. ViteHub sends it as `Authorization: Bearer` on every request to it. |
+| `BROWSER_CDP_PUBLIC_NETWORK` | Node, Vercel, dev | Set it to `requests` to accept `network: 'public'` on the remote Chromium with checks of request URLs only. Without it, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` for such a Definition. See [Network policy](/docs/browser/limits-and-errors#network-policy). |
 | `BROWSER_EXECUTABLE_PATH` | Node, dev | The Chromium binary. Without it, ViteHub finds one. |
 | `BROWSER_SANDBOX` | Node, dev | `false` runs local Chromium without its sandbox. Use it only on a trusted host. |
 

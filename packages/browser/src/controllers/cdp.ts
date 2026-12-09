@@ -16,6 +16,8 @@ interface CDPSocket extends EventTarget {
 
 export interface CDPClient {
   readonly engine?: "kitesurf"
+  /** Subscribes to the connections that the egress proxy of the browser refuses, when the driver started one. */
+  readonly onNetworkBlocked?: (listener: (block: { reason: string, url: string }) => void) => () => void
   /** The page target that the connection names, such as the page that `cdpBrowser()` opened for this session. */
   readonly preferredTargetId?: string
   on(method: string, listener: (params: unknown, sessionId?: string) => void): () => void
@@ -222,6 +224,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
         client: {
           ...(connection.kind === "cloudflare-binding" && connection.engine === "kitesurf" ? { engine: connection.engine } : {}),
           ...(connection.preferredTargetId ? { preferredTargetId: connection.preferredTargetId } : {}),
+          ...(connection.kind === "cdp" && connection.onNetworkBlocked ? { onNetworkBlocked: connection.onNetworkBlocked } : {}),
           on(method, listener) {
             const methodListeners = listeners.get(method) ?? new Set()
             methodListeners.add(listener)

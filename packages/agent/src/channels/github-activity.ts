@@ -34,7 +34,7 @@ import type {
   GitHubAppOptions,
   GitHubChannelActivityOptions,
 } from "./github-options.ts"
-import { maybeNumber, maybeString } from "./values.ts"
+import { maybeNumber, maybeString } from "@vite-hub/channels/server/internal"
 
 const githubActivityMarker = "<!-- vitehub-agent-activity:"
 const githubActivityHistoryLimit = 10

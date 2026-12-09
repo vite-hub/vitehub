@@ -4,9 +4,9 @@
  */
 import { Document, isCollection, isMap, isNode, isScalar, Pair, parseDocument, YAMLMap } from "yaml"
 
-import { parseDocumentFile, renderDocumentFile, validateFields, yamlOptions } from "./documents.ts"
+import { orderFrontmatter, parseDocumentFile, renderDocumentFile, validateFields, yamlOptions } from "./documents.ts"
 
-import type { ContentFields } from "./documents.ts"
+import type { ContentFields, ContentFormat } from "./documents.ts"
 
 export function sameValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
@@ -100,15 +100,17 @@ export function editMarkdownFile(previous: string | undefined, frontmatter: Reco
 }
 
 function sameFieldOutput(left: unknown, right: unknown): boolean {
-  if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime()
-  return Object.is(left, right)
+  if (Object.is(left, right)) return true
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false
+  try {
+    return Date.prototype.getTime.call(left) === Date.prototype.getTime.call(right)
+  }
+  catch {
+    return false
+  }
 }
 
-/**
- * Keep the stored form of a field when both inputs validate to the same scalar or Date, such as a
- * `date: 2026-10-14` that a form sends back as an ISO string, so a save does not rewrite that line.
- */
-export async function keepStoredValues(fields: ContentFields, previous: string | undefined, frontmatter: Record<string, unknown>): Promise<void> {
+async function keepStoredValues(fields: ContentFields, previous: string | undefined, frontmatter: Record<string, unknown>): Promise<void> {
   const stored = previous === undefined ? undefined : parseDocumentFile(previous)
   if (!stored || !("frontmatter" in stored)) return
   const kept = new Map(Object.entries(stored.frontmatter))
@@ -119,6 +121,22 @@ export async function keepStoredValues(fields: ContentFields, previous: string |
     if (!kept.has(key) || !current.has(key) || sameValue(before, after)) return
     const old = await validateFields({ [key]: field }, { [key]: before })
     const next = await validateFields({ [key]: field }, { [key]: after })
-    if ("data" in old && "data" in next && sameFieldOutput(old.data[key], next.data[key])) frontmatter[key] = before
+    if (old.data && next.data && sameFieldOutput(old.data[key], next.data[key])) frontmatter[key] = before
   }))
+}
+
+/** Prepare and validate a save. Markdown keeps the stored spelling when both inputs validate to the same scalar or Date. */
+export async function prepareDocumentSave(
+  fields: ContentFields,
+  fieldOrder: Iterable<string>,
+  frontmatter: Record<string, unknown>,
+  body: string,
+  format: ContentFormat,
+  previous: string | undefined,
+) {
+  if (format === "markdown") await keepStoredValues(fields, previous, frontmatter)
+  const validated = await validateFields(fields, frontmatter)
+  const ordered = orderFrontmatter(frontmatter, fieldOrder)
+  const text = format === "markdown" ? editMarkdownFile(previous, ordered, body) : renderDocumentFile(ordered, body, format)
+  return { text, validated, stored: parseDocumentFile(text, format) }
 }
