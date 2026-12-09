@@ -261,26 +261,28 @@ export type MergeDatabaseRelations<TSchema extends Record<string, unknown>, TPar
 
 /**
  * A Drizzle transaction of a ViteHub Postgres Database, with `$query()` for SQL that has positional parameters.
- * `$query()` is not `query`: Drizzle keeps `tx.query` for the relational API.
+ * `$query()` is not `query`: Drizzle keeps `tx.query` for the relational API. Name the transaction of a registered
+ * Database with `DatabaseTransaction<"name">`.
  */
-export type PostgresTransaction<TRelations extends AnyRelations = EmptyRelations> = {
-  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>) => Promise<T>
-} & PgAsyncTransaction<PgQueryResultHKT, TRelations> & {
+export interface PostgresTransaction<TRelations extends AnyRelations = EmptyRelations> extends PgAsyncTransaction<PgQueryResultHKT, TRelations> {
+  /** Runs `callback` in a savepoint of this transaction. */
+  transaction<T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>): Promise<T>
   /**
    * Runs one SQL statement with positional `$1`, `$2` parameters on this transaction and returns its rows as objects.
-   * It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. After the callback ends, it rejects with
-   * `DATABASE_TRANSACTION_ENDED`.
+   * `Row` names the columns that the SQL selects; ViteHub does not check it. It works on postgres.js, node-postgres,
+   * drizzle-postgres, and PGlite. After the callback ends, it rejects with `DATABASE_TRANSACTION_ENDED`.
    */
-  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The SQL text, not a schema, chooses the columns, so the caller names the row shape it selects.
+  $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
 }
 
-export type RuntimePostgresDatabase<
+export interface RuntimePostgresDatabase<
   TSchema extends Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
   TClient = unknown,
-> = {
-  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>, config?: PgTransactionConfig) => Promise<T>
-} & PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
+> extends PgAsyncDatabase<PgQueryResultHKT, TRelations> {
+  /** Runs `callback` in one transaction. It commits when `callback` resolves and rolls back when it throws. */
+  transaction<T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>, config?: PgTransactionConfig): Promise<T>
   /**
    * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, a Drizzle
    * Postgres Pool for `driver: "drizzle-postgres"`, or a PGlite instance for `driver: "pglite"`. In development, the
@@ -295,9 +297,10 @@ export type RuntimePostgresDatabase<
   /**
    * Runs one SQL statement with positional `$1`, `$2` parameters on the primary database, outside a transaction, and
    * returns its rows as objects. It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. Use `tx.$query()`
-   * inside `db.transaction()`.
+   * inside `db.transaction()`. `Row` names the columns that the SQL selects; ViteHub does not check it.
    */
-  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Raw SQL has no schema, so the caller names the selected columns, as with a tagged SQL client.
+  $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
   /** Run the queries in order as one transaction: all of them commit, or none. A literal list types each result. */
   batch<U extends BatchItem<"pg">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
   /** Run a list of queries that the code builds. An empty list runs nothing and resolves `[]`. */

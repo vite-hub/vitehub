@@ -213,8 +213,21 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<{ title?: unknown }>(event)
   const title = body?.title
   if (typeof title !== 'string') throw new HTTPError({ status: 400, statusText: 'A title is required.' })
-  return await db.transaction(async tx => tx.$query('insert into notes (title) values ($1) returning id, title', [title]))
+  return await db.transaction(async tx => tx.$query<{ id: number, title: string }>('insert into notes (title) values ($1) returning id, title', [title]))
 })
+```
+
+`$query<Row>()` types the rows as `Row[]`. ViteHub does not check that the SQL returns these columns. Without `Row`, each row is a `Record<string, unknown>`.
+
+Name the type of `tx` with `DatabaseTransaction<'name'>` from `vite-hub/database`, or `DatabaseTransaction` for the default Database. A function that takes it can run in `db.transaction()` and in a nested `tx.transaction()`:
+
+```ts [server/utils/notes.ts]
+import type { DatabaseTransaction } from 'vite-hub/database'
+
+export async function addNote(tx: DatabaseTransaction<'replicas'>, title: string) {
+  const [note] = await tx.$query<{ id: number }>('insert into notes (title) values ($1) returning id', [title])
+  return note
+}
 ```
 
 - `db.$query()` takes a connection from the pool of the driver for each call. It ignores `connection.replicas`.
