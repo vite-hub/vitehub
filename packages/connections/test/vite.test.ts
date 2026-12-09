@@ -335,7 +335,7 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
     );
   });
 
-  it("requires authenticated management configuration in production", async () => {
+  it("mounts management behind the Console key in production, or behind the actor module", async () => {
     const root = await createTempProject();
     const build = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
     await (hubConnections().config as unknown as ConfigHook)(build, {
@@ -345,12 +345,11 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
     const callbackOnly = (build.nitro as { handlers: Array<{ handler: string, method: string, route: string }> }).handlers;
     expect(callbackOnly.map(({ method, route }) => ({ method, route }))).toEqual([{ method: "get", route: "/_vitehub/connections/callback" }]);
     expect(await readFile(callbackOnly[0]!.handler, "utf8")).toContain('export default createConnectionsHandler({ actor: () => undefined, basePath: "/_vitehub/connections" })');
-    await expect(
-      (hubConnections({ management: true }).config as unknown as ConfigHook)(
-        { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true },
-        { command: "build", mode: "production" },
-      ),
-    ).rejects.toMatchObject({ code: "CONNECTIONS_AUTH_REQUIRED", fix: expect.stringContaining("management: { actor") });
+    const keyed = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
+    await (hubConnections({ management: true }).config as unknown as ConfigHook)(keyed, { command: "build", mode: "production" });
+    const keyedHandlers = (keyed.nitro as { handlers: Array<{ handler: string }> }).handlers;
+    expect(keyedHandlers).toHaveLength(3);
+    expect(await readFile(keyedHandlers[0]!.handler, "utf8")).toContain('export default createConnectionsHandler({ actor: "console-key", basePath: "/_vitehub/connections" })');
     const managed = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
     await (
       hubConnections({ management: { actor: "./server/connections-auth.ts" } })
@@ -364,6 +363,13 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
     );
     expect(handler).toContain('export default createConnectionsHandler({ actor, basePath: "/_vitehub/connections" })');
     expect(handler).not.toContain("user:local");
+  });
+
+  it.each(["", "  "])("rejects a blank production management actor path (%j)", async (actor) => {
+    const root = await createTempProject();
+    const config = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
+    const hook = hubConnections({ management: { actor } }).config as unknown as ConfigHook;
+    await expect(hook(config, { command: "build", mode: "production" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTH_REQUIRED" });
   });
 
   it("exports the Fetchable handler and imports nothing from h3 or nitro", async () => {
