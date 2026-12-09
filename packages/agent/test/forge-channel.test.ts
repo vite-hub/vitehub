@@ -1,7 +1,7 @@
 import { fake } from "forges/fake"
 import { fixtureFetch } from "forges/testing"
 import { describe, expect, it, vi } from "vitest"
-import { github } from "../src/channels.ts"
+import { github } from "./support/forge-channels.ts"
 import { forgeProvider } from "@vite-hub/forge"
 import { forgeActivityComments, forgeDeliveryEffects, forgeIdentity, forgePullRequestMetadata, forgeThreadRef } from "../src/internal/forge-channel.ts"
 import type { ForgeTarget } from "../src/internal/forge-channel.ts"

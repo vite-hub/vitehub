@@ -24,16 +24,16 @@ describe("Browser capabilities", () => {
   it("lists what each driver can do", () => {
     expect(inspectCapabilities(cloudflareBrowserCapabilities)).toMatchObject({
       driver: "cloudflare",
-      flags: { actions: allActions, idleTimeout: true, liveHandoff: true, maxViewport: { height: 10_000, width: 10_000 }, scale: true },
+      flags: { actions: allActions, idleTimeout: true, liveHandoff: true, maxViewport: { height: 10_000, width: 10_000 }, publicNetwork: ["requests"], scale: true },
     })
     expect(inspectCapabilities(localBrowserCapabilities)).toMatchObject({
       driver: "local",
-      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: true, scale: true },
+      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: true, publicNetwork: ["connections"], scale: true },
       reasons: { actions: expect.stringContaining("`json`") },
     })
     expect(inspectCapabilities(cdpBrowserCapabilities)).toMatchObject({
       driver: "cdp",
-      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: false, scale: true },
+      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: false, publicNetwork: [], scale: true },
       reasons: { liveHandoff: expect.stringContaining("Browser Context") },
     })
   })

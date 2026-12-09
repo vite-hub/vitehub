@@ -72,10 +72,30 @@ export function defineDriverCapabilities<const TFlags extends CapabilityFlags>(
   flags: TFlags,
   ...reasons: [CapabilityReasonKey<TFlags>] extends [never] ? [reasons?: CapabilityReasons<TFlags>] : [reasons: CapabilityReasons<TFlags>]
 ): TFlags {
+  return freezeCapabilities(driver, flags, { ...reasons[0] })
+}
+
+function freezeCapabilities<TFlags extends CapabilityFlags>(driver: string, flags: TFlags, reasons: Record<string, string>): TFlags {
   const capabilities = { ...flags }
   for (const value of Object.values(capabilities)) if (typeof value === "object") Object.freeze(value)
-  Object.defineProperty(capabilities, capabilityInfo, { value: Object.freeze({ driver, reasons: Object.freeze({ ...reasons[0] }) }) })
+  Object.defineProperty(capabilities, capabilityInfo, { value: Object.freeze({ driver, reasons: Object.freeze(reasons) }) })
   return Object.freeze(capabilities)
+}
+
+/** The value of a flag in an unavailable placeholder: `false`, an empty list, or a limit that is `false`. */
+export type UnavailableCapabilityValue = false | readonly [] | { readonly [key: string]: false }
+
+/**
+ * The placeholder that `handle.capabilities` returns when the handle cannot read its driver: the primitive is off, or
+ * the build does not know the driver. Pass every flag as `false` (an empty list for a list flag). Each flag gets the same
+ * `reason`, and `unsupportedOperation()` shows it. `capabilities` never throws, so read it before a call.
+ *
+ * ```ts
+ * const unavailable = unavailableCapabilities({ cancel: false, list: false }, "Workflow is disabled.")
+ * ```
+ */
+export function unavailableCapabilities<const TFlags extends Readonly<Record<string, UnavailableCapabilityValue>>>(flags: TFlags, reason: string): TFlags {
+  return freezeCapabilities("unavailable", flags, Object.fromEntries(Object.keys(flags).map(key => [key, reason])))
 }
 
 /** The driver, the flags and the reasons of an object from {@link defineDriverCapabilities}, or `undefined` for another object. */

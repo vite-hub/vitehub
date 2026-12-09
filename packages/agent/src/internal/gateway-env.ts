@@ -1,8 +1,8 @@
 import { aiGatewayEnv } from "@vite-hub/gateways"
 
-import { readBuiltInEnv } from "./builtin-env.ts"
+import { readBuiltInEnv } from "@vite-hub/channels/server/internal"
 
-import type { BuiltInEnvContext } from "./builtin-env.ts"
+import type { BuiltInEnvContext } from "@vite-hub/channels/server/internal"
 
 /**
  * Server Env read by gateway presets, keyed by preset name and then by the `env.server.<preset>.<field>` path.

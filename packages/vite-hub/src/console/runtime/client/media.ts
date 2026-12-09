@@ -22,6 +22,8 @@ export interface ConsoleMediaRequest {
   documentId?: string
   /** Allow more than one item, as the body does. A reference field holds one file. Defaults to `false`. */
   multiple?: boolean
+  /** Called with a value from 0 to 1 while `files` upload. */
+  onProgress?: (progress: number) => void
   /** Accepted content types of a reference field, such as `["image/*"]`. */
   accept?: readonly string[]
   /** Blob store required by a reference field. The picker may only edit the served store. */

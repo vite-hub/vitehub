@@ -51,10 +51,10 @@ describe("vitehub/no-removed-apis: realtime", () => {
     })).toEqual([])
   })
 
-  it("reports a room result used as a value", async () => {
+  it.each(["vite-hub/realtime", "vite-hub/realtime/server"])("reports a room result used as a value from %s", async (source) => {
     expect(await codes(noRemovedApis, {
       "server/api/rooms.ts": lines(
-        "import { useRealtime } from \"vite-hub/realtime/server\"",
+        `import { useRealtime } from "${source}"`,
         "export const rooms = async () => {",
         "  const room = useRealtime(\"docs\").room(\"a\")",
         "  const sent = await room.notify({ saved: true })",

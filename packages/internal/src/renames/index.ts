@@ -1,4 +1,4 @@
-import { authRenames } from "./auth.ts"
+import { authRenames, requireCallerRewrite } from "./auth.ts"
 import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { channelsRenames } from "./channels.ts"
@@ -35,6 +35,8 @@ export type {
   RenameRow,
   TupleResult,
 } from "./types.ts"
+
+export { requireCallerRewrite }
 
 export const renames: readonly RenameRow[] = [
   ...authRenames,

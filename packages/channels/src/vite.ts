@@ -6,7 +6,7 @@ import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 
-import { discoverChannelDefinitions } from "./discovery.ts"
+import { discoverChannelDefinitions, readKnownChannelAdapter } from "./discovery.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 import { discoverInboundChannels } from "./inbound-routes.ts"
 export { discoverChannelDefinitions, isOutboundChannelSource } from "./discovery.ts"
@@ -35,7 +35,7 @@ export interface ChannelsOptions {
 }
 
 export interface ChannelsViteInput {
-  /** The module that exports `withIdempotency()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. */
+  /** The module that exports `useLeases()` and `withIdempotency()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. Custom modules use in-memory pull cursors. */
   databaseImport?: string
   /** The module that exports `defineQueue()` and `useQueue()` when the app has a Queue. `vitehub()` passes `"vite-hub/queue"`. */
   queueImport?: string
@@ -90,8 +90,12 @@ export function renderChannelWebhookHandler(name: string, serverImport: string, 
 
 function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannels: boolean, databaseImport: string | undefined, queueImport: string | undefined): string {
   const receiveQueue = queueImport && definitions.length > 0
+  const cursorStorageImport = databaseImport === "@vite-hub/database" || databaseImport === "vite-hub/database"
+    ? `${databaseImport}/schedule-storage`
+    : undefined
   return [
     ...(databaseImport ? [`import { useLeases, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
+    ...(cursorStorageImport ? [`import { useScheduleStorage } from ${JSON.stringify(cursorStorageImport)}`] : []),
     ...(receiveQueue ? [`import { useQueue } from ${JSON.stringify(queueImport)}`] : []),
     "const registry = Object.create(null)",
     ...definitions.map(definition => `registry[${JSON.stringify(definition.name)}] = () => import(${JSON.stringify(definition.handler)})`),
@@ -99,7 +103,11 @@ function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannel
     agentChannels
       ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
       : "export const loadAgentChannel = undefined",
-    databaseImport ? "export const store = { useLeases, withIdempotency }" : "export const store = undefined",
+    `export const adapters = ${JSON.stringify(Object.fromEntries(definitions.flatMap((definition) => {
+      const adapter = readKnownChannelAdapter(definition.handler)
+      return adapter ? [[definition.name, adapter]] : []
+    })))}`,
+    databaseImport ? `export const store = { ${cursorStorageImport ? "cursors: useScheduleStorage(), " : ""}useLeases, withIdempotency }` : "export const store = undefined",
     receiveQueue ? `export const enqueue = job => useQueue(${JSON.stringify(CHANNELS_QUEUE_NAME)}).send(job)` : "export const enqueue = undefined",
     "export default registry",
     "",
