@@ -1,4 +1,4 @@
-import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
+import { sandboxErrorDiagnostics, withRetryable } from "../error-diagnostics.ts"
 
 /** Waits before each retry of a Cloudflare Sandbox request or Sandbox Task run. */
 export const cloudflareRetryDelays = [1_000, 2_000, 5_000, 10_000, 15_000]
@@ -72,7 +72,7 @@ function readContainerFailure(value: unknown): CloudflareFailure["containerFailu
   if (codeFromRpcName[1] === "SANDBOX_CLOUDFLARE_CONTAINER_MISSING")
     return { code: codeFromRpcName[1], error: sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_MISSING({ cause: value }) }
   const detail = codeFromRpcName[2]!.startsWith(startFailedPrefix) ? codeFromRpcName[2]!.slice(startFailedPrefix.length) : codeFromRpcName[2]!
-  return { code: codeFromRpcName[1], error: sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause: value, detail }) }
+  return { code: codeFromRpcName[1], error: withRetryable(sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause: value, detail }), false) }
 }
 
 function isContainerFailureCode(value: unknown): value is CloudflareContainerFailureCode {

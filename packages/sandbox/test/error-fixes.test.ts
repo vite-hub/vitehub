@@ -94,7 +94,7 @@ describe("Sandbox error fixes", () => {
   it("gives each fixed Sandbox code a fix and its own docs page", () => {
     expect(fixedCodes).toHaveLength(58)
     for (const code of fixedCodes) {
-      const error = sandboxErrorDiagnostics[code]({ message: "m", retryable: undefined })
+      const error = sandboxErrorDiagnostics[code]({ message: "m" })
       expect(error.fix, code).toMatch(/\S/)
       expect(error.docs, code).toBe(`https://vitehub.dev/docs/sandbox/diagnostics/${code.toLowerCase()}`)
     }

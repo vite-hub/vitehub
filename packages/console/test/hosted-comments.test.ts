@@ -24,12 +24,15 @@ const { notices, deliveries } = vi.hoisted(() => ({
 
 vi.mock("vite-hub/realtime/server", async original => ({
   ...await original<typeof import("vite-hub/realtime/server")>(),
-  notifyRealtimeRoom: async (definition: string, room: string, body: unknown, options?: { user?: string | readonly (string | null)[] }) => {
-    deliveries()
-    for (const user of typeof options?.user === "string" || options?.user === undefined ? [options?.user] : options.user) {
-      notices.push({ definition, room, body, user })
-    }
-  },
+  useRealtime: (definition: string) => ({
+    room: (room: string) => ({
+      notify: async (body: unknown, options?: { users?: readonly (string | null)[] }) => {
+        deliveries()
+        for (const user of options?.users ?? [undefined]) notices.push({ definition, room, body, user })
+        return [undefined, { delivered: 0 }]
+      },
+    }),
+  }),
 }))
 
 const secret = "c".repeat(64)

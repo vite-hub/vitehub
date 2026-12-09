@@ -112,7 +112,6 @@ vi.mock("@vite-hub/blob/vite", async () => ({
 vi.mock("@vite-hub/browser/vite", () => ({ hubBrowser: integrationMocks.hubBrowser }))
 vi.mock("@vite-hub/channels/vite", () => ({
   discoverChannelDefinitions: () => [],
-  findWebhookChannel: () => undefined,
   hubChannels: integrationMocks.hubChannels,
 }))
 vi.mock("@vite-hub/database/vite", async importOriginal => ({
@@ -785,7 +784,7 @@ describe("vitehub", () => {
       kv: true,
       host: "cloudflare",
       rateLimit: true,
-      sandboxTask: true,
+      sandbox: { tasks: true },
       schedule: true,
       workflow: true,
       workspace: true,
@@ -860,7 +859,7 @@ describe("vitehub", () => {
       "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
-    expect(pluginNames(vitehub({ host: "node", sandboxTask: false }))).not.toContain("@vite-hub/sandbox/task/vite")
+    expect(pluginNames(vitehub({ host: "node", sandbox: { tasks: false } }))).not.toContain("@vite-hub/sandbox/task/vite")
     expect(pluginNames(vitehub({ agent: true, host: "node" }))).not.toContain("@vite-hub/workflow/vite")
     expect(pluginNames(vitehub({ agent: true, host: "node", workflow: true }))).toContain("@vite-hub/workflow/vite")
 
@@ -912,6 +911,7 @@ describe("vitehub", () => {
     })
     expect(integrationMocks.hubDatabase).toHaveBeenLastCalledWith(undefined)
     expect(integrationMocks.hubEmail).toHaveBeenLastCalledWith({
+      databaseImport: "vite-hub/database",
       driver: "resend",
       hosting: "cloudflare-module",
       importBase: "vite-hub/email",
@@ -1087,7 +1087,7 @@ describe("vitehub", () => {
     [{ cache: { driver: "kv" } }, ["kv"]],
     [{ queue: true }, ["queue"]],
     [{ rateLimit: true }, ["rateLimit"]],
-    [{ host: "cloudflare", sandboxTask: true }, ["sandboxTask"], { sandboxTask: ["@cloudflare/sandbox"] }],
+    [{ host: "cloudflare", sandbox: { tasks: true } }, ["sandbox"], { sandbox: ["@cloudflare/sandbox"] }],
     [{ workflow: true }, ["workflow"]],
     [{ host: "vercel", workflow: true }, ["workflow"], { workflow: ["@vercel/functions"] }],
     [{ host: "vercel", queue: true }, ["queue"], { queue: ["@vercel/queue", "@vercel/functions"] }],
@@ -1266,7 +1266,7 @@ describe("vitehub", () => {
   })
 
   it("keeps Sandbox loaders aligned with preset enablement", () => {
-    vitehub({ agent: true, host: "cloudflare", sandboxTask: true, workflow: true })
+    vitehub({ agent: true, host: "cloudflare", sandbox: { tasks: true }, workflow: true })
 
     expect(integrationMocks.hubAgent).toHaveBeenLastCalledWith(expect.objectContaining({
       workspaceDependencyRuntimeImports: {
@@ -1397,7 +1397,7 @@ describe("vitehub", () => {
   })
 
   it("resolves provider facades after framework aliasing", async () => {
-    const plugin = dependencyPlugin({ host: "vercel", sandboxTask: true })
+    const plugin = dependencyPlugin({ host: "vercel", sandbox: { tasks: true } })
     const frameworkSandboxTaskFacade = pluginAliases(plugin)["vite-hub/sandbox/task"]
     const sandboxTaskAliases = providerAliasesFromCall(integrationMocks.hubSandboxTask.mock.calls.at(-1))
     const providerSandboxTaskFacade = "/app/.vitehub/sandbox-task/provider.mjs"
@@ -1783,7 +1783,7 @@ describe("vitehub", () => {
 
   it.each([false, true])("preserves Nitro's Cloudflare deploy command when deployConfig is disabled and Sandbox is %s", async sandboxTask => {
     const { commands } = await cloudflareCommands(
-      { host: "cloudflare", sandboxTask },
+      { host: "cloudflare", sandbox: { tasks: sandboxTask } },
       { nitro: { cloudflare: { deployConfig: false } } },
     )
 
@@ -1795,7 +1795,7 @@ describe("vitehub", () => {
 
   it.each(["server", "cloudflare worker", "worker's directory"])("rebases the Cloudflare config in %s for prebuilt deployment", async serverDir => {
     const { commands } = await cloudflareCommands(
-      { host: "cloudflare", sandboxTask: true },
+      { host: "cloudflare", sandbox: { tasks: true } },
       {},
       `/app/.output/${serverDir}`,
     )
@@ -1813,7 +1813,7 @@ describe("vitehub", () => {
       nitro.options.commands.deploy = "node ./deploy.mjs"
     }
     const { commands, modules, nitro } = await cloudflareCommands(
-      { host: "cloudflare", sandboxTask: true },
+      { host: "cloudflare", sandbox: { tasks: true } },
       { nitro: { commands: { preview: "node ./preview.mjs" }, modules: [userModule] } },
       "/app/.output/cloudflare worker",
     )
@@ -1829,7 +1829,7 @@ describe("vitehub", () => {
 
   it("preserves an explicit Cloudflare deploy command", async () => {
     const { commands } = await cloudflareCommands(
-      { host: "cloudflare", sandboxTask: true },
+      { host: "cloudflare", sandbox: { tasks: true } },
       { nitro: { commands: { deploy: "node ./deploy.mjs" } } },
     )
 
@@ -1906,7 +1906,7 @@ describe("vitehub", () => {
   })
 
   it("leaves deployment output to the Nitro module matching the active preset", async () => {
-    const config = await applyDeploymentConfig({ host: "cloudflare", sandboxTask: true })
+    const config = await applyDeploymentConfig({ host: "cloudflare", sandbox: { tasks: true } })
     const nitroConfig = config.nitro as { commands: Record<string, unknown>, modules: unknown[] }
     const nitro = {
       hooks: { hook: vi.fn() },
@@ -2178,37 +2178,37 @@ describe("vitehub", () => {
   })
 
   it("wires supported Sandbox adapters from the deployment plan", () => {
-    vitehub({ host: "cloudflare", sandboxTask: true })
+    vitehub({ host: "cloudflare", sandbox: { tasks: true } })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith(expect.objectContaining({ driver: "cloudflare" }))
-    vitehub({ host: "vercel", sandboxTask: true })
+    vitehub({ host: "vercel", sandbox: { tasks: true } })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith(expect.objectContaining({ driver: "vercel" }))
   })
 
   it("passes Sandbox Task options to the Sandbox owner and the build", async () => {
-    vitehub({ host: "cloudflare", sandboxTask: { keepAlive: true, migrationTag: "v2", driver: "cloudflare", sleepAfter: "30m" } })
+    vitehub({ host: "cloudflare", sandbox: { tasks: { keepAlive: true, migrationTag: "v2", driver: "cloudflare", sleepAfter: "30m" } } })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith(expect.objectContaining({ keepAlive: true, migrationTag: "v2", driver: "cloudflare", sleepAfter: "30m" }))
-    const cloudflare = await applyDeploymentConfig({ name: "acme", host: "cloudflare", sandboxTask: { binding: "BOX", keepAlive: true, migrationTag: "v2", driver: "cloudflare" } })
-    expect(getResolvedFeatureOptions(cloudflare, "sandboxTask")).toEqual({ binding: "BOX", keepAlive: true, migrationTag: "v2", name: "acme-sandbox", driver: "cloudflare" })
-    const named = await applyDeploymentConfig({ name: "acme", host: "cloudflare", sandboxTask: { name: "box" } })
-    expect(getResolvedFeatureOptions(named, "sandboxTask")).toEqual({ name: "box", driver: "cloudflare" })
+    const cloudflare = await applyDeploymentConfig({ name: "acme", host: "cloudflare", sandbox: { tasks: { binding: "BOX", keepAlive: true, migrationTag: "v2", driver: "cloudflare" } } })
+    expect(getResolvedFeatureOptions(cloudflare, "sandbox")).toEqual({ binding: "BOX", keepAlive: true, migrationTag: "v2", name: "acme-sandbox", driver: "cloudflare" })
+    const named = await applyDeploymentConfig({ name: "acme", host: "cloudflare", sandbox: { tasks: { name: "box" } } })
+    expect(getResolvedFeatureOptions(named, "sandbox")).toEqual({ name: "box", driver: "cloudflare" })
 
     const networkPolicy = { allow: ["registry.npmjs.org"] }
-    const vercel = await applyDeploymentConfig({ host: "vercel", sandboxTask: { cpu: 2, networkPolicy, driver: "vercel", runtime: "node22" } })
-    expect(getResolvedFeatureOptions(vercel, "sandboxTask")).toEqual({ cpu: 2, networkPolicy, driver: "vercel", runtime: "node22" })
+    const vercel = await applyDeploymentConfig({ host: "vercel", sandbox: { tasks: { cpu: 2, networkPolicy, driver: "vercel", runtime: "node22" } } })
+    expect(getResolvedFeatureOptions(vercel, "sandbox")).toEqual({ cpu: 2, networkPolicy, driver: "vercel", runtime: "node22" })
   })
 
   it("selects Vercel Sandbox on hosts without a Sandbox provider", async () => {
     for (const host of ["node", "netlify"] as const) {
-      expect(pluginNames(vitehub({ host, sandboxTask: { driver: "vercel", runtime: "node22" } }))).toContain("@vite-hub/sandbox/task/vite")
+      expect(pluginNames(vitehub({ host, sandbox: { tasks: { driver: "vercel", runtime: "node22" } } }))).toContain("@vite-hub/sandbox/task/vite")
       expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith(expect.objectContaining({ driver: "vercel", runtime: "node22" }))
-      const config = await applyDeploymentConfig({ host, sandboxTask: { driver: "vercel", runtime: "node22" } })
-      expect(getResolvedFeatureOptions(config, "sandboxTask")).toBeUndefined()
+      const config = await applyDeploymentConfig({ host, sandbox: { tasks: { driver: "vercel", runtime: "node22" } } })
+      expect(getResolvedFeatureOptions(config, "sandbox")).toBeUndefined()
     }
-    await expect(applyDeploymentConfig({ host: "netlify", sandboxTask: true })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
-    await expect(applyDeploymentConfig({ host: "netlify", sandboxTask: { name: "box" } })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
-    expect(getResolvedFeatureOptions(await applyDeploymentConfig({ host: "node", sandboxTask: true }), "sandboxTask")).toEqual({ driver: "container" })
-    expect(() => vitehub({ host: "node", sandboxTask: { driver: "cloudflare" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED" }))
-    expect(() => vitehub({ host: "cloudflare", sandboxTask: { driver: "vercel" } })).not.toThrow()
+    await expect(applyDeploymentConfig({ host: "netlify", sandbox: { tasks: true } })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
+    await expect(applyDeploymentConfig({ host: "netlify", sandbox: { tasks: { name: "box" } } })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
+    expect(getResolvedFeatureOptions(await applyDeploymentConfig({ host: "node", sandbox: { tasks: true } }), "sandbox")).toEqual({ driver: "container" })
+    expect(() => vitehub({ host: "node", sandbox: { tasks: { driver: "cloudflare" } } })).toThrow(expect.objectContaining({ code: "VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED" }))
+    expect(() => vitehub({ host: "cloudflare", sandbox: { tasks: { driver: "vercel" } } })).not.toThrow()
   })
 
   it("keeps Rate Limit in memory on the dev server", async () => {
@@ -2294,11 +2294,11 @@ describe("vitehub", () => {
 
     try {
       const config = await applyDeploymentConfig(
-        { host: "cloudflare", blob: true, queue: true, rateLimit: true, sandboxTask: true },
+        { host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true } },
         { root: appRoot },
       )
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "durable-object" }, sandboxTask: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "durable-object" }, sandbox: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: { name: "acme-my-app" } } },
       })
 
@@ -2340,11 +2340,11 @@ describe("vitehub", () => {
 
     try {
       const config = await applyDeploymentConfig(
-        { name: "shop-renamed", host: "cloudflare", blob: true, queue: true, rateLimit: true, sandboxTask: true },
+        { name: "shop-renamed", host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true } },
         { root },
       )
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "shop-live" }, queue: { namePrefix: "shop-live-" }, rateLimit: { namespace: "shop-live" }, sandboxTask: { name: "shop-live-sandbox" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "shop-live" }, queue: { namePrefix: "shop-live-" }, rateLimit: { namespace: "shop-live" }, sandbox: { name: "shop-live-sandbox" } },
         nitro: { cloudflare: { wrangler: { name: "shop-live" } } },
       })
 
@@ -2412,11 +2412,11 @@ describe("vitehub", () => {
         host: "cloudflare",
         queue: true,
         rateLimit: true,
-        sandboxTask: true,
+        sandbox: { tasks: true },
       })
 
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "vitehub-drop-preview", driver: "cloudflare" }, queue: { namePrefix: "vitehub-drop-preview-", driver: "cloudflare" }, rateLimit: { namespace: "vitehub-drop-preview", driver: "durable-object" }, sandboxTask: { name: "vitehub-drop-preview-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "vitehub-drop-preview", driver: "cloudflare" }, queue: { namePrefix: "vitehub-drop-preview-", driver: "cloudflare" }, rateLimit: { namespace: "vitehub-drop-preview", driver: "durable-object" }, sandbox: { name: "vitehub-drop-preview-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: { name: "vitehub-drop-preview" } } },
       })
     })
@@ -2475,13 +2475,13 @@ describe("vitehub", () => {
       host: "cloudflare",
       queue: true,
       rateLimit: true,
-      sandboxTask: true,
+      sandbox: { tasks: true },
     })
     expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: "a".repeat(48) })
     expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: "a".repeat(48) } } })
     expect(getResolvedFeatureOptions<{ namePrefix: string }>(config, "queue")?.namePrefix).toBe(`${"a".repeat(80)}-`)
     expect(getResolvedFeatureOptions(config, "rateLimit")).toMatchObject({ namespace: "a".repeat(80) })
-    expect(getResolvedFeatureOptions(config, "sandboxTask")).toMatchObject({ name: `${"a".repeat(48)}-sandbox` })
+    expect(getResolvedFeatureOptions(config, "sandbox")).toMatchObject({ name: `${"a".repeat(48)}-sandbox` })
   })
 
   it("derives valid R2 bucket defaults from short and truncated identities", async () => {
@@ -2573,7 +2573,7 @@ describe("vitehub", () => {
   it.each([
     [true, { runtime: { driver: "process" } }],
     [{ providerOutput: "auto" }, { providerOutput: "auto", runtime: { driver: "process" } }],
-    [{ runtime: { driver: "process", intervalMs: 1000 } }, { runtime: { driver: "process", intervalMs: 1000 } }],
+    [{ runtime: { driver: "process", interval: "1s" } }, { runtime: { driver: "process", interval: "1s" } }],
     [{ providerOutput: false }, { providerOutput: false }],
   ] as const)("runs Node Schedules in the Process Runtime unless the app chooses the wake: %j", (schedule, expected) => {
     vitehub({ host: "node", schedule })

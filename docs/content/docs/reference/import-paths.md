@@ -98,7 +98,7 @@ the same behavior.
 | `vite-hub/blob/nuxt-image` | The `@nuxt/image` provider for served Blob media. `vite-hub/nuxt` registers it as `vitehub`. |
 | `vite-hub/blob/types` | Blob types, including the Store configs, `BlobOptions`, and the serve `authorize` types. |
 | `vite-hub/blob/vue` | Vue upload composables: `useUpload()` and `useMultipartUpload()`. |
-| `vite-hub/browser` | Browser Definitions, invocation-scoped Playwright sessions, named Browser runs, and Browser actions (`useBrowser()`, `runBrowserContent()`). |
+| `vite-hub/browser` | Browser Definitions, invocation-scoped Playwright sessions, and Browser actions and named runs through `useBrowser()`. |
 | `vite-hub/web-container` | Boot and mount a [WebContainer](/docs/web-container) in the browser, run app commands, read preview readiness and status, and export snapshots. Re-exports `@vite-hub/web-container`. |
 | `vite-hub/web-container/env` | `isWebContainer()`: detect code that runs inside a WebContainer. Re-exports `@vite-hub/web-container/env`. |
 | `vite-hub/web-container/snapshot` | Install `node_modules` at build time and pack it as a snapshot. Node only. Re-exports `@vite-hub/web-container/snapshot`. |
@@ -156,9 +156,10 @@ the same behavior.
 | `vite-hub/rate-limit/drivers/memory` | `memoryRateLimitDriver()`: fixed windows in one process, for local runs and tests. |
 | `vite-hub/rate-limit/drivers/kv` | `kvRateLimitDriver()`: counts in a KV store with an atomic `increment`, shared by every process that uses the store. |
 | `vite-hub/rate-limit/drivers/cloudflare` | `cloudflareRateLimitDriver()`: direct access to a Cloudflare Rate Limiting binding. |
-| `vite-hub/realtime`, `vite-hub/realtime/server`, and `vite-hub/realtime/vue` | Realtime Definitions, manual server integration, and Vue collaborative editing, saved through [Realtime document adapters](/docs/realtime/server-api#custom-document-adapters). |
-| `vite-hub/realtime/bus` | Node room fanout through Postgres or Redis, bus selection, and shutdown hooks for manual server integration. |
+| `vite-hub/realtime`, `vite-hub/realtime/server`, and `vite-hub/realtime/vue` | Realtime Definitions, the room handle `useRealtime(name).room(id)`, and Vue collaborative editing, saved through [Realtime document adapters](/docs/realtime/server-api#custom-document-adapters). |
+| `vite-hub/realtime/bus` | Node room fanout through Postgres or Redis, bus selection, and shutdown hooks that the generated handler uses. |
 | `vite-hub/realtime/client` | `connectRealtimeRoom()`: presence in one room without an editor or Vue. |
+| `vite-hub/realtime/editor` | `defineRealtimeEditor()`, `realtimeMarkdownEditor`, `createRealtimeEditorExtensions()`, and the room document layout helpers that the server and the browser share. |
 | `vite-hub/realtime/agent` | `agentRealtime`, the Realtime handle that ViteHub passes to the Agent [`page()`](/docs/agents/capabilities/page) Capability. Apps do not import it. |
 | `vite-hub/runtime` | `getHostBinding()` for raw host bindings, `detectHost()` for host-specific config, Runtime Host Context, `getRuntimeContext()` and `getStandardContext()` for a Fetchable `Request`, policy, approval, trace, and capability APIs. See [Runtime](/docs/runtime). |
 | `vite-hub/runtime/durability` | `getDurabilityReport()` and the `Durability` type: where each primitive of a Node server keeps its state. See [Durability and instances](/docs/frameworks-hosts/node-self-hosted#durability-and-instances). |
@@ -199,9 +200,9 @@ the same behavior.
 | `vite-hub/workspace` and `vite-hub/workspace/runtime` | Workspace Definitions, Sources, history contracts, runtime facades, and registry APIs. |
 | `vite-hub/workspace/checkout` | `vitehub pull` and `vitehub push` as functions, and `localCheckoutStatus()`, which `vitehub status` shows. Node only. |
 | `vite-hub/workspace/lineage` | `derivedFrom` helpers: `lineageDigest()`, `readDerivedFrom()`, and `staleDerivedFiles()`. |
-| `vite-hub/workspace/cloudflare` | Cloudflare Workspace runtime setup. |
 | `vite-hub/workspace/blob-database` | Content-addressed Workspace history Store and Database schema. Requires `drizzle-orm`. |
 | `vite-hub/workspace/blob-database/postgres` | Postgres Database schema of the Workspace history Store. Requires `drizzle-orm`. |
+| `vite-hub/content/database/postgres` | Postgres Database schema of the Content sessions table. Requires `drizzle-orm`. |
 | `vite-hub/workspace/loader` and `vite-hub/workspace/server` | Workspace loader and manual server extension APIs. |
 
 ViteHub adapters use `vite-hub/*` imports. You install their optional third-party providers and SDKs yourself. Provider Output, build plugins, and provider modules not listed here stay in their own packages.
@@ -250,7 +251,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |
-| `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds. |
+| `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandbox: { tasks } })` adds. |
 | `@vite-hub/daemon/vite` | The plugin that `vitehub()` adds. It finds the files of `server/daemons/` and `*.daemon.ts`, and writes the Nitro plugin that runs the Daemons. |
 | `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds. |
 | `@vite-hub/webhooks/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/webhooks/`, contributes the `vitehub-webhooks` Queue and the deliveries table, and writes the webhook name types. |

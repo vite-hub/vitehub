@@ -56,10 +56,12 @@ export const capabilityReaders: readonly CapabilityReader[] = [
   packageReader("kv"),
   packageReader("queue"),
   packageReader("rate-limit", undefined, "rateLimitAlgorithmsOf"),
+  packageReader("realtime"),
   packageReader("sandbox"),
   packageReader("sandbox-task", "@vite-hub/sandbox/task/capabilities"),
   packageReader("schedule"),
   packageReader("shell"),
+  packageReader("source"),
   packageReader("workflow"),
   packageReader("workspace"),
 ]

@@ -172,7 +172,7 @@ export const jobs: PrimitiveRow[] = [
     id: "sandbox",
     packages: ["@vite-hub/sandbox"],
     dependencies: { "@cloudflare/sandbox": "1.0.3", "@vercel/sandbox": "4.0.0", typescript: "6.0.3" },
-    vitehub: () => ({ sandboxTask: true }),
+    vitehub: () => ({ sandbox: { tasks: true } }),
     files: {
       "server/sandbox-tasks/primitive-sum/package.json": `${JSON.stringify({ private: true, type: "module", vitehub: { sandboxTask: { timeout: "1m" } } }, null, 2)}\n`,
       "server/sandbox-tasks/primitive-sum/index.ts": `
@@ -211,11 +211,11 @@ export const jobs: PrimitiveRow[] = [
       `,
       "server/api/primitives/realtime.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
-        import { requestRealtimeRoom } from "vite-hub/realtime/server"
+        import { useRealtime } from "vite-hub/realtime/server"
 
         export default defineEventHandler(async (event) => {
           const room = String(getQuery(event).room)
-          const [error, answer] = await requestRealtimeRoom("primitive-tabs", room, { question: "title" })
+          const [error, answer] = await useRealtime("primitive-tabs").room(room).request({ question: "title" })
           if (error) throw error
           return { answer }
         })

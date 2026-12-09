@@ -146,11 +146,23 @@ The Request alone cannot distinguish overlapping application and route bases.
 
 ## Retained folder history
 
-Use `@vite-hub/workspace/blob-database` for immutable folder versions backed by
-ViteHub Blob and Database. Include `workspaceHistorySchema` in a Database
-Definition, apply its migrations, and pass
-`createBlobDatabaseWorkspaceStore({ blob, database, workspace })` as the
-Workspace Definition's `store`. The framework also exports
+Use the `database` Store driver for immutable folder versions backed by ViteHub
+Blob and Database. Include `workspaceHistorySchema` in a Database Definition,
+apply its migrations, and set `store: { driver: "database" }`. `blob` and
+`database` default to `"default"`, and the Workspace name is the Store
+identity.
+
+```ts [server/workspaces/notes.ts]
+import { defineWorkspace } from "@vite-hub/workspace"
+
+export default defineWorkspace({
+  store: { driver: "database", blob: "workspace-history", database: "history" },
+})
+```
+
+To set another Store identity, or to pass objects, pass
+`createBlobDatabaseWorkspaceStore({ blob, database, workspace })` from
+`@vite-hub/workspace/blob-database` as the `store`. The framework also exports
 `vite-hub/workspace/blob-database`.
 
 `blob` names a Blob store and `database` names a Database. The Store looks
@@ -287,7 +299,7 @@ or after stopping abandoned uploads. Failed publications can leave reusable
 objects outside retained usage accounting until deletion. `history.deleteRef()` deletes
 one ref and the objects that no other revision uses.
 Use a strongly consistent Blob backend and small folders. See
-[configuration](https://vitehub.dev/docs/workspace/configure#blob-database-store)
+[configuration](https://vitehub.dev/docs/workspace/stores#blob-database-store)
 and [server API](https://vitehub.dev/docs/workspace/server-api#retained-folder-history).
 
 Read history from the CLI. The commands are operations that run in the Nitro
@@ -384,7 +396,7 @@ import { defineWorkspace } from "@vite-hub/workspace"
 
 const docs = glob({ cwd: "docs", include: "**/*.md" })
 const reader = useSource(docs)
-await reader.read("intro.md")
+const [error, intro] = await reader.read("intro.md")
 
 export default defineWorkspace({
   sources: {
@@ -482,15 +494,7 @@ export default defineNuxtConfig({
 })
 ```
 
-Cloudflare-hosted apps outside Nuxt can install the public runtime setup instead of importing internal runtime state or store adapters:
-
-```ts
-import { configureCloudflareWorkspaceRuntime } from "@vite-hub/workspace/cloudflare"
-
-configureCloudflareWorkspaceRuntime()
-```
-
-`useWorkspace()` will then resolve `cloudflare` Workspace Stores from the configured runtime store or the Workspace Definition's `store` option.
+The `vitehub()` Vite plugin installs the Store runtime on every host, so `useWorkspace()` resolves a `cloudflare` Store from `workspace.store` or from the `store` of the Workspace Definition. There is no runtime setup to import.
 
 Select Cloudflare Artifacts explicitly when a Cloudflare Worker needs durable, versioned Workspace state:
 

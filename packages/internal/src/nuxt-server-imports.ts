@@ -13,9 +13,9 @@
  */
 export const viteHubServerImports = {
   agent: { "vite-hub/agent": ["runAgent", "streamAgent"] },
-  auth: { "vite-hub/auth/server": ["authMiddleware", "can", "requireAbility", "requireAuth", "requireAuthorization", "requireCaller", "useAuth", "withAnonymousAuthorization", "withAuth", "withAuthorization"] },
+  auth: { "vite-hub/auth/server": ["authMiddleware", "can", "checkCaller", "requireAbility", "requireAuth", "requireAuthorization", "requireCaller", "useAuth", "withAnonymousAuthorization", "withAuth", "withAuthorization"] },
   blob: { "vite-hub/blob": ["blob"] },
-  browser: { "vite-hub/browser": ["defineBrowser", "runBrowser", "useBrowser"] },
+  browser: { "vite-hub/browser": ["defineBrowser", "useBrowser"] },
   cache: { "vite-hub/cache": ["invalidateTag"] },
   channels: { "vite-hub/channels": ["defineChannel", "useChannel"] },
   connections: { "vite-hub/connections": ["defineConnection", "useConnection"] },
@@ -26,8 +26,8 @@ export const viteHubServerImports = {
   kv: { "vite-hub/kv": ["kv"] },
   queue: { "vite-hub/queue": ["defineQueue", "useQueue"] },
   rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"] },
-  realtime: { "vite-hub/realtime": ["defineRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable", "refreshRealtimeDocument"] },
-  sandboxTask: { "vite-hub/sandbox/task": ["useSandboxTask"] },
+  realtime: { "vite-hub/realtime": ["defineRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable", "useRealtime"] },
+  sandbox: { "vite-hub/sandbox/task": ["useSandboxTask"] },
   schedule: { "vite-hub/schedule": ["useSchedule"] },
   seo: { "vite-hub/seo": ["defineSitemap"] },
   source: { "vite-hub/source": ["useSource"] },

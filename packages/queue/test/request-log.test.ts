@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import { runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { namedQueueHandle } from "../src/runtime/client.ts"
 import type { VercelQueueBatchSendResult } from "../src/types.ts"
 

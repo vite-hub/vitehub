@@ -9,14 +9,14 @@ import { startBuiltServer } from "./content-preview-fixture.ts"
 import { createProject } from "./support/content-cms.ts"
 
 const route = [
-  "import { isBrowserAvailable, runBrowser } from 'vite-hub/browser'",
-  "import { isRealtimeAvailable, refreshRealtimeDocument } from 'vite-hub/realtime/server'",
+  "import { isBrowserAvailable, useBrowser } from 'vite-hub/browser'",
+  "import { isRealtimeAvailable, useRealtime } from 'vite-hub/realtime/server'",
   "",
   "export default async () => {",
-  "  const [error] = await runBrowser('page')",
+  "  const [error] = await useBrowser('page').run()",
   "  return {",
   "    browser: { available: isBrowserAvailable(), status: error?.status, error: { code: error?.code, data: error?.data, why: error?.why } },",
-  "    realtime: { available: isRealtimeAvailable(), refreshed: await refreshRealtimeDocument('docs', 'a.md') },",
+  "    realtime: { available: isRealtimeAvailable(), refreshed: await useRealtime('docs').room('a.md').refresh().then(([error, data]) => error ? error.code : data.reseeded) },",
   "  }",
   "}",
   "",
@@ -84,7 +84,7 @@ describe("services that a build does not enable", () => {
         },
         status: 503,
       },
-      realtime: { available: false, refreshed: false },
+      realtime: { available: false, refreshed: "REALTIME_UNAVAILABLE" },
     })
   }, 120_000)
 

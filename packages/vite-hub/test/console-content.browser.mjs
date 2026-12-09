@@ -548,3 +548,59 @@ test("A schema date field opens a compact calendar that takes the focus", { time
     await browser.close();
   }
 });
+
+async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280 }) {
+  const schema = collections[0].schema;
+  const restore = { properties: schema.properties, required: schema.required };
+  schema.properties = { ...schema.properties, ...properties };
+  schema.required = [...schema.required, ...required];
+  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  const controls = await fixture(page);
+  Object.assign(controls.documents[0].data, data);
+  await page.goto(`${origin}/_vitehub/content/en/weather`);
+  await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+  Object.assign(schema, restore);
+  return { controls, page };
+}
+
+test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { page } = await openSchemaFields(browser, {
+      properties: { seoTitle: { type: "string" }, ogImage: { type: "string" }, canonicalUrl: { type: "string", title: "Canonical address" } },
+      data: { seoTitle: "July in Thailand", ogImage: "/og/weather.png", canonicalUrl: "https://example.com/weather" },
+    });
+    const labels = await page.locator("label[for^='field-']").allInnerTexts();
+    for (const label of ["SEO title", "OG image", "Canonical address"]) assert.ok(labels.includes(label), `${label} in ${labels.join(", ")}`);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("URL and email fields use their own input type without the browser bubble", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { page } = await openSchemaFields(browser, {
+      properties: { website: { type: "string", format: "uri", maxLength: 2048 }, contact: { type: "string", format: "email", maxLength: 254 } },
+      data: { website: "https://example.com", contact: "team@example.com" },
+    });
+    const attributes = (selector) => page.locator(selector).evaluate((input) => ({
+      type: input.type,
+      inputmode: input.inputMode,
+      autocomplete: input.autocomplete,
+      maxLength: input.maxLength,
+      validates: Boolean(input.form && !input.form.noValidate),
+    }));
+    assert.deepEqual(await attributes("#field-website"), { type: "url", inputmode: "url", autocomplete: "url", maxLength: 2048, validates: false });
+    assert.deepEqual(await attributes("#field-contact"), { type: "email", inputmode: "email", autocomplete: "email", maxLength: 254, validates: false });
+    await page.locator("#field-website").fill("example dot com");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-website-error").innerText(), "Website must be a valid URL.");
+    await page.locator("#field-contact").fill("team");
+    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-contact-error").innerText(), "Contact must be a valid email address.");
+  } finally {
+    await browser.close();
+  }
+});

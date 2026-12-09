@@ -48,7 +48,7 @@ const sealErrors = /*#__PURE__*/ defineErrors({
     ENV_SEAL_ARGUMENT_INVALID: {
       docs: "https://vitehub.dev/docs/env/diagnostics/env_seal_argument_invalid",
       why: ({ problem }: { problem: string }) => problem,
-      fix: "Pass a purpose such as \"my-app:upload\", a JSON value, a `ttl` in seconds or as a duration such as \"15m\", `uses` as a positive integer with a `db`, and a `secret` of at least 32 characters, or a non-empty list of such secrets.",
+      fix: "Pass a purpose such as \"my-app:upload\", a JSON value, a `ttl` as a duration such as \"15m\", `uses` as a positive integer with a `db`, and a `secret` of at least 32 characters, or a non-empty list of such secrets.",
     },
   },
 })
@@ -67,7 +67,7 @@ export interface UnsealOptions {
   secret?: string | SecretEnv<string> | readonly (string | SecretEnv<string>)[]
   /**
    * The database that counts the uses of a value sealed with `uses`, such as `db` from `vite-hub/database`. `unseal()`
-   * needs it for such a value. SQLite, libSQL, and D1 work. It keeps a random id, the uses left, and the expiry, never
+   * needs it for such a value. SQLite, libSQL, D1, and Postgres work. It keeps a random id, the uses left, and the expiry, never
    * the value.
    */
   db?: SealUsesDatabase
@@ -80,10 +80,10 @@ export interface UnsealSchemaOptions<T> extends UnsealOptions {
 
 export interface SealOptions extends UnsealOptions {
   /**
-   * How long until `unseal()` returns `ENV_SEAL_EXPIRED`: a number of seconds, or a duration such as `"15m"`. Without
-   * it, the value does not expire.
+   * How long until `unseal()` returns `ENV_SEAL_EXPIRED`, a duration such as `"15m"`. Without it, the value does not
+   * expire. A number fails with `RUNTIME_DURATION_INVALID`.
    */
-  ttl?: number | Duration
+  ttl?: Duration
   /**
    * How many times `unseal()` can read the value. Each read takes one use atomically in `db`, so of two reads of the last
    * use, one gets the value and the other gets `ENV_SEAL_USED_UP`. Without it, the value opens any number of times.
@@ -190,8 +190,8 @@ function toHex(bytes: Uint8Array): string {
 }
 
 function usesDatabase(db: unknown, problem: string): SealUsesDatabase {
-  if (typeof db !== "object" || db === null || typeof Reflect.get(db, "all") !== "function") argumentError(problem)
-  // SAFETY: the check above found the `all()` method that SealUsesDatabase needs.
+  if (typeof db !== "object" || db === null || (typeof Reflect.get(db, "all") !== "function" && typeof Reflect.get(db, "execute") !== "function")) argumentError(problem)
+  // SAFETY: the check above found the `all()` or `execute()` method that SealUsesDatabase needs.
   return db as SealUsesDatabase
 }
 
@@ -210,10 +210,8 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
   return {
     async seal(purpose, value, options = {}) {
       checkPurpose(purpose)
-      const ttl = typeof options.ttl === "string" ? parseDuration(options.ttl) / 1000 : options.ttl
-      if (ttl !== undefined && (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl <= 0)) {
-        argumentError("`ttl` must be a positive number of seconds or a duration such as \"15m\".")
-      }
+      const ttl = options.ttl === undefined ? undefined : parseDuration(options.ttl, "ttl", undefined, "s")
+      if (ttl === 0) argumentError("`ttl` must be a positive duration such as \"15m\".")
       const { uses, db } = options
       if (uses !== undefined && !isSealUseCount(uses)) {
         argumentError("`uses` must be a positive integer.")
@@ -230,7 +228,7 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
       if (json === undefined) argumentError("`value` must be a JSON value, not undefined or a function.")
       const [root] = rootSecrets(options, false)
 
-      const expiresAt = ttl === undefined ? 0 : Date.now() + ttl * 1000
+      const expiresAt = ttl === undefined ? 0 : Date.now() + ttl
       const header = new Uint8Array(uses === undefined ? headerLength : headerLength + idLength)
       header[0] = uses === undefined ? version : countedVersion
       header.set(await fingerprint(purpose), 1)

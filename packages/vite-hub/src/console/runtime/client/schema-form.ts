@@ -72,10 +72,31 @@ function nonNullSchema(schema: Record<string, unknown>): Record<string, unknown>
   return schema
 }
 
-/** `publishedAt` → `Published at`. */
+const acronyms = new Set(["api", "cta", "faq", "id", "og", "seo", "url"])
+
+/** `publishedAt` → `Published at`, and `seoTitle` → `SEO title`. */
 export function consoleFieldLabel(name: string): string {
   const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ").trim().toLowerCase()
-  return words ? `${words[0]!.toUpperCase()}${words.slice(1)}` : name
+  if (!words) return name
+  const label = words.split(/\s+/).map(word => acronyms.has(word) ? word.toUpperCase() : word).join(" ")
+  return `${label[0]!.toUpperCase()}${label.slice(1)}`
+}
+
+/** A label inside a sentence, such as `Author SEO title`: lower case except words in capitals, such as `SEO`. */
+export function consoleLabelInSentence(label: string): string {
+  return label.replace(/\S+/g, word => /^[A-Z0-9]{2,}$/.test(word) ? word : word.toLowerCase())
+}
+
+function textInputType(format: unknown) {
+  if (format === "uri" || format === "url") return "url"
+  if (format === "email") return "email"
+  return "text"
+}
+
+/** The input attributes of a text field: a `uri`, `url` or `email` format gets its own input type, keyboard and autofill. */
+export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "format">): { autocomplete?: string, inputmode?: string, type: string } {
+  const type = textInputType(field.format)
+  return type === "text" ? { type } : { autocomplete: type, inputmode: type, type }
 }
 
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
@@ -86,7 +107,7 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (type === "string") {
     if (schema.format === "date") return "date"
     if (schema.format === "date-time") return "date-time"
-    return Number(schema.maxLength) > 200 ? "text" : "string"
+    return textInputType(schema.format) === "text" && Number(schema.maxLength) > 200 ? "text" : "string"
   }
   if (type === "number") return "number"
   if (type === "integer") return "integer"
@@ -286,7 +307,7 @@ export function humanizeConsoleFieldIssues(fields: readonly ConsoleSchemaField[]
       level = field.fields
     }
     if (!labels.length) return issue
-    const label = labels.length > 1 ? `${labels.at(-2)} ${labels.at(-1)!.toLowerCase()}` : labels[0]!
+    const label = labels.length > 1 ? `${labels.at(-2)} ${consoleLabelInSentence(labels.at(-1)!)}` : labels[0]!
     return { ...issue, message: consoleFieldIssueMessage(label, issue.message) }
   })
 }

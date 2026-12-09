@@ -1,14 +1,14 @@
 export { defineRealtime } from "./definition.ts"
 export { RealtimeDocumentConflict, isRealtimeDocumentConflict } from "./conflict.ts"
-export { createRealtimeEditorExtensions, defineRealtimeEditor, realtimeMarkdownEditor } from "./editor.ts"
-export { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 export type {
   RealtimeAuthorizeContext,
   RealtimeAuthorizeUser,
+  RealtimeBody,
   RealtimeOriginContext,
   RealtimeCheckpoint,
   RealtimeDefinition,
   RealtimeDefinitionAccess,
+  RealtimeDefinitions,
   RealtimeDocumentAdapter,
   RealtimeDocumentContext,
   RealtimeDocumentDefinition,
@@ -20,6 +20,7 @@ export type {
   RealtimeHoldOptions,
   RealtimeIssue,
   RealtimeLoadedDocument,
+  RealtimeName,
   RealtimeOptions,
   RealtimePerson,
   RealtimePersistenceOptions,
@@ -36,6 +37,8 @@ export type {
   RealtimeSaveOptions,
   RealtimeSaveResult,
   RealtimeSaved,
+  RealtimeSchema,
+  RealtimeSchemaOf,
   RealtimeUser,
   RealtimeVerifyResult,
   RealtimeWorkspaceChange,

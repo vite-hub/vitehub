@@ -10,6 +10,7 @@ import { mergeConfig, normalizePath, resolveConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { discoverConnectionDefinitions } from "../src/discovery.ts";
+import type { ConnectionActivityRetention } from "../src/types.ts";
 import { CONNECTIONS_REGISTRY_ID, hubConnections, hubConnectionsTypesCleanup } from "../src/vite.ts";
 
 const tempDirs: string[] = [];
@@ -189,14 +190,14 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
   });
 
   it("writes the resolved activity retention into the registry", async () => {
-    const registryFor = async (activityRetention?: { maxAgeMs?: number, maxRecords?: number } | false) => {
+    const registryFor = async (activityRetention?: ConnectionActivityRetention | false) => {
       const root = await createTempProject();
       const config = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
       await (hubConnections({ activityRetention }).config as unknown as ConfigHook)(config, { command: "serve", mode: "development" });
       return readFile((config.nitro as { alias: Record<string, string> }).alias[CONNECTIONS_REGISTRY_ID]!, "utf8");
     };
-    await expect(registryFor()).resolves.toContain('export const activityRetention = {"maxAgeMs":1209600000,"maxRecords":10000}');
-    await expect(registryFor({ maxRecords: 50 })).resolves.toContain('export const activityRetention = {"maxAgeMs":1209600000,"maxRecords":50}');
+    await expect(registryFor()).resolves.toContain('export const activityRetention = {"maxAge":"14d","maxRecords":10000}');
+    await expect(registryFor({ maxRecords: 50 })).resolves.toContain('export const activityRetention = {"maxAge":"14d","maxRecords":50}');
     await expect(registryFor(false)).resolves.toContain("export const activityRetention = false");
   });
 
@@ -216,8 +217,21 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
     expect(discoverConnectionDefinitions({ rootDir: root }).map(definition => definition.name).sort()).toEqual(["github", "linear", "slack"]);
   });
 
-  it.each([{ maxRecords: 0 }, { maxAgeMs: -1 }, { maxRecords: 1.5 }, { maxAgeMs: Number.MAX_SAFE_INTEGER + 1 }])("rejects activity retention %j when the plugin is created", (activityRetention) => {
-    expect(() => hubConnections({ activityRetention })).toThrow(/activityRetention\.max(AgeMs|Records) must be a positive integer/);
+  it.each<ConnectionActivityRetention>([{ maxRecords: 0 }, { maxAge: "0s" }, { maxRecords: 1.5 }])("rejects activity retention %j when the plugin is created", (activityRetention) => {
+    expect(() => hubConnections({ activityRetention })).toThrow(/activityRetention\.max(Age|Records) must be positive/);
+  });
+
+  it("rejects a number maxAge with RUNTIME_DURATION_INVALID", () => {
+    const activityRetention = { maxAge: 60_000 } as unknown as ConnectionActivityRetention;
+    expect(() => hubConnections({ activityRetention })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"1m"') }));
+  });
+
+  it("rejects the legacy age limit before generating the registry", () => {
+    const activityRetention = { maxAgeMs: 30 * 24 * 60 * 60 * 1000 } as unknown as ConnectionActivityRetention;
+    expect(() => hubConnections({ activityRetention })).toThrow(expect.objectContaining({
+      code: "CONNECTIONS_INVALID_CONFIG",
+      fix: expect.stringContaining('maxAge: "30d"'),
+    }));
   });
 
   it("mounts the management API under the configured Vite base", async () => {
@@ -487,25 +501,25 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
       server: { config: { root }, moduleGraph: { getModuleById: () => ({}), invalidateModule } },
     });
     expect(invalidateModule).toHaveBeenCalled();
-    await expect(
-      readFile(join(root, ".vitehub/types/connections.d.ts"), "utf8"),
-    ).resolves.toContain(`"slack": typeof import(${JSON.stringify(added)})`);
+    const types = await readFile(join(root, ".vitehub/types/connections.d.ts"), "utf8");
+    expect(types).toContain(`"slack": typeof import(${JSON.stringify(`../../server/connections/slack.${extension}`)})`);
+    expect(types).not.toContain(root);
     expect(plugin.api.getDefinitions().map((definition) => definition.name)).toEqual(["slack"]);
   });
 
   it("writes the same connections.d.ts for an app with Connections", async () => {
     const root = await createTempProject();
-    const google = await writeConnection(root, "server/connections/google.ts");
-    const slack = await writeConnection(root, "src/slack.connection.ts");
-    const mail = await writeConnection(root, "server/connections/team/mail.ts");
+    await writeConnection(root, "server/connections/google.ts");
+    await writeConnection(root, "src/slack.connection.ts");
+    await writeConnection(root, "server/connections/team/mail.ts");
     await hubConnections().api.prepareTypes({ projectRoot: root });
     await expect(readFile(join(root, ".vitehub/types/connections.d.ts"), "utf8")).resolves.toBe([
       "// Generated by @vite-hub/connections. Do not edit.",
       "declare global {",
       "  interface ViteHubConnectionDefinitionModules {",
-      `    "google": typeof import(${JSON.stringify(google)})`,
-      `    "slack": typeof import(${JSON.stringify(slack)})`,
-      `    "team/mail": typeof import(${JSON.stringify(mail)})`,
+      `    "google": typeof import("../../server/connections/google.ts")`,
+      `    "slack": typeof import("../../src/slack.connection.ts")`,
+      `    "team/mail": typeof import("../../server/connections/team/mail.ts")`,
       "  }",
       "}",
       "",

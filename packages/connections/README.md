@@ -62,7 +62,7 @@ Typed catalog methods and `useConnection().fetch()` can send the Connection toke
 
 An actor that only uses the provider's MCP endpoint can have the `"mcp"` preset instead of a rule object: `access: { "agent:support": "mcp" }`. It allows every method on the provider's `mcp` endpoint without approval, because MCP sends every protocol message as a POST and cannot wait for an approval. It denies every other request, including typed API methods. A Definition with the preset and no provider `mcp` is invalid.
 
-`useConnection(name).status()` resolves the Connection status, for example `"connected"`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, is `"disconnected"`. Other failures, such as a database that cannot open, reject. Use it to skip work that needs a Connection.
+`useConnection(name).status()` returns `[error, status]`, for example `[undefined, "connected"]`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, is `"disconnected"`. Other failures, such as a database that cannot open, reject. Use it to skip work that needs a Connection.
 
 ## Use an API key
 
@@ -129,24 +129,24 @@ apiKey({
   origins: ["https://api.airtable.com"],
   requests: {
     bucket: "airtable-base", // Connections with the same bucket share one schedule and one 429 pause. Default: the Connection name.
-    rate: { limit: 5, perMs: 1000 }, // or { intervalMs: 200 }: request starts are spaced evenly.
-    retry: { attempts: 4, methods: ["GET"], delayMs: 250, on429: { minDelayMs: 30_000 } },
-    timeoutMs: 15_000, // Aborts each attempt.
+    rate: { limit: 5, per: "1s" }, // or { interval: "200ms" }: request starts are spaced evenly.
+    retry: { attempts: 4, methods: ["GET"], delay: "250ms", on429: { minDelay: "30s" } },
+    timeout: "15s", // Aborts each attempt.
   },
 });
 ```
 
-`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delayMs` (default `250`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). A `429` is retried for every method after `Retry-After`, at least `on429.minDelayMs`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate.
+`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delay` (default `"250ms"`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). A `429` is retried for every method after `Retry-After`, at least `on429.minDelay`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate. Each time is a Duration string. A number fails with `RUNTIME_DURATION_INVALID`.
 The `fallback` key applies only when no key was ever set for the Connection, or when the store cannot open, for example without `VITEHUB_CONNECTIONS_KEY`. A key set in the Console or with `set-key` always wins, and so does a revoke: a revoked Connection does not fall back. The fallback key must pass the stored key format check. Requests with it use the same access rules and approvals and are recorded as activity while the store is open. An approval requested with the fallback key does not run after an admin sets a key. `inspect()` reports `keySource: "fallback"` or `"stored"` for a connected API key Connection. When the fallback throws, `inspect()` reports `keySource: "fallback"`, the error code in `keyError`, and `"disconnected"`.
 
 ## Use a custom store
 
-`useConnection()` uses the ViteHub Database and `VITEHUB_CONNECTIONS_KEY` by default. Call `setConnectionsRuntime()` to use another database or key:
+`useConnection()` uses the ViteHub Database and `VITEHUB_CONNECTIONS_KEY` by default. Call `setConnectionsRuntimeConfig()` to use another database or key:
 
 ```ts fragment
-import { createDatabaseConnectionStore, setConnectionsRuntime } from "@vite-hub/connections/server";
+import { createDatabaseConnectionStore, setConnectionsRuntimeConfig } from "@vite-hub/connections/server";
 
-setConnectionsRuntime({
+setConnectionsRuntimeConfig({
   definitions: { google: () => import("./server/connections/google.ts") },
   store: createDatabaseConnectionStore({ db, encryptionKeys: [currentKey, previousKey] }),
 });
@@ -173,7 +173,7 @@ An expired unresolved lease blocks every token revision. A replacement token can
 
 Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The name remains for compatibility, but the lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
 
-The default store prunes activity in the `connections` namespace of `vitehub_env_activity` after each event. One `DELETE` drops events older than `maxAgeMs` and events past the newest `maxRecords`. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
+The default store prunes activity in the `connections` namespace of `vitehub_env_activity` after each event. One `DELETE` drops events older than `maxAge` and events past the newest `maxRecords`. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
 
 A custom Connections store must supply the token revision as the second `bridge.use()` callback argument. Revocation requires a provider `revocationEndpoint` and uses that revision to replace the token with a revoked marker. A provider without that endpoint rejects revocation and keeps the stored grant. The default Env Bridge supplies it. Connections has no standing administrator access to its bridge. For each call, Env gives it a context for one Connection token and one permission.
 
@@ -185,7 +185,7 @@ These are the options of `connections`:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `activityRetention` | `{ maxAgeMs: 1209600000, maxRecords: 10000 }` | How long the database keeps activity, one event per provider request: 14 days and 10,000 events. Each limit is a positive integer. `false` keeps all activity. |
+| `activityRetention` | `{ maxAge: "14d", maxRecords: 10000 }` | How long the database keeps activity, one event per provider request: 14 days and 10,000 events. `maxAge` is a Duration and `maxRecords` is a positive integer. `false` keeps all activity. |
 | `actor` | none | Module whose default export is the access policy of the management API, in development and production. |
 | `database` | `false` | Module that exports the SQLite or Postgres Drizzle database as `db`. |
 | `management` | `false` | Mount the management API in production. Production requires an actor module, from `actor` or `management: { actor }`. |

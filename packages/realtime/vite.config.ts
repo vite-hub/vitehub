@@ -14,8 +14,10 @@ export default defineConfig({
       entry: [
         "src/agent.ts",
         "src/bus.ts",
+        "src/capabilities.ts",
         "src/client.ts",
         "src/durability.ts",
+        "src/editor.ts",
         "src/index.ts",
         "src/internal/runtime/unavailable.ts",
         "src/internal/server.ts",

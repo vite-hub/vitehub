@@ -1,5 +1,6 @@
 import { abortable } from "@vite-hub/internal/abort"
 
+import { mcpResourcesSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
 import { normalizeSafeSourcePath } from "../core/path.ts"
 import { createPathMatcher, matchesAny } from "./path.ts"
@@ -223,11 +224,11 @@ async function withMcpClient<T>(
   request: McpResourcesRequestOptions | undefined,
   callback: (client: McpResourcesClient, request: McpResourcesRequestOptions) => Promise<T>,
 ) {
-  const signal = ctx.abortSignal && request?.signal
-    ? AbortSignal.any([ctx.abortSignal, request.signal])
-    : ctx.abortSignal ?? request?.signal
+  const signal = ctx.signal && request?.signal
+    ? AbortSignal.any([ctx.signal, request.signal])
+    : ctx.signal ?? request?.signal
   const requestSignal = signal ?? new AbortController().signal
-  const resolved = await abortable(signal, mcpInterruptedMessage, () => resolveMcpServer(server, { ...ctx, abortSignal: signal }))
+  const resolved = await abortable(signal, mcpInterruptedMessage, () => resolveMcpServer(server, { ...ctx, signal }))
   if (isMcpResourcesClient(resolved)) {
     return await abortable(signal, mcpInterruptedMessage, () => callback(resolved, withRequestSignal(request, requestSignal)))
   }
@@ -590,6 +591,7 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
           : options.server,
     },
     name: "mcpResources",
+    capabilities: mcpResourcesSourceCapabilities,
     async getKeys(ctx) {
       return (await getEntries(ctx)).map(entry => entry.key)
     },

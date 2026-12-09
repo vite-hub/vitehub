@@ -5,7 +5,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
-import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { addViteHubRouteBaseModule, viteHubNitroBase, viteHubPageToolsBase, viteHubPageToolsServedBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { cloneRecord as record } from "@vite-hub/internal/object"
@@ -13,6 +13,7 @@ import { cloneRecord as record } from "@vite-hub/internal/object"
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
 import { realtimeServerEnv } from "./server-env.ts"
 import { discoverRealtimeDefinitions } from "./discovery.ts"
+import { writeRealtimeTypes } from "./registry-types.ts"
 export { discoverRealtimeDefinitions } from "./discovery.ts"
 import { realtimeKeepalivePing, realtimeKeepalivePong } from "./protocol.ts"
 import { summarizeRealtimeDefinitions } from "./inspect.ts"
@@ -52,6 +53,8 @@ export interface RealtimeVitePluginOptions extends RealtimeOptions {
   /** Module that exports the app's `databases`, for the Postgres bus. Defaults to `@vite-hub/database/runtime/registry`. */
   databaseImport?: string
   importBase?: string
+  /** Module that exports `createRealtimeHandler` for the generated route. Defaults to `@vite-hub/realtime/internal/server`. */
+  handlerImport?: string
   /**
    * Adds definitions owned by another package. It runs only when the build has a room driver (Cloudflare Durable
    * Objects, a Node server, or memory in development). Without one, Realtime leaves the contribution out without an
@@ -88,10 +91,12 @@ export async function inspectRealtimeDefinitions(options: RealtimeInspectionOpti
 }
 
 interface NitroConfig extends Record<string, unknown> {
+  baseURL?: string
   cloudflare?: Record<string, unknown>
   features?: Record<string, unknown>
   handlers?: Array<Record<string, unknown>>
   preset?: string
+  rollupConfig?: Record<string, unknown>
 }
 
 function configureCloudflareRealtime(nitro: NitroConfig): void {
@@ -113,6 +118,7 @@ function configureCloudflareRealtime(nitro: NitroConfig): void {
   wrangler.durable_objects = durableObjects
   cloudflare.wrangler = wrangler
   nitro.cloudflare = cloudflare
+  nitro.rollupConfig = { ...nitro.rollupConfig, preserveEntrySignatures: "strict" }
 }
 
 const realtimeServerYjsPackages = ["yjs", "y-protocols", "lib0", "@tiptap/y-tiptap", /^y-protocols\//, /^lib0\//]
@@ -151,14 +157,14 @@ function hasPostgresBusDatabase(plugin: DatabaseVitePlugin | undefined): boolean
 
 type RealtimeNodeDriver = "auto" | "postgres" | "redis"
 
-function renderNodeFiles(input: { busPlugin?: string, database?: string, handlerFile: string, importBase: string, namespace: string, nodeDriver?: RealtimeNodeDriver, registryFile: string, shared: boolean }): Array<[string, string]> {
-  const { busPlugin, database, handlerFile, importBase, namespace, nodeDriver, registryFile, shared } = input
+function renderNodeFiles(input: { busPlugin?: string, database?: string, handlerFile: string, handlerImport: string, importBase: string, namespace: string, nodeDriver?: RealtimeNodeDriver, registryFile: string, shared: boolean }): Array<[string, string]> {
+  const { busPlugin, database, handlerFile, handlerImport, importBase, namespace, nodeDriver, registryFile, shared } = input
   const sharedOption = shared ? ", shared: true" : ""
   const busOptions = `, { ${database ? `databases: () => import(${JSON.stringify(database)}).then(module => module.databases), ` : ""}namespace: ${JSON.stringify(namespace)}${sharedOption} }`
   const logOptions = `{ ${database ? "database: true, " : ""}namespace: ${JSON.stringify(namespace)}${sharedOption} }`
   const handler = [
     `import registry from ${JSON.stringify(moduleSpecifier(handlerFile, registryFile))}`,
-    `import { createRealtimeHandler } from ${JSON.stringify(`${importBase}/server`)}`,
+    `import { createRealtimeHandler } from ${JSON.stringify(handlerImport)}`,
     ...nodeDriver
       ? [
           `import { useRealtimeBus } from ${JSON.stringify(`${importBase}/bus`)}`,
@@ -202,12 +208,14 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
     throw realtimeErrorDiagnostics.REALTIME_RENAMED_AUTHORITY_KEY({ value: JSON.stringify(authority) ?? String(authority) })
   }
   const importBase = options.importBase ?? "@vite-hub/realtime"
+  const handlerImport = options.handlerImport ?? "@vite-hub/realtime/internal/server"
   let inspectionRoot: string | undefined
   let inspectionServerDirs: string[] | undefined
   let inspectionDriver: RealtimeInspectionDriver = options.driver ?? "auto"
   let inspectionContributed: DiscoveredRealtimeDefinition[] = []
   let hasRoomDriver = false
-  let noticeBase = ""
+  let availableDriver: RealtimeContributionContext["driver"] | undefined
+  let routeBase = ""
   const databaseImport = options.databaseImport ?? "@vite-hub/database/runtime/registry"
   let databasePlugin: DatabaseVitePlugin | undefined
   let handlerFiles: (Parameters<typeof renderNodeFiles>[0] & { postgres: boolean }) | undefined
@@ -287,6 +295,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
             : driver !== "auto" ? (node ? "memory" : undefined)
               : !build || nodeDriver ? "memory" : undefined
       hasRoomDriver = Boolean(available)
+      availableDriver = available
       const contribution = available && options.contribute
         ? await options.contribute({ driver: available, directory, projectRoot: root, serverDirs })
         : undefined
@@ -298,7 +307,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       ]
       inspectionContributed = definitions.filter(definition => definition.source === "contributed")
       handlerFiles = undefined
-      if (definitions.length === 0) return
+      if (definitions.length === 0) {
+        await writeRealtimeTypes(root, definitions, importBase)
+        return
+      }
 
       config.resolve = {
         ...config.resolve,
@@ -315,11 +327,12 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       databasePlugin = findDatabasePlugin(config.plugins) ?? databasePlugin
       const postgres = !!nodeDriver && hasPostgresBusDatabase(databasePlugin)
       const namespace = options.namespace?.trim() || defaultNamespace(root)
-      handlerFiles = { busPlugin, handlerFile, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
+      handlerFiles = { busPlugin, handlerFile, handlerImport, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
       contributeServerEnv(config, "realtime", realtimeServerEnv({ driver, postgresDatabase: postgres }, shared ? "vercel" : node ? "node" : String(host)))
       await mkdir(directory, { recursive: true })
       await Promise.all([
         writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
+        writeRealtimeTypes(root, definitions, importBase),
         writeHandlerFiles(handlerFiles),
       ])
 
@@ -352,12 +365,16 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         inspectionDriver = "memory"
       }
       nitro.features = { ...nitro.features, websocket: true }
-      if (build) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), configureNitro]
       const kit = createNitroServerKit(nitro)
-      const { mount } = viteHubPageToolsBase(config)
-      const { base: nitroBase } = viteHubPageToolsBase({ base: nitro.baseURL ?? process.env.NITRO_APP_BASE_URL })
-      noticeBase = `${nitroBase}${mount}`
+      const { base, mount } = viteHubPageToolsBase(config)
+      routeBase = `${viteHubNitroBase(config)}${mount}`
+      const configureResolvedNitro: NitroModule["setup"] = async (nitro) => {
+        routeBase = viteHubPageToolsServedBase(base, nitro.options.baseURL)
+        if (build) await configureNitro(nitro)
+      }
+      kit.config.modules = [...(Array.isArray(kit.config.modules) ? kit.config.modules : []), configureResolvedNitro]
       kit.addHandler({ handler: handlerFile, lazy: !nodeDriver, meta: { ...ownAccessRouteMeta }, route: `${mount}/_vitehub/realtime/**` })
+      addViteHubRouteBaseModule(kit, config)
       if (durablePlugin) kit.addPlugin(durablePlugin)
       if (busPlugin) kit.addPlugin(busPlugin)
       for (const plugin of contribution?.plugins ?? []) kit.addPlugin(plugin)
@@ -377,7 +394,21 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       filter: { id: /^\0#vitehub\/realtime\/availability$/ },
       handler(id) {
         if (id === resolvedRealtimeAvailabilityId) {
-          return hasRoomDriver ? `export default { available: true${noticeBase ? `, noticeBase: ${JSON.stringify(noticeBase)}` : ""} }\n` : `export default ${JSON.stringify(unavailable)}\n`
+          if (!hasRoomDriver) return `export default ${JSON.stringify(unavailable)}\n`
+          const base = routeBase ? `, routeBase: ${JSON.stringify(routeBase)}` : ""
+          if (availableDriver === "cloudflare") {
+            return `import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject${base} }\n`
+          }
+          if (handlerFiles?.nodeDriver) {
+            const choice = `{ database: ${handlerFiles.postgres}, shared: ${handlerFiles.shared} }`
+            return [
+              `import { resolveRealtimeNodeDriver } from ${JSON.stringify(`${importBase}/bus`)}`,
+              `const driver = (() => { try { return resolveRealtimeNodeDriver(${JSON.stringify(handlerFiles.nodeDriver)}, ${choice}).driver } catch { return "memory" } })()`,
+              `export default { available: true, driver${base} }`,
+              "",
+            ].join("\n")
+          }
+          return `export default { available: true, driver: "memory"${base} }\n`
         }
       },
     },

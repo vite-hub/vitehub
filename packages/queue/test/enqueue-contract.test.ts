@@ -6,10 +6,10 @@ import { queueCapabilities } from "../src/internal/capabilities.ts"
 
 import { defineQueue } from "../src/definition.ts"
 import { normalizeQueueEnqueueInput } from "../src/enqueue.ts"
-import { createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
-import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine } from "../src/providers/local.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueueEngine } from "../src/providers/postgres.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
+import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine } from "../src/drivers/local.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueueEngine } from "../src/drivers/postgres.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { namedQueueHandle } from "../src/runtime/client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeIdempotency, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import type { CloudflareQueueBinding, QueueDefinition, QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
@@ -90,7 +90,11 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
     const item = { payload: {}, [key]: 60 }
     const options = { delay: "1m" as const, [key]: 60 }
     for (const result of [await client.sendBatch([{ payload: {} }, item]), await client.sendBatch([{ payload: {} }], options)]) {
-      expect(result).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION", fix: expect.stringContaining("Rename `delaySeconds` to `delay`"), why: expect.stringContaining(key) }, undefined])
+      expect(result).toMatchObject([{
+        code: "QUEUE_OPERATION_UNSUPPORTED",
+        data: { operation: key, reason: expect.stringContaining(key) },
+        fix: expect.stringContaining(key === "delaySeconds" ? '{ delay: "60s" }' : '{ retention: "1h" }'),
+      }, undefined])
     }
   }
   const item = { body: {}, transaction }
@@ -156,8 +160,8 @@ it.each(["cloudflare", "vercel"] as const)("rejects a caller message id through 
   const [error, result] = await client.send("event", { id: "own-id" } as QueueEnqueueOptions)
   expect(result).toBeUndefined()
   expect(error).toMatchObject({
-    code: "QUEUE_UNSUPPORTED_OPTION",
-    fix: "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it.",
+    code: "QUEUE_OPERATION_UNSUPPORTED",
+    why: expect.stringContaining("ViteHub generates the message ID"),
   })
   expect(send).not.toHaveBeenCalled()
 })

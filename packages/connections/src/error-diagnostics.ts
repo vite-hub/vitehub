@@ -133,17 +133,24 @@ const codes = {
     fix: "Pass `actor` as `user:<id>` or `service:<id>` from server code. Agents get their actor from the Agent runtime.",
   },
   CONNECTIONS_INVALID_CONFIG: {
-    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "path" | "segment" | "slash" | "type" }): string => {
+    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
       if (problem === "database") return `connections.database must be a Database name, such as "users". Got ${JSON.stringify(name)}.`
-      if (problem === "activity-retention") return `Connections activityRetention.${name} must be a positive integer, or set activityRetention to false to keep all activity.`
+      if (problem === "activity-retention") return `Connections activityRetention.${name} must be positive, or set activityRetention to false to keep all activity.`
+      if (problem === "legacy-activity-retention") return "Connections activityRetention.maxAgeMs has been renamed to activityRetention.maxAge."
       if (problem === "type") return "Connections basePath must be a string."
       if (problem === "slash") return "Connections basePath must start with `/`."
       if (problem === "path") return "Connections basePath must be a pathname without a query or fragment."
       return "Connections basePath must include a route segment."
     },
-    fix: ({ problem }: { problem: "activity-retention" | "database" | "path" | "segment" | "slash" | "type" }): string => {
+    fix: ({ maxAgeMs, problem }: { maxAgeMs?: unknown, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
       if (problem === "database") return "Set `connections.database` to the name of a Database that the app defines, such as `\"default\"`."
-      if (problem === "activity-retention") return "Set `maxAgeMs` and `maxRecords` of `activityRetention` to positive integers, such as `activityRetention: { maxAgeMs: 1_209_600_000, maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
+      if (problem === "activity-retention") return "Set `maxAge` of `activityRetention` to a Duration and `maxRecords` to a positive integer, such as `activityRetention: { maxAge: \"14d\", maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
+      if (problem === "legacy-activity-retention") {
+        if (typeof maxAgeMs !== "number" || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1) return "Replace `maxAgeMs` with `maxAge` and set it to a positive Duration string."
+        const day = 86_400_000
+        const duration = maxAgeMs % day === 0 ? `${maxAgeMs / day}d` : `${maxAgeMs}ms`
+        return `Replace \`maxAgeMs\` with \`maxAge: "${duration}"\` in \`activityRetention\`.`
+      }
       return "Set `basePath` to a pathname with a route segment and no query or fragment, such as `\"/_vitehub/connections\"`."
     },
   },
@@ -206,8 +213,8 @@ const codes = {
     fix: ({ missing }: { missing: string }): string => {
       if (missing === "key") return "Add `VITEHUB_CONNECTIONS_KEY=<key>` to `.env` (create the key with `openssl rand -base64 32`) and restart the server. On a host, set it as a secret."
       if (missing === "invalid-key") return "Correct the invalid entry in the configured variable. Each key must encode 32 bytes as base64 or hex. Keep the keys that decrypt stored tokens, then restart the server."
-      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntime({ definitions, store })` with a custom store."
-      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntime({ definitions, store })` with a store that supports the operation."
+      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntimeConfig({ definitions, store })` with a custom store."
+      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntimeConfig({ definitions, store })` with a store that supports the operation."
     },
   },
   CONNECTIONS_NOT_FOUND: {
@@ -307,6 +314,10 @@ const codes = {
   CONNECTIONS_CLI_CREDENTIAL_FILE_INVALID: {
     why: ({ problem }: { problem: string }): string => problem,
     fix: "Pass `--file` a ChatGPT credential file that `vitehub connections export` wrote, of at most 60 KiB, that only your user can read (`chmod 600`).",
+  },
+  CONNECTIONS_CLI_MANAGEMENT_OFF: {
+    why: ({ origin }: { origin: string }): string => `${origin} does not serve the Connections management route. A production build mounts it only when the ViteHub config sets \`connections.management\`.`,
+    fix: "Set `connections: { management: { actor: './server/connections-actor.ts' } }` in the ViteHub config, then build and deploy again. Use a session-based actor such as the signed-in admin example at https://vitehub.dev/docs/connections/server-api#management-routes. Pass an authorized manager's session cookie with `--cookie` or `VITEHUB_CONNECTIONS_COOKIE`.",
   },
   CONNECTIONS_CLI_REQUEST_FAILED: {
     why: ({ problem }: { problem: string }): string => problem,

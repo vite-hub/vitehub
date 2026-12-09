@@ -88,7 +88,7 @@ describe("API key fallback", () => {
     const providerResponse = deferred<Response>()
     let calls = 0
     const runtime = createConnectionsRuntime({
-      definitions: { executor: defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], fallback: () => ENV_KEY, requests: { retry: { attempts: 2, delayMs: 0 } } }) }) },
+      definitions: { executor: defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], fallback: () => ENV_KEY, requests: { retry: { attempts: 2, delay: "0ms" } } }) }) },
       fetch: () => {
         calls += 1
         enteredProvider.resolve()
