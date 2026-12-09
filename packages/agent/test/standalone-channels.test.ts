@@ -147,6 +147,7 @@ export default defineChannel({
       await nitroApp(vite)
       const generated = await readFile(join(root, '.vitehub/agent/chat-webhook-route.ts'), 'utf8')
       expect(generated).toMatch(/defineAgent\(\{ name: "channel-intake", invocations: false, /)
+      expect(generated).toContain('recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name)')
     } finally { await vite.close() }
   }, 30_000)
 
