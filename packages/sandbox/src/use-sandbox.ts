@@ -119,7 +119,7 @@ export interface SandboxHandle {
   plan: () => SandboxResult<SandboxPlan>
   /**
    * Opens the Sandbox now and returns the session of the driver, for code that drives it directly, such as a
-   * Workspace Session host. `signal` stops the open. The handle shares this session and closes it in `close()`.
+   * Workspace Session host. The `fs` of this session returns the bytes and throws, and does not return `[error, data]`. `signal` stops the open. The handle shares this session and closes it in `close()`.
    */
   open: (options?: { signal?: AbortSignal | undefined }) => SandboxResult<SandboxSession>
   /**
