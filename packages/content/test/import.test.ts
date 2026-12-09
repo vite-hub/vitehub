@@ -94,7 +94,15 @@ describe("vitehub content import", { timeout: 30_000 }, () => {
     const second = await run("import", "posts", "import")
     expect(second.code).toBe(0)
     expect(second.stdout.match(/unchanged/g)).toHaveLength(3)
+    expect(second.stdout).toMatch(/unchanged\s+bad {2}1 field issue\n\s+title: /)
     expect(second.stderr).toBe("Saved 0 drafts of posts, 3 unchanged, 0 failed.\n")
+    const report = await run("import", "posts", "import", "--json")
+    expect(report.code).toBe(0)
+    expect(JSON.parse(report.stdout).entries).toContainEqual(expect.objectContaining({
+      id: "bad",
+      issues: [expect.objectContaining({ field: "title" })],
+      outcome: "unchanged",
+    }))
     expect(fetch.mock.calls.map(([, init]) => operationRpcRequest(init?.body).operation)).not.toContain("content.save")
     expect((await posts.raw("hello", { ref: "draft" }))?.digest).toBe(digest)
   })
