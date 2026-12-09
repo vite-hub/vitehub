@@ -731,6 +731,26 @@ describe("Browser Definitions in test mode", () => {
     const [error] = await useBrowser(name).run()
 
     expect(error).toMatchObject({ code: "BROWSER_DEFINITION_NOT_FOUND" })
+    expect(error?.fix).toContain("server/browsers/<name>.ts")
+    expect(mode.peek("browser")).toBeUndefined()
+  })
+
+  it("runs the stand-in when the registry has no entry, as in a Node test without the ViteHub loader", async () => {
+    delete browserRegistry.capture
+    browserTestBackend(mode).scripts.set("capture", input => ({ seen: input }))
+
+    expect(await useBrowser(capture).run({ url: "https://example.com/" })).toEqual([undefined, { seen: { url: "https://example.com/" } }])
+    expect(browserTestBackend(mode).runs).toEqual([{ browser: "capture", input: { url: "https://example.com/" } }])
+  })
+
+  it("names the missing test loader when the registry is empty and the test set no stand-in", async () => {
+    delete browserRegistry.capture
+
+    const [error] = await useBrowser(capture).run()
+
+    expect(error).toMatchObject({ code: "BROWSER_DEFINITION_NOT_FOUND", status: 404 })
+    expect(error?.fix).toContain("--import vite-hub/test/register")
+    expect(error?.fix).toContain(`hub.setBrowser("capture"`)
     expect(mode.peek("browser")).toBeUndefined()
   })
 

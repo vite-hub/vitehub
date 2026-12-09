@@ -12,6 +12,7 @@ import { assertBrowserExtensions } from "./internal/extensions.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { browserTestBackend } from "./internal/test-runs.ts"
+import type { BrowserTestBackend } from "./internal/test-runs.ts"
 
 import type {
   BrowserClient,
@@ -79,11 +80,17 @@ export function defineBrowser<TInput = unknown, TResult = unknown>(definition: B
   if (userAgent !== undefined && (typeof userAgent !== "string" || !userAgent.trim())) {
     throw invalidDefinition("`userAgent` must be a non-empty string.")
   }
-  if (network !== undefined && network !== "any" && network !== "public") {
-    throw invalidDefinition("`network` must be `\"public\"` or `\"any\"`.")
+  if (network !== undefined && network !== "any" && network !== "public" && !isPublicNetwork(network)) {
+    throw invalidDefinition("`network` must be `\"public\"`, `\"any\"`, or `{ access: \"public\", enforce: \"connections\" | \"requests\" }`.")
   }
   if (extensions !== undefined) assertBrowserExtensions(extensions)
   return definition
+}
+
+function isPublicNetwork(value: unknown): boolean {
+  if (!isRecord(value) || value.access !== "public") return false
+  if (Object.keys(value).some(key => key !== "access" && key !== "enforce")) return false
+  return value.enforce === undefined || value.enforce === "connections" || value.enforce === "requests"
 }
 
 interface BrowserDefinitionRuntimeOptions {
@@ -135,8 +142,8 @@ async function runBrowserDefinition(name: string, input?: unknown): Promise<Resu
   const test = getViteHubTestMode()
   if (!test && !availability.available) return unavailableResult(browserUnavailableError())
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
-  if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
-  if (test) return await runTestBrowserDefinition(test, name, input)
+  if (test && (entry || test.peek<BrowserTestBackend>("browser")?.scripts.has(name))) return await runTestBrowserDefinition(test, name, input)
+  if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name, emptyTestRegistry: Boolean(test) && Object.keys(browserRegistry).length === 0 }), undefined]
 
   let loaded: unknown
   try {
