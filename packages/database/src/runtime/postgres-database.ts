@@ -55,8 +55,10 @@ interface PostgresConnection {
 
 /** A database that serves a Postgres Definition without a server. The development runtime passes PGlite. */
 export interface LocalPostgresDatabase<TRelations extends AnyRelations> {
-  /** True for `driver: "pglite"`: the local database serves every query, even with a URL or PG* variables. */
-  always: boolean
+  /** Reports whether the local database serves every query, even with a URL or PG* variables: with `driver: "pglite"`, and in app tests. */
+  always: () => boolean
+  /** True when the local database serves the queries of a Definition without a connection. */
+  fallback: boolean
   /** Returns the database for the current query. In app tests, it changes after each reset. */
   get: () => PostgresDrizzle<TRelations>
 }
@@ -162,11 +164,11 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   }
 
   function getDb() {
-    if (local?.always) return local.get()
+    if (local?.always()) return local.get()
     const scope = getActiveCloudflareRequestScope()
     const connection = resolveConnection(Boolean(scope))
     if (!connection) {
-      if (local) return local.get()
+      if (local?.fallback) return local.get()
       throw missingConnection(Boolean(scope))
     }
     if (scope) {
@@ -195,7 +197,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       }
       if (property === "then") return
       if (property === databaseCapabilitiesKey) {
-        const onPglite = local && (local.always || !resolveConnection(Boolean(getActiveCloudflareRequestScope())))
+        const onPglite = local && (local.always() || (local.fallback && !resolveConnection(Boolean(getActiveCloudflareRequestScope()))))
         return onPglite ? pgliteDatabaseCapabilities : postgresDatabaseCapabilities
       }
       if (property === "batch") return async (queries: readonly BatchItem<"pg">[]) => await runPostgresBatch(getDb(), queries)

@@ -211,10 +211,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Import `useDatabaseBinding` from `vite-hub/database/cloudflare` and call it where the Database runs on a D1 binding, such as a Cloudflare Worker. On other hosts and over D1 HTTP, query it with `useDatabase(name).db`.",
     },
     DATABASE_PGLITE_NOT_INSTALLED: {
-      why: ({ database, reason }: { database: string, reason: "driver" | "no-connection" }) => reason === "driver"
-        ? `The database "${database}" sets \`driver: "pglite"\`, but the app cannot load \`@electric-sql/pglite\`.`
-        : `The database "${database}" has no \`connection.url\` or PG* variables, so development runs it on PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
-      fix: "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. To use a Postgres server instead, set `connection.url` and remove `driver: \"pglite\"`.",
+      why: ({ database, reason }: { database: string, reason: "driver" | "no-connection" | "test" }) => ({
+        "driver": `The database "${database}" sets \`driver: "pglite"\`, but the app cannot load \`@electric-sql/pglite\`.`,
+        "no-connection": `The database "${database}" has no \`connection.url\` or PG* variables, so development runs it on PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
+        "test": `The database "${database}" is Postgres, and app tests run it on an in-memory PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
+      })[reason],
+      fix: ({ reason }: { reason: "driver" | "no-connection" | "test" }) => reason === "test"
+        ? "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. App tests never connect to the configured Postgres server."
+        : "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. To use a Postgres server instead, set `connection.url` and remove `driver: \"pglite\"`.",
     },
     DATABASE_NOT_FOUND: {
       why: ({ choices, database }: { choices?: readonly string[], database: string }) => `The database "${database}" is not configured.${choices ? ` Database Definitions: ${choices.length ? quoteList(choices) : "none"}.` : ""}`,
