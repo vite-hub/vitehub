@@ -390,22 +390,51 @@ describe("pull()", () => {
     expect(seen.map(id => id.split("/").at(-1))).toEqual(["3ka", "3kb", "3kc", "3klate", "3kequal"])
   })
 
-  it("does not advance the cursor past an incomplete scan", async () => {
-    pds.state.notifications = Array.from({ length: 11 }, (_, index) => item(`3k${index}`, "2026-12-06T10:03:00.000Z"))
+  it("continues a long backlog and delivers a late mention above the saved page boundary", async () => {
+    pds.state.notificationTimeCursor = true
+    const times = ["09:00", "08:30", "08:00", "07:00", "06:00", "05:00", "04:00", "03:00", "02:00", "01:00", "00:30", "00:00"]
+    pds.state.notifications = times.map((time, index) => item(`3k${index}`, `2026-12-06T10:${time}.000Z`))
+    const values = new Map([["bluesky", "2026-12-06T10:02:00.000Z"]])
+    const handled = new Map<string, unknown>()
+    const store: ChannelStore = {
+      withIdempotency: async <T>(key: string, fn: () => Promise<T>) => {
+        if (handled.has(key)) return [undefined, handled.get(key) as T]
+        const result = await fn()
+        handled.set(key, result)
+        return [undefined, result]
+      },
+      cursors: { get: async () => values.get("bluesky"), set: async (_key, value) => void values.set("bluesky", value) },
+    }
     const seen: string[] = []
-    const mentions = channel({}, { mention: event => void seen.push(event.id) })
-    const cursor = "2026-12-06T10:00:30.000Z"
+    const pull = () => channel({}, { mention: event => void seen.push(event.id.split("/").at(-1) ?? "") }, store).pull({ limit: 1 })
 
-    const [error, incomplete] = await mentions.pull({ cursor, limit: 1 })
-    expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED", cause: { code: "BLUESKY_PULL_INCOMPLETE" } })
-    expect(incomplete).toBeUndefined()
-    expect(seen).toEqual([])
-    expect(pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")).toHaveLength(10)
+    const [error, first] = await pull()
+    expect(error).toBeUndefined()
+    expect(listed()).toHaveLength(10)
+    expect(seen).toEqual(["3k9", "3k8", "3k7", "3k6", "3k5", "3k4", "3k3", "3k2", "3k1", "3k0"])
+    expect(values.get("bluesky")).toBe(first?.cursor)
 
-    const [retryError, complete] = await mentions.pull({ cursor, limit: 2 })
-    expect(retryError).toBeUndefined()
-    expect(complete?.cursor).toBe("2026-12-06T10:03:00.000Z")
-    expect(seen).toHaveLength(11)
+    pds.state.notifications.splice(9, 0, item("3klate", "2026-12-06T10:01:30.000Z"))
+    seen.length = 0
+    const [secondError] = await pull()
+    expect(secondError).toBeUndefined()
+    expect(listed()).toHaveLength(12)
+    expect(listed()[10]?.query.get("cursor")).toBe("2026-12-06T10:01:00.000Z")
+    expect(seen).toEqual(["3k11", "3k10"])
+
+    const [thirdError] = await pull()
+    expect(thirdError).toBeUndefined()
+    expect(seen).toEqual(["3k11", "3k10", "3klate"])
+    expect(listed()[12]?.query.has("cursor")).toBe(false)
+    expect(listed()).toHaveLength(22)
+    expect(values.get("bluesky")).not.toBe("2026-12-06T10:09:00.000Z")
+
+    const [fourthError] = await pull()
+    expect(fourthError).toBeUndefined()
+    expect(listed()).toHaveLength(25)
+    expect(listed()[22]?.query.get("cursor")).toBe("2026-12-06T10:01:30.000Z")
+    expect(seen).toEqual(["3k11", "3k10", "3klate"])
+    expect(values.get("bluesky")).toBe("2026-12-06T10:09:00.000Z")
   })
 
   it("includes the overlap boundary and stops at older notifications across pages", async () => {

@@ -324,7 +324,7 @@ await useChannel('bluesky').receive(event)
 
 After a long stop, `pull()` reads at most `maxReplay` back, `"1h"` by default, such as `bluesky({ connection: 'bluesky', maxReplay: '6h' })`. Mentions older than that are skipped.
 
-The Channel moves the cursor only after every event of the pull went through `receive()`. If a handler fails, the next pull reads the same events again. A `cursor` option overrides the kept cursor for one call and the Channel does not keep it. Pass a cursor returned by `pull()` unchanged, or pass an ISO timestamp to set a manual checkpoint. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Try a larger `limit` (up to 100 per page).
+The Channel moves the cursor only after every event of the pull went through `receive()`. If a handler fails, the next pull reads the same events again. A `cursor` option overrides the kept cursor for one call and the Channel does not keep it. Pass a cursor returned by `pull()` unchanged, or pass an ISO timestamp to set a manual checkpoint. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. One pull reads at most 10 pages of `limit` notifications (up to 100 per page). When the backlog is longer, the cursor keeps the next page. After a continued scan drains the backlog, the next pull starts at the newest notifications and scans under the old overlap again to pick up late mentions before advancing the checkpoint. Events are oldest first within each pull, not across pulls.
 
 ```ts [server/schedules/mentions.ts] fragment
 const [error] = await useChannel('bluesky').pull()
