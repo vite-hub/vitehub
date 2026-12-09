@@ -109,7 +109,7 @@ describe("slack() send", () => {
     ])
     expect(results[0]).toEqual(results[1])
     expect(adapter.postMessage).toHaveBeenCalledOnce()
-    expect([...store.keys()].every(key => key.startsWith("slack:messages:"))).toBe(true)
+    expect([...store.keys()]).toEqual([expect.stringMatching(/^slack:messages:/)])
   })
 
   it("replies under one root per thread key and edits and deletes through the root ts", async () => {
