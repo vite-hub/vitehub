@@ -16,7 +16,7 @@ import { hostManagedAuthorize, productionConsole } from "./support/console-autho
 async function generatedJournalPlugin(options: ViteHubOptions, command: "build" | "serve", files: Record<string, string> = {}, extra: Plugin[] = []): Promise<{ durability: readonly DurabilityContribution[], info: string[], plugin: string }> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-storage-journal-"))
   try {
-    for (const [file, contents] of Object.entries(files)) {
+    for (const [file, contents] of Object.entries({ ...files, "server/agents/support.ts": "export default {}\n" })) {
       await mkdir(dirname(join(root, file)), { recursive: true })
       await writeFile(join(root, file), contents)
     }

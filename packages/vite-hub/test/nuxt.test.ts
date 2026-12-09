@@ -312,6 +312,13 @@ function nitroOptions(nuxt: ReturnType<typeof createNuxt>["nuxt"]): Record<strin
 
 const agentJournalPlugin = `${tmp}/vitehub-nuxt/.vitehub/nitro/agent/invocations.mjs`
 
+async function writeNuxtAgentDefinition() {
+  const directory = `${tmp}/vitehub-nuxt/custom-server/agents`
+  await mkdir(directory, { recursive: true })
+  await writeFile(`${directory}/support.ts`, "export default defineAgent({ driver: { run: () => \"done\" } })\n")
+  onTestFinished(() => rm(directory, { force: true, recursive: true }))
+}
+
 async function generatedAgentJournal(application: ReturnType<typeof createNuxt>, replay = false): Promise<string> {
   if (replay) await application.runNitroConfigHook(nitroOptions(application.nuxt))
   return await readFile(agentJournalPlugin, "utf8")
@@ -2235,6 +2242,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it.each(["definition", "contribution", "sqlite"] as const)("selects the Node Agent journal after Database replay: %s", async (source) => {
     mocks.vitehub.mockReturnValue([agentInvocationsVitePlugin({ database: true, host: "node" })])
     await rm(agentJournalPlugin, { force: true })
+    await writeNuxtAgentDefinition()
     await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
     const definition = `${tmp}/vitehub-nuxt/custom-server/databases/default.ts`
     const contribution = { name: "feature/vite", vitehub: { databases: [{ name: "feature", dialect: "postgresql", reason: "Test." }] } }
@@ -2440,6 +2448,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it.each([false, { binding: "REPLAY_DB", databaseId: "replay-id", databaseName: "replayed", driver: "cloudflare" as const }])("uses replayed Database configuration for the Cloudflare journal in a Nitro-only build: %j", async (database) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     onTestFinished(() => { warn.mockRestore() })
+    await writeNuxtAgentDefinition()
     await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, 'export default defineDatabase({ schema: {} })\n')
     const application = createNuxt(false, [{

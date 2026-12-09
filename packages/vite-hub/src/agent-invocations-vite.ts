@@ -184,13 +184,20 @@ function journalDurabilityInput(setting: AgentInvocationsDefault | undefined, st
   return { store: "file", ...(databaseUrl ? { url: sqliteUrlInput(databaseUrl) } : stateUrl ? { stateUrl } : {}) }
 }
 
+export function hasAgentDefinitions(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
+  const dirs = serverDirs?.map(directory => resolve(projectRoot, directory))
+  return requireOptionalOwner(ownerModules.agentVite, "agent").listAgentDefinitionFiles(projectRoot, dirs).length > 0
+}
+
 /**
  * The Postgres journal tables for the Database that `invocations: 'database'` uses: the Database of
  * `agent.invocations`, else `default`. A Postgres Database gets them from its migrations, because the store does not
  * create tables. This includes the implicit `default` Database when other contributions make it use Postgres.
- * SQLite, libSQL, and D1 get nothing here: the store creates its table on first use.
+ * SQLite, libSQL, and D1 get nothing here: the store creates its table on first use. An app without Agent Definitions
+ * gets nothing, because only an Agent writes Invocations.
  */
 export async function agentInvocationsDatabaseContributions(context: DatabaseContributionContext, setting: AgentInvocationsDefault | undefined, host?: string): Promise<DatabaseContributionEntry[]> {
+  if (!hasAgentDefinitions(context.projectRoot, context.serverDirs)) return []
   const database = (typeof setting === "object" && "store" in setting && setting.store === "database" ? setting.database : undefined) ?? "default"
   const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = requireOptionalOwner(ownerModules.databaseConfig, "database")
   const { collectDatabaseContributions } = requireOptionalOwner(ownerModules.databaseVite, "database")
@@ -262,12 +269,13 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         const hostStore = viteConfig[VITEHUB_AGENT_JOURNAL_STORE]
         const build = environment?.command === "build" && !setting?.databaseUrl
         const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
+        const agents = hasAgentDefinitions(projectRoot, serverDirs)
         d1Binding = build ? hostStore ? hostStore.d1 : options.resolveD1Binding?.(config, root, serverDirs) : undefined
-        if (build && options.database && options.host === "node") postgresJournalRoot = projectRoot
+        if (build && agents && options.database && options.host === "node") postgresJournalRoot = projectRoot
         if (!postgresJournalRoot) assertAgentInvocationsRetention(setting?.retention, { d1: d1Binding }, setting?.databaseUrl)
         libsql = defaultJournalNeedsLibsql({ build: environment?.command === "build", databaseUrl: setting?.databaseUrl, host: options.host })
         if (isProductionBuild(config, environment)) assertAgentInvocationsUrl(options.host, setting?.databaseUrl)
-        storageWarning = journalStorageWarning({ build: environment?.command === "build", d1Binding, databaseUrl: setting?.databaseUrl, host: options.host })
+        storageWarning = agents ? journalStorageWarning({ build: environment?.command === "build", d1Binding, databaseUrl: setting?.databaseUrl, host: options.host }) : undefined
       }
       else {
         d1Binding = undefined
