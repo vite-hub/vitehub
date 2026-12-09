@@ -5,6 +5,7 @@ import { isPlainObject } from "@vite-hub/internal/object"
 import type { BlobDriverAdapter, BlobObject, BlobPutBody, BlobPutOptions, NetlifyBlobsStoreConfig } from "../types.ts"
 import { netlifyBlobsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { readBlobBytes } from "../internal/bounded-read.ts"
 import isBlob from "../internal/is-blob.ts"
 
 type StoredMetadata = {
@@ -356,7 +357,6 @@ function toBlobObject(
   const metadataSize = envelope === "files-sdk"
     ? metadata.__size
     : envelope === "legacy" ? metadata.size : undefined
-  const size = metadataSize ?? 0
   const uploadedAt = envelope === "files-sdk"
     ? new Date(metadata.__lastModified!)
     : envelope === "legacy" ? new Date(metadata.uploadedAt!) : new Date(0)
@@ -365,7 +365,7 @@ function toBlobObject(
     etag,
     metadata: customMetadata,
     pathname,
-    size,
+    ...(metadataSize === undefined ? {} : { size: metadataSize }),
     uploadedAt,
   }
 }
@@ -436,6 +436,13 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
     async getArrayBuffer(pathname) {
       const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "arrayBuffer" })
       return result?.data || null
+    },
+    async getBounded(pathname, maxBytes) {
+      const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "stream" })
+      if (!result) return null
+      const { contentType, size } = toBlobObject(pathname, result.etag, result.metadata)
+      const bytes = await readBlobBytes(pathname, maxBytes, result.data, size)
+      return new Blob([bytes], { type: contentType ?? "" })
     },
     async head(pathname) {
       const result = await store.getMetadata(pathname, { consistency: options.consistency })

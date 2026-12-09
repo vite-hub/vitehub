@@ -763,6 +763,68 @@ test("A collection header opens a read-only list of its fields", { timeout: 120_
   }
 });
 
+test("The dashboard lists the documents edited last under each collection", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    const recent = ["document-3", "document-2", "weather"].map((id, index) => ({
+      id,
+      title: id === "weather" ? "July in Thailand" : `Document ${id.slice(-1)}`,
+      updatedAt: new Date(Date.now() - (index + 1) * 3_600_000).toISOString(),
+    }));
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+      if (operation === "sections.list")
+        return route.fulfill({
+          json: {
+            t: "s",
+            i,
+            r: {
+              sections: ["content"],
+              contributions: [{ ...contribution, pages: [{ id: "overview", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } }] }],
+              projectName: "Content playground",
+              scoped: true,
+              auth: false,
+            },
+          },
+        });
+      if (operation !== "documents.action" || input.action !== "overview") return route.fallback();
+      const value = {
+        collections: collections.map((collection) => ({
+          name: collection.name,
+          states: { draft: 0, changed: 0, published: 9, deleted: 0 },
+          changes: [],
+          scheduled: [],
+          recent: collection.name === "en" ? recent : [],
+        })),
+        activity: [],
+      };
+      return route.fulfill({ json: { t: "s", i, r: value } });
+    });
+    await page.goto(`${origin}/_vitehub/content`);
+    await page.getByText("Collections", { exact: true }).first().waitFor();
+    await page.getByText("9 published").first().waitFor();
+    await page.waitForTimeout(800);
+    await captureMatrix(page, "recent");
+    const list = page.getByRole("list", { name: "Recently edited in English" });
+    await list.waitFor();
+    assert.deepEqual(
+      (await list.locator("li").allInnerTexts()).map((row) => row.replace(/\s+/g, " ")),
+      ["Document 3 1h ago", "Document 2 2h ago", "July in Thailand 3h ago"],
+    );
+    assert.equal(await page.getByRole("list", { name: "Recently edited in Español" }).count(), 0);
+    assert.ok(await page.getByText("Recent activity", { exact: true }).count());
+    await list.getByRole("link", { name: /Document 3/ }).click();
+    await page.waitForURL("**/content/en/document-3");
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("URL and email fields use their own input type without the browser bubble", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
