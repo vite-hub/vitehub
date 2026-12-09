@@ -69,8 +69,10 @@ Create `server/browsers/page-html.ts`. The file name is the name of the task: `p
 import { defineBrowser } from 'vite-hub/browser'
 
 export default defineBrowser({
-  handler: async (input: { url: string }, { browser }) => {
-    return await browser.content(input.url)
+  run: async (input: { url: string }, { browser }) => {
+    const [error, html] = await browser.content(input.url)
+    if (error) throw error
+    return html
   },
 })
 ```
@@ -88,19 +90,19 @@ Create `server/api/page-html.post.ts`. This route checks the request body and se
 ```ts [server/api/page-html.post.ts]
 import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
-import { runBrowser } from 'vite-hub/browser'
+import { useBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'
 
 export default defineEventHandler(async (event) => {
   const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.pipe(v.string(), v.minLength(1)) }), body))
-  const [error, html] = await runBrowser('page-html', input)
+  const [error, html] = await useBrowser('page-html').run(input)
   if (error) return toResponse(error)
   return html
 })
 ```
 
 - The route responds with `400` if the body has no non-empty `url` string.
-- `runBrowser('page-html', input)` runs the task by its name. ViteHub knows the input type of each task, so TypeScript checks `input`.
+- `useBrowser('page-html').run(input)` runs the task by its name. ViteHub knows the input type of each task, so TypeScript checks `input`.
 - It returns `[error, html]`. `html` is the value that the task returned. If the task fails, `toResponse(error)` answers with an error status and `{ code, why, fix }`.
 
 This route opens any URL that it gets. In this tutorial, send only the URL below. Before you deploy, add sign-in and a list of allowed URLs.

@@ -33,7 +33,7 @@ function memoryStorage(initial?: string) {
 
 describe("Console section preferences", () => {
   it("derives enabled primitive sections, and Workflow only from `workflow`", () => {
-    expect(resolveConsoleSectionIds({ agent: true, blob: true, database: true, kv: true, queue: true, rateLimit: true, sandboxTask: true, schedule: true, workflow: true, workspace: true })).toEqual([
+    expect(resolveConsoleSectionIds({ agent: true, blob: true, database: true, kv: true, queue: true, rateLimit: true, sandbox: { tasks: true }, schedule: true, workflow: true, workspace: true })).toEqual([
       "agents",
       "skills",
       "usage",

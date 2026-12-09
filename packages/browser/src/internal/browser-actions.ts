@@ -18,6 +18,8 @@ import type {
   BrowserScrapeResult,
   BrowserSnapshot,
 } from "../types.ts"
+import { unavailableBrowserCapabilities } from "./capabilities.ts"
+
 import type { BrowserCapabilities } from "./capabilities.ts"
 import type { CDPBrowserConnection } from "./connections.ts"
 
@@ -281,7 +283,7 @@ async function jsonAction<TAction extends JsonAction>(
 export function createBrowserActions(source: BrowserActionSource): BrowserHandle {
   return Object.freeze({
     get capabilities() {
-      return source.capabilities
+      return source.capabilities ?? unavailableBrowserCapabilities
     },
     accessibilityTree: (input: BrowserActionInput) => jsonAction(source, "accessibilityTree", input),
     content: (input: BrowserActionInput) => textAction(source, "content", input),

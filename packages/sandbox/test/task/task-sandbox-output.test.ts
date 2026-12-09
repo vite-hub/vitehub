@@ -20,7 +20,7 @@ function sessionWith(overrides: Partial<SandboxSession>) {
   return {
     cwd: "/workspace",
     executionAuthority: unknownExecutionAuthority,
-    files: {} as SandboxSession["files"],
+    fs: {} as SandboxSession["fs"],
     id: "output",
     close: async () => {},
     exec: vi.fn(async () => ({ code: 0, ok: true, stderr: "", stdout: "" })),

@@ -175,6 +175,22 @@ describe("Console schema form model", () => {
     expect(consoleFieldLabel("readingTime")).toBe("Reading time")
   })
 
+  it("keeps acronyms in field labels", () => {
+    expect(["seoTitle", "ogImage", "url", "id", "faq_items", "apiKey", "cta-label", "imageUrl", "video"].map(consoleFieldLabel))
+      .toEqual(["SEO title", "OG image", "URL", "ID", "FAQ items", "API key", "CTA label", "Image URL", "Video"])
+    const fields = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        seo: { type: "object", properties: { ogImage: { type: "string" }, url: { type: "string", format: "uri" } }, required: ["ogImage"] },
+        canonicalUrl: { type: "string", title: "Canonical address" },
+      },
+    })
+    expect(fields.map(field => field.label)).toEqual(["SEO", "Canonical address"])
+    expect(consoleFieldValueIssue(fields[0]!.fields![1]!, "nope")).toBe("URL must be a valid URL.")
+    expect(humanizeConsoleFieldIssues(fields, [{ field: "seo", message: "Required", path: ["ogImage"] }]).map(issue => issue.message))
+      .toEqual(["SEO OG image is required."])
+  })
+
   it("reads per-field issues from a CONTENT_INVALID failure", () => {
     const error = new ConsoleRequestError(422, "Some fields are invalid.", {
       code: "CONTENT_INVALID",
@@ -227,7 +243,7 @@ describe("Console schema form model", () => {
     expect(consoleFieldValueIssue(fields.summary!, "")).toBeUndefined()
     expect(consoleFieldValueIssue(fields.author!, {})).toBeUndefined()
     const url = fields.author!.fields!.find(field => field.name === "url")!
-    expect(consoleFieldValueIssue(url, "vitehub dev")).toBe("Url must be a valid URL.")
+    expect(consoleFieldValueIssue(url, "vitehub dev")).toBe("URL must be a valid URL.")
     expect(consoleFieldValueIssue(url, "https://vitehub.dev")).toBeUndefined()
   })
 

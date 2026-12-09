@@ -1,7 +1,7 @@
 import { join } from "node:path"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
@@ -125,6 +125,7 @@ export function browserErrorsVitePlugin(): Plugin & { config: (config: object) =
       base = appBase
       const kit = createNitroServerKit(Reflect.get(config, "nitro"))
       kit.addHandler({ handler: ownModule(import.meta.url, "_internal/runtime/browser-errors"), method: "POST", route: `${mount}${browserErrorsRoute}` })
+      addViteHubRouteBaseModule(kit, config)
       Reflect.set(config, "nitro", kit.config)
     },
     transformIndexHtml: (): HtmlTagDescriptor[] => [{

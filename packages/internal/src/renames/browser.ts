@@ -11,4 +11,13 @@ export const browserRenames: readonly RenameRow[] = [
   { kind: "renamed-option", module: "browser", call: "createBrowser", from: "provider", to: "driver" },
   { kind: "number-duration", module: "browser/drivers/local", call: "localBrowser", argument: 0, option: "startupTimeout", unit: "ms" },
   { kind: "number-duration", module: "browser", call: "session.handoff", argument: 0, option: "ttl", unit: "ms" },
+  { kind: "renamed-option", module: "browser", call: "defineBrowser", from: "handler", to: "run" },
+  { kind: "removed-export", module: "browser", name: "runBrowser", fix: "Use `useBrowser(name).run(input)`. It returns the same `[error, data]`." },
+  { kind: "removed-export", module: "browser", name: "runBrowserContent", fix: "Use `useBrowser().content(url)`, or `useBrowser().markdown(url)` for Markdown. It returns `[error, data]`." },
+  { kind: "removed-export", module: "browser", name: "BrowserDefinitionHandler", fix: "Use `BrowserDefinitionRun`." },
+  { kind: "renamed-error-code", module: "browser", from: "BROWSER_LIVE_HANDOFF_UNSUPPORTED", to: ["BROWSER_OPERATION_UNSUPPORTED"] },
+  { kind: "renamed-error-code", module: "browser", from: "BROWSER_EXTENSIONS_UNSUPPORTED", to: ["BROWSER_OPERATION_UNSUPPORTED"] },
+  { kind: "tuple-result", module: "browser", use: "createBrowser", receiver: "", methods: ["claim", "open"] },
+  { kind: "tuple-result", module: "browser", use: "createBrowser", receiver: "open()", methods: ["attach", "handoff"] },
+  { kind: "tuple-result", module: "browser", use: "createBrowser", receiver: "claim()", methods: ["attach", "handoff"] },
 ]

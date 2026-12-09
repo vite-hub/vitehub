@@ -11,8 +11,8 @@ describe("@vite-hub/source files()", () => {
     }, { base: "../content/docs" })
 
     const reader = useSource(docs, { rootDir: "/does-not-exist" })
-    await expect(reader.keys()).resolves.toEqual(["guide/setup.md", "index.md", "logo.png"])
-    await expect(reader.read("guide/setup.md")).resolves.toBe("# Setup\n")
+    await expect(reader.keys()).resolves.toEqual([undefined, ["guide/setup.md", "index.md", "logo.png"]])
+    await expect(reader.read("guide/setup.md")).resolves.toEqual([undefined, "# Setup\n"])
     await expect(docs.getItem("index.md", { rootDir: "/" })).resolves.toMatchObject({ path: "index.md", mediaType: "text/markdown" })
     await expect(docs.getItem("logo.png", { rootDir: "/" })).resolves.toMatchObject({ mediaType: "image/png", content: new Uint8Array([1, 2]) })
   })
@@ -25,9 +25,9 @@ describe("@vite-hub/source files()", () => {
     })
 
     const reader = useSource(docs)
-    await expect(reader.keys()).resolves.toEqual(["content/index.md", "content/logo.png"])
+    await expect(reader.keys()).resolves.toEqual([undefined, ["content/index.md", "content/logo.png"]])
     expect(loaded).toEqual([])
-    await expect(reader.read("content/index.md")).resolves.toBe("# Home\n")
+    await expect(reader.read("content/index.md")).resolves.toEqual([undefined, "# Home\n"])
     await expect(docs.getItem("content/logo.png", { rootDir: "/" })).resolves.toMatchObject({ path: "content/logo.png", content: new Uint8Array([1, 2]) })
     expect(loaded).toEqual(["index.md", "logo.png"])
   })
@@ -36,21 +36,21 @@ describe("@vite-hub/source files()", () => {
     const docs = files({ "b.md": "B", "a.md": "A" })
     const first = useSource(docs)
     const second = useSource(docs)
-    const keys = await first.keys()
+    const [, keys = []] = await first.keys()
     keys.splice(0, keys.length, "missing.md")
 
-    await expect(first.keys()).resolves.toEqual(["a.md", "b.md"])
-    await expect(second.keys()).resolves.toEqual(["a.md", "b.md"])
-    await expect(second.exists("a.md")).resolves.toBe(true)
-    await expect(second.exists("missing.md")).resolves.toBe(false)
-    await expect(second.list()).resolves.toEqual([
+    await expect(first.keys()).resolves.toEqual([undefined, ["a.md", "b.md"]])
+    await expect(second.keys()).resolves.toEqual([undefined, ["a.md", "b.md"]])
+    await expect(second.exists("a.md")).resolves.toEqual([undefined, true])
+    await expect(second.exists("missing.md")).resolves.toEqual([undefined, false])
+    await expect(second.list()).resolves.toEqual([undefined, { items: [
       { key: "a.md", type: "file" },
       { key: "b.md", type: "file" },
-    ])
-    await expect(second.items()).resolves.toMatchObject([
+    ], cursor: null }])
+    await expect(second.items()).resolves.toMatchObject([undefined, [
       { key: "a.md", content: "A" },
       { key: "b.md", content: "B" },
-    ])
+    ]])
   })
 
   it("accepts relative glob keys with base, a trailing slash or backslashes", async () => {

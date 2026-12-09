@@ -35,7 +35,7 @@ it('stages Sandbox bundles directly into a replacement Sandbox file tree', async
     operations.push(`exec:${command}:${args.join(':')}`)
     return { code: 0, ok: true, stderr: '', stdout: '' }
   })
-  const sandbox = { exec, files: { mkdir, rm: remove, writeFile: write } } as never
+  const sandbox = { exec, fs: { mkdir, rm: remove, writeFile: write } } as never
   const binary = Uint8Array.from([0, 255, 10])
 
   await writeSandboxTaskDefinitionBundle(sandbox, '/tmp/bundle', {
@@ -69,7 +69,7 @@ it.each(['', '/escape.js', '\\escape.js', 'C:\\escape.js', '.', '..', 'nested/..
   const remove = vi.fn(async () => {})
   const sandbox = {
     exec: vi.fn(),
-    files: { mkdir: vi.fn(), rm: remove, writeFile: vi.fn() },
+    fs: { mkdir: vi.fn(), rm: remove, writeFile: vi.fn() },
   } as never
 
   await expect(writeSandboxTaskDefinitionBundle(sandbox, '/tmp/bundle', {

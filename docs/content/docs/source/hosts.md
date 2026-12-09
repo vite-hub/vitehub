@@ -20,3 +20,15 @@ Source has no provider config. Each loader, such as `glob()` or `github()`, read
 | `defineSource()` | Any origin | What your loader uses. |
 
 Collections and Content need generated routes. `vitehub()` and the Nuxt module add the Source plugin for every host. Direct reads and the in-process registry do not need Vite.
+
+## Capabilities
+
+Each loader reports what it can do in `reader.capabilities`. Run `vitehub inspect capabilities source` to print the flags with their reasons.
+
+| Capability | file() | files() | glob() | github() | mcpResources() |
+| --- | --- | --- | --- | --- | --- |
+| `files` | Yes | Yes | Yes | Yes | Yes |
+| `revision` | No. A local file has no revision. | No. `files()` serves the entries of the app build. | No. Local files have no revision. | Yes | No. MCP resources have no revision. |
+| `meta` | Yes | No. `files()` keeps only the content of each entry. | Yes | Yes | Yes |
+
+An operation that a loader cannot run returns `SOURCE_OPERATION_UNSUPPORTED` with the reason. `list()` needs no flag, because it reads keys only.

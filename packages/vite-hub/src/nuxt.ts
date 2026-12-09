@@ -1003,7 +1003,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     blob: consoleBlobEnabled,
     kv: effectiveKV,
     queue: effectiveQueue,
-    sandboxTask: resolveSandboxTaskDriver(options.sandboxTask, plan) !== undefined,
+    sandbox: { tasks: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined },
   })
   if (nuxt.options.dev) consoleSections.splice(0, consoleSections.length, ...insertConsoleSection(consoleSections, "setup"))
   const runtimeCapabilityImports = {
@@ -1028,7 +1028,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     env: options.env !== false,
     kv: effectiveKV,
     queue: effectiveQueue && plan.services.queue.supported,
-    sandboxTask: resolveSandboxTaskDriver(options.sandboxTask, plan) !== undefined,
+    sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
     seo: Boolean(options.seo?.sitemap),
     source: true,
     workflow: Boolean(options.workflow),
@@ -1436,7 +1436,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           : effectiveQueue === undefined
             ? undefined
             : getResolvedFeatureOptions(replayConfig, "queue") ?? effectiveQueue,
-        sandboxTask: Boolean(getResolvedFeatureOptions(replayConfig, "sandboxTask") ?? options.sandboxTask) && resolveSandboxTaskDriver(options.sandboxTask, plan) !== undefined,
+        sandbox: { tasks: Boolean(getResolvedFeatureOptions(replayConfig, "sandbox") ?? options.sandbox?.tasks) && resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined },
         workspace: options.workspace,
         workflow: options.workflow,
       })
