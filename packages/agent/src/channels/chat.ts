@@ -339,7 +339,7 @@ function connectorHash(value: string): string {
   return createHash("sha256").update(value).digest("hex")
 }
 
-type ConnectorKV = Pick<import("@vite-hub/kv").KVStorage, "delete" | "get" | "set">
+type ConnectorKV = Awaited<ReturnType<typeof importOptionalKV>>["kv"]
 
 function connectorKV(name: string): Promise<ConnectorKV> {
   return importOptionalKV().then(module => module.kv, (error: unknown) => {
