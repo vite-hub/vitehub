@@ -1,11 +1,11 @@
 import { isRecord } from "@vite-hub/internal/object"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { channelEnvValue } from "../channel-env.ts"
-import { cleanSecret } from "../channels/values.ts"
+import { channelEnvValue } from "@vite-hub/channels/server"
+import { cleanSecret } from "@vite-hub/channels/server/internal"
 
 import type { ChannelEvent, ChannelReceiveOutcome } from "@vite-hub/channels"
-import type { ChatMention } from "../internal/chat-channel-handlers.ts"
+import type { ChatMention } from "@vite-hub/channels/adapters"
 
 /** The Discord Gateway that a Daemon connects to when no `url` is set. */
 export const discordGatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json"

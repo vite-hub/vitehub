@@ -28,7 +28,7 @@ const collections = ["en", "es", "th"].map((name, index) => ({
 }));
 
 async function fixture(page, collectionDefinitions = collections) {
-  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [] };
+  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [] };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
     collection: "en",
@@ -147,6 +147,20 @@ async function fixture(page, collectionDefinitions = collections) {
             change: "update",
           })),
         };
+      } else if (action === "rename") {
+        assert.ok(document);
+        if (documents.some((doc) => doc.id === query.to))
+          return route.fulfill({
+            status: 409,
+            json: {
+              t: "s",
+              i,
+              e: { status: 409, code: "CONTENT_RENAME_TARGET_EXISTS", message: "This id is already taken." },
+            },
+          });
+        controls.renames.push(query);
+        Object.assign(document, { id: query.to, path: `content/en/${query.to}.md`, pendingRename: true, state: "draft" });
+        value = document;
       } else if (action === "revisions") value = { revisions: [] };
       else value = null;
     } else return route.continue();
@@ -571,6 +585,76 @@ test("A schema date field opens a compact calendar that takes the focus", { time
   }
 });
 
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("My first post");
+    assert.equal(await hint.innerText(), "content/en/my-first-post.md");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    await page.locator("#field-id").fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The File row renames a document with Enter, cancels with Esc, and names a taken id", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    const file = page.getByRole("button", { name: "content/en/weather.md" });
+    const input = page.getByRole("textbox", { name: "File", exact: true });
+    await file.click();
+    assert.equal(await input.inputValue(), "weather");
+    assert.equal(await input.evaluate((element) => element === document.activeElement), true, "the input takes the focus");
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. Links to the old name will stop working.",
+    );
+    await input.fill("changed-my-mind");
+    await page.keyboard.press("Escape");
+    await file.waitFor();
+    assert.equal(controls.renames.length, 0, "Esc renames nothing");
+
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("July rain in Thailand");
+    await file.click();
+    await input.fill("document-1");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#field-file-error").innerText(), "Already taken");
+    assert.equal(controls.renames.length, 0);
+
+    await input.fill("rainy-season");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`${origin}/_vitehub/content/en/rainy-season`);
+    await page.getByRole("button", { name: "content/en/rainy-season.md" }).waitFor();
+    assert.equal(controls.renames.length, 1);
+    const saved = controls.saves.at(-1);
+    assert.equal(saved?.data.title, "July rain in Thailand", "the pending edit saves first");
+    assert.deepEqual(
+      { id: controls.renames[0].id, to: controls.renames[0].to, ifDigest: controls.renames[0].ifDigest },
+      { id: "weather", to: "rainy-season", ifDigest: `saved-${controls.saves.length}` },
+    );
+    await page.getByRole("button", { name: "Review rename in collection" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Publish", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Review rename in collection" }).click();
+    await page.waitForURL(`${origin}/_vitehub/content/en`);
+    assert.equal(controls.publishes.length, 0, "reviewing the rename does not publish either side");
+  } finally {
+    await browser.close();
+  }
+});
+
 async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280, hasTouch = false, state = "published" }) {
   const schema = collections[0].schema;
   const restore = { properties: schema.properties, required: schema.required };
@@ -601,6 +685,124 @@ test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
     });
     const labels = await page.locator("label[for^='field-']").allInnerTexts();
     for (const label of ["SEO title", "OG image", "Canonical address"]) assert.ok(labels.includes(label), `${label} in ${labels.join(", ")}`);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("How to plan and publish your first product launch with a small team");
+    const id = page.locator("#field-id");
+    const slug = "how-to-plan-and-publish-your-first-product-launch-with-a-small-team";
+    assert.equal(await id.inputValue(), slug);
+    assert.equal(await hint.innerText(), `content/en/${slug}.md`);
+    assert.equal(await id.getAttribute("aria-describedby"), "field-id-hint");
+    const inputBox = await id.boundingBox();
+    const hintBox = await hint.boundingBox();
+    assert.ok(inputBox && hintBox && hintBox.y >= inputBox.y + inputBox.height, "The path must sit below the ID input");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    const longId = "a".repeat(120);
+    await id.fill(longId);
+    assert.equal(await hint.innerText(), `content/en/${longId}.md`);
+    assert.ok(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth), "A long path must wrap within its row");
+    await id.fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A media field uploads a dropped or pasted file and refuses a file of the wrong type", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(output ? { recordVideo: { dir: `${output}/video`, size: { width: 1280, height: 800 } } } : {}) });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    const uploads = [];
+    const cover = { "x-vitehub-blob": { kind: "image" }, type: "object" };
+    const mediaCollection = {
+      ...collections[0],
+      name: "media-docs",
+      label: "Media docs",
+      schema: { ...collections[0].schema, properties: { ...collections[0].schema.properties, cover } },
+    };
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+      let value;
+      if (operation === "sections.list")
+        value = {
+          sections: ["content"],
+          contributions: [{ ...contribution, pages: [{ id: "media", label: "Media", icon: "i-lucide-image", view: { kind: "media-library" } }] }],
+          projectName: "Content playground",
+          scoped: true,
+          auth: false,
+        };
+      else if (operation === "definitions.list")
+        value = { section: "content", kind: "document-editor", collections: [mediaCollection] };
+      else if (operation === "media.action" && input.action === "info")
+        value = { access: { manage: true, read: true, write: true }, served: "/media/", store: "default" };
+      else if (operation === "media.action" && input.action === "get") value = null;
+      else if (operation === "media.upload") {
+        const [file] = input.files;
+        uploads.push(file.filename);
+        value = {
+          uploads: [{
+            duplicate: false,
+            file: { contentType: file.contentType, createdAt: "2026-10-28T10:00:00.000Z", name: file.filename, pathname: `images/${file.filename}`, size: 1, updatedAt: "2026-10-28T10:00:00.000Z" },
+          }],
+        };
+      } else return route.fallback();
+      return route.fulfill({ json: { t: "s", i, r: value } });
+    });
+    await page.goto(`${origin}/_vitehub/content/media-docs/weather`);
+    await page.getByRole("button", { name: "Show 1 more" }).click();
+    const field = page.locator(".vitehub-media-field");
+    await field.waitFor();
+    const send = (type, name, mime) =>
+      field.evaluate(
+        (element, [kind, filename, contentType]) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File(["x"], filename, { type: contentType }));
+          const init = { bubbles: true, cancelable: true };
+          const event = kind === "paste" ? new ClipboardEvent("paste", { ...init, clipboardData: transfer }) : new DragEvent(kind, { ...init, dataTransfer: transfer });
+          (kind === "paste" ? element.ownerDocument.body : element).dispatchEvent(event);
+        },
+        [type, name, mime],
+      );
+    await captureMatrix(page, "media-field-idle", [".vitehub-media-field"]);
+    await send("dragover", "cover.png", "image/png");
+    await page.waitForTimeout(200);
+    assert.equal(await field.getAttribute("data-dragging"), "true");
+    assert.ok((await field.innerText()).includes("Drop to upload"));
+    await captureMatrix(page, "media-field-dragging", [".vitehub-media-field"]);
+    await page.waitForTimeout(600);
+    await send("drop", "cover.png", "image/png");
+    await page.getByText("cover.png", { exact: true }).waitFor();
+    await page.waitForTimeout(800);
+    assert.deepEqual(uploads, ["cover.png"]);
+    await page.getByRole("button", { name: "Remove cover" }).click({ force: true });
+    await field.locator("#field-cover").focus();
+    await send("paste", "pasted.png", "image/png");
+    await page.getByText("pasted.png", { exact: true }).waitFor();
+    assert.deepEqual(uploads, ["cover.png", "pasted.png"]);
+    await page.getByRole("button", { name: "Remove cover" }).click({ force: true });
+    await send("drop", "notes.pdf", "application/pdf");
+    await page.getByText("notes.pdf is not an image.").waitFor();
+    assert.deepEqual(uploads, ["cover.png", "pasted.png"]);
+    await captureMatrix(page, "media-field-refused", [".vitehub-media-field"]);
+    assert.deepEqual(errors, []);
   } finally {
     await browser.close();
   }
@@ -639,6 +841,68 @@ test("A collection header opens a read-only list of its fields", { timeout: 120_
     await captureMatrix(page, "fields");
     await page.keyboard.press("Escape");
     await list.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The dashboard lists the documents edited last under each collection", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    const recent = ["document-3", "document-2", "weather"].map((id, index) => ({
+      id,
+      title: id === "weather" ? "July in Thailand" : `Document ${id.slice(-1)}`,
+      updatedAt: new Date(Date.now() - (index + 1) * 3_600_000).toISOString(),
+    }));
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+      if (operation === "sections.list")
+        return route.fulfill({
+          json: {
+            t: "s",
+            i,
+            r: {
+              sections: ["content"],
+              contributions: [{ ...contribution, pages: [{ id: "overview", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } }] }],
+              projectName: "Content playground",
+              scoped: true,
+              auth: false,
+            },
+          },
+        });
+      if (operation !== "documents.action" || input.action !== "overview") return route.fallback();
+      const value = {
+        collections: collections.map((collection) => ({
+          name: collection.name,
+          states: { draft: 0, changed: 0, published: 9, deleted: 0 },
+          changes: [],
+          scheduled: [],
+          recent: collection.name === "en" ? recent : [],
+        })),
+        activity: [],
+      };
+      return route.fulfill({ json: { t: "s", i, r: value } });
+    });
+    await page.goto(`${origin}/_vitehub/content`);
+    await page.getByText("Collections", { exact: true }).first().waitFor();
+    await page.getByText("9 published").first().waitFor();
+    await page.waitForTimeout(800);
+    await captureMatrix(page, "recent");
+    const list = page.getByRole("list", { name: "Recently edited in English" });
+    await list.waitFor();
+    assert.deepEqual(
+      (await list.locator("li").allInnerTexts()).map((row) => row.replace(/\s+/g, " ")),
+      ["Document 3 1h ago", "Document 2 2h ago", "July in Thailand 3h ago"],
+    );
+    assert.equal(await page.getByRole("list", { name: "Recently edited in Español" }).count(), 0);
+    assert.ok(await page.getByText("Recent activity", { exact: true }).count());
+    await list.getByRole("link", { name: /Document 3/ }).click();
+    await page.waitForURL("**/content/en/document-3");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

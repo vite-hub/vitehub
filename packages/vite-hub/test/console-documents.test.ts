@@ -66,6 +66,7 @@ function fakeActions(overrides: Partial<ConsoleDocumentActions> = {}): ConsoleDo
     raw: unused,
     references: unused,
     remove: unused,
+    rename: unused,
     resolve: unused,
     restore: unused,
     revisions: unused,

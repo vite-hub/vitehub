@@ -115,7 +115,7 @@ export default defineChannel({
   it('runs the mention handler of a chat Channel once, without an Agent Definition', async () => {
     vi.stubEnv('VITEHUB_CHANNELS', 'simulate')
     vi.stubEnv('NODE_ENV', 'development')
-    const root = await app({ 'server/channels/discord.ts': `import { discord } from '@vite-hub/agent/channels'
+    const root = await app({ 'server/channels/discord.ts': `import { discord } from '@vite-hub/channels/adapters'
 import { defineChannel } from '@vite-hub/channels'
 export default defineChannel({
   adapter: discord(),
@@ -381,7 +381,7 @@ const options = { path: '/flat/one', aliases: ['/flat/old'], secret: false }
 const channel = channels.defineChannel({ adapter: adapters.webhook({ ...options }) })
 export default channel
 `,
-      'server/channels/teams/index.ts': `import { teams } from '@vite-hub/agent/channels'
+      'server/channels/teams/index.ts': `import { teams } from '@vite-hub/channels/adapters'
 import { defineChannel } from '@vite-hub/channels'
 export default defineChannel({ adapter: teams() })
 `,

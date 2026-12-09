@@ -4,7 +4,8 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
+import { agentChatChannel } from "../src/channels.ts"
 import { channelSimulationEnv } from "../src/internal/channel-simulation.ts"
 import { hubAgent } from "../src/vite.ts"
 
@@ -79,10 +80,10 @@ it("enables simulation in middleware-mode development servers such as Nuxt", asy
   const plugin = await pluginFixture(true)
   await plugin.resolve({ server: { middlewareMode: true } })
   expect(process.env[channelSimulationEnv]).toBe("simulate")
-  expect(telegram({ mode: "polling" }).listener).toBeUndefined()
+  expect(agentChatChannel(telegram({ mode: "polling" }))?.listener).toBeUndefined()
   await plugin.close()
   expect(process.env[channelSimulationEnv]).toBeUndefined()
-  expect(telegram({ mode: "polling" }).listener).toEqual({ kind: "telegram-polling" })
+  expect(agentChatChannel(telegram({ mode: "polling" }))?.listener).toEqual({ kind: "telegram-polling" })
 })
 
 it.each([

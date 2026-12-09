@@ -6,7 +6,7 @@ import { promisify } from "node:util"
 
 import { describe, expect, it, vi } from "vitest"
 
-import { github } from "../src/channels.ts"
+import { github } from "./support/forge-channels.ts"
 import { defineCapability } from "../src/capability-runtime.ts"
 import { defineAgent } from "../src/index.ts"
 import { runAgentInline, streamAgentInline } from "../src/internal/agent-run.ts"

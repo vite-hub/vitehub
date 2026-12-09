@@ -141,7 +141,15 @@ describe("Database types in a Nuxt app", () => {
       "// @ts-expect-error A Drizzle Pool has no totalCount.",
       "export const total = () => db.$client.totalCount",
     ] },
-    { dev: true, driver: "node-postgres", name: "node-postgres in development, without a PGlite fallback", packages: ["pg", "@types/pg", "@electric-sql/pglite"], checks: [
+    { dev: true, driver: "node-postgres", name: "node-postgres in development, with the PGlite of app tests", packages: ["pg", "@types/pg", "@electric-sql/pglite"], checks: [
+      "import type { PGlite } from '@electric-sql/pglite'",
+      "import type { Pool } from 'pg'",
+      "export const client: Pool | PGlite = db.$client",
+      "// @ts-expect-error The client can be PGlite.",
+      "export const unchecked = () => db.$client.totalCount",
+      "export const count = () => 'totalCount' in client ? client.totalCount : 0",
+    ] },
+    { dev: true, driver: "node-postgres", name: "node-postgres in development, without PGlite", packages: ["pg", "@types/pg"], checks: [
       "import type { Pool } from 'pg'",
       "export const client: Pool = db.$client",
       "export const count = () => db.$client.totalCount",

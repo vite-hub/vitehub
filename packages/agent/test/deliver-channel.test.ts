@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
 
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { defineAgent } from "../src/index.ts"
 import { deliverChannel } from "../src/test.ts"
 
