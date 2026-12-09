@@ -164,7 +164,7 @@ describe("operations that run app code", () => {
     const { scheduleOperations } = await import("../../schedule/dist/operations.js")
     const { taskOperations } = await import("../src/task/operations.ts")
     const invoking = [...workflowOperations, ...queueOperations, ...scheduleOperations, ...taskOperations].filter(operation => operation.invoke).map(operation => operation.name).sort()
-    expect(invoking).toEqual(["queue.jobs-retry", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.restart", "workflow.resume", "workflow.send-event", "workflow.start", "workflow.start-batch"])
+    expect(invoking).toEqual(["queue.jobs-retry", "queue.outbox-retry", "queue.outbox-sweep", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.restart", "workflow.resume", "workflow.send-event", "workflow.start", "workflow.start-batch"])
   })
 })
 

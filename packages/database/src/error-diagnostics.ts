@@ -124,6 +124,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/database/diagnostics",
   codes: {
     // Runtime errors. A Drizzle query rejects with them, because Drizzle owns the query API.
+    DATABASE_AFTER_COMMIT_NO_TRANSACTION: {
+      why: "`afterCommit()` got a value that is not the `tx` of a ViteHub `db.transaction()` callback, so it cannot know when the data commits.",
+      fix: "Call `afterCommit(tx, hook)` inside `db.transaction(async (tx) => ...)` of a ViteHub Database, with that `tx`. On Cloudflare D1, which has no interactive transaction, put the work in one `db.batch([...])`.",
+    },
+    DATABASE_AFTER_COMMIT_WRONG_DATABASE: {
+      why: "The transaction belongs to a different Database than the outbox. ViteHub saved nothing.",
+      fix: "Pass a transaction from the Database that owns this outbox.",
+    },
     DATABASE_CHUNK_INVALID_COUNT: {
       why: ({ min, name, value }: { min: number, name: string, value: number }) => `chunkParameters() needs \`${name}\` to be an integer of ${min} or more, not ${value}.`,
       fix: "Pass whole numbers to `chunkParameters(values, { per, reserved, limit })`: `per` and `limit` of 1 or more, and `reserved` of 0 or more.",
@@ -153,8 +161,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
     DATABASE_TRANSACTION_ENDED: {
-      why: "The `db.transaction()` callback has already ended, so `tx.$query()` cannot run on its transaction.",
-      fix: "Await every `tx.$query()` inside the `db.transaction()` callback, and do not keep `tx` after it.",
+      why: "The `db.transaction()` callback has already ended, so `tx` cannot add work to its transaction.",
+      fix: "Await every `tx.$query()`, `afterCommit(tx, ...)`, and transactional send inside the `db.transaction()` callback, and do not keep `tx` after it.",
     },
     DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
       why: "The driver client of this database or transaction has no `query` or `unsafe` function, so `db.$query()` and `tx.$query()` cannot run on it.",
@@ -292,8 +300,12 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Use a `file:` connection URL, or remove `backup` and back up the database with its own tools, such as `pg_dump` or the snapshots of your libSQL provider. Set `keep` to a whole number of 1 or more.",
     },
     DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED: {
-      why: ({ database, problem }: { database?: string, problem: string }) => `\`database.migrateOnDeploy\` applies migrations only to Cloudflare D1 bindings, with \`wrangler d1 migrations apply\` before \`wrangler deploy\`${database ? `, and cannot migrate the database "${database}"` : ""}. ${problem}`,
-      fix: "Build with the Cloudflare host and give each database a D1 binding. Otherwise, remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy.",
+      why: ({ database, problem }: { database?: string, problem: string }) => `\`database.migrateOnDeploy\` applies migrations to Cloudflare D1 bindings, and to Postgres servers on Cloudflare and Vercel${database ? `. It cannot migrate the database "${database}"` : ""}. ${problem}`,
+      fix: "Build with the Cloudflare or Vercel host, and give each database a D1 binding or a Postgres server. Otherwise, remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy.",
+    },
+    DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING: {
+      why: ({ databases }: { databases: readonly string[] }) => `\`database.migrateOnDeploy\` applies the Postgres migrations of this deploy build, and the build environment has no migration URL for ${quoteList(databases)}: \`connection.url\` is empty and no PG* variable is set. The deploy stopped before any migration.`,
+      fix: "Set the variable that `connection.url` reads, such as `DATABASE_URL`, or PG* variables such as `PGHOST`, in the build environment: the Vercel build, or the shell of `vitehub deploy`. Use a direct Postgres URL, not the Hyperdrive binding.",
     },
     DATABASE_MIGRATIONS_MISSING: {
       why: ({ database, dir, tables }: { database: string, dir: string, tables: readonly string[] }) => `The Definitions of the database "${database}" declare tables, and ${dir} has no migrations, so \`vitehub database migrate\` would create none of them:${fileList(tables)}`,

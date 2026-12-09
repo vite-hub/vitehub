@@ -111,8 +111,11 @@ export interface DatabaseIntegrationOptions {
    * Adds `wrangler d1 migrations apply <binding> --remote` steps before the deploy command in `nitro.json`.
    * For the generated `wrangler deploy --config` command, `vitehub deploy` applies these steps without a prompt and
    * stops before deploying if one fails. `nitro deploy --prebuilt` and Workers Builds do not use the saved command:
-   * put the migration steps in their deploy command. The build fails with
-   * `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED` for another host, or for a database without a D1 binding.
+   * put the migration steps in their deploy command. For Postgres on Cloudflare and Vercel, a deploy build applies the
+   * pending migrations after it compiles: the build of `vitehub deploy`, or a Vercel production build. The migration URL is
+   * `connection.url` or the PG* variables of the build environment, and the build fails with
+   * `DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING` without one. The build fails with
+   * `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED` for another host, D1 over HTTP, or PGlite.
    */
   migrateOnDeploy?: boolean
   projectRoot?: string

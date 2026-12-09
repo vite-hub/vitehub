@@ -10,7 +10,7 @@ vi.mock("../src/drivers/cloudflare.ts", () => {
     r2.failures--
     throw new Error("transient R2 driver import failure")
   }
-  return { createDriver: () => ({ get: async () => null }) }
+  return { createDriver: () => ({ getBounded: async () => new Blob(["a"]) }) }
 })
 
 afterEach(() => {
@@ -23,7 +23,7 @@ it("loads the R2 HTTP driver again on the next call after a failed load", async 
 
   const [failure] = await blob.get("note.txt")
   expect(failure).toMatchObject({ code: "BLOB_OPERATION_FAILED" })
-  const [error, body] = await blob.get("note.txt")
+  const [error, body] = await blob.get("note.txt", { maxBytes: 1 })
   expect(error).toBeUndefined()
-  expect(body).toBeNull()
+  expect(await body?.text()).toBe("a")
 })

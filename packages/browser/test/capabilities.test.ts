@@ -33,7 +33,7 @@ describe("Browser capabilities", () => {
     })
     expect(inspectCapabilities(cdpBrowserCapabilities)).toMatchObject({
       driver: "cdp",
-      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: false, publicNetwork: [], scale: true },
+      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: false, publicNetwork: ["requests"], scale: true },
       reasons: { liveHandoff: expect.stringContaining("Browser Context") },
     })
   })

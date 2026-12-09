@@ -22,7 +22,7 @@ export function readonlyBlobStorage(storage: BlobStorage): ReadonlyBlobStorage {
       list: options => storage.media.list(options),
       variants: pathname => storage.media.variants(pathname),
     },
-    get: pathname => storage.get(pathname),
+    get: (pathname, options) => storage.get(pathname, options),
     head: pathname => storage.head(pathname),
     list: options => storage.list(options),
     serve: (request, pathname, options) => storage.serve(request, pathname, options),
