@@ -880,6 +880,7 @@ test("A Markdown field commits before a save shortcut or route leave", { timeout
 
 test("Short fields that follow each other share a row when the form is wide", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
+  const shipping = ["Shipping to continental United States", "Shipping to continental United Kingdom"];
   const fields = {
     properties: {
       date: { type: "string", format: "date" },
@@ -887,7 +888,7 @@ test("Short fields that follow each other share a row when the form is wide", { 
       featured: { type: "boolean" },
       accent: { type: "string", "x-vitehub-color": true },
       publishedAt: { type: "string", format: "date-time" },
-      category: { type: "string", enum: ["guide", "release", "changelog", "announcement"] },
+      category: { type: "string", enum: ["guide", "release", ...shipping] },
       stage: { type: "string", enum: ["draft", "in-review", "archived"], default: "draft" },
       price: { type: "number" },
     },
@@ -896,7 +897,7 @@ test("Short fields that follow each other share a row when the form is wide", { 
       summary: "Warm days and afternoon rain.",
       accent: "#1e90ff",
       publishedAt: "2026-07-01T09:30:00.000Z",
-      category: "announcement",
+      category: shipping[0],
       stage: "in-review",
       price: 12,
     },
@@ -930,6 +931,14 @@ test("Short fields that follow each other share a row when the form is wide", { 
         await page.locator("#field-description").focus();
         await page.keyboard.press("Tab");
         assert.equal(await page.evaluate(() => document.activeElement.closest("[data-vitehub-field]")?.dataset.vitehubField), "field-date");
+        const category = page.locator("#field-category");
+        await category.click();
+        for (const name of shipping) {
+          const label = page.getByRole("option", { name, exact: true }).locator("[data-console='select-item-label']");
+          assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth), `${name} fits in the open menu`);
+        }
+        await page.getByRole("option", { name: shipping[1], exact: true }).click();
+        assert.match(await category.innerText(), /United Kingdom/);
       } else {
         for (const name of names) full(name);
         assert.ok(rows.date.top > rows.description.top, `the fields stack in one column at ${width}px`);
