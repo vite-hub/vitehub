@@ -713,3 +713,31 @@ test("Many enum values are chosen as checkboxes or one menu in schema order", { 
     await browser.close();
   }
 });
+
+test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: { accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", "x-vitehub-color": true } },
+      required: ["accent"],
+      data: { accent: "#1E90FF" },
+    });
+    const accent = page.locator("#field-accent");
+    const swatch = page.getByLabel("Pick accent");
+    assert.equal(await accent.inputValue(), "#1E90FF");
+    assert.equal(await swatch.inputValue(), "#1e90ff");
+    await accent.selectText();
+    await page.keyboard.insertText("#11223380");
+    assert.equal(await accent.inputValue(), "#11223380");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-accent-error").innerText(), "Accent must be a hex color with six digits after the #.");
+    assert.equal(await swatch.getAttribute("data-empty"), "");
+    await swatch.fill("#ff6600");
+    assert.equal(await accent.inputValue(), "#ff6600");
+    assert.equal(await page.locator("#field-accent-error").count(), 0);
+    assert.equal((await savedData(controls, (data) => data.accent === "#ff6600")).accent, "#ff6600");
+    assert.equal(await swatch.getAttribute("data-empty"), null);
+  } finally {
+    await browser.close();
+  }
+});

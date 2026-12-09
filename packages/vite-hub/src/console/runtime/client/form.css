@@ -506,6 +506,35 @@
     @apply flex-1 border-0 bg-transparent placeholder:text-dimmed disabled:cursor-not-allowed disabled:opacity-75;
   }
 
+  /* Color swatch of the schema form: the native color input, drawn as a small filled square. */
+  [data-console="color-swatch"] {
+    @apply size-5 shrink-0 cursor-pointer appearance-none rounded-sm border-0 bg-transparent p-0 outline outline-(--border) -outline-offset-1 disabled:cursor-not-allowed disabled:opacity-75;
+  }
+
+  [data-console="color-swatch"]::-webkit-color-swatch-wrapper {
+    @apply p-0;
+  }
+
+  [data-console="color-swatch"]::-webkit-color-swatch {
+    @apply rounded-sm border-0;
+  }
+
+  [data-console="color-swatch"]::-moz-color-swatch {
+    @apply rounded-sm border-0;
+  }
+
+  [data-console="color-swatch"][data-empty] {
+    @apply outline-dashed;
+  }
+
+  [data-console="color-swatch"][data-empty]::-webkit-color-swatch {
+    @apply opacity-0;
+  }
+
+  [data-console="color-swatch"][data-empty]::-moz-color-swatch {
+    @apply opacity-0;
+  }
+
   /* Calendar of the schema form */
   [data-console="calendar-header"] {
     @apply flex items-center justify-between;

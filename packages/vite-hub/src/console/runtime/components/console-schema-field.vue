@@ -3,7 +3,7 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncre
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
-import { consoleEnumControl, consoleEnumListValue, consoleFieldValueIssue, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
+import { consoleEnumControl, consoleEnumListValue, consoleFieldValueIssue, consoleHexColor, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
@@ -55,6 +55,7 @@ const missing = computed(() => props.field.required && !props.parentOptional && 
 const icons: Record<ConsoleSchemaFieldKind, string> = {
   blob: "i-lucide-image",
   boolean: "i-lucide-square-check",
+  color: "i-lucide-palette",
   date: "i-lucide-calendar",
   "date-time": "i-lucide-calendar-clock",
   enum: "i-lucide-circle-chevron-down",
@@ -74,7 +75,7 @@ const icon = computed(() => {
 });
 const level = computed(() => props.depth ?? 0);
 
-const blurValidated = computed(() => ["integer", "number", "string", "string-list", "text"].includes(props.field.kind));
+const blurValidated = computed(() => ["color", "integer", "number", "string", "string-list", "text"].includes(props.field.kind));
 const blurIssue = ref<string>();
 const labelled = computed(() => (props.parentLabel ? { ...props.field, label: `${props.parentLabel} ${consoleLabelInSentence(props.field.label)}` } : props.field));
 
@@ -123,6 +124,14 @@ const boolean = computed({
 const list = computed({
   get: () => (Array.isArray(model.value) ? model.value.map(String) : []),
   set: (value: string[]) => {
+    model.value = value;
+  },
+});
+
+const hexColor = computed(() => consoleHexColor(model.value));
+const swatch = computed({
+  get: () => hexColor.value ?? "",
+  set: (value: string) => {
     model.value = value;
   },
 });
@@ -357,6 +366,29 @@ function updateChild(name: string, value: unknown): void {
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="error ? `${inputId}-error` : undefined"
     />
+    <div v-else-if="field.kind === 'color'" class="flex w-full items-center gap-1 ps-2.5">
+      <input
+        v-model="swatch"
+        type="color"
+        data-console="color-swatch"
+        :data-empty="hexColor ? undefined : ''"
+        :disabled
+        :aria-label="`Pick ${consoleLabelInSentence(field.label)}`"
+      >
+      <ConsoleInput
+        :id="inputId"
+        v-model="text"
+        class="w-full max-w-40 font-mono"
+        variant="ghost"
+        placeholder="Empty"
+        spellcheck="false"
+        autocomplete="off"
+        :invalid="Boolean(error)"
+        :disabled
+        :aria-invalid="error ? 'true' : undefined"
+        :aria-describedby="error ? `${inputId}-error` : undefined"
+      />
+    </div>
     <ConsoleTextarea
       v-else-if="field.kind === 'text'"
       :id="inputId"

@@ -22,6 +22,7 @@ import {
   consoleItemTitle,
   consoleFieldLabel,
   consoleFieldValueIssue,
+  consoleHexColor,
   consoleSchemaDefaults,
   consoleSchemaItemValue,
   consoleTextInputAttributes,
@@ -244,6 +245,36 @@ describe("Console schema form model", () => {
     expect(consoleEnumListValue(fields.channels!, undefined)).toEqual([])
     expect(consoleFieldValueIssue(fields.channels!, [])).toBe("Channels is required.")
     expect(consoleValueSummary(fields.channels, ["email", "push"])).toBe("email, push")
+  })
+
+  it("shows a color() field as a color control that checks hex values", () => {
+    const [accent, background] = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", "x-vitehub-color": true },
+        background: { anyOf: [{ type: "string", pattern: "^#[0-9a-fA-F]{6}$", "x-vitehub-color": true }, { type: "null" }] },
+      },
+      required: ["accent"],
+    })
+    expect([accent?.kind, background?.kind]).toEqual(["color", "color"])
+    expect(consoleHexColor("#1E90FF")).toBe("#1e90ff")
+    expect(["1e90ff", "#fff", "blue", undefined].map(consoleHexColor)).toEqual([undefined, undefined, undefined, undefined])
+    expect(consoleFieldValueIssue(accent!, "#1e90ff")).toBeUndefined()
+    expect(consoleFieldValueIssue(accent!, "blue")).toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(accent!, "#11223380")).toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(accent!, "")).toBe("Accent is required.")
+    expect(consoleFieldValueIssue(background!, "")).toBeUndefined()
+    expect(consoleSchemaItemValue(accent!)).toBe("")
+    expect(humanizeConsoleFieldIssues([accent!], [{ field: "accent", message: "Expected a hex color, such as #1e90ff.", path: [] }])[0]?.message)
+      .toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(background!, "   ")).toBe("Background must be a hex color with six digits after the #.")
+    expect(compactConsoleFieldValues([background!], { background: "" })).toEqual({})
+    expect(compactConsoleFieldValues([background!], { background: "   " })).toEqual({ background: "   " })
+  })
+
+  it("keeps custom color validation messages with different constraints", () => {
+    const message = "Expected a hex color with an alpha channel."
+    expect(consoleFieldIssueMessage("Accent", message)).toBe(message)
   })
 
   it("keeps acronyms in field labels", () => {
