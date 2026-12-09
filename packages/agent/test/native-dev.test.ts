@@ -10,10 +10,11 @@ import { transformWithOxc } from "vite"
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 import { importOptionalKV, installChannelKV } from "@vite-hub/channels/server/internal"
-import { agentRuntimeModule, hubAgent } from "../src/vite.ts"
+import { agentRuntimeModule, channelsRuntimeModule, hubAgent } from "../src/vite.ts"
 
 const execFileAsync = promisify(execFile)
 const registryModule = agentRuntimeModule("server/registry")
+const channelsInternalModule = channelsRuntimeModule("server/internal")
 const registryModuleUrl = pathToFileURL(registryModule).href
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const roots: string[] = []
@@ -76,8 +77,8 @@ describe("Agent package in vite dev", () => {
           'if (appRoot !== undefined) Reflect.set(globalThis, ["__VITEHUB_", "AGENT_APP_ROOT", "__"].join(""), appRoot)',
           `import { installAgentRegistry as viteHubInstall0 } from ${JSON.stringify(registryModule)}`,
           'import * as viteHubModule0 from "./registry.mjs"',
-          `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
-          `import { installChannelServerEnv as viteHubInstall2 } from ${JSON.stringify(registryModule)}`,
+          `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(channelsInternalModule)}`,
+          `import { installChannelServerEnv as viteHubInstall2 } from ${JSON.stringify(channelsInternalModule)}`,
           "",
           "viteHubInstall0(viteHubModule0)",
           "viteHubInstall1(undefined)",
@@ -157,7 +158,7 @@ describe("Agent package in vite dev", () => {
     const resolvedConfig = { root, command: "serve", plugins: [{ name: "@vite-hub/kv/vite" }], build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
     expect(await readFile(join(root, ".vitehub/agent/registry-dev-plugin.ts"), "utf8")).toContain([
-      `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
+      `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(channelsInternalModule)}`,
       'import * as viteHubModule1 from "vite-hub/kv"',
     ].join("\n"))
 

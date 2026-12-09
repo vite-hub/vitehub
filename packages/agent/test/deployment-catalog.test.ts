@@ -83,7 +83,6 @@ function deploymentRuntimeModules(): Map<string, string> {
       "    webhook,",
       "  })",
       "}",
-      "export const createWebhookRequest = input => new Request(input.url, { ...input, ...(input.body ? { duplex: 'half' } : {}) })",
       "export const hasChannelChatRoute = agent => agent.description !== 'broken'",
       "export const createChannelChatRouteHandler = agent => async (_request, options) => handle('chat', agent, undefined, options)",
       "export const createChannelWebhookRouteHandler = agent => async (request, webhook, options) => { capture().webhookRequest = { body: await request.text(), signature: request.headers.get('x-hub-signature-256') }; return handle('webhook', agent, webhook, options) }",
