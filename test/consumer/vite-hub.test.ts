@@ -1192,9 +1192,9 @@ export default {
       ]))
       await Promise.all([
         writeFile(join(appDir, "index.ts"), `
-          import { runBrowserContent } from "@vite-hub/browser"
+          import { useBrowser } from "@vite-hub/browser"
           export async function load() {
-            return await runBrowserContent("https://example.com")
+            return await useBrowser().content("https://example.com")
           }
         `, "utf8"),
         writeFile(join(appDir, "package.json"), JSON.stringify({

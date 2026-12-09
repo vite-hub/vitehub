@@ -1,8 +1,8 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow, TupleResult } from "@vite-hub/internal/renames"
+import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedHandleField, RenamedMethod, RenamedOption, RenamedResultField, RenameRow, TupleResult } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
-import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectProperty, parentOf, propertyName, readsAsTuple, semanticParent, unwrap } from "../ast.ts"
+import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectPropertyPath, parentOf, propertyName, readsAsTuple, semanticParent, unwrap } from "../ast.ts"
 import type { Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 
@@ -19,6 +19,7 @@ const methodRows = rowsOf("renamed-method")
 const removedMethodRows = rowsOf("removed-method")
 const contextFieldRows = rowsOf("context-field")
 const tupleRows = rowsOf("tuple-result")
+const handleFieldRows = rowsOf("renamed-handle-field")
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -73,7 +74,7 @@ export function checkOptions(ctx: RuleContext, module: string | ((module: string
   for (const row of optionRows) {
     if ((typeof module === "string" ? row.module !== module : !module(row.module)) || row.call !== call) continue
     const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
-    const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
+    const property = objectPropertyPath(options, row.kind === "renamed-option" ? row.from : row.name)
     if (property) reportOption(ctx, row, property)
   }
 }
@@ -176,7 +177,7 @@ function checkImportedFunctionDuration(ctx: RuleContext, resolver: Resolver, nod
   for (const row of durationRows) {
     if (row.module !== entry.module || row.call !== entry.name) continue
     const argument = callArguments(node)[row.argument]
-    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
+    const value = row.option ? numberValue(objectPropertyPath(unwrap(argument), row.option)?.value) : numberValue(argument)
     if (value !== undefined) reportDuration(ctx, row, argument, value)
   }
 }
@@ -191,7 +192,7 @@ export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, impor
       : imports(row.module) && callee.object.name
     if (!receiver || row.call !== `${receiver}.${callee.property.name}`) continue
     const argument = callArguments(node)[row.argument]
-    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
+    const value = row.option ? numberValue(objectPropertyPath(unwrap(argument), row.option)?.value) : numberValue(argument)
     if (value !== undefined) reportDuration(ctx, row, argument, value)
   }
 }
@@ -259,7 +260,9 @@ function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown
 
 function isDefinitionHandler(r: Resolver, handler: unknown, row: RemovedMethod): boolean {
   const property = parentOf(handler)
-  if (!isNodeType(property, "Property") || propertyName(property) !== "handler" || property.value !== handler) return false
+  if (!isNodeType(property, "Property") || property.value !== handler) return false
+  const name = propertyName(property)
+  if (name !== "handler" && name !== "run") return false
   const options = parentOf(property)
   const call = parentOf(options)
   if (!isNodeType(options, "ObjectExpression") || !isNodeType(call, "CallExpression") || !Array.isArray(call.arguments) || call.arguments[0] !== options) return false
@@ -350,6 +353,39 @@ function tupleCall(r: Resolver, call: unknown): { row: TupleResult, label: strin
   const receiver = owner.path.join(".")
   const row = tupleRows.find(entry => entry.module === owner.module && entry.use === owner.use && (entry.receiver ?? "") === receiver && entry.methods?.includes(method))
   return row && { row, label: (memberPath(callee) ?? [...owner.path, method]).join(".") }
+}
+
+function reportHandleField(ctx: RuleContext, row: RenamedHandleField, node: unknown): void {
+  const owner = [`${row.use}()`, ...row.receiver ? [row.receiver] : []].join(".")
+  ctx.report(diagnostics.VHUB0033({
+    why: `The value of \`${owner}\` in \`vite-hub/${row.module}\` no longer has \`${row.from}\`. It is now \`${row.to}\`.`,
+    fix: `Rename \`${row.from}\` to \`${row.to}\`, for example \`.${row.to}.readFile()\`.`,
+  }), { range: ctx.range(node) })
+}
+
+function handleFieldRow(r: Resolver, owner: unknown, field: string | undefined): RenamedHandleField | undefined {
+  if (!field) return
+  const rows = handleFieldRows.filter(row => row.from === field)
+  if (!rows.length) return
+  const found = tupleOwner(r, owner, new Set())
+  return found && rows.find(row => row.module === found.module && row.use === found.use && row.receiver === found.path.join("."))
+}
+
+export function handleFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
+  return {
+    MemberExpression(node) {
+      if (!isNodeType(node, "MemberExpression")) return
+      const row = handleFieldRow(r, node.object, memberName(node))
+      if (row) reportHandleField(ctx, row, node.property)
+    },
+    VariableDeclarator(node) {
+      if (!isNodeType(node, "VariableDeclarator") || !isNodeType(node.id, "ObjectPattern") || !Array.isArray(node.id.properties)) return
+      for (const property of node.id.properties) {
+        const row = handleFieldRow(r, node.init, propertyName(property))
+        if (row && isNode(property)) reportHandleField(ctx, row, property.key)
+      }
+    },
+  }
 }
 
 function usedAsValue(r: Resolver, node: unknown): boolean {

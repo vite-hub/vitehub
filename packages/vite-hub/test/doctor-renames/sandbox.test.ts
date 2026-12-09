@@ -47,4 +47,26 @@ describe("vitehub/no-removed-apis: sandbox", () => {
     const text = JSON.stringify(result.diagnostics)
     for (const [from, to] of [["read", "readFile"], ["remove", "rm"], ["move", "rename"]]) expect(text).toContain(`Rename \`files.${from}\` to \`files.${to}\``)
   })
+  it("reports the files namespace of a Sandbox handle and its session", async () => {
+    const files = {
+      "server/api/files.ts": lines(
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const run = async () => {",
+        "  const sandbox = useSandbox()",
+        "  await sandbox.files.readFile(\"a\")",
+        "  await useSandbox(\"b\").files.writeFile(\"a\", \"b\")",
+        "  const { files } = sandbox",
+        "  const [error, session] = await sandbox.open()",
+        "  if (session) await session.files.list(\".\")",
+        "  await sandbox.fs.readFile(\"a\")",
+        "  const other = { files: [1] }",
+        "  return [files, error, other.files]",
+        "}",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const messages = result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).filter(message => message.includes("no longer has `files`"))
+    expect(messages).toHaveLength(4)
+    expect(messages.join("\n")).toContain("useSandbox().open()")
+  })
 })

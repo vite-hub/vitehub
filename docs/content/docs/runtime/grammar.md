@@ -81,3 +81,5 @@ if (error?.code === 'WORKFLOW_OPERATION_UNSUPPORTED') {
 A runtime operation returns `[error, data]`. Only a request guard named `require*` throws. Each `require*` has a `check*` twin that returns the tuple. No `require*` returns a tuple.
 
 Use `check*` when you want to handle the failure. Use `require*` to stop the request at once.
+
+The page of a Browser Session is the other exception. `session.page` and its locators throw, as Playwright does, because a Browser Definition runs many page steps in a row. `browser.open()`, `browser.content()`, and the Browser Client methods return the tuple. `useBrowser(name).run()` turns an error that `run` throws into `BROWSER_RUN_FAILED`.

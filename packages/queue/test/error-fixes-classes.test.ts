@@ -6,8 +6,8 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { missingQueueDefinitionError, setQueueRuntimeConfig } from "../src/internal/runtime/state.ts"
-import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../src/providers/local.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../src/drivers/local.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { listQueueJobs, sendToQueue } from "../src/runtime/operations.ts"
 
 const codes = {

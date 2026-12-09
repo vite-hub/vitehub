@@ -407,6 +407,11 @@
       "import": "./dist/content/database.js",
       "default": "./dist/content/database.js"
     },
+    "./content/database/postgres": {
+      "types": "./dist/content/database/postgres.d.ts",
+      "import": "./dist/content/database/postgres.js",
+      "default": "./dist/content/database/postgres.js"
+    },
     "./content/editor": {
       "types": "./dist/content/editor.d.ts",
       "import": "./dist/content/editor.js",

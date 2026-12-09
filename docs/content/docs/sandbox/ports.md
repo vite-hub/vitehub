@@ -20,7 +20,7 @@ export default defineEventHandler(async () => {
   const sandbox = useSandbox('preview', { driver: { kind: 'vercel', ports: [3000] } })
   try {
     const server = "require('node:http').createServer((_, res) => res.end('ok')).listen(3000)"
-    const [writeError] = await sandbox.files.writeFile('server.js', server)
+    const [writeError] = await sandbox.fs.writeFile('server.js', server)
     if (writeError) throw writeError
     const [spawnError] = await sandbox.spawn('node', ['server.js'])
     if (spawnError) throw spawnError

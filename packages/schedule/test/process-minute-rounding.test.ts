@@ -11,7 +11,7 @@ it.each([
   const now = new Date(timestamp)
   const wake = vi.fn(async () => {})
   const reportError = vi.fn()
-  const driver = createProcessWakeDriver({ catchUpMs: 0, now: () => now }, { reportError, wake })
+  const driver = createProcessWakeDriver({ catchUp: "0s", now: () => now }, { reportError, wake })
   try {
     await driver.reconcile([{ id: "every-minute", cron: "* * * * *" }])
     await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce())

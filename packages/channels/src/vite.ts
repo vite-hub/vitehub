@@ -1,12 +1,17 @@
 import { resolve } from "node:path"
 
 import { createNoExternalAddition, hasNitroConfigContext, hasViteConfigPlugin, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { sanitizeDefinitionFilename, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 
-import { discoverChannelDefinitions, receivesChannelWebhooks } from "./discovery.ts"
+import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
+
+import { discoverChannelDefinitions } from "./discovery.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
+import { discoverInboundChannels } from "./inbound-routes.ts"
 export { discoverChannelDefinitions, isOutboundChannelSource } from "./discovery.ts"
+export { channelWebhookRoute, discoverInboundChannels } from "./inbound-routes.ts"
+export type { InboundChannel } from "./inbound-routes.ts"
 
 const agentVitePluginName = "@vite-hub/agent/vite"
 const databaseVitePluginName = "@vite-hub/database/vite"
@@ -56,14 +61,6 @@ export interface ChannelInspectionOptions {
   serverDirs?: string[]
 }
 
-/**
- * The first Channel that receives webhooks, with `webhook()` or `stripe()`. The Agent package serves those webhooks, so
- * `vitehub()` turns it on for this Channel.
- */
-export function findWebhookChannel(options: ChannelInspectionOptions): DiscoveredChannelDefinition | undefined {
-  return discoverChannelDefinitions({ rootDir: options.projectRoot, serverDirs: options.serverDirs }).find(definition => receivesChannelWebhooks(definition.handler))
-}
-
 /** Lists Channel Definitions as serializable inspection summaries. */
 export function inspectChannelDefinitions(options: ChannelInspectionOptions): ViteHubDefinitionSummary[] {
   return summarizeDefinitions(options.projectRoot, discoverChannelDefinitions({ rootDir: options.projectRoot, serverDirs: options.serverDirs }), "channel")
@@ -77,6 +74,16 @@ export function renderChannelsQueue(queueImport: string, serverImport: string): 
     "",
     "// A throw in an `on` handler retries the job.",
     "export default defineQueue({ run: ({ payload }) => runChannelEvent(payload) })",
+    "",
+  ].join("\n")
+}
+
+/** The generated Nitro handler that serves the webhook routes of one Channel when no Agent hosts them. */
+export function renderChannelWebhookHandler(name: string, serverImport: string, requireSignature = false): string {
+  return [
+    `import { handleChannelWebhook } from ${JSON.stringify(serverImport)}`,
+    "",
+    `export default event => handleChannelWebhook(${JSON.stringify(name)}, event.req${requireSignature ? ", { requireSignature: true }" : ""})`,
     "",
   ].join("\n")
 }
@@ -111,14 +118,30 @@ async function configureNitroChannels(
   agentChannels: boolean,
   databaseImport: string | undefined,
   queueImport: string | undefined,
+  serverImport: string,
+  serverDirs: string[] | undefined,
 ): Promise<Record<string, unknown>> {
   const generatedDir = resolve(projectRoot, ".vitehub", "nitro", "channels")
   const registryFile = resolve(generatedDir, "registry.ts")
   await writeFileIfChanged(registryFile, renderRegistry(definitions, agentChannels, databaseImport, queueImport))
   const nitro = config.nitro && typeof config.nitro === "object" ? config.nitro as Record<string, unknown> : {}
   const alias = nitro.alias && typeof nitro.alias === "object" ? nitro.alias as Record<string, unknown> : {}
+  const kit = createNitroServerKit(nitro)
+  const webhookChannels = agentChannels ? [] : discoverInboundChannels(projectRoot, serverDirs).filter(channel => channel.webhook)
+  const owners = new Map<string, string>()
+  for (const channel of webhookChannels) {
+    if (channel.agentOptions.length) throw channelsErrorDiagnostics.CHANNELS_WEBHOOK_NEEDS_AGENT({ channel: channel.name, options: channel.agentOptions.map(option => `\`${option}\``).join(" and ") })
+    const handler = resolve(generatedDir, `webhook-${sanitizeDefinitionFilename(channel.name)}.mjs`)
+    await writeFileIfChanged(handler, renderChannelWebhookHandler(channel.name, serverImport, channel.checksSignature))
+    for (const route of channel.paths) {
+      const owner = owners.get(route)
+      if (owner !== undefined && owner !== channel.name) throw channelsErrorDiagnostics.CHANNELS_ROUTE_TAKEN({ route, first: owner, second: channel.name })
+      owners.set(route, channel.name)
+      kit.addHandler({ handler, lazy: true, meta: channel.checksSignature ? { ...ownAccessRouteMeta } : undefined, route })
+    }
+  }
   return {
-    ...nitro,
+    ...kit.config,
     alias: {
       ...alias,
       [CHANNELS_REGISTRY_ID]: registryFile,
@@ -216,7 +239,7 @@ export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteIn
         const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: options.projectRoot })
         const nitroDefinitions = discoverChannelDefinitions({ rootDir: root, serverDirs })
         // SAFETY: Nitro extends Vite's config with this optional record; configureNitroChannels produces the replacement.
-        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions, agentChannels, databaseImport, queueImport)
+        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions, agentChannels, databaseImport, queueImport, input.serverImport ?? "@vite-hub/channels/server", serverDirs)
         nitroRegistryFile = resolve(root, ".vitehub", "nitro", "channels", "registry.ts")
       }
       return { ssr: { noExternal: noExternalAddition(config.ssr?.noExternal) } }
@@ -228,10 +251,6 @@ export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteIn
       queueImport = hasPlugin(config.plugins, queueVitePluginName) ? input.queueImport ?? "@vite-hub/queue" : undefined
       refresh()
       await refreshGeneratedFiles()
-      const inbound = definitions.find(definition => receivesChannelWebhooks(definition.handler))
-      if (inbound && !agentChannels) {
-        throw channelsErrorDiagnostics.CHANNELS_WEBHOOK_HOST_OFF({ channel: inbound.name })
-      }
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) return

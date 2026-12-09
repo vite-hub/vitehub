@@ -11,7 +11,7 @@ import { normalizeQueueOptions } from "../src/config.ts"
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { closeLocalQueues, startLocalQueue, useLocalQueueEngine } from "../src/internal/runtime/local-client.ts"
 import { missingQueueDefinitionError, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createLocalQueueClient, createLocalQueueEngine as newLocalQueueEngine, localQueueDeadLimit, localQueueDeliveryRules } from "../src/providers/local.ts"
+import { createLocalQueueClient, createLocalQueueEngine as newLocalQueueEngine, localQueueDeadLimit, localQueueDeliveryRules } from "../src/drivers/local.ts"
 import { defaultQueueRetries } from "../src/internal/retries.ts"
 import { namedQueueHandle } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/internal/runtime/create-client.ts"
@@ -446,7 +446,7 @@ describe("local queue client", () => {
 
   it("needs a queue name for a direct client", async () => {
     await expect(createQueueClient({ driver: "local", base })).rejects.toMatchObject({ code: "QUEUE_MISSING_QUEUE" })
-    await expect(createQueueClient({ driver: "local", base, queue: "welcome" })).resolves.toMatchObject({ provider: "local", queue: "welcome" })
+    await expect(createQueueClient({ driver: "local", base, queue: "welcome" })).resolves.toMatchObject({ driver: "local", queue: "welcome" })
   })
 })
 
@@ -589,7 +589,7 @@ describe("local queue inspection", () => {
     await namedQueueHandle("welcome").send({}, { delay: "1m" })
 
     await expect(listQueues()).resolves.toEqual({
-      provider: "local",
+      driver: "local",
       queues: [
         { concurrency: { limit: 1, scope: "process" }, dead: 0, name: "digest", pending: 0, running: 0 },
         { concurrency: { limit: 3, scope: "process" }, dead: 0, name: "welcome", pending: 1, running: 0 },
@@ -959,7 +959,7 @@ describe("local queue delivery with hosted provider rules", () => {
     const [number] = await client.send({}, { delay: 60 as never })
     expect(number).toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('60 seconds is "1m"'), why: expect.stringContaining("`delay` is 60") })
     const [renamed] = await client.send({}, { delaySeconds: 60 } as never)
-    expect(renamed).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", fix: expect.stringContaining("Rename `delaySeconds` to `delay`") })
+    expect(renamed).toMatchObject({ code: "QUEUE_OPERATION_UNSUPPORTED", why: expect.stringContaining("Use `delay`") })
     const [batch] = await client.sendBatch(Array.from({ length: 101 }, () => ({ payload: {} })))
     expect(causeMessage(batch)).toBe("Cloudflare accepts up to 100 jobs in one `sendBatch()`, got 101.")
     const [bytes] = await client.sendBatch([{ payload: "x".repeat(100 * 1024) }, { payload: "x".repeat(100 * 1024) }, { payload: "x".repeat(100 * 1024) }])

@@ -14,6 +14,7 @@ import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
 import { shellRenames } from "./shell.ts"
+import { sourceRenames } from "./source.ts"
 import { workflowRenames } from "./workflow.ts"
 import { workspaceRenames } from "./workspace.ts"
 
@@ -27,6 +28,7 @@ export type {
   RemovedMethod,
   RemovedOption,
   RenamedErrorCode,
+  RenamedHandleField,
   RenamedMethod,
   RenamedOption,
   RenamedResultField,
@@ -51,6 +53,7 @@ export const renames: readonly RenameRow[] = [
   ...sandboxTaskRenames,
   ...scheduleRenames,
   ...shellRenames,
+  ...sourceRenames,
   ...workflowRenames,
   ...workspaceRenames,
 ]
