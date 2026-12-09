@@ -3,6 +3,8 @@ import { isRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { runTransactionWithCommitHooks, transactionDatabaseKey } from "./after-commit.ts"
 
+import type { TransactionOwner } from "./after-commit.ts"
+
 function readRows(value: unknown): Record<string, unknown>[] {
   const rows: unknown = Array.isArray(value) ? value : isRecord(value) ? value.rows : undefined
   return Array.isArray(rows) ? rows.filter(isRecord) : []
@@ -35,7 +37,7 @@ function shouldRetry(error: unknown): boolean {
   return false
 }
 
-export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions, parentActive?: () => boolean): void {
+export function trackPostgresTransactionScopes(database: TransactionOwner, queryOptions?: PostgresTransactionQueryOptions, parentActive?: () => boolean): void {
   const transaction: unknown = Reflect.get(database, "transaction")
   if (typeof transaction !== "function") return
   if (!parentActive) Object.defineProperty(database, transactionDatabaseKey, { value: database })
