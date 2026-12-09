@@ -26,7 +26,7 @@ import { blob, inputCommands, mcp, title, transcribe } from "../src/capabilities
 import { channelAdapter, discord, github, telegram, webChat } from "../src/channels.ts"
 import { agentWorkflow, defineAgent, defineCapability, loadAgent } from "../src/index.ts"
 import { agentChatApprovedTools } from "../src/internal/chat-approvals.ts"
-import { createAgentWebhookRequest, createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
+import { createWebhookRequest, createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { installStubPackages } from "./support/stub-packages.ts"
 import { agentRuntimeModule, hubAgent } from "../src/vite.ts"
@@ -215,7 +215,7 @@ async function stubNetlifyAgentRuntime(root: string) {
     "export const installHostedVercelBlobWorkspaceRuntime = () => {}",
     "export const resolveAgentInspectionMetadata = () => undefined",
     "export const agentGeneratedRuntimeError = (_code, message) => new Error(message)",
-    "export const createAgentWebhookRequest = () => { throw new Error('Unexpected webhook request') }",
+    "export const createWebhookRequest = () => { throw new Error('Unexpected webhook request') }",
     "export const createChannelChatRouteHandler = () => { throw new Error('Unexpected chat handler') }",
     "export const createChannelWebhookRouteHandler = () => undefined",
     "export const hasChannelChatRoute = () => false",
@@ -2629,7 +2629,7 @@ describe("agent Vite plugin", () => {
       const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
 
       const serverInternal = JSON.stringify(agentRuntimeModule("server/internal")).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-      expect(webhookRoute).toMatch(new RegExp(`import \\{[^}]*\\bcreateAgentWebhookRequest, createChannelChatRouteHandler[^}]*\\} from ${serverInternal}`))
+      expect(webhookRoute).toMatch(new RegExp(`import \\{[^}]*\\bcreateWebhookRequest, createChannelChatRouteHandler[^}]*\\} from ${serverInternal}`))
       expect(webhookRoute).toContain("createChannelChatRouteHandler")
       expect(webhookRoute).toContain("withWorkspaceSourceRoot(agentWithColocatedInstructions(resolveAgentModule")
       expect(webhookRoute).toContain('agentWithColocatedInstructions(resolveAgentModule(agent0), "Use support instructions.\\n")')
@@ -2654,7 +2654,7 @@ describe("agent Vite plugin", () => {
       expect(webhookRoute).toContain(
         "return await handler(toWebhookRequest(request), { agentIdentity: agentIdentities[agent], cloudflare, runtime: 'vite', event: request, waitUntil })",
       )
-      expect(webhookRoute).toContain("return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
+      expect(webhookRoute).toContain("return createWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
       expect(webhookRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
       const patterns = webhookRoute.slice(webhookRoute.indexOf("const chatRoutePattern"), webhookRoute.indexOf("const webhookAliases"))
@@ -2671,7 +2671,7 @@ describe("agent Vite plugin", () => {
 
   it("passes the host abort signal to webhook requests", async () => {
     const portableController = new AbortController()
-    const portable = createAgentWebhookRequest({
+    const portable = createWebhookRequest({
       method: "POST",
       signal: portableController.signal,
       url: "https://example.com/webhook",

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { QueueEntry } from "chat"
-import type { AgentWebhookQueueDelivery } from "../../src/internal/webhook-queue.ts"
+import type { WebhookQueueDelivery } from "@vite-hub/channels/server/internal"
 import type { SqliteAgentStateOptions, SqliteAgentStateRow, ViteHubSqliteAgentStateAdapter } from "../../src/state/sqlite.ts"
 
 export interface AgentStateFixture {
@@ -33,7 +33,7 @@ export function queueEntry(text = "hello"): QueueEntry {
   }
 }
 
-export function webhookDelivery(deliveryId: string, concurrencyKey?: string, debounceKey?: string): AgentWebhookQueueDelivery {
+export function webhookDelivery(deliveryId: string, concurrencyKey?: string, debounceKey?: string): WebhookQueueDelivery {
   return {
     concurrencyGroup: "review",
     ...(concurrencyKey ? { concurrencyKey } : {}),

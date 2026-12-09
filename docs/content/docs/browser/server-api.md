@@ -28,7 +28,7 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 
 | API | Description |
 | --- | --- |
-| `defineBrowser({ run, viewport?, userAgent?, extensions? })` | Defines one browser task. `run` gets `(input, { browser })`. `viewport`, `userAgent`, and `extensions` apply to each page that `browser.open()` opens. |
+| `defineBrowser({ run, viewport?, userAgent?, network?, extensions? })` | Defines one browser task. `run` gets `(input, { browser })`. `viewport`, `userAgent`, `network`, and `extensions` apply to each page that `browser.open()` opens. `network: 'public'` blocks private addresses: see [Network policy](/docs/browser/limits-and-errors#network-policy). |
 | `browser.content(input, options?)` | Returns `[error, text]` with the rendered HTML, or Markdown with `{ format: 'markdown' }` on Browser Run. |
 | `browser.open(options?)` | Opens a page session for this run and returns `[error, session]`. ViteHub closes it for you. `session.inspect().features.extensions` tells if the session loaded the extensions. |
 | `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. |

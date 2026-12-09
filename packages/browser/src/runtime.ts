@@ -50,7 +50,7 @@ function readBrowserDefinition(name: string, loaded: unknown): BrowserDefinition
   return definition
 }
 
-const browserDefinitionKeys: ReadonlySet<string> = new Set(["extensions", "run", "userAgent", "viewport"])
+const browserDefinitionKeys: ReadonlySet<string> = new Set(["extensions", "network", "run", "userAgent", "viewport"])
 
 function invalidDefinition(reason: string) {
   return browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({ reason })
@@ -61,7 +61,7 @@ function isViewportSize(value: unknown): boolean {
 }
 
 /**
- * Defines a Browser task from one object: `defineBrowser({ run, viewport, userAgent, extensions })`. `run`
+ * Defines a Browser task from one object: `defineBrowser({ run, viewport, userAgent, network, extensions })`. `run`
  * receives `(input, { browser })`. The other options apply to each page that `browser.open()` opens.
  */
 export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
@@ -72,12 +72,15 @@ export function defineBrowser<TInput = unknown, TResult = unknown>(definition: B
   if (!Object.hasOwn(definition, "run") || typeof definition.run !== "function") {
     throw invalidDefinition("`defineBrowser()` needs a `run` function.")
   }
-  const { extensions, viewport, userAgent } = definition
+  const { extensions, network, viewport, userAgent } = definition
   if (viewport !== undefined && !(isRecord(viewport) && isViewportSize(viewport.width) && isViewportSize(viewport.height))) {
     throw invalidDefinition("`viewport` must have an integer `width` and `height` from 1 to 10000.")
   }
   if (userAgent !== undefined && (typeof userAgent !== "string" || !userAgent.trim())) {
     throw invalidDefinition("`userAgent` must be a non-empty string.")
+  }
+  if (network !== undefined && network !== "any" && network !== "public") {
+    throw invalidDefinition("`network` must be `\"public\"` or `\"any\"`.")
   }
   if (extensions !== undefined) assertBrowserExtensions(extensions)
   return definition
@@ -94,6 +97,7 @@ export async function executeBrowserDefinition<TInput, TResult>(
   { client, controller }: BrowserDefinitionRuntimeOptions = {},
 ): Promise<TResult> {
   return await runDefinition(definition, input, {
+    get capabilities() { return browserHandle.capabilities },
     client: client ? async () => client : resolveConfiguredClient,
     content: readBrowserContent,
     ...(controller ? { controller } : {}),

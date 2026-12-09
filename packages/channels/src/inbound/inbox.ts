@@ -1,7 +1,8 @@
 import { isRecord } from "@vite-hub/internal/object"
-import type { StateAdapter } from "chat"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { channelErrors } from "../error-diagnostics.ts"
+
+import type { WebhookStateAdapter } from "./state.ts"
 
 /** A webhook gets an answer within this many milliseconds of its arrival, once its request is stored. */
 export const defaultWebhookAckTimeoutMs = 5_000
@@ -15,13 +16,9 @@ const webhookInboxDuplicateWaitMs = 2_000
 const deferredWebhookAdmissions = new Set<Promise<void>>()
 const activeWebhookInboxLocks = new Set<string>()
 
-interface PagedListStateAdapter {
-  getListPage(key: string, after: number, limit: number): Promise<Array<{ cursor: number, value: unknown }>>
-}
-
 export interface WebhookInboxState {
   keyPrefix: string
-  state: StateAdapter
+  state: WebhookStateAdapter
 }
 
 export interface WebhookInboxRequest {
@@ -88,7 +85,7 @@ export function resolveWebhookAckTimeoutMs(value: number | false | undefined): n
   if (value === false) return
   if (value === undefined) return defaultWebhookAckTimeoutMs
   if (!Number.isFinite(value) || value < 0) {
-    throw agentDiagnostics.AGENT_R0776({ message: "[vitehub] Webhook ackTimeoutMs must be a non-negative finite number or false." })
+    throw channelErrors.CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID()
   }
   return value
 }
@@ -150,7 +147,7 @@ function isStoredWebhookInboxEntry(value: unknown): value is StoredWebhookInboxE
     && isRecord(value.request.headers)
 }
 
-async function waitForStoredWebhookInbox(state: StateAdapter, key: string, deadline: number): Promise<boolean> {
+async function waitForStoredWebhookInbox(state: WebhookStateAdapter, key: string, deadline: number): Promise<boolean> {
   for (;;) {
     if (isStoredWebhookInboxEntry(await state.get(key))) return true
     const owner = await state.get(`${key}:owner`)
@@ -320,7 +317,7 @@ export async function replayWebhookInbox(
   before: number,
   route: (request: Request, webhookId: string, priorAttempts: number, receivedAt: number) => Promise<Response>,
 ): Promise<void> {
-  const states = new Map<string, StateAdapter>()
+  const states = new Map<string, WebhookStateAdapter>()
   for (const { keyPrefix, state } of scopes) states.set(keyPrefix, state)
   for (const [keyPrefix, state] of states) {
     const indexedAttempts = new Map<string, number>()
@@ -359,7 +356,7 @@ export async function replayWebhookInbox(
           && typeof currentOwner.heartbeatAt === "number"
           && Date.now() - currentOwner.heartbeatAt > webhookInboxOwnerTtlMs / 3
         if (response.headers.get("x-vitehub-webhook-duplicate") === "1" && !activeWebhookInboxLocks.has(key) && (!(isRecord(currentOwner) && currentOwner.settled === true)) && (!currentOwner || ownerIsStale)) {
-          const forceReleaseLock = (state as StateAdapter & { forceReleaseLock?: (threadId: string) => Promise<void> }).forceReleaseLock
+          const forceReleaseLock = state.forceReleaseLock
           if (forceReleaseLock) {
             const takeoverOwner = await state.get(`${key}:owner`)
             const sameOwner = !currentOwner
@@ -381,7 +378,7 @@ export async function replayWebhookInbox(
   }
 }
 
-async function migrateLegacyWebhookInbox(keyPrefix: string, state: StateAdapter, indexedAttempts: Map<string, number>): Promise<void> {
+async function migrateLegacyWebhookInbox(keyPrefix: string, state: WebhookStateAdapter, indexedAttempts: Map<string, number>): Promise<void> {
   const legacyKey = legacyWebhookInboxIndexKey(keyPrefix)
   const moved = new Set<string>()
   const migrate = async (legacy: unknown) => {
@@ -409,8 +406,7 @@ async function migrateLegacyWebhookInbox(keyPrefix: string, state: StateAdapter,
     }
     indexedAttempts.set(legacy.id, attempts)
   }
-  const pages = state as StateAdapter & Partial<Pick<PagedListStateAdapter, "getListPage">>
-  if (!pages.getListPage) {
+  if (!state.getListPage) {
     for (const legacy of await state.getList(legacyKey)) await migrate(legacy)
     return
   }
@@ -418,7 +414,7 @@ async function migrateLegacyWebhookInbox(keyPrefix: string, state: StateAdapter,
   const saved = await state.get(cursorKey)
   let after = isRecord(saved) && typeof saved.after === "number" ? saved.after : 0
   for (;;) {
-    const page = await pages.getListPage(legacyKey, after, webhookInboxLegacyPageSize)
+    const page = await state.getListPage(legacyKey, after, webhookInboxLegacyPageSize)
     if (!page.length) return
     for (const { cursor, value } of page) {
       await migrate(value)
