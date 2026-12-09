@@ -92,8 +92,13 @@ export interface DatabaseIntegrationOptions {
    * loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
-    /** Apply migrations that drop tables or columns or delete rows. */
-    allowDataLoss?: boolean
+    /**
+     * Apply migrations that drop tables or columns or delete rows. `true` allows every pending migration. A list of
+     * migration folder names allows only those migrations. Use `databaseName:folderName` if more than one Database
+     * ships the same folder name. Any other migration that loses data still stops the start.
+     * `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds names to the list, or `1` allows every migration.
+     */
+    allowDataLoss?: boolean | string[]
     /**
      * Copies each local SQLite file with `VACUUM INTO` before the server applies its pending migrations. A start with no
      * pending migration, or an empty database, makes no copy. A failed copy stops the start before any migration.
@@ -106,8 +111,11 @@ export interface DatabaseIntegrationOptions {
    * Adds `wrangler d1 migrations apply <binding> --remote` steps before the deploy command in `nitro.json`.
    * For the generated `wrangler deploy --config` command, `vitehub deploy` applies these steps without a prompt and
    * stops before deploying if one fails. `nitro deploy --prebuilt` and Workers Builds do not use the saved command:
-   * put the migration steps in their deploy command. The build fails with
-   * `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED` for another host, or for a database without a D1 binding.
+   * put the migration steps in their deploy command. For Postgres on Cloudflare and Vercel, a deploy build applies the
+   * pending migrations after it compiles: the build of `vitehub deploy`, or a Vercel production build. The migration URL is
+   * `connection.url` or the PG* variables of the build environment, and the build fails with
+   * `DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING` without one. The build fails with
+   * `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED` for another host, D1 over HTTP, or PGlite.
    */
   migrateOnDeploy?: boolean
   projectRoot?: string

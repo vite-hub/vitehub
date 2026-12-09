@@ -117,7 +117,7 @@ Auth creates the user when no user has this email. Other fields, such as the `ro
 | --- | --- | --- |
 | KV | An `fs-lite` store in a folder under `.vitehub/test` | `kv.get()`, `kv.list()` |
 | Blob | An `fs` store in a folder under `.vitehub/test` | `blob.get()`, `blob.list()` |
-| Database | In-memory SQLite with the migrations of each Definition | `useDatabase(name).db` |
+| Database | In-memory SQLite with the migrations of each SQLite Definition. In-memory PGlite with the migrations of each Postgres Definition. | `useDatabase(name).db` |
 | Queue | A list of the jobs that `useQueue(name).send()`, `useQueue(name).defer()`, and `useQueue()` sent. No handler runs. | `hub.jobs` |
 | Workflow | A list of the runs that `useWorkflow(name).start()`, `startBatch()`, and `defer()` started. No `run` function runs. A second start with the same run id returns the first run. | `hub.workflows`, `useWorkflow(name).get()`, `.list()` |
 | Schedule | `hub.runSchedule()` runs a Definition once, with a run record in memory. No cron fires in a test. | The returned run record |
@@ -131,7 +131,39 @@ Auth creates the user when no user has this email. Other fields, such as the `ro
 
 Code that ViteHub generates for a Cloudflare host imports `cloudflare:workers`. In a test, that import gives the stub of Node development: `env` reads `process.env`, and the Cloudflare runtime classes throw.
 
-Database applies the Drizzle Kit migrations in the Definition's migrations folder, such as `server/databases/default/migrations/`. Run `vitehub database generate` after a schema change, as for `vite dev`. Postgres Definitions keep their own connection in tests.
+Database applies the Drizzle Kit migrations in the Definition's migrations folder, such as `server/databases/default/migrations/`. Run `vitehub database generate` after a schema change, as for `vite dev`.
+
+## Test a Postgres Database
+
+A Postgres Definition gets an in-memory [PGlite](https://pglite.dev), a Postgres in the test process, with its migrations applied. Postgres SQL, such as `jsonb` operators and `tx.$query()`, runs as on a Postgres server. An `int8` value, such as `bigint` or `count(*)`, has the type that the Definition's driver returns: a string, or a `bigint` with `driver: 'drizzle-postgres'`. A test never connects to `connection.url`, a Hyperdrive binding, or the PG* variables, whatever the `driver` is. Install PGlite in the app:
+
+```bash
+pnpm add -D @electric-sql/pglite
+```
+
+```ts [test/events.test.ts] fragment
+import { sql } from 'drizzle-orm'
+import { beforeEach, expect, test } from 'vitest'
+import { useDatabase } from 'vite-hub/database'
+import { setupViteHubTest } from 'vite-hub/test'
+
+const hub = setupViteHubTest()
+
+beforeEach(async () => {
+  await hub.reset()
+})
+
+test('finds the signup events', async () => {
+  const { db, schema } = useDatabase('default')
+  await db.insert(schema.events).values({ payload: { kind: 'signup' } })
+
+  const rows = await db.select().from(schema.events).where(sql`${schema.events.payload} @> '{"kind":"signup"}'::jsonb`)
+
+  expect(rows).toHaveLength(1)
+})
+```
+
+Without PGlite, the first query fails with [`DATABASE_PGLITE_NOT_INSTALLED`](/docs/database/limits-and-errors#database_pglite_not_installed). In a test, `db.$client` is the PGlite client, so `db.execute()` returns PGlite's `{ rows }` result, not the array of postgres.js. Use Drizzle queries and `tx.$query()` for SQL that runs the same on every driver. `getPostgresConnectionUrl()` fails with [`DATABASE_CONNECTION_URL_ON_PGLITE`](/docs/database/diagnostics/database_connection_url_on_pglite), because no other client can open the in-memory PGlite.
 
 To run a Queue handler, import its Definition and call the handler with a job from `hub.jobs`.
 

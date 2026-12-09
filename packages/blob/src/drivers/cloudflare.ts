@@ -100,6 +100,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     delete: pathnames => activeDriver().delete(pathnames),
     get: pathname => activeDriver().get(pathname),
     getArrayBuffer: pathname => activeDriver().getArrayBuffer(pathname),
+    getBounded: (pathname, maxBytes) => activeDriver().getBounded!(pathname, maxBytes),
     async getStream(pathname, streamOptions = {}) {
       if (getOptionalBucket(options)) return nativeDriver.getStream!(pathname, streamOptions)
       const driver = activeDriver()

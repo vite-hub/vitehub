@@ -93,6 +93,13 @@ describe("mergeContentDocument", () => {
     })
   })
 
+  it("keeps the untouched frontmatter lines of ours when fields come from both sides", () => {
+    const written = base.replace("title: Wedding weekend", "# Written by hand\ndate: 2026-12-12\ntitle: 'Wedding weekend'").replace("date: 2026-12-12\n---", "---")
+    const ours = written.replace("'Wedding weekend'", "'Our wedding weekend'")
+    const theirs = written.replace("date: 2026-12-12", "date: 2026-12-13")
+    expect(mergeContentDocument(written, ours, theirs, "markdown")).toEqual({ text: ours.replace("date: 2026-12-12", "date: 2026-12-13") })
+  })
+
   it.each(["\n", "\r\n"])("separates frontmatter ending at EOF from a new body (%j)", (newline) => {
     const original = ["---", "title: Original", "---"].join(newline)
     const ours = original.replace("Original", "'Draft' # keep this comment")
@@ -101,6 +108,15 @@ describe("mergeContentDocument", () => {
     expect(result).toEqual({ text: `${ours}${newline}Hello` })
     if ("text" in result) expect(parseDocumentFile(result.text)).toEqual({ frontmatter: { title: "Draft" }, body: "Hello" })
     expect(mergeContentDocument(original, theirs, ours, "markdown")).toEqual(result)
+  })
+
+  it("keeps the merged values when the draft uses YAML aliases", () => {
+    const base = "---\ntitle: Old\nsummary: Old\ntags: [old]\n---\nBody\n"
+    const ours = "---\ntitle: &text Old\nsummary: *text\ntags: [draft]\n---\nBody\n"
+    const theirs = base.replace("title: Old", "title: New")
+    const result = mergeContentDocument(base, ours, theirs, "markdown")
+    expect(result).toHaveProperty("text")
+    if ("text" in result) expect(parseDocumentFile(result.text)).toEqual({ frontmatter: { title: "New", summary: "Old", tags: ["draft"] }, body: "Body\n" })
   })
 
   it("merges data files by field", () => {
