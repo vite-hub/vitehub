@@ -1,0 +1,197 @@
+import { PGlite } from "@electric-sql/pglite"
+import { sql } from "drizzle-orm"
+import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
+import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
+import postgres from "postgres"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { createOutbox } from "../../database/src/runtime/outbox.ts"
+import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
+import { defineQueue } from "../src/definition.ts"
+import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
+import { setQueueRuntimeConfig, setQueueRuntimeOutbox, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
+import { namedQueueHandle, useQueueOutbox } from "../src/runtime/client.ts"
+
+import type { QueueTransaction } from "../src/types.ts"
+
+interface TestDatabase {
+  execute: (query: ReturnType<typeof sql>) => Promise<unknown>
+  transaction: <T>(callback: (tx: QueueTransaction & { execute: TestDatabase["execute"] }) => Promise<T>) => Promise<T>
+}
+
+const pglite = new PGlite()
+const url = process.env.VITEHUB_TEST_POSTGRES_URL
+const server = url ? postgres(url, { onnotice: () => {} }) : undefined
+beforeAll(() => pglite.waitReady, 30_000)
+afterAll(async () => {
+  await pglite.close()
+  await server?.end()
+})
+
+function tracked(db: object): TestDatabase {
+  trackPostgresTransactionScopes(db)
+  return db as TestDatabase
+}
+
+const databases: Array<[string, () => TestDatabase]> = [
+  ["PGlite", () => tracked(drizzlePglite({ client: pglite }))],
+  ...(server ? [["Postgres", () => tracked(drizzlePostgres({ client: server }))] as [string, () => TestDatabase]] : []),
+]
+
+const rollback = new Error("rollback")
+
+describe.each(databases)("transactional send on %s", (_name, open) => {
+  const db = open()
+  const send = vi.fn(async (_topic: string, _payload: unknown, _options?: { delaySeconds?: number, idempotencyKey?: string }) => ({ messageId: "provider-id" }))
+  const audit = namedQueueHandle("audit")
+
+  beforeEach(async () => {
+    const outbox = createOutbox(db)
+    await outbox.list()
+    await db.execute(sql`DELETE FROM vitehub_outbox`)
+    send.mockClear()
+    send.mockImplementation(async () => ({ messageId: "provider-id" }))
+    setQueueRuntimeOutbox(() => outbox)
+    setQueueRuntimeConfig({ driver: "vercel" }, async () => await createVercelQueueClient({ client: { handleCallback: vi.fn(), send }, driver: "vercel", topic: "audit" }))
+    setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    setQueueRuntimeConfig(undefined)
+    setQueueRuntimeOutbox(undefined)
+    setQueueRuntimeRegistry(undefined)
+  })
+
+  it("sends the job after the commit, with the outbox key", async () => {
+    expect(audit.capabilities.transaction).toBe(true)
+    const outboxId = await db.transaction(async (tx) => {
+      const [error, result] = await audit.send({ order: 1 }, { delay: "1m", transaction: tx })
+      expect(error).toBeUndefined()
+      expect(send).not.toHaveBeenCalled()
+      return result?.outboxId
+    })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]?.[1]).toEqual({ order: 1 })
+    expect(send.mock.calls[0]?.[2]).toMatchObject({ idempotencyKey: outboxId })
+    expect(send.mock.calls[0]?.[2]?.delaySeconds).toBeGreaterThan(50)
+    expect(await useQueueOutbox().list()).toMatchObject([undefined, [{ id: outboxId, state: "sent", topic: "audit" }]])
+  })
+
+  it("sends nothing when the transaction rolls back", async () => {
+    await expect(db.transaction(async (tx) => {
+      await audit.send({ order: 2 }, { transaction: tx })
+      throw rollback
+    })).rejects.toBe(rollback)
+    expect(send).not.toHaveBeenCalled()
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+  })
+
+  it("sends a job once for one idempotency key", async () => {
+    const first = await db.transaction(async tx => (await audit.send({ order: 3 }, { idempotencyKey: "order-3", transaction: tx }))[1]?.outboxId)
+    const second = await db.transaction(async tx => (await audit.send({ order: 3 }, { idempotencyKey: "order-3", transaction: tx }))[1]?.outboxId)
+    expect(second).toBe(first)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]?.[2]).toMatchObject({ idempotencyKey: "order-3" })
+  })
+
+  it("sweeps a job whose process died after the commit", async () => {
+    const outbox = createOutbox(db)
+    const { id } = await db.transaction(tx => outbox.stage(tx, { payload: { order: 4 }, topic: "audit" }, () => {}))
+    expect(send).not.toHaveBeenCalled()
+    expect(await useQueueOutbox().sweep()).toEqual([undefined, { failed: 0, pending: 0, pruned: 0, sent: 1 }])
+    expect(send).toHaveBeenCalledWith("audit", { order: 4 }, expect.objectContaining({ idempotencyKey: id }))
+  })
+
+  it("sweeps a job whose send failed, and stops after 10 attempts", async () => {
+    send.mockRejectedValue(new Error("provider down"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const outboxId = await db.transaction(async tx => (await audit.send({ order: 5 }, { transaction: tx }))[1]?.outboxId)
+    expect(send).toHaveBeenCalledTimes(1)
+    const start = Date.now()
+    for (let hour = 1; hour <= 12; hour++) {
+      vi.spyOn(Date, "now").mockReturnValue(start + hour * 3_600_000)
+      await useQueueOutbox().sweep()
+    }
+    expect(send).toHaveBeenCalledTimes(10)
+    const [, entries] = await useQueueOutbox().list()
+    expect(entries?.[0]).toMatchObject({ attempts: 10, state: "failed" })
+    expect(entries?.[0]?.lastError).toContain("vercel")
+
+    send.mockResolvedValue({ messageId: "provider-id" })
+    expect(await useQueueOutbox().retry(outboxId!)).toEqual([undefined, { retried: true }])
+    expect(await useQueueOutbox().sweep()).toMatchObject([undefined, { sent: 1 }])
+    expect(await useQueueOutbox().retry(outboxId!)).toEqual([undefined, { retried: false }])
+  })
+
+  it("returns QUEUE_TRANSACTION_DATABASE_MISMATCH for a value that is not a transaction or a transaction that ended", async () => {
+    const fake: QueueTransaction = { rollback: () => { throw rollback } }
+    expect(await audit.send({}, { transaction: fake })).toMatchObject([{ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("`db.transaction()`") }, undefined])
+    const ended = await db.transaction(async tx => tx)
+    expect(await audit.send({}, { transaction: ended })).toMatchObject([{ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("already ended") }, undefined])
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it("rejects an option that the driver lacks before it saves the job", async () => {
+    await db.transaction(async (tx) => {
+      expect(await audit.send({}, { contentType: "json", transaction: tx })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    })
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+  })
+
+  it("rejects a transaction from another Database before writing", async () => {
+    const billing = new PGlite()
+    try {
+      const named = tracked(drizzlePglite({ client: billing }))
+      const outbox = createOutbox(named)
+      await outbox.list()
+      await named.transaction(async (tx) => {
+        expect(await audit.send({}, { transaction: tx })).toMatchObject([{ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") }, undefined])
+      })
+      expect(await outbox.list()).toEqual([])
+      expect(send).not.toHaveBeenCalled()
+    }
+    finally {
+      await billing.close()
+    }
+  })
+
+  it("rejects Cloudflare binary and v8 payloads on both outbox paths", async () => {
+    setQueueRuntimeConfig({ driver: "cloudflare" }, async () => createCloudflareQueueClient({ binding: { send: vi.fn(), sendBatch: vi.fn() }, driver: "cloudflare" }))
+    for (const [contentType, payload] of [["bytes", new Uint8Array([1, 2])], ["v8", new Map([["key", 1]])], ["json", { value: undefined }]] as const) {
+      await db.transaction(async (tx) => {
+        expect(await audit.send(payload, { contentType, transaction: tx })).toMatchObject([{ code: "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" }, undefined])
+      })
+      expect(await audit.stage(payload, { contentType })).toMatchObject([{ code: "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" }, undefined])
+    }
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+  })
+
+  it("rejects custom dedupe windows before saving to the outbox", async () => {
+    const options = { dedupeFor: "1h", idempotencyKey: "audit" } as const
+    await db.transaction(async (tx) => {
+      expect(await audit.send({}, { ...options, transaction: tx })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    })
+    expect(await audit.stage({}, options)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+    expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe("without a Default Database", () => {
+  afterEach(() => {
+    setQueueRuntimeConfig(undefined)
+    setQueueRuntimeRegistry(undefined)
+  })
+
+  it("keeps `transaction` unsupported and the outbox unavailable", async () => {
+    setQueueRuntimeConfig({ driver: "vercel" }, async () => await createVercelQueueClient({ client: { handleCallback: vi.fn(), send: vi.fn() }, driver: "vercel", topic: "audit" }))
+    setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
+    const audit = namedQueueHandle("audit")
+    expect(audit.capabilities.transaction).toBe(false)
+    expect(await audit.send({}, { transaction: { rollback: () => { throw rollback } } })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    expect(await audit.stage({})).toMatchObject([{ code: "QUEUE_OUTBOX_UNAVAILABLE" }, undefined])
+    expect(await useQueueOutbox().sweep()).toMatchObject([{ code: "QUEUE_OUTBOX_UNAVAILABLE" }, undefined])
+  })
+})
