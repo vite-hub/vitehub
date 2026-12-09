@@ -69,7 +69,9 @@ import { createBabysitterRuntime, isProviderRateLimit } from "../src/babysitter/
 import { createPullRequestWorkspaces, type PullRequestWorkspaces } from "../src/babysitter/pr-workspaces.ts";
 import { agentDiagnostics } from "../../agent/src/agent-diagnostics.ts";
 import { agentSettings } from "@vite-hub/agent";
-import { github as githubChannel } from "@vite-hub/agent/channels";
+import { github as githubChannel } from "@vite-hub/channels/adapters"
+import { agentForgeChannel } from "@vite-hub/agent/channels"
+;
 import { readForgeAccess } from "../../agent/src/internal/forge-access.ts";
 import { approvedIfOutside, feedbackFingerprints, liveMergeReadiness, mergeReviewEvidenceKey, resolveBabysitterMerge } from "../src/babysitter/merge.ts";
 import * as githubRuns from "../src/github/pull-requests.ts";
@@ -317,7 +319,8 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     identity: () => testHostLogin,
     forge: async () => provider,
     channel: (options) => {
-      const channel = githubChannel({ ...options, app: { token: async (_context, scope) => (await github.access(scope)).token } });
+      const channel = agentForgeChannel(githubChannel({ ...options, app: { token: async (_context, scope) => (await github.access(scope)).token } }));
+      if (!channel) throw new Error("github() returns a forge Channel");
       expect(readForgeAccess(channel)).toBeDefined();
       if (preset.activityBarrier) channel.activity = { update: async () => { await preset.activityBarrier; } };
       return channel;

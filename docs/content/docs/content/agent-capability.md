@@ -97,6 +97,10 @@ Drafts accept invalid fields, so the Agent can save unfinished work. `content_sa
 }
 ```
 
+## References
+
+A [reference](/docs/content/configure#references) field holds a document id. The `data` schema of `content_save_draft` marks it with `x-vitehub-document: { collection }`, so the Agent knows which collection the id comes from. A reference to a document that does not exist is not a field issue: the draft saves and publishes.
+
 ## Results the Agent can act on
 
 Digest conflicts, invalid drafts, held leases, and missing documents return `ok: false` and a `hint`, so the model can fix the input and retry:
@@ -238,7 +242,7 @@ The Capability reports `mode: 'write'` when `write` or `publish` is enabled. Its
 
 ## Other operations
 
-`content()` tools are written for a model. For any other [operation](/docs/console/operations), use `operations({ include: ['content.*'] })`. Each operation becomes a tool named after it (`content_publish`). It checks `content.can()` with the same user and actor, and asks approval for destructive operations, except a dry run. It also runs `console.authorize` and drops operations of denied sections. Without `console.authorize`, `include` is the only gate. `content.save`, `content.remove`, and `content.restore` take `lease: 'override'` from an Agent or MCP client only with `operations({ overrideLeases: true })`. `content()` keeps its own `lease: 'override'` option.
+`content()` tools are written for a model. For any other [operation](/docs/console/operations), use `operations({ include: ['content.*'] })`. Each operation becomes a tool named after it (`content_publish`). It checks `content.can()` with the same user and actor, and asks approval for destructive operations, except a dry run. It also runs `console.authorize` and drops operations of denied sections. Without `console.authorize`, `include` is the only gate. `content.save`, `content.remove`, `content.rename`, and `content.restore` take `lease: 'override'` from an Agent or MCP client only with `operations({ overrideLeases: true })`. `content()` keeps its own `lease: 'override'` option.
 
 ## Related pages
 

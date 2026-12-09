@@ -18,10 +18,10 @@ async function createTempProject(): Promise<string> {
   return root
 }
 
-async function writeChannel(root: string, path: string): Promise<string> {
+async function writeChannel(root: string, path: string, source = "export default { adapter: { kind: 'fixture', send: async () => ({ id: 'fixture-1' }) } }\n"): Promise<string> {
   const file = join(root, path)
   await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, "export default { adapter: { kind: 'fixture', send: async () => ({ id: 'fixture-1' }) } }\n")
+  await writeFile(file, source)
   return file
 }
 
@@ -47,6 +47,8 @@ describe("hubChannels", () => {
   it("aliases the discovered Channel registry into Nitro builds", async () => {
     const root = await createTempProject()
     const definition = await writeChannel(root, "server/channels/alerts.ts")
+    await writeChannel(root, "server/channels/hook.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default { adapter: bluesky({ connection: 'bluesky' }) }\n")
+    await writeChannel(root, "server/channels/dynamic.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default process.env.USE_BLUESKY ? { adapter: bluesky({ connection: 'bluesky' }) } : { adapter: { kind: 'fixture', send: async () => ({}) } }\n")
     const plugin = hubChannels()
     const inlineConfig = {
       configFile: false as const,
@@ -69,6 +71,7 @@ describe("hubChannels", () => {
     expect(resolved.ssr.noExternal).toEqual(["existing", "@vite-hub/channels"])
     expect(resolved.environments.ssr?.resolve.noExternal).toEqual(["existing", "@vite-hub/channels"])
     await expect(readFile(registryFile, "utf8")).resolves.toContain(JSON.stringify(definition))
+    await expect(readFile(registryFile, "utf8")).resolves.toContain('export const adapters = {"hook":"bluesky"}')
 
     const addedDefinition = await writeChannel(root, "server/channels/incidents.ts")
     await (plugin.handleHotUpdate as (context: unknown) => void)({
@@ -159,19 +162,43 @@ describe("hubChannels", () => {
     await expect(registry([{ name: "@vite-hub/agent/vite" }])).resolves.toContain('(await import("#vitehub/agent/registry")).loadAgentChannel?.(name)')
   })
 
-  it("keeps idempotency keys in the app Database when the Database plugin is on", async () => {
+  it.each([undefined, "vite-hub/database"])("keeps idempotency keys and cursors in the app Database (%s)", async (databaseImport) => {
     const root = await createTempProject()
     await writeChannel(root, "server/channels/alerts.ts")
     const registry = async (plugins: Array<{ name: string }>) => {
-      const plugin = hubChannels({}, { databaseImport: "vite-hub/database" })
+      const plugin = hubChannels({}, databaseImport ? { databaseImport } : {})
       await (plugin.configResolved as unknown as (config: { plugins: Array<{ name: string }>, root: string }) => Promise<void>)({ plugins, root })
       return (plugin.load as { handler: (id: string) => string }).handler(`\0${CHANNELS_REGISTRY_ID}`)
     }
 
     await expect(registry([])).resolves.toContain("export const store = undefined")
     const withDatabase = await registry([{ name: "@vite-hub/database/vite" }])
-    expect(withDatabase).toContain('import { useLeases, withIdempotency } from "vite-hub/database"')
-    expect(withDatabase).toContain("export const store = { useLeases, withIdempotency }")
+    const specifier = databaseImport ?? "@vite-hub/database"
+    expect(withDatabase).toContain(`import { useLeases, withIdempotency } from "${specifier}"`)
+    expect(withDatabase).toContain(`import { useScheduleStorage } from "${specifier}/schedule-storage"`)
+    expect(withDatabase).toContain("export const store = { cursors: useScheduleStorage(), useLeases, withIdempotency }")
+  })
+
+  it("does not assume a schedule-storage subpath for a custom Database module", async () => {
+    const root = await createTempProject()
+    const plugin = hubChannels({}, { databaseImport: "./database-adapter.js" })
+    const inlineConfig = {
+      configFile: false as const,
+      root,
+      plugins: [{ name: "@vite-hub/database/vite" }, plugin],
+      [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
+    }
+    const resolved = await resolveConfig(inlineConfig, "build")
+    const nitro = (resolved as typeof resolved & { nitro: { alias: Record<string, string> } }).nitro
+    const registries = [
+      (plugin.load as { handler: (id: string) => string }).handler(`\0${CHANNELS_REGISTRY_ID}`),
+      await readFile(nitro.alias[CHANNELS_REGISTRY_ID]!, "utf8"),
+    ]
+    for (const registry of registries) {
+      expect(registry).toContain('import { useLeases, withIdempotency } from "./database-adapter.js"')
+      expect(registry).not.toContain("schedule-storage")
+      expect(registry).toContain("export const store = { useLeases, withIdempotency }")
+    }
   })
 
   it("preserves prototype-like Channel names in the generated registry", async () => {

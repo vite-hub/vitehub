@@ -261,7 +261,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         const member = memberCall(node)
         if (!member ? !importedFunction(path, node.callee, row.module, row.call) : !matchesMemberCall(path, row, member)) continue
         const argument = node.arguments[row.argument]
-        const paths = [row.option, ...present.flatMap(entry => entry.kind === "renamed-option"
+        const paths = [row.option, ...present.flatMap(entry => entry.kind === "renamed-option" && entry.from.includes(".")
           && entry.module === row.module && entry.call === row.call && (entry.argument ?? 0) === row.argument && entry.to === row.option ? [entry.from] : [])]
         const values = row.option
           ? paths.flatMap((path) => {
@@ -303,6 +303,23 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
               followUps.push({ line: line(property), message })
               continue
             }
+          }
+          const durationRow = present.find(entry => entry.kind === "number-duration" && entry.module === row.module && entry.call === row.call && entry.argument === (row.argument ?? 0) && entry.option === row.to)
+          if (durationRow?.kind === "number-duration") {
+            const value = property.type === "ObjectProperty" ? property.value : undefined
+            const duration = value?.type === "NumericLiteral" ? durationText(value.value, durationRow.unit) : undefined
+            const text = duration && /^\d+(?:\.\d+)?[a-z]+$/.test(duration) ? quoteString(duration, style) : undefined
+            const keepsFalse = durationRow.module === "channels/adapters" && durationRow.option === "ackTimeout" && value?.type === "BooleanLiteral" && !value.value
+            if (text || keepsFalse) {
+              const key = property.key.type === "StringLiteral" ? quoteString(row.to, style) : row.to
+              output.overwrite(start(property.key), end(property.key), key)
+              if (value && text) output.overwrite(start(value), end(value), durationRow.wrap ? `{ ${durationRow.wrap}: ${text} }` : text)
+              changed = true
+            }
+            else {
+              followUps.push({ line: line(property), message: `Replace \`${row.from}\` with \`${row.to}\` by hand. \`${row.to}\` takes a duration such as \`"10s"\`, not a bare number.` })
+            }
+            continue
           }
           if (row.to.includes(".")) {
             followUps.push({ line: line(property), message: `Move \`${row.from}\` to \`${row.to}\` by hand.` })
@@ -377,7 +394,8 @@ export const primitives: Codemod = {
     if (!(await hasViteHub(cwd))) return undefined
     for (const file of await listSources(cwd)) {
       try {
-        if (planPrimitives(file, await readFile(join(cwd, file), "utf8"))?.after !== undefined) return { reason: `${file} uses a renamed option, a renamed error code, or a number duration` }
+        const result = planPrimitives(file, await readFile(join(cwd, file), "utf8"))
+        if (result?.after !== undefined || result?.followUps.length) return { reason: `${file} uses a primitive API that needs migration` }
       }
       catch {
         continue

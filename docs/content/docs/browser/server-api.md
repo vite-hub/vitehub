@@ -28,10 +28,10 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 
 | API | Description |
 | --- | --- |
-| `defineBrowser({ run, viewport?, userAgent?, extensions? })` | Defines one browser task. `run` gets `(input, { browser })`. `viewport`, `userAgent`, and `extensions` apply to each page that `browser.open()` opens. |
+| `defineBrowser({ run, viewport?, userAgent?, network?, extensions? })` | Defines one browser task. `run` gets `(input, { browser })`. `viewport`, `userAgent`, `network`, and `extensions` apply to each page that `browser.open()` opens. `network: 'public'` blocks private addresses: see [Network policy](/docs/browser/limits-and-errors#network-policy). |
 | `browser.content(input, options?)` | Returns `[error, text]` with the rendered HTML, or Markdown with `{ format: 'markdown' }` on Browser Run. |
 | `browser.open(options?)` | Opens a page session for this run and returns `[error, session]`. ViteHub closes it for you. `session.inspect().features.extensions` tells if the session loaded the extensions. |
-| `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. |
+| `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. With `{ waitUntil: 'networkidle' }`, it also waits for the browser's best-effort network idle signal. |
 | `session.page.locator(selector, options?)` | Creates a locator with `click()`, `hover()`, `fill()`, `select(value)`, `count()`, `text()`, `attribute(name)`, `inputValue()`, and `waitFor()`. |
 | `session.page.url()` | Returns the URL of the current page, after redirects. |
 | `session.page.waitForLoad(options?)` | Waits until the document has loaded. Use it after a click that starts a navigation. |
@@ -127,7 +127,7 @@ export default defineBrowser({
     const { page } = session
     await page.setCookies([{ name: 'cookie_consent', value: 'accepted', url: input.url }])
     await page.addInitScript(() => localStorage.setItem('cookie_consent', 'accepted'))
-    await page.goto(input.url, { timeout: '30s' })
+    await page.goto(input.url, { timeout: '30s', waitUntil: 'networkidle' })
     await page.addStyle('[id*="cookie" i], [class*="consent" i] { display: none !important }')
     return {
       image: await page.screenshot({ type: 'jpeg', quality: 80 }),
@@ -140,6 +140,7 @@ export default defineBrowser({
 - `viewport` sets the page size in CSS pixels. A screenshot without `fullPage` has this size, here 1280 by 800.
 - `scale: 0.5` gives half the width and half the height, here 640 by 400.
 - `quality` is an integer from 0 to 100, for JPEG and WebP only. The default `type` is `'png'`.
+- `waitUntil: 'networkidle'` also waits for the browser's best-effort network idle signal. It does not guarantee that requests started after load are done. Chromium can send the signal before a request that a load handler starts. Kitesurf counts a fetch as done when its headers arrive, and stops waiting 5 seconds after load. If the browser does not send the signal before `timeout`, `goto()` fails. When the result needs specific content, wait for it with `page.locator(selector).waitFor()`.
 - `addInitScript()` runs in each document that loads after the call, before the scripts of the page. It does not run in the current document, so call it before `goto()`.
 - `addStyle()` changes the current document only. A `Content-Security-Policy` of the page does not block it.
 - `evaluate()` and `addInitScript()` send the function source to the page. The function cannot use server variables: pass a JSON value as the second argument, as in `page.evaluate(selector => document.querySelectorAll(selector).length, 'img')`.
@@ -149,7 +150,7 @@ A Browser Run session without `require` uses Kitesurf. Kitesurf takes unscaled s
 
 On Kitesurf, the requested viewport takes effect on the first navigation. Wait for `page.goto()` before you measure the viewport. Before navigation, `innerWidth` and `innerHeight` can still give the default size.
 
-Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). Times such as `timeout` of `page.goto()` and `locator.waitFor()` are duration strings, such as `'30s'`. A bare number fails with `RUNTIME_DURATION_INVALID`.
+Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). A `waitUntil` other than `'load'` or `'networkidle'` fails with [`BROWSER_GOTO_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_goto_options_invalid). Times such as `timeout` of `page.goto()` and `locator.waitFor()` are duration strings, such as `'30s'`. A bare number fails with `RUNTIME_DURATION_INVALID`.
 
 ## Load extensions
 
@@ -223,6 +224,13 @@ If reading the controller client or attach tracing fails, ViteHub releases the c
 For the Playwright controller on Cloudflare, install `@cloudflare/playwright` and `playwright-core`. Cloudflare builds use the `workerd` export condition and leave out the Node Playwright loader. Standalone Worker bundlers must also use `workerd`. The built-in Playwright CDP adapter needs Node.js.
 
 `localBrowser()` from `vite-hub/browser/drivers/local` starts local Chromium on a trusted host. Without `executablePath`, it finds one the same way as Browser Definitions on Node. `sandbox: false` runs Chromium without its sandbox. It supports CDP and live handoff. `playwright-core` supplies the controller but no browser. ViteHub does not sandbox this process. It refuses `idleTimeout`, from `open()` or `policy`, with `BROWSER_OPERATION_UNSUPPORTED`, because nothing closes an idle local Chromium. Call `session.close()` when you are done.
+
+### Migrate low-level Browser calls
+
+- Replace `driver.open({ idleTimeoutMs: 120_000 })` with `driver.open({ idleTimeout: '2m' })`. Only Cloudflare Browser Run supports this option.
+- Replace `session.inspect().provider` with `session.inspect().driver` to read the driver name.
+
+Make these changes by hand. Doctor and the codemod do not apply them.
 
 ## Run a Definition outside the app
 

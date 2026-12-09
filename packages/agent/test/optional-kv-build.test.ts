@@ -18,7 +18,7 @@ it.each([
   const root = await mkdtemp(join(cache, "optional-kv-build-"))
   try {
     const entry = join(root, "entry.ts")
-    const loader = resolve(import.meta.dirname, "../src/internal/optional-kv.ts")
+    const loader = resolve(import.meta.dirname, "../../channels/src/runtime/optional-kv.ts")
     await writeFile(entry, [
       `import { importOptionalKV } from ${JSON.stringify(loader)}`,
       `export { importOptionalKV }`,

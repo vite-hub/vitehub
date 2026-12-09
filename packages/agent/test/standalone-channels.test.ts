@@ -115,7 +115,7 @@ export default defineChannel({
   it('runs the mention handler of a chat Channel once, without an Agent Definition', async () => {
     vi.stubEnv('VITEHUB_CHANNELS', 'simulate')
     vi.stubEnv('NODE_ENV', 'development')
-    const root = await app({ 'server/channels/discord.ts': `import { discord } from '@vite-hub/agent/channels'
+    const root = await app({ 'server/channels/discord.ts': `import { discord } from '@vite-hub/channels/adapters'
 import { defineChannel } from '@vite-hub/channels'
 export default defineChannel({
   adapter: discord(),
@@ -138,6 +138,17 @@ export default defineChannel({
       Reflect.deleteProperty(globalThis, mentions)
       await vite.close()
     }
+  }, 30_000)
+
+  it('hosts a Channel with no Agent without an Invocation journal, so recovery has no tables to read', async () => {
+    const root = await app({ 'server/channels/intake/index.ts': intake, 'server/channels/intake/label.ts': label })
+    const vite = await server(root)
+    try {
+      await nitroApp(vite)
+      const generated = await readFile(join(root, '.vitehub/agent/chat-webhook-route.ts'), 'utf8')
+      expect(generated).toMatch(/defineAgent\(\{ name: "channel-intake", invocations: false, /)
+      expect(generated).toContain('recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name)')
+    } finally { await vite.close() }
   }, 30_000)
 
   it('serves a suffix Channel at its default route and adapter path', async () => {
@@ -370,7 +381,7 @@ const options = { path: '/flat/one', aliases: ['/flat/old'], secret: false }
 const channel = channels.defineChannel({ adapter: adapters.webhook({ ...options }) })
 export default channel
 `,
-      'server/channels/teams/index.ts': `import { teams } from '@vite-hub/agent/channels'
+      'server/channels/teams/index.ts': `import { teams } from '@vite-hub/channels/adapters'
 import { defineChannel } from '@vite-hub/channels'
 export default defineChannel({ adapter: teams() })
 `,

@@ -28,7 +28,7 @@ function isQueueOperationUnsupported(error: unknown): error is Diagnostic<unknow
 }
 
 export function isNonRetryableQueueError(error: unknown): boolean {
-  return isQueueOperationUnsupported(error) || (isQueueError(error) && !retryableQueueCodes.has(error.code))
+  return isQueueOperationUnsupported(error) || (isQueueError(error) && !retryableQueueCodes.has(error.code)) || (typeof error === "object" && error !== null && "isRetryable" in error && error.isRetryable === false)
 }
 
 function toReportError(error: unknown, development: boolean): QueueDeliveryErrorReport["error"] {
