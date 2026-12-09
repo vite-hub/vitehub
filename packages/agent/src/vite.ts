@@ -54,6 +54,7 @@ import {
   defaultCloudflareAgentStateClassName,
   installCloudflareAgentStateEntrypoint,
 } from "./cloudflare.ts"
+import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
 import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
@@ -796,6 +797,27 @@ function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join
       capabilities: capabilities.map(name => `${name}()`).join(", "),
       sources: [`${relative(config.root, definition.handler)}:1:1`],
     }))
+  }
+}
+
+const chatSendPackages = { discord: "@chat-adapter/discord", teams: "@chat-adapter/teams" } as const
+
+/** Warns once per Channel kind when the default adapter or a send feature needs more setup. */
+export function warnChatSendPrerequisites(config: ViteHubHintsConfig, serverDirs: string[] | undefined, kvConfigured: boolean): void {
+  const kinds = Object.keys(chatSendPackages)
+  const uses = [...discoverAgentChannelHandlers({ rootDir: config.root, serverDirs })].flatMap(handler =>
+    discoverBuiltInChannelUses(readSourceText(handler), kinds, { typescript: /\.(?:c|m)?ts$/i.test(handler) }),
+  )
+  const importer = join(config.root, "package.json")
+  for (const [channel, packageName] of Object.entries(chatSendPackages)) {
+    const channelUses = uses.filter(use => use.kind === channel)
+    if (!channelUses.length) continue
+    const needsPackage = channelUses.some(use => use.optionKeys && !use.optionKeys.has("adapter"))
+    const missing = [
+      ...needsPackage && !canImportFrom(importer, packageName, [], ["node", "import"]) ? [`${packageName} is installed for the default adapter`] : [],
+      ...kvConfigured ? [] : ["@vite-hub/kv is installed and set as `kv` in vitehub() for threaded or idempotent sends"],
+    ]
+    if (missing.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNEL_SEND_PREREQUISITES_MISSING({ channel, missing }))
   }
 }
 
@@ -3088,6 +3110,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (normalized.runtime !== "deno" && config.command === "build" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
         warnMissingServerlessStateUrl(config, libsqlState(normalized, config))
         warnOpenChannelAuthority(config, definitionServerDirs)
+        warnChatSendPrerequisites(config, definitionServerDirs, Boolean(config.plugins?.some(plugin => plugin.name === "@vite-hub/kv/vite")))
       }
       if (normalized.runtime === "deno") {
         await writeAgentDenoServer(generatedRoot, {
@@ -3459,6 +3482,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const buildConfig = { ...config, root, command: environment.command }
         warnMissingServerlessStateUrl(buildConfig, resolveLibsqlAgentState(resolved, buildConfig, stateDatabase))
         warnOpenChannelAuthority(buildConfig, serverDirs)
+        warnChatSendPrerequisites(buildConfig, serverDirs, Boolean(runtimeCapabilities?.some(capability => capability.name === "kv" && capability.packageName !== false)))
       }
       const stateDriver = resolved && resolved.providers.state.driver
       stateDurability = resolved && hasHostedAgents && !denoOutput ? agentStateDurabilityInput(resolved, environment ? { ...config, command: environment.command } : config, installCloudflareState, stateDatabase) : undefined
