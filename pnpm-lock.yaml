@@ -1079,9 +1079,6 @@ importers:
       '@cfworker/json-schema':
         specifier: 4.1.6
         version: 4.1.6
-      '@chat-adapter/telegram':
-        specifier: catalog:chat
-        version: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
       '@chat-adapter/web':
         specifier: catalog:chat
         version: 4.45.0(42ce71378d0ad41139869e99d190bd07)
@@ -1185,6 +1182,9 @@ importers:
       '@chat-adapter/teams':
         specifier: catalog:chat
         version: 4.45.0(9070ae48643b9c4457a38cd3f4063dd8)
+      '@chat-adapter/telegram':
+        specifier: catalog:chat
+        version: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
       '@emulators/ai':
         specifier: 0.14.0
         version: 0.14.0
@@ -1653,6 +1653,9 @@ importers:
 
   packages/channels:
     dependencies:
+      '@chat-adapter/telegram':
+        specifier: catalog:chat
+        version: 4.45.0(76825dcfd53180f653c60b51e912f54d)
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -1681,9 +1684,6 @@ importers:
       '@chat-adapter/teams':
         specifier: catalog:chat
         version: 4.45.0(d94167849e2815c443ebff9cc9b8f50d)
-      '@chat-adapter/telegram':
-        specifier: catalog:chat
-        version: 4.45.0(76825dcfd53180f653c60b51e912f54d)
       '@libsql/client':
         specifier: catalog:database
         version: 0.18.0
