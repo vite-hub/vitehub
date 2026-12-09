@@ -669,3 +669,75 @@ test("A small enum is a segmented control with no silent default", { timeout: 12
     await browser.close();
   }
 });
+
+test("Many enum values are chosen as checkboxes or one menu in schema order", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const topics = Array.from({ length: 20 }, (_, index) => `topic-${index + 1}`);
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: {
+        channels: { type: "array", uniqueItems: true, items: { type: "string", enum: ["email", "sms", "push"] } },
+        topics: { type: "array", uniqueItems: true, items: { type: "string", enum: topics } },
+        repeats: { type: "array", items: { type: "string", enum: ["email", "sms", "push"] } },
+      },
+      required: ["channels"],
+      data: { channels: ["fax"], topics: ["retired", "topic-3"], repeats: ["email", "email", "sms"] },
+    });
+    const channels = page.getByRole("group", { name: "Channels" });
+    assert.equal(await channels.getByRole("checkbox").count(), 3);
+    await channels.getByRole("checkbox", { name: "push" }).click();
+    await channels.getByRole("checkbox", { name: "email" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.channels?.length === 3)).channels, ["email", "push", "fax"]);
+    await page.getByRole("button", { name: "Remove fax" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.channels?.length === 2)).channels, ["email", "push"]);
+
+    const trigger = page.locator("#field-topics");
+    assert.deepEqual(await trigger.locator("[data-console='select-chip']").allInnerTexts(), ["topic-3"]);
+    await trigger.click();
+    const list = page.locator("[data-console='select-content']");
+    await list.waitFor();
+    assert.equal(await list.getByRole("option").count(), 20);
+    await list.getByRole("option", { name: "topic-12" }).click();
+    await list.getByRole("option", { name: "topic-1", exact: true }).click();
+    await page.keyboard.press("Escape");
+    assert.deepEqual((await savedData(controls, (data) => data.topics?.length === 4)).topics, ["topic-1", "topic-3", "topic-12", "retired"]);
+    await page.getByRole("button", { name: "Remove retired" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.topics?.length === 3)).topics, ["topic-1", "topic-3", "topic-12"]);
+    assert.deepEqual(await trigger.locator("[data-console='select-chip']").allInnerTexts(), ["topic-1", "topic-3", "topic-12"]);
+
+    const repeatRows = page.getByRole("list", { name: "Repeats" });
+    const lastRow = repeatRows.getByRole("listitem").last();
+    await lastRow.getByRole("radio", { name: "push" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.repeats?.at(-1) === "push")).repeats, ["email", "email", "push"]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: { accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", "x-vitehub-color": true } },
+      required: ["accent"],
+      data: { accent: "#1E90FF" },
+    });
+    const accent = page.locator("#field-accent");
+    const swatch = page.getByLabel("Pick accent");
+    assert.equal(await accent.inputValue(), "#1E90FF");
+    assert.equal(await swatch.inputValue(), "#1e90ff");
+    await accent.selectText();
+    await page.keyboard.insertText("#11223380");
+    assert.equal(await accent.inputValue(), "#11223380");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-accent-error").innerText(), "Accent must be a hex color with six digits after the #.");
+    assert.equal(await swatch.getAttribute("data-empty"), "");
+    await swatch.fill("#ff6600");
+    assert.equal(await accent.inputValue(), "#ff6600");
+    assert.equal(await page.locator("#field-accent-error").count(), 0);
+    assert.equal((await savedData(controls, (data) => data.accent === "#ff6600")).accent, "#ff6600");
+    assert.equal(await swatch.getAttribute("data-empty"), null);
+  } finally {
+    await browser.close();
+  }
+});

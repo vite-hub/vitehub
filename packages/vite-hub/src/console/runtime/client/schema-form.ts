@@ -17,9 +17,11 @@ export function groupConsoleFieldIssues(issues: readonly ConsoleFieldIssue[]): R
 export type ConsoleSchemaFieldKind =
   | "blob"
   | "boolean"
+  | "color"
   | "date"
   | "date-time"
   | "enum"
+  | "enum-list"
   | "integer"
   | "json"
   | "list"
@@ -31,6 +33,7 @@ export type ConsoleSchemaFieldKind =
 
 export interface ConsoleSchemaField {
   description?: string
+  /** The options of an `enum` field, or of each item of an `enum-list` field. */
   enum?: Array<string | number>
   /** Child fields of an `object` field. */
   fields?: ConsoleSchemaField[]
@@ -100,18 +103,26 @@ export function consoleTextInputAttributes(field: Pick<ConsoleSchemaField, "form
 }
 
 /**
- * How an `enum` field shows its options. A field that always has a value, because it is required or has a default, and
- * that has at most 3 short options shows them all as a segmented control. Other fields use a select.
+ * How an `enum` or `enum-list` field shows its options. An `enum` field that always has a value, because it is required
+ * or has a default, and that has at most 3 short options shows them all as a segmented control.
+ * An `enum-list` field with at most 5 options shows a checkbox for each. Other fields use a select.
  */
-export function consoleEnumControl(field: Pick<ConsoleSchemaField, "enum" | "required" | "schema">): "segmented" | "select" {
+export function consoleEnumControl(field: Pick<ConsoleSchemaField, "enum" | "kind" | "required" | "schema">): "checkboxes" | "segmented" | "select" {
   const options = field.enum ?? []
+  if (field.kind === "enum-list") return options.length <= 5 ? "checkboxes" : "select"
   const characters = options.reduce<number>((total, option) => total + String(option).length, 0)
   const filled = field.required || field.schema.default !== undefined
   return filled && options.length <= 3 && characters <= 24 ? "segmented" : "select"
 }
 
+/** The `#rrggbb` color of a value in lower case, the form that the native color input reads, or undefined. */
+export function consoleHexColor(value: unknown): string | undefined {
+  return String(value) === value && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined
+}
+
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (record(schema["x-vitehub-blob"])) return "blob"
+  if (schema["x-vitehub-color"] === true) return "color"
   if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(value => String(value) === value || Number.isFinite(value))) return "enum"
   const types = schemaTypes(schema).filter(type => type !== "null")
   const type = types.length === 1 ? types[0] : undefined
@@ -128,6 +139,7 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
     const itemTypes = items ? schemaTypes(items) : []
     const textFormat = items?.format === undefined || ["email", "uri", "url"].includes(String(items.format))
     if (items && itemTypes.length === 1 && itemTypes[0] === "string" && !items.enum && textFormat) return "string-list"
+    if (schema.uniqueItems === true && items && fieldKind(items) === "enum") return "enum-list"
     return items && fieldKind(nonNullSchema(items)) !== "json" ? "list" : "json"
   }
   if (type === "object" && record(schema.properties)) return "object"
@@ -146,7 +158,8 @@ function describeField(name: string, value: unknown, required: boolean, label?: 
   }
   if (String(property.description) === property.description) field.description = property.description
   if (String(property.format) === property.format) field.format = property.format
-  if (kind === "enum" && Array.isArray(property.enum)) field.enum = property.enum.filter(option => String(option) === option || Number.isFinite(option))
+  const options = kind === "enum" ? property.enum : kind === "enum-list" ? record(property.items)?.enum : undefined
+  if (Array.isArray(options)) field.enum = options.filter(option => String(option) === option || Number.isFinite(option))
   for (const key of ["minimum", "maximum", "maxLength"] as const) {
     const number = Number(property[key])
     if (property[key] !== undefined && Number.isFinite(number)) field[key] = number
@@ -172,11 +185,11 @@ export function describeConsoleSchemaFields(schema: Record<string, unknown>): Co
 export function consoleSchemaItemValue(item: ConsoleSchemaField): unknown {
   if (item.schema.default !== undefined) return JSON.parse(JSON.stringify(item.schema.default))
   if (item.kind === "object") return consoleSchemaDefaults(item.schema)
-  if (item.kind === "list" || item.kind === "string-list") return []
+  if (item.kind === "list" || item.kind === "string-list" || item.kind === "enum-list") return []
   if (item.kind === "boolean") return false
   if (item.kind === "enum") return item.enum?.[0]
   if (item.kind === "number" || item.kind === "integer") return item.minimum ?? 0
-  if (item.kind === "string" || item.kind === "text" || item.kind === "date" || item.kind === "date-time") return ""
+  if (item.kind === "string" || item.kind === "text" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
   return undefined
 }
 
@@ -200,7 +213,7 @@ export function consoleItemTitle(item: ConsoleSchemaField, value: unknown): { de
   const result: { detail?: string, title: string } = { title: title?.text ?? consoleValueSummary(item, value) }
   const lists = item.fields.flatMap((field) => {
     const entry = object[field.name]
-    return (field.kind === "list" || field.kind === "string-list") && Array.isArray(entry) && entry.length ? [`${field.label} ${entry.length}`] : []
+    return (field.kind === "list" || field.kind === "string-list" || field.kind === "enum-list") && Array.isArray(entry) && entry.length ? [`${field.label} ${entry.length}`] : []
   })
   if (detail) result.detail = detail.text
   else if (lists[0]) result.detail = lists[0]
@@ -224,6 +237,11 @@ export function consoleValueParts(field: Pick<ConsoleSchemaField, "fields">, val
     const text = consoleValueSummary(child, entry)
     return text ? [{ label: child.label, text }] : []
   })
+}
+
+/** The chosen options of an `enum-list` field in schema order. */
+export function consoleEnumListValue(field: Pick<ConsoleSchemaField, "enum">, values: unknown): Array<string | number> {
+  return Array.isArray(values) ? (field.enum ?? []).filter(option => values.includes(option)) : []
 }
 
 /** Initial values for a new document: each field's JSON Schema default, or nothing. */
@@ -293,6 +311,7 @@ export function consoleFieldIssueMessage(label: string, message: string): string
     const limit = { "<": "less than", "<=": "at most", ">": "more than", ">=": "at least" }[bound[1]!]
     return `${label} must be ${limit} ${bound[2]}${unit}.`
   }
+  if (text.startsWith("Expected a hex color, such as")) return `${label} must be a hex color with six digits after the #.`
   if (/\burl\b/i.test(text)) return `${label} must be a valid URL.`
   if (/\bemail\b/i.test(text)) return `${label} must be a valid email address.`
   if (/\b(date|datetime|iso)\b/i.test(text)) return `${label} must be a valid date.`
@@ -333,7 +352,8 @@ function emptyValue(value: unknown): boolean {
  */
 export function consoleFieldValueIssue(field: ConsoleSchemaField, value: unknown): string | undefined {
   if (field.kind === "object" || field.kind === "blob" || field.kind === "json" || field.kind === "list") return undefined
-  if (emptyValue(value)) return field.required && field.kind !== "boolean" ? `${field.label} is required.` : undefined
+  const empty = field.kind === "color" ? value === "" || value === null || value === undefined : emptyValue(value)
+  if (empty) return field.required && field.kind !== "boolean" ? `${field.label} is required.` : undefined
   if ((field.kind === "string" || field.kind === "text") && String(value) === value) {
     if (field.maxLength !== undefined && value.length > field.maxLength) return `${field.label} must be at most ${field.maxLength} characters.`
     const minLength = Number(field.schema.minLength)
@@ -348,6 +368,7 @@ export function consoleFieldValueIssue(field: ConsoleSchemaField, value: unknown
     }
     if (field.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return `${field.label} must be a valid email address.`
   }
+  if (field.kind === "color" && !consoleHexColor(value)) return `${field.label} must be a hex color with six digits after the #.`
   if ((field.kind === "number" || field.kind === "integer") && Number(value) === value) {
     if (field.kind === "integer" && !Number.isInteger(value)) return `${field.label} must be a whole number.`
     if (field.minimum !== undefined && value < field.minimum) return `${field.label} must be at least ${field.minimum}.`

@@ -3,6 +3,7 @@ import { documents as defineDocuments, singleton as defineSingleton, withDocumen
 
 import type { ContentFields, DocumentsDefinition, DocumentsOptions, SingletonDefinition, SingletonOptions } from "./documents.ts"
 
+export { color } from "./color.ts"
 export { optional } from "./documents.ts"
 export type * from "./collections-types.ts"
 
