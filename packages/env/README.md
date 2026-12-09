@@ -93,6 +93,25 @@ export async function sync(event: ViteHubContext) {
 }
 ```
 
+## Declare Env once
+
+`defineEnv()` returns the options of `vitehub({ env })` with a typed `useServerEnv()`. Keep it in its own file, pass it to the config, and import it in server code and tests:
+
+```ts
+// server/env.ts
+import { defineEnv, env } from "@vite-hub/env";
+
+export default defineEnv({
+  prefix: false,
+  server: {
+    accessToken: env({ secret: true, source: env.source("ACCESS_TOKEN") }),
+    maxPerHour: env.number({ default: 60, source: env.source("MAX_PER_HOUR") }),
+  },
+});
+```
+
+`appEnv.useServerEnv().maxPerHour` is a `number`, and `accessToken` is a `SecretEnv<string>`. The types come from the declarations, and the call reads the host variables at each call without a generated module, so it works in plain Node tests too. `vitehub env example` writes `.env.example` from the same declarations, and `vitehub env example --check` fails when the file lacks one. See [Declare Env once](https://vitehub.dev/docs/env/declare-once).
+
 ## Set the values on the host
 
 The build writes the host variable names of each `env.server` declaration to `deployment.json`, never the values. `vitehub env diff` shows which names the linked host lacks, and `vitehub env push` sets them from the shell and `.env.<stage>` with the host CLI. See [Check and push host env](https://vitehub.dev/docs/cli/primitives#check-and-push-host-env).
@@ -429,6 +448,7 @@ Env contributes two CLI commands:
 ```bash
 vitehub env list [--stage <name>] [--json]
 vitehub env check [--stage <name>] [--json]
+vitehub env example [--check] [--stage <name>] [--json]
 ```
 
 Both commands load the Vite config in the selected stage mode, including `.env.<stage>` files, with process environment values taking precedence. They list each declared variable with status, source, required, and secret flags. `--json` also lists the host variable `names` of each env declaration. Values are never printed. `env check` exits with `1` when `loadServerEnv()` would fail. A server that `vitehub()` builds logs one `ENV_SERVER_VALUES_MISSING` warning at start (on Cloudflare, at the first request of each isolate) that names each required env-backed value with no value and no default. It does not stop the server and does not read provider values.

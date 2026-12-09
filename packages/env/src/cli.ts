@@ -1,5 +1,6 @@
 import * as v from "valibot"
 import { existsSync } from "node:fs"
+import { readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -15,11 +16,12 @@ import type { ViteHubCliContext, ViteHubCliContributor } from "@vite-hub/interna
 import type { ServerEnvInspection, ServerEnvInspectionEntry } from "./types.ts"
 import { envErrorDiagnostics } from "./error-diagnostics.ts"
 import { isBlockingServerEnvEntry } from "./server.ts"
+import { checkEnvExample, createEnvExample } from "./env-example.ts"
 import { secretCliFeatures } from "./secret-cli.ts"
 
 export { secretCliFeatures }
 
-type EnvCliCommand = "check" | "list"
+type EnvCliCommand = "check" | "example" | "list"
 
 export interface EnvCliInspectInput {
   applicationRoot?: string
@@ -36,6 +38,7 @@ export interface EnvCliOptions {
 }
 
 interface ParsedEnvCliArgs {
+  check: boolean
   help: boolean
   json: boolean
   stage?: string
@@ -51,21 +54,27 @@ export interface EnvCliReport {
 const defaultEnvCliStage = "development"
 
 function usage(command: EnvCliCommand): string {
+  if (command === "example") return "vitehub env example [--check] [--stage <name>] [--json]"
   return command === "list" ? "vitehub env list [--stage <name> | --url <app>] [--json]" : `vitehub env ${command} [--stage <name>] [--json]`
+}
+
+const commandHelp: Record<EnvCliCommand, string> = {
+  check: "Checks declared Server Env values. Exits with 1 when loadServerEnv() would fail.",
+  example: "Writes .env.example from the Server Env declarations. With --check, exits with 1 when .env.example lacks a declared variable.",
+  list: "Lists declared Server Env variables and their status. Values are never printed.",
 }
 
 function writeUsage(command: EnvCliCommand, stream: ViteHubCliContext["stdout"]): void {
   stream.write([
     `Usage: ${usage(command)}`,
     "",
-    command === "check"
-      ? "Checks declared Server Env values. Exits with 1 when loadServerEnv() would fail."
-      : "Lists declared Server Env variables and their status. Values are never printed.",
+    commandHelp[command],
     "",
     "Options:",
     `  --stage <name>  Load Vite env files for this mode. Defaults to ${defaultEnvCliStage}.`,
     "                  Variables from the current process take precedence.",
     ...(command === "list" ? ["  --url <app>     Ask the running app, such as a deployment, for the status of its values."] : []),
+    ...(command === "example" ? ["  --check         Compare .env.example with the declarations and write nothing."] : []),
     "  --json          Print machine-readable output.",
     "  -h, --help      Show this help.",
     "",
@@ -73,11 +82,12 @@ function writeUsage(command: EnvCliCommand, stream: ViteHubCliContext["stdout"])
 }
 
 function parseArgs(command: EnvCliCommand, args: string[]): ParsedEnvCliArgs {
-  const parsed: ParsedEnvCliArgs = { help: false, json: false }
+  const parsed: ParsedEnvCliArgs = { check: false, help: false, json: false }
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === "-h" || arg === "--help") parsed.help = true
     else if (arg === "--json") parsed.json = true
+    else if (command === "example" && arg === "--check") parsed.check = true
     else if (arg === "--stage" || arg.startsWith("--stage=")) {
       const value = arg === "--stage" ? args[++index] : arg.slice("--stage=".length)
       if (!value || value.startsWith("-")) throw envErrorDiagnostics.ENV_R0025({ message: "--stage requires a name." })
@@ -308,6 +318,7 @@ async function runEnvCli(command: EnvCliCommand, args: string[], context: ViteHu
   const inspection = options.inspect
     ? await options.inspect(input)
     : await inspectStage({ ...input, applicationRoot: context.cwd })
+  if (command === "example") return await runEnvExample(inspection, parsed, context)
   const report: EnvCliReport = {
     entries: inspection.entries,
     ok: !inspection.entries.some(isBlockingServerEnvEntry),
@@ -316,6 +327,29 @@ async function runEnvCli(command: EnvCliCommand, args: string[], context: ViteHu
   if (parsed.json) context.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
   else writeReport(command, report, context)
   return command === "check" && !report.ok ? 1 : 0
+}
+
+async function runEnvExample(inspection: ServerEnvInspection, parsed: ParsedEnvCliArgs, context: ViteHubCliContext): Promise<number> {
+  const file = join(context.cwd, ".env.example")
+  if (!parsed.check) {
+    await writeFile(file, createEnvExample(inspection.entries))
+    if (parsed.json) context.stdout.write(`${JSON.stringify({ file }, null, 2)}\n`)
+    else context.stdout.write(`Wrote ${file}. Values are not written.\n`)
+    return 0
+  }
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return ""
+    throw error
+  })
+  const result = checkEnvExample(text, inspection.entries)
+  if (parsed.json) context.stdout.write(`${JSON.stringify({ file, ...result }, null, 2)}\n`)
+  else {
+    const lines = result.missing.map(names => `Missing: ${names.join(" or ")}`)
+    if (result.unknown.length) lines.push(`Not declared: ${result.unknown.join(", ")}`)
+    lines.push(result.ok ? ".env.example has every declared variable." : "Run `vitehub env example` to write it again.")
+    context.stdout.write(`${lines.join("\n")}\n`)
+  }
+  return result.ok ? 0 : 1
 }
 
 export function createEnvCliContributor(options: EnvCliOptions): ViteHubCliContributor {
@@ -334,6 +368,12 @@ export function createEnvCliContributor(options: EnvCliOptions): ViteHubCliContr
           name: "check",
           run: async (args, context) => await runEnvCli("check", args, context, options),
           usage: usage("check"),
+        },
+        {
+          description: "Write .env.example from the Server Env declarations, or check it with --check.",
+          name: "example",
+          run: async (args, context) => await runEnvCli("example", args, context, options),
+          usage: usage("example"),
         },
       ],
       name: "env",
