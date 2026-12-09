@@ -165,7 +165,7 @@ const image = await readBody(await fetch('https://example.com/image.png'), { max
 ```
 
 - `as` is `'text'` (UTF-8, the default) or `'bytes'` (a `Uint8Array`).
-- `maxBytes` must be a finite, non-negative number. An invalid limit throws `RangeError`.
+- `maxBytes` must be a finite, non-negative number. An invalid limit throws `RUNTIME_BODY_LIMIT_INVALID`.
 - For a response with an unencoded body, it checks `Content-Length` first. It also counts the bytes from the stream and stops at the first chunk over the limit. For an encoded response, it uses only the stream size, because `Content-Length` can describe the encoded size instead.
 - A body over `maxBytes` throws [`RUNTIME_BODY_TOO_LARGE`](/docs/runtime/diagnostics/runtime_body_too_large). To keep the first bytes of a large body instead, read the stream yourself.
 

@@ -10,13 +10,13 @@ export type ReadBodyOptions<As extends "text" | "bytes" = "text"> = {
  * Read the body of a `Response` as UTF-8 text (default) or as a `Uint8Array` (`as: "bytes"`).
  * Throw `RUNTIME_BODY_TOO_LARGE` if the body exceeds `maxBytes`. Check `Content-Length` first for bodies without
  * content encoding. Count stream bytes even when the header is missing or incorrect.
- * Throw `RangeError` if `maxBytes` is not finite and non-negative.
+ * Throw `RUNTIME_BODY_LIMIT_INVALID` if `maxBytes` is not finite and non-negative.
  */
 export async function readBody(response: Response, options: ReadBodyOptions<"bytes">): Promise<Uint8Array<ArrayBuffer>>
 export async function readBody(response: Response, options: ReadBodyOptions<"text">): Promise<string>
 export async function readBody(response: Response, { maxBytes, as = "text" }: ReadBodyOptions<"text" | "bytes">): Promise<string | Uint8Array<ArrayBuffer>> {
   if (!Number.isFinite(maxBytes) || maxBytes < 0) {
-    throw new RangeError("maxBytes must be a finite, non-negative number.")
+    throw runtimeErrorDiagnostics.RUNTIME_BODY_LIMIT_INVALID({ limit: String(maxBytes) })
   }
   const tooLarge = () => runtimeErrorDiagnostics.RUNTIME_BODY_TOO_LARGE({ limit: String(maxBytes) })
   const { body, headers } = response

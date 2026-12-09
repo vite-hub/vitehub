@@ -45,7 +45,7 @@ describe("readBody", () => {
 
   it.each([NaN, Infinity, -1])("rejects an invalid maxBytes of %s", async (maxBytes) => {
     const response = new Response("hello")
-    await expect(readBody(response, { maxBytes })).rejects.toThrow(RangeError)
+    await expect(readBody(response, { maxBytes })).rejects.toMatchObject({ code: "RUNTIME_BODY_LIMIT_INVALID" })
     expect(response.bodyUsed).toBe(false)
   })
 

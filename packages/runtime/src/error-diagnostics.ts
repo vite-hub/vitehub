@@ -36,6 +36,7 @@ type RuntimeErrorCode =
   | "RUNTIME_R0016"
   | "RUNTIME_R0017"
   | "RUNTIME_R0018"
+  | "RUNTIME_BODY_LIMIT_INVALID"
   | "RUNTIME_BODY_TOO_LARGE"
   | "RUNTIME_CONSOLE_PATH_INVALID"
   | "RUNTIME_CONSOLE_PROJECT_URL_INVALID"
@@ -52,6 +53,10 @@ type RuntimeErrorCode =
   | "RUNTIME_SERIALIZED_RESPONSE_INVALID"
 
 const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
+  RUNTIME_BODY_LIMIT_INVALID: {
+    why: ({ limit }) => `\`readBody()\` got \`maxBytes: ${limit}\`, which is not a finite number of 0 or more.`,
+    fix: "Pass `maxBytes` as a finite number of 0 or more, such as `1_000_000` for 1 MB.",
+  },
   RUNTIME_BODY_TOO_LARGE: {
     why: ({ limit }) => `\`readBody()\` stopped reading because the response body is larger than ${limit} bytes.`,
     fix: "Skip the response, or tell the user that the file is too large. To accept larger bodies, raise `maxBytes` in the `readBody()` call, and keep it as small as the feature needs.",
