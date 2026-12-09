@@ -1,6 +1,6 @@
 ---
 title: Content CLI
-description: Use the Content CLI to infer fields from existing files, import drafts, and edit, rename, publish, or schedule documents from the terminal.
+description: List, read, edit, rename, delete, restore, publish, and schedule Content documents. Infer collection fields and import drafts from existing files.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square

@@ -15,6 +15,7 @@ import type { ContributionContext } from "@vite-hub/internal/contributions"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { ownModule } from "@vite-hub/internal/build/paths"
+import { typeModuleSpecifier } from "@vite-hub/internal/definition-catalog"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
@@ -316,10 +317,6 @@ export function toRuntimeModuleSpecifier(file: string): string {
   return pathToFileURL(file, { windows: /^[A-Z]:[\\/]/i.test(file) }).href
 }
 
-export function toTypeModuleSpecifier(file: string): string {
-  return file.replaceAll("\\", "/")
-}
-
 /** Inspects the named Collection export without running application code. The docs snippet check calls it. */
 export function inspectCollectionModule(file: string, source: string, exportName: string): { exported: boolean, routeEnabled: boolean } {
   return inspectCollectionSource(file, source, exportName)
@@ -358,7 +355,7 @@ async function writeCollectionArtifacts(
     "declare global {",
     "  interface ViteHubCollectionMap {",
     ...routedCollections.map(({ exportName, file, name }) =>
-      `    ${JSON.stringify(name)}: typeof import(${JSON.stringify(toTypeModuleSpecifier(file))})[${JSON.stringify(exportName)}]`),
+      `    ${JSON.stringify(name)}: typeof import(${JSON.stringify(typeModuleSpecifier(output, file))})[${JSON.stringify(exportName)}]`),
     "  }",
     "}",
     "",
@@ -399,7 +396,7 @@ async function writeSourceArtifacts(options: SourceGenerationOptions, sources: D
   await writeFileIfChanged(types, [
     "declare global {",
     "  interface ViteHubSourceMap {",
-    ...sources.map(({ file, name }) => `    ${JSON.stringify(name)}: typeof import(${JSON.stringify(toTypeModuleSpecifier(file))})["default"]`),
+    ...sources.map(({ file, name }) => `    ${JSON.stringify(name)}: typeof import(${JSON.stringify(typeModuleSpecifier(types, file))})["default"]`),
     "  }",
     "}",
     "",
