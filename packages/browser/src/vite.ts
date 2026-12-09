@@ -11,7 +11,7 @@ import {
   finalizeProviderDeploymentOutputs,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 import { cloneRecord } from "@vite-hub/internal/object"
@@ -188,12 +188,12 @@ function isBrowserDefinitionUpdate(file: string, projectRoot: string, serverDirs
   })
 }
 
-function renderBrowserRegistryTypes(definitions: ReturnType<typeof discoverBrowserDefinitions>) {
+function renderBrowserRegistryTypes(typesFile: string, definitions: ReturnType<typeof discoverBrowserDefinitions>) {
   return [
     "declare global {",
     "  interface ViteHubBrowserDefinitionModules {",
     ...definitions.map(definition =>
-      `    ${JSON.stringify(definition.name)}: typeof import(${JSON.stringify(definition.handler)})`
+      `    ${JSON.stringify(definition.name)}: typeof import(${JSON.stringify(typeModuleSpecifier(typesFile, definition.handler))})`
     ),
     "  }",
     "}",
@@ -270,10 +270,8 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
 
   async function refreshRegistryTypes(root: string) {
     const definitions = enabled ? discoverDefinitions(root) : []
-    await writeFileIfChanged(
-      resolve(projectRoot, ".vitehub", "types", "browser.d.ts"),
-      renderBrowserRegistryTypes(definitions),
-    )
+    const typesFile = resolve(projectRoot, ".vitehub", "types", "browser.d.ts")
+    await writeFileIfChanged(typesFile, renderBrowserRegistryTypes(typesFile, definitions))
   }
 
   const applyConfig = (config: { nitro?: unknown, root?: string }, command: string | undefined) => {

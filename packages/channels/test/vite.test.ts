@@ -141,9 +141,9 @@ describe("hubChannels", () => {
     expect(resolveId.handler(CHANNELS_REGISTRY_ID)).toBe(`\0${CHANNELS_REGISTRY_ID}`)
     expect(load.handler(`\0${CHANNELS_REGISTRY_ID}`)).toContain(JSON.stringify(definition))
     expect(plugin.api.getDefinitions()).toEqual([expect.objectContaining({ name: "alerts" })])
-    await expect(readFile(join(root, ".vitehub/types/channels.d.ts"), "utf8")).resolves.toContain(
-      `"alerts": typeof import(${JSON.stringify(definition)})`,
-    )
+    const types = await readFile(join(root, ".vitehub/types/channels.d.ts"), "utf8")
+    expect(types).toContain('"alerts": typeof import("../../server/channels/alerts.ts")')
+    expect(types).not.toContain(root)
   })
 
   it("lets useChannel() reach inline Agent Channels only when the Agent plugin is on", async () => {

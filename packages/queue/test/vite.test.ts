@@ -442,7 +442,7 @@ describe("hubQueue", () => {
 
   it.each([
     ["a dead letter queue that is not a Queue Definition", "export default defineQueue({ run: async () => undefined, deadLetter: 'missing' })", "QUEUE_DEAD_LETTER_INVALID"],
-    ["a dead letter queue from a variable", "const target = 'failed'\nexport default defineQueue({ run: async () => undefined, deadLetter: target })", "QUEUE_DEAD_LETTER_INVALID"],
+    ["a dead letter queue from a variable that is not a const", "let target = 'failed'\nexport default defineQueue({ run: async () => undefined, deadLetter: target })", "QUEUE_DEAD_LETTER_INVALID"],
     ["a batch timeout above 60 seconds", "export default defineQueue({ run: async () => undefined, maxBatchTimeout: '2m' })", "QUEUE_BATCH_TIMEOUT_INVALID"],
     ["a retry delay above 12 hours", "export default defineQueue({ run: async () => undefined, retries: { delay: '13h' } })", "QUEUE_RETRIES_DELAY_INVALID"],
   ])("fails the Cloudflare build for %s", async (_, source, code) => {
@@ -472,7 +472,7 @@ describe("hubQueue", () => {
   })
 
   it.each([
-    ["a variable", "const limit = 2\nexport default defineQueue({ run: async () => undefined, concurrency: limit })"],
+    ["a variable that is not a const", "let limit = 2\nexport default defineQueue({ run: async () => undefined, concurrency: limit })"],
     ["zero", "export default defineQueue({ run: async () => undefined, concurrency: 0 })"],
     ["a fraction", "export default defineQueue({ run: async () => undefined, concurrency: 1.5 })"],
     ["a call that is not the default export", "const queue = defineQueue({ run: async () => undefined, concurrency: 2 })\nexport default queue"],
@@ -498,12 +498,12 @@ describe("hubQueue", () => {
   })
 
   it.each([
-    ["a variable", "const size = 5\nexport default defineQueue({ run: async () => undefined, maxBatchSize: size })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
-    ["an options variable", "const options = { run: async () => undefined, maxBatchSize: 5 }\nexport default defineQueue(options)", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
-    ["a spread object", "const options = { maxBatchSize: 5 }\nexport default defineQueue({ run: async () => undefined, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
-    ["a spread after the option", "const options = { maxBatchSize: 20 }\nexport default defineQueue({ run: async () => undefined, maxBatchSize: 5, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a variable that is not a const", "let size = 5\nexport default defineQueue({ run: async () => undefined, maxBatchSize: size })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["an options call result", "const options = Object.freeze({ run: async () => undefined, maxBatchSize: 5 })\nexport default defineQueue(options)", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a spread of a call result", "const options = Object.freeze({ maxBatchSize: 5 })\nexport default defineQueue({ run: async () => undefined, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a spread after the option", "const options = { maxBatchSize: 200 }\nexport default defineQueue({ run: async () => undefined, maxBatchSize: 5, ...options })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
     ["a call that is not the default export", "const queue = defineQueue({ run: async () => undefined, maxBatchSize: 5 })\nexport default queue", "QUEUE_MAX_BATCH_SIZE_INVALID"],
-    ["a spread in a call that is not the default export", 'const options = { "maxBatchSize": 5 }\nconst queue = defineQueue({ run: async () => undefined, ...options })\nexport default queue', "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a spread in a call that is not the default export", 'const options = { "maxBatchSize": 5 }\nconst queue = defineQueue({ run: async () => undefined, ...options })\nexport default queue', "QUEUE_MAX_BATCH_SIZE_INVALID"],
     ["a computed key in a call that is not the default export", 'const key = "maxBatchSize"\nconst queue = defineQueue({ run: async () => undefined, [key]: 5 })\nexport default queue', "QUEUE_BUILD_OPTIONS_UNREADABLE"],
     ["a value above 100", "export default defineQueue({ run: async () => undefined, maxBatchSize: 200 })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
   ])("fails the Cloudflare build when it cannot read maxBatchSize from %s", async (_, source, code) => {
@@ -555,16 +555,74 @@ describe("hubQueue", () => {
     ]))
   })
 
+  it("reads retries from shared constants, imports, and spreads", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-shared-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "lib"), { recursive: true })
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "lib", "retries.ts"), "export const RETRY_LIMIT = 9\nexport const retries = { limit: RETRY_LIMIT, delay: '5s', backoff: 'exponential' } as const\n")
+    await writeFile(join(root, "server", "lib", "index.ts"), "export { retries as sharedRetries } from './retries.ts'\n")
+    await writeFile(join(root, "server", "queues", "imported.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { retries } from '../lib/retries.ts'\nexport default defineQueue({ run: async () => undefined, retries })\n")
+    await writeFile(join(root, "server", "queues", "reexport.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { sharedRetries } from '../lib/index.js'\nexport default defineQueue({ run: async () => undefined, retries: sharedRetries })\n")
+    await writeFile(join(root, "server", "queues", "spread.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { retries } from '../lib/retries'\nexport default defineQueue({ run: async () => undefined, retries: { ...retries, limit: 3 } })\n")
+    await writeFile(join(root, "server", "queues", "local.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { RETRY_LIMIT } from '../lib/retries.ts'\nconst options = { concurrency: 2, retries: { limit: RETRY_LIMIT } }\nexport default defineQueue({ run: async () => undefined, ...options })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      { max_retries: 9, queue: "queue--696d706f72746564", retry_delay: 5 },
+      { max_retries: 9, queue: "queue--72656578706f7274", retry_delay: 5 },
+      { max_retries: 3, queue: "queue--737072656164", retry_delay: 5 },
+      { max_concurrency: 1, max_retries: 9, queue: "queue--6c6f63616c" },
+    ]))
+  })
+
+  it("reads a shared constant that two spreads use more than once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-repeated-spread-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "repeat.ts"), "import { defineQueue } from 'vite-hub/queue'\nconst shared = { limit: 6 }\nconst defaults = { ...shared }\nexport default defineQueue({ run: async () => undefined, retries: { ...defaults, ...shared, ...shared } })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      expect.objectContaining({ max_retries: 6 }),
+    ]))
+  })
+
+  it("fails the build when two files match an extensionless import of retries", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-ambiguous-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "lib"), { recursive: true })
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "lib", "retries.js"), "export const retries = { limit: 9 }\n")
+    await writeFile(join(root, "server", "lib", "retries.mjs"), "export const retries = { limit: 2 }\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { retries } from '../lib/retries'\nexport default defineQueue({ run: async () => undefined, retries })\n")
+
+    const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config({ nitro: { preset: "cloudflare_module" }, root })).rejects.toMatchObject({ code: "QUEUE_RETRIES_LIMIT_INVALID" })
+  })
+
   it.each([
-    ["a variable", "const retries = { limit: 5 }\nexport default defineQueue({ run: async () => undefined, retries })"],
-    ["a spread", "const retry = { limit: 5 }\nexport default defineQueue({ run: async () => undefined, retries: { ...retry } })"],
-    ["a limit variable", "const limit = 5\nexport default defineQueue({ run: async () => undefined, retries: { limit } })"],
+    ["a constant object with a property assigned later", "const retries = { limit: 1 }\nretries.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a constant object changed through an alias", "const retries = { limit: 1 }\nconst alias = retries\nalias.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["an imported constant object with a property assigned later", "import { shared as retries } from '../retries.ts'\nretries.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a circular re-export", "import { cycle } from '../retries.ts'\nexport default defineQueue({ run: async () => undefined, retries: cycle })"],
+    ["a circular spread", "const retries = { ...retries }\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a constant object changed by Object.assign", "const retries = { limit: 1 }\nObject.assign(retries, { limit: 9 })\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a spread of a constant object with a property assigned later", "const shared = { limit: 1 }\nshared.limit = 9\nexport default defineQueue({ run: async () => undefined, retries: { ...shared } })"],
+    ["a call result", "const retries = Object.freeze({ limit: 5 })\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a spread of a call result", "const retry = Object.freeze({ limit: 5 })\nexport default defineQueue({ run: async () => undefined, retries: { ...retry } })"],
+    ["a limit variable that is not a const", "let limit = 5\nexport default defineQueue({ run: async () => undefined, retries: { limit } })"],
+    ["a limit from a package", "import { limit } from 'some-package'\nexport default defineQueue({ run: async () => undefined, retries: { limit } })"],
+    ["a shared constant above 100", "const retries = { limit: 101 }\nexport default defineQueue({ run: async () => undefined, retries })"],
     ["a call that is not the default export", "const queue = defineQueue({ run: async () => undefined, retries: { limit: 5 } })\nexport default queue"],
     ["a limit above 100", "export default defineQueue({ run: async () => undefined, retries: { limit: 101 } })"],
   ])("fails the Cloudflare build when it cannot read retries.limit from %s", async (_, source) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "retries.ts"), "export const shared = { limit: 1 }\nexport { cycle } from './retries.ts'\n")
     await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
 
     const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
@@ -1105,7 +1163,7 @@ describe("hubQueue", () => {
   it("fails the Vercel build when it cannot read concurrency", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-concurrency-"))
     roots.push(root)
-    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nconst limit = 2\nexport default defineQueue({ concurrency: limit, run: async () => undefined })\n")
+    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nlet limit = 2\nexport default defineQueue({ concurrency: limit, run: async () => undefined })\n")
     const config = hubQueue({ driver: "vercel" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
     await expect(config({ nitro: { preset: "vercel" }, root })).rejects.toMatchObject({ code: "QUEUE_CONCURRENCY_INVALID" })
   })
