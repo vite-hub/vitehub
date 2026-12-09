@@ -25,6 +25,7 @@ export type ConsoleSchemaFieldKind =
   | "integer"
   | "json"
   | "list"
+  | "markdown"
   | "number"
   | "object"
   | "string"
@@ -50,6 +51,8 @@ export interface ConsoleSchemaField {
   name: string
   required: boolean
   schema: Record<string, unknown>
+  /** A field with a narrow one-line control, such as a date, a number, a short string or an enum select, that can share a row with the next short field. A segmented enum needs the full row. */
+  short?: boolean
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -123,6 +126,7 @@ export function consoleHexColor(value: unknown): string | undefined {
 function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (record(schema["x-vitehub-blob"])) return "blob"
   if (schema["x-vitehub-color"] === true) return "color"
+  if (schema["x-vitehub-markdown"] === true) return "markdown"
   if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(value => String(value) === value || Number.isFinite(value))) return "enum"
   const types = schemaTypes(schema).filter(type => type !== "null")
   const type = types.length === 1 ? types[0] : undefined
@@ -145,6 +149,8 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   if (type === "object" && record(schema.properties)) return "object"
   return "json"
 }
+
+const shortKinds = new Set<ConsoleSchemaFieldKind>(["boolean", "color", "date", "date-time", "enum", "integer", "number", "string"])
 
 function describeField(name: string, value: unknown, required: boolean, label?: string): ConsoleSchemaField {
   const property = nonNullSchema(record(value) ?? {})
@@ -171,6 +177,7 @@ function describeField(name: string, value: unknown, required: boolean, label?: 
     if (src && text("alt")) field.image = { alt: "alt", src: src.name }
   }
   if (kind === "list") field.item = describeField(name, property.items, true, "Item")
+  if (shortKinds.has(kind) && (kind !== "enum" || consoleEnumControl(field) === "select")) field.short = true
   return field
 }
 
@@ -181,6 +188,17 @@ export function describeConsoleSchemaFields(schema: Record<string, unknown>): Co
   return Object.entries(properties).map(([name, value]) => describeField(name, value, required.has(name)))
 }
 
+/** The names of the fields that share a row: each two short fields that follow each other, in field order. Other fields take the full row. */
+export function consolePairedFields(fields: readonly ConsoleSchemaField[]): Set<string> {
+  const paired = new Set<string>()
+  for (let index = 0; index < fields.length - 1; index++) {
+    if (!fields[index]!.short || !fields[index + 1]!.short) continue
+    paired.add(fields[index]!.name).add(fields[index + 1]!.name)
+    index++
+  }
+  return paired
+}
+
 /** The value of a new list item: the defaults of an object, or an empty value of the item's kind. */
 export function consoleSchemaItemValue(item: ConsoleSchemaField): unknown {
   if (item.schema.default !== undefined) return JSON.parse(JSON.stringify(item.schema.default))
@@ -189,7 +207,7 @@ export function consoleSchemaItemValue(item: ConsoleSchemaField): unknown {
   if (item.kind === "boolean") return false
   if (item.kind === "enum") return item.enum?.[0]
   if (item.kind === "number" || item.kind === "integer") return item.minimum ?? 0
-  if (item.kind === "string" || item.kind === "text" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
+  if (item.kind === "string" || item.kind === "text" || item.kind === "markdown" || item.kind === "color" || item.kind === "date" || item.kind === "date-time") return ""
   return undefined
 }
 

@@ -21,6 +21,7 @@ defineOptions({ name: "ConsoleSchemaField" });
 
 // Date fields carry the date, time and calendar parts. They load when a form has one.
 const ConsoleSchemaDateInput = defineAsyncComponent(() => import("./console-schema-date-input.vue"));
+const ConsoleMarkdownEditor = defineAsyncComponent(() => import("./console-markdown-editor.vue"));
 
 const props = defineProps<{
   depth?: number;
@@ -63,6 +64,7 @@ const icons: Record<ConsoleSchemaFieldKind, string> = {
   integer: "i-lucide-hash",
   json: "i-lucide-braces",
   list: "i-lucide-list",
+  markdown: "i-lucide-pilcrow",
   number: "i-lucide-hash",
   object: "i-lucide-list-tree",
   string: "i-lucide-type",
@@ -350,6 +352,7 @@ function updateChild(name: string, value: unknown): void {
     :depth="level"
     :error="error"
     :missing="missing && !error"
+    :wide="field.kind === 'markdown'"
     @focusout="validate"
   >
     <ConsoleInput
@@ -389,6 +392,14 @@ function updateChild(name: string, value: unknown): void {
         :aria-describedby="error ? `${inputId}-error` : undefined"
       />
     </div>
+    <ConsoleMarkdownEditor
+      v-else-if="field.kind === 'markdown'"
+      v-model="text"
+      active
+      :field="inputId"
+      :label="field.label"
+      :disabled
+    />
     <ConsoleTextarea
       v-else-if="field.kind === 'text'"
       :id="inputId"
@@ -458,6 +469,7 @@ function updateChild(name: string, value: unknown): void {
       :id="inputId"
       v-model="enumValue"
       class="w-full max-w-64"
+      content-class="console-schema-enum-options"
       variant="ghost"
       :items="enumItems"
       :invalid="Boolean(error)"

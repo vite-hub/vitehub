@@ -21,6 +21,7 @@ import {
   consoleFieldIssueMessage,
   consoleItemTitle,
   consoleFieldLabel,
+  consolePairedFields,
   consoleFieldValueIssue,
   consoleHexColor,
   consoleSchemaDefaults,
@@ -275,6 +276,47 @@ describe("Console schema form model", () => {
   it("keeps custom color validation messages with different constraints", () => {
     const message = "Expected a hex color with an alpha channel."
     expect(consoleFieldIssueMessage("Accent", message)).toBe(message)
+  })
+
+  it("shows a markdown() field as a full-width Markdown editor", () => {
+    const [hours, notes] = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        hours: { type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true },
+        notes: { anyOf: [{ type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true }, { type: "null" }] },
+      },
+      required: ["hours"],
+    })
+    expect([hours?.kind, notes?.kind]).toEqual(["markdown", "markdown"])
+    expect(consoleFieldValueIssue(hours!, "**Open** daily\n")).toBeUndefined()
+    expect(consoleFieldValueIssue(hours!, "")).toBe("Hours is required.")
+    expect(consoleFieldValueIssue(notes!, "")).toBeUndefined()
+    expect(consoleSchemaItemValue(hours!)).toBe("")
+  })
+
+  it("pairs short fields that follow each other and keeps other fields full width", () => {
+    const fields = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        date: { type: "string", format: "date" },
+        category: { type: "string", enum: ["guide", "release"] },
+        status: { type: "string", enum: ["draft", "live"], default: "draft" },
+        summary: { type: "string", maxLength: 500 },
+        price: { type: "number" },
+        stock: { type: "integer" },
+        featured: { type: "boolean" },
+        accent: { type: "string", "x-vitehub-color": true },
+        publishedAt: { type: "string", format: "date-time" },
+        author: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        hours: { type: "string", "x-vitehub-markdown": true },
+        sku: { type: "string" },
+      },
+    })
+    expect(fields.filter(field => field.short).map(field => field.name))
+      .toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt", "author", "sku"])
+    expect([...consolePairedFields(fields)]).toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt", "author"])
+    expect([...consolePairedFields(fields.filter(field => field.name !== "date"))]).toEqual(["price", "stock", "featured", "accent", "publishedAt", "author"])
   })
 
   it("keeps acronyms in field labels", () => {

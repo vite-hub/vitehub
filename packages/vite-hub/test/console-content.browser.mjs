@@ -223,6 +223,27 @@ test("Content hydrates Rich without changing stored Markdown", { timeout: 120_00
   }
 });
 
+test("The link input names internal paths and saves one", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.locator(".tiptap").waitFor();
+    await page.locator(".tiptap p").first().click({ clickCount: 3 });
+    await page.getByRole("button", { name: "Link", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Link URL", exact: true });
+    assert.equal(await input.getAttribute("placeholder"), "Paste a link, or /about");
+    await input.fill("/about");
+    await page.getByRole("button", { name: "Apply link", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.tiptap a[href="/about"]'));
+    await page.waitForFunction(() => document.body.innerText.includes("Changed"));
+    assert.match(controls.saves.at(-1).body, /\]\(\/about\)/);
+  } finally {
+    await browser.close();
+  }
+});
+
 test(
   "Sidebar counts follow local publishing and a document restored by another tab",
   { timeout: 120_000 },
@@ -737,6 +758,193 @@ test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 
     assert.equal(await page.locator("#field-accent-error").count(), 0);
     assert.equal((await savedData(controls, (data) => data.accent === "#ff6600")).accent, "#ff6600");
     assert.equal(await swatch.getAttribute("data-empty"), null);
+  } finally {
+    await browser.close();
+  }
+});
+
+async function withMarkdownSettings(data, check) {
+  const browser = await chromium.launch({ headless: true });
+  const settings = {
+    name: "settings",
+    label: "Settings",
+    kind: "singleton",
+    document: "settings",
+    format: "json",
+    path: "content/settings.json",
+    titleField: "title",
+    access: { read: true, write: true, publish: true },
+    schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", minLength: 1 },
+        hours: { type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true },
+      },
+      required: ["title"],
+    },
+  };
+  collections.push(settings);
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    controls.documents.push({
+      id: "settings",
+      collection: "settings",
+      path: "content/settings.json",
+      data: { title: "Cafe", ...data },
+      body: "",
+      digest: "digest-settings",
+      revision: "revision-1",
+      state: "published",
+      updatedAt: "2026-10-28T10:00:00.000Z",
+    });
+    await page.goto(`${origin}/_vitehub/content/settings`);
+    await check(page, controls);
+  } finally {
+    collections.splice(collections.indexOf(settings), 1);
+    await browser.close();
+  }
+}
+
+test("A Markdown field on a JSON singleton saves the formatted text and reloads it unchanged", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({}, async (page, controls) => {
+    const hours = page.getByRole("textbox", { name: "Hours", exact: true });
+    await hours.waitFor();
+    const row = await page.locator("[data-vitehub-field='field-hours']").evaluate((element) => ({
+      label: element.querySelector("label").getBoundingClientRect(),
+      editor: element.querySelector(".vitehub-markdown-editor").getBoundingClientRect(),
+      form: element.parentElement.getBoundingClientRect(),
+    }));
+    assert.ok(row.editor.top >= row.label.bottom, "the label sits above the editor");
+    assert.ok(row.editor.width >= row.form.width - 1, `the editor takes the full row: ${row.editor.width}px of ${row.form.width}px`);
+
+    await hours.click();
+    await page.keyboard.type("Open daily");
+    await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Control+B");
+    await page.keyboard.press("End");
+    const saved = (await savedData(controls, (data) => data.hours?.includes("**"))).hours;
+    assert.equal(saved, "**Open daily**\n");
+    assert.equal(controls.documents.at(-1).data.hours, saved);
+    const count = controls.saves.length;
+
+    await page.reload();
+    await hours.waitFor();
+    await page.locator("[data-vitehub-field='field-hours'] strong").waitFor();
+    assert.equal(await hours.innerText(), "Open daily");
+    await page.waitForTimeout(1500);
+    assert.equal(controls.saves.length, count, "opening the field does not rewrite the stored Markdown");
+  });
+});
+
+test("A Markdown field can edit source the rich editor cannot preserve", { timeout: 120_000 }, async () => {
+  const original = "* Main hours\n\n+ Holiday hours\n";
+  await withMarkdownSettings({ hours: original }, async (page, controls) => {
+    const hours = page.locator("textarea#field-hours");
+    await hours.waitFor();
+    assert.equal(await hours.inputValue(), original);
+    assert.equal(controls.saves.length, 0);
+
+    const edited = original.replace("Holiday hours", "Holiday hours vary");
+    await hours.fill(edited);
+    assert.equal((await savedData(controls, (data) => data.hours === edited)).hours, edited);
+    await page.reload();
+    assert.equal(await hours.inputValue(), edited);
+  });
+});
+
+test("A Markdown field commits before a save shortcut or route leave", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({ hours: "Open\n" }, async (page, controls) => {
+    const hours = page.getByRole("textbox", { name: "Hours", exact: true }).and(page.locator("[contenteditable='true']"));
+    await hours.click();
+    await page.keyboard.press("End");
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 10_000));
+
+    await page.keyboard.insertText(" daily");
+    await page.keyboard.press("Control+s");
+    assert.equal((await savedData(controls, (data) => data.hours === "Open daily\n")).hours, "Open daily\n");
+
+    await hours.press("End");
+    await page.keyboard.insertText(" until noon");
+    assert.ok(await page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      return !window.dispatchEvent(event);
+    }));
+    await page.getByRole("link", { name: /^English/ }).evaluate((link) => link.click());
+    await page.waitForURL(/\/content\/en$/);
+    assert.equal(controls.saves.at(-1)?.data.hours, "Open daily until noon\n");
+  });
+});
+
+test("Short fields that follow each other share a row when the form is wide", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const shipping = ["Shipping to continental United States", "Shipping to continental United Kingdom"];
+  const fields = {
+    properties: {
+      date: { type: "string", format: "date" },
+      summary: { type: "string", maxLength: 500 },
+      featured: { type: "boolean" },
+      accent: { type: "string", "x-vitehub-color": true },
+      publishedAt: { type: "string", format: "date-time" },
+      category: { type: "string", enum: ["guide", "release", ...shipping] },
+      stage: { type: "string", enum: ["draft", "in-review", "archived"], default: "draft" },
+      price: { type: "number" },
+    },
+    data: {
+      date: "2026-07-01",
+      summary: "Warm days and afternoon rain.",
+      accent: "#1e90ff",
+      publishedAt: "2026-07-01T09:30:00.000Z",
+      category: shipping[0],
+      stage: "in-review",
+      price: 12,
+    },
+  };
+  const names = ["description", "date", "summary", "featured", "accent", "publishedAt", "category", "stage", "price"];
+  const pairs = [["description", "date"], ["featured", "accent"], ["publishedAt", "category"]];
+  try {
+    for (const width of [1280, 1024, 390]) {
+      const { page } = await openSchemaFields(browser, { ...fields, width });
+      const layout = await page.locator("[role='group'][aria-label='Properties']").evaluate((form, names) => ({
+        form: form.getBoundingClientRect().width,
+        order: [...form.querySelectorAll("[data-vitehub-field]")].map((row) => row.dataset.vitehubField),
+        rows: Object.fromEntries(names.map((name) => {
+          const row = form.querySelector(`[data-vitehub-field='field-${name}']`);
+          const box = row.getBoundingClientRect();
+          const right = Math.max(...[...row.querySelectorAll("*")].map((child) => child.getBoundingClientRect()).filter((child) => child.width).map((child) => child.right));
+          return [name, { left: box.left, overflow: right - box.right, top: box.top, width: box.width }];
+        })),
+      }), names);
+      const { form, rows } = layout;
+      assert.deepEqual(layout.order, names.map((name) => `field-${name}`), "the rows follow the field order");
+      for (const name of names) assert.ok(rows[name].overflow <= 0.5, `${name} at ${width}px overflows its row by ${rows[name].overflow}px`);
+      const full = (name) => assert.ok(rows[name].width >= form - 1, `${name} at ${width}px is ${rows[name].width}px of ${form}px`);
+      for (const name of ["summary", "stage", "price"]) full(name);
+      if (width === 1280) assert.ok(form >= 672, `the form is ${form}px at 1280px`);
+      if (form >= 672) {
+        for (const [first, second] of pairs) {
+          assert.equal(rows[second].top, rows[first].top, `${first} and ${second} share a row at ${width}px`);
+          assert.ok(rows[second].left >= rows[first].left + rows[first].width, `${second} sits after ${first}`);
+        }
+        await page.locator("#field-description").focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await page.evaluate(() => document.activeElement.closest("[data-vitehub-field]")?.dataset.vitehubField), "field-date");
+        const category = page.locator("#field-category");
+        await category.click();
+        for (const name of shipping) {
+          const label = page.getByRole("option", { name, exact: true }).locator("[data-console='select-item-label']");
+          assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth), `${name} fits in the open menu`);
+        }
+        await page.getByRole("option", { name: shipping[1], exact: true }).click();
+        assert.match(await category.innerText(), /United Kingdom/);
+      } else {
+        for (const name of names) full(name);
+        assert.ok(rows.date.top > rows.description.top, `the fields stack in one column at ${width}px`);
+      }
+      await page.close();
+    }
   } finally {
     await browser.close();
   }
