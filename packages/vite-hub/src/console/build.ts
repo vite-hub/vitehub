@@ -52,6 +52,7 @@ export function withConsoleDocumentEditorSections(sections: readonly ConsoleSect
  * cannot, as the CLI does. A contribution that still fails to load is skipped here and checked again when the app starts.
  */
 export async function assertUniqueOperationNames(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<void> {
+  if (!contributions.length) return
   const { loadConsoleOperations } = await import("./operation-modules.ts")
   const loaded = await loadOperationContributions(contributions, resolution)
   createOperationRegistry([

@@ -28,7 +28,8 @@ it("runs a Postgres app's test on an in-memory PGlite, also when the Definition 
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"))), CI: "1", DATABASE_URL: "postgres://vitehub:unused@127.0.0.1:9/unreachable", NO_COLOR: "1" },
   })
   expect(stdout).toContain("runs Postgres SQL on an in-memory PGlite, not on the configured server")
-  expect(stdout).toContain("Tests  2 passed (2)")
+  expect(stdout).toContain("reads Postgres int8 as a string, as the production drivers do")
+  expect(stdout).toContain("Tests  3 passed (3)")
 }, 120_000)
 
 it("runs an app's route test with node --test and leaves the dev server's Workflow registry alone", async () => {

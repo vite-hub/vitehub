@@ -114,7 +114,7 @@ function normalizeDriverResult(
   const counts = {
     limit,
     ...(remaining === undefined ? {} : { remaining }),
-    ...(resetAt === undefined ? {} : { resetAt }),
+    ...(resetAt === undefined ? {} : { resetAt: new Date(resetAt) }),
     ...(retryAfter === undefined ? {} : { retryAfter }),
     ...(used === undefined ? {} : { used }),
     windowMs,
@@ -157,7 +157,7 @@ function normalizePeekResult(result: unknown, policy: ResolvedRateLimitPolicy): 
   return {
     limit: policy.limit,
     remaining: normalizeOptionalInteger(result.remaining, "remaining") ?? Math.max(0, policy.limit - result.used),
-    ...(resetAt === undefined ? {} : { resetAt }),
+    ...(resetAt === undefined ? {} : { resetAt: new Date(resetAt) }),
     used: result.used,
     windowMs: policy.windowMs,
   }

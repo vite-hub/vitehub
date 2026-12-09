@@ -87,13 +87,13 @@ mkdir -m 700 console-data-backup &&
 docker compose cp console:/data/. ./console-data-backup
 ```
 
-Check that the dropped fields are not needed before you continue. The opt-in allows **all** pending migrations to remove data, so review any other pending migrations first. Add `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1` to `.env`, then run:
+Check that the dropped fields are not needed before you continue. Add `VITEHUB_DATABASE_ALLOW_DATA_LOSS=20261204100915_drop_admin_plugin_columns` to `.env` to approve only this migration. If the image predates named approvals, use `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1` instead. That setting approves **all** pending migrations, so review them all first. Then run:
 
 ```sh
 docker compose up -d --no-build --wait --wait-timeout 120 console
 ```
 
-When the Console is healthy, remove `VITEHUB_DATABASE_ALLOW_DATA_LOSS` from `.env` and recreate the container to turn the safety check back on:
+When the Console is healthy, remove `VITEHUB_DATABASE_ALLOW_DATA_LOSS` from `.env` and recreate the container to clear the approval:
 
 ```sh
 docker compose up -d --no-build --force-recreate --wait --wait-timeout 120 console

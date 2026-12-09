@@ -820,7 +820,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
       return true
     }
     const counterKey = `${policy.name}:${input.key}`
-    const target = { key: input.key, name: policy.name, provider: "memory" }
+    const target = { driver: "memory", key: input.key, name: policy.name }
     if (input.action === "reset") {
       rateLimitUsed.delete(counterKey)
       json(response, { ...target, scope: "process", status: "reset" })
@@ -833,7 +833,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     }
     const limit = Number(policy.fields.find(field => field.label === "Limit")?.value)
     const window = policy.fields.find(field => field.label === "Window")?.value
-    json(response, { ...target, counters: [{ limit, remaining: Math.max(limit - used, 0), resetAt: Date.now() + 45_000, used, window, windowMs: 60_000 }], scope: "process", status: "known" })
+    json(response, { ...target, counters: [{ limit, remaining: Math.max(limit - used, 0), resetAt: new Date(Date.now() + 45_000), used, window, windowMs: 60_000 }], scope: "process", status: "known" })
     return true
   }
 

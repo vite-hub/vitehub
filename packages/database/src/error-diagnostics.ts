@@ -124,6 +124,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/database/diagnostics",
   codes: {
     // Runtime errors. A Drizzle query rejects with them, because Drizzle owns the query API.
+    DATABASE_AFTER_COMMIT_NO_TRANSACTION: {
+      why: "`afterCommit()` got a value that is not the `tx` of a ViteHub `db.transaction()` callback, so it cannot know when the data commits.",
+      fix: "Call `afterCommit(tx, hook)` inside `db.transaction(async (tx) => ...)` of a ViteHub Database, with that `tx`. On Cloudflare D1, which has no interactive transaction, put the work in one `db.batch([...])`.",
+    },
+    DATABASE_AFTER_COMMIT_WRONG_DATABASE: {
+      why: "The transaction belongs to a different Database than the outbox. ViteHub saved nothing.",
+      fix: "Pass a transaction from the Database that owns this outbox.",
+    },
     DATABASE_CHUNK_INVALID_COUNT: {
       why: ({ min, name, value }: { min: number, name: string, value: number }) => `chunkParameters() needs \`${name}\` to be an integer of ${min} or more, not ${value}.`,
       fix: "Pass whole numbers to `chunkParameters(values, { per, reserved, limit })`: `per` and `limit` of 1 or more, and `reserved` of 0 or more.",
@@ -153,8 +161,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
     DATABASE_TRANSACTION_ENDED: {
-      why: "The `db.transaction()` callback has already ended, so `tx.$query()` cannot run on its transaction.",
-      fix: "Await every `tx.$query()` inside the `db.transaction()` callback, and do not keep `tx` after it.",
+      why: "The `db.transaction()` callback has already ended, so `tx` cannot add work to its transaction.",
+      fix: "Await every `tx.$query()`, `afterCommit(tx, ...)`, and transactional send inside the `db.transaction()` callback, and do not keep `tx` after it.",
     },
     DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
       why: "The driver client of this database or transaction has no `query` or `unsafe` function, so `db.$query()` and `tx.$query()` cannot run on it.",
@@ -268,7 +276,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_MIGRATION_DATA_LOSS: {
       why: ({ database, statements }: { database: string, statements: readonly string[] }) => `Pending migrations of the database "${database}" lose data:${fileList(statements)}`,
-      fix: "Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`, or set `database.migrateOnStart: { allowDataLoss: true }` for the next build. To accept it for one start of a built server, such as a container, set `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1`.",
+      fix: "Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`. At startup, list the reviewed migration folder names in `migrateOnStart.allowDataLoss`, or set `VITEHUB_DATABASE_ALLOW_DATA_LOSS` to a comma-separated list for one start. Use `databaseName:folderName` when Databases share a folder name. To allow every migration, set `allowDataLoss: true` or `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1`.",
     },
     DATABASE_MIGRATION_FAILED: {
       why: ({ database, kept, migration, problem }: { database: string, kept?: readonly string[], migration: string, needsMarker?: boolean, problem: string }) => `The migration "${migration}" of the database "${database}" failed: ${problem} ${kept
