@@ -7,6 +7,7 @@ import type { AgentPresetOptions, AgentPresetConfig, ConfiguredAgentDefinition }
 import { colocatedAgentSkillsSymbol, type ColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"
 import { baseAgentCapabilitiesResolver } from "../capability-runtime.ts"
 import type { WorkspaceAgentDefinition, WorkspaceAgentOptions } from "../workspace-agent.ts"
+import type { AgentChannelFromAdapter } from "../types/chat.ts"
 import type {
   AgentCapabilityDefinition,
   AgentCapabilityTypeContract,
@@ -314,8 +315,8 @@ type DeclaredChannelInputs<TChannels> = { [K in keyof TChannels as K extends str
 type DeclaredAgentChannel<TInput> = [TInput] extends [never]
   ? AgentChannelDefinition
   : TInput extends (...args: never[]) => infer TChannel
-    ? TChannel
-    : TInput extends { kind: string } | undefined ? TInput : AgentChannelDefinition
+    ? AgentChannelFromAdapter<TChannel>
+    : TInput extends { kind: string } | undefined ? AgentChannelFromAdapter<TInput> : AgentChannelDefinition
 
 type KnownChannelKeys<TChannels> = TChannels extends object ? keyof DeclaredChannelInputs<TChannels> : never
 

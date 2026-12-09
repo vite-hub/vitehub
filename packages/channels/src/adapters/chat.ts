@@ -241,7 +241,7 @@ function connectorHash(value: string): string {
   return createHash("sha256").update(value).digest("hex")
 }
 
-type ConnectorKV = Pick<import("@vite-hub/kv").KVStorage, "delete" | "get" | "set">
+type ConnectorKV = Awaited<ReturnType<typeof importOptionalKV>>["kv"]
 
 async function connectorKV(name: string): Promise<ConnectorKV> {
   const { kv } = await importOptionalKV(chatPackageMissing(`Sending with ${name}()`, "@vite-hub/kv"))

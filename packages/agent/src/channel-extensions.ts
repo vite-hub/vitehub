@@ -3,7 +3,6 @@ import type { ForgeChannelKind, GmailMessage } from "@vite-hub/channels/adapters
 import type { WorkspaceName } from "@vite-hub/workspace"
 
 import type { AgentChannelOptions } from "./channels/channel-adapter.ts"
-import type { GmailChannel } from "./channels/gmail.ts"
 import type { ForgeAgentChannelOptions, ForgejoAgentChannelOptions, GitHubAgentChannelOptions } from "./channels/github-options.ts"
 
 import type {
@@ -87,10 +86,6 @@ declare module "@vite-hub/channels/adapters" {
     dryRun?: boolean
     instructions?: string
     prompt?: (message: GmailMessage) => string
-  }
-
-  interface GmailAdapterDefinitions {
-    definition: Pick<GmailChannel, "kind" | "message">
   }
 
   interface ChatAdapterDefinitions<TKind extends string, TData, TMethods> {

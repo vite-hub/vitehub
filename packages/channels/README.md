@@ -144,6 +144,8 @@ export default defineChannel({
 
 Generated Agent code reads `createWebhookRequest`, `installChannelKV` and `installChannelServerEnv` from `@vite-hub/channels/server/internal`, and `webhookQueueShutdown` from `@vite-hub/channels/server`. `@vite-hub/agent` does not export them.
 
+The webhook inbox now reports an invalid acknowledgement timeout as `CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID` instead of `AGENT_R0776`. Agent still reports `AGENT_R0776` for invalid webhook delivery options such as `debounce` or `concurrencyTtlMs`; keep existing error checks for those options.
+
 ## Receive events from server code
 
 `useChannel(name).receive(event)` gives a Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that pulls notifications. The adapter's `receive(raw)` reads the raw event into `{ name, id, data }`, or returns `undefined` to skip it. An adapter without `receive()` takes `{ name, id, data }` as is.
@@ -175,7 +177,7 @@ The Channel runs the `on` handler once per event ID. The IDs live with the send 
 
 ## Post to Bluesky and read mentions
 
-`gmail()` from `@vite-hub/channels/adapters` reads one mailbox. Channels owns the adapter: it checks the options and the `labels`, reads Server Env `gmail`, and holds the Gmail API client, the Google OAuth client, the Pub/Sub push check, and the label sync of `vitehub channels sync`. Bad options throw `CHANNEL_GMAIL_OPTIONS_INVALID`, and Gmail API failures throw `CHANNEL_GMAIL_*` codes. `gmail()` does not send, so `channelCapabilities.send` is `false`; send email with `vite-hub/email`. With `vite-hub/agent` installed, it also takes the Agent options `capabilities`, `driver`, `dryRun`, `instructions` and `prompt` through the empty interfaces `GmailAdapterExtensionOptions` and `GmailAdapterDefinitions`, and an Agent that lists the Channel starts one Invocation per new Inbox message.
+`gmail()` from `@vite-hub/channels/adapters` reads one mailbox. Channels owns the adapter: it checks the options and the `labels`, reads Server Env `gmail`, and holds the Gmail API client, the Google OAuth client, the Pub/Sub push check, and the label sync of `vitehub channels sync`. Bad options throw `CHANNEL_GMAIL_OPTIONS_INVALID`, and Gmail API failures throw `CHANNEL_GMAIL_*` codes. `gmail()` does not send, so `channelCapabilities.send` is `false`; send email with `vite-hub/email`. Agent adds `capabilities`, `driver`, `dryRun`, `instructions` and `prompt` to `GmailAdapterExtensionOptions`. An Agent that lists the adapter adds history, triggers, and message methods and starts one Invocation per new Inbox message.
 
 `bluesky({ connection })` from `@vite-hub/channels/adapters` posts and reads mentions through a Connection with the `bluesky()` provider of `@vite-hub/connections`. Install both packages.
 
