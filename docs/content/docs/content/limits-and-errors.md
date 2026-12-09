@@ -32,6 +32,7 @@ icon: i-lucide-circle-alert
 - Content owns its Workspace's `draft`, `published`, and `schedules` refs. Other writers can commit to them, and the validation hook checks their files, but `revisions()` credits only commits made through Content.
 - Only the draft accepts fields that fail validation. `status()` reads each draft file once per digest to count issues.
 - Validation starts when `server/content.ts` loads, so an earlier writer, for example in a fresh server instance, is not checked. `publish()` validates every file, so invalid files never reach `published`.
+- A file on `published` can stop validating when `fields` change, or when a Git commit writes it. `published` reads leave it out. [`vitehub content check`](/docs/content/cli#check) lists each one as an error, and a `reference()` value with no target as a warning. The check reads every document of every collection into memory.
 - `list()` reads a revision's documents into memory. Content caches parsed documents by digest, and up to 32 MB of file text per runtime, so later revisions reread only changed files. Keep collections small enough for memory.
 - Each read checks the `published` head with one Database query, so it sees publishes from other instances.
 - `updatedAt` walks the ref back once per revision per runtime, with one Database query per 100 revisions plus one per outside commit. It stops at a cached answer, and reports `null` past 5,000 revisions.

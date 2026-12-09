@@ -1,6 +1,7 @@
 import { toResponse } from "@vite-hub/runtime/internal/response"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ok, settledClient } from "./result.ts"
+import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import {
   defineBrowser,
@@ -8,6 +9,7 @@ import {
   useBrowser,
 } from "../src/runtime.ts"
 import { loadCloudflarePlaywright as unconfiguredCloudflarePlaywright } from "../src/internal/runtime/unconfigured.ts"
+import { browserTestBackend } from "../src/internal/test-runs.ts"
 
 import type { BrowserClient, BrowserDefinitionBrowser } from "../src/types.ts"
 
@@ -658,5 +660,107 @@ describe("Browser Definitions", () => {
     await expect(executeBrowserDefinition(definition, undefined, { client: settledClient(client) })).rejects.toThrow("release failed")
     expect(release).toHaveBeenCalledOnce()
     expect(close).toHaveBeenCalledOnce()
+  })
+})
+
+describe("Browser Definitions in test mode", () => {
+  const testModeKey = Symbol.for("vitehub.test")
+  const capture: string = "capture"
+  const definitionRun = vi.fn()
+  let mode: ReturnType<typeof enableViteHubTestMode>
+
+  beforeEach(() => {
+    mode = enableViteHubTestMode()
+    availability.available = false
+    browserRegistry.capture = { default: defineBrowser({ run: definitionRun }) }
+  })
+
+  afterEach(async () => {
+    await mode.reset()
+    Reflect.deleteProperty(globalThis, testModeKey)
+    definitionRun.mockClear()
+  })
+
+  it("returns the stand-in result, records a copy of the input, and never runs the Definition or checks the host", async () => {
+    browserTestBackend(mode).scripts.set("capture", input => ({ seen: input }))
+    const input = { url: "https://example.com/" }
+
+    expect(await useBrowser(capture).run(input)).toEqual([undefined, { seen: input }])
+    input.url = "https://changed.example/"
+    expect(mode.peek("browser")).toMatchObject({ runs: [{ browser: "capture", input: { url: "https://example.com/" } }] })
+    expect(definitionRun).not.toHaveBeenCalled()
+  })
+
+  it("returns BROWSER_RUN_FAILED with the thrown error as the cause", async () => {
+    const failure = new Error("page crashed")
+    browserTestBackend(mode).scripts.set("capture", async () => { throw failure })
+
+    const [error, data] = await useBrowser(capture).run({ url: "https://example.com/" })
+
+    expect(data).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED", cause: failure })
+  })
+
+  it("records a URL by reference without changing the run result", async () => {
+    browserRegistry.capture = { default: defineBrowser({ run: (input: URL) => input.href }) }
+    const input = new URL("https://example.com/")
+    const backend = browserTestBackend(mode)
+    const standIn = vi.fn((value: unknown) => value === input ? input.href : undefined)
+
+    const [error, data] = await useBrowser(capture).run(input)
+    expect(error).toMatchObject({ code: "BROWSER_UNAVAILABLE" })
+    expect(data).toBeUndefined()
+    expect(backend.runs[0]?.input).toBe(input)
+
+    backend.scripts.set(capture, standIn)
+    expect(await useBrowser(capture).run(input)).toEqual([undefined, input.href])
+    expect(standIn.mock.calls[0]?.[0]).toBe(input)
+    expect(backend.runs[1]?.input).toBe(input)
+  })
+
+  it("returns BROWSER_UNAVAILABLE with the setBrowser() fix when the test set no stand-in, and still records the run", async () => {
+    const [error] = await useBrowser(capture).run({ url: "https://example.com/" })
+
+    expect(error).toMatchObject({ code: "BROWSER_UNAVAILABLE", status: 503 })
+    expect(error?.fix).toContain(`hub.setBrowser("capture"`)
+    expect(browserTestBackend(mode).runs).toHaveLength(1)
+  })
+
+  it("keeps the Definition lookup, so a misspelled name is BROWSER_DEFINITION_NOT_FOUND", async () => {
+    const name: string = "captrue"
+    const [error] = await useBrowser(name).run()
+
+    expect(error).toMatchObject({ code: "BROWSER_DEFINITION_NOT_FOUND" })
+    expect(error?.fix).toContain("server/browsers/<name>.ts")
+    expect(mode.peek("browser")).toBeUndefined()
+  })
+
+  it("runs the stand-in when the registry has no entry, as in a Node test without the ViteHub loader", async () => {
+    delete browserRegistry.capture
+    browserTestBackend(mode).scripts.set("capture", input => ({ seen: input }))
+
+    expect(await useBrowser(capture).run({ url: "https://example.com/" })).toEqual([undefined, { seen: { url: "https://example.com/" } }])
+    expect(browserTestBackend(mode).runs).toEqual([{ browser: "capture", input: { url: "https://example.com/" } }])
+  })
+
+  it("names the missing test loader when the registry is empty and the test set no stand-in", async () => {
+    delete browserRegistry.capture
+
+    const [error] = await useBrowser(capture).run()
+
+    expect(error).toMatchObject({ code: "BROWSER_DEFINITION_NOT_FOUND", status: 404 })
+    expect(error?.fix).toContain("--import vite-hub/test/register")
+    expect(error?.fix).toContain(`hub.setBrowser("capture"`)
+    expect(mode.peek("browser")).toBeUndefined()
+  })
+
+  it("reset() drops the runs and the stand-ins", async () => {
+    browserTestBackend(mode).scripts.set("capture", () => "shot")
+    await useBrowser(capture).run()
+
+    await mode.reset()
+
+    expect(mode.peek("browser")).toBeUndefined()
+    expect((await useBrowser(capture).run())[0]).toMatchObject({ code: "BROWSER_UNAVAILABLE" })
   })
 })
