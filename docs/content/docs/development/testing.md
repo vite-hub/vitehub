@@ -183,7 +183,7 @@ test('the screenshot goes to Blob', async () => {
 })
 ```
 
-With the generated types of your app, `run` gets the Definition's input type and must return its result type. A throw in `run` gives `BROWSER_RUN_FAILED` with the error in `error.cause`, as a failed page does. A Definition without a stand-in returns `BROWSER_UNAVAILABLE`, so code that handles a missing browser runs as on a host without one. A misspelled name still returns `BROWSER_DEFINITION_NOT_FOUND`.
+With the generated types of your app, `run` gets the Definition's input type and must return its result type. A throw in `run` gives `BROWSER_RUN_FAILED` with the error in `error.cause`, as a failed page does. A Definition without a stand-in returns `BROWSER_UNAVAILABLE`, so code that handles a missing browser runs as on a host without one. A stand-in runs even when the test cannot see the Definition, such as under `node --test` without `vite-hub/test/register`. A name with no Definition and no stand-in returns `BROWSER_DEFINITION_NOT_FOUND`. When the test sees no Browser Definitions at all, its fix names `--import vite-hub/test/register`.
 
 The stand-in replaces the whole Definition, so this does not test the Definition's own `run`. The `useBrowser()` actions without a name, such as `useBrowser().screenshot()`, have no test backend yet.
 
