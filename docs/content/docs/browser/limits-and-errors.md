@@ -46,10 +46,15 @@ What the driver can check is different. `capabilities.publicNetwork` tells you: 
 `network: 'public'` accepts the weaker `requests` check. When the Definition must not run with request checks only, ask for `connections`:
 
 ```ts [server/browsers/scan.ts]
+import { defineBrowser } from 'vite-hub/browser'
+
 export default defineBrowser({
   network: { access: 'public', enforce: 'connections' },
-  async run(url: string, { browser }) {
-    // ...
+  run: async (input: { url: string }, { browser }) => {
+    const [error, session] = await browser.open()
+    if (error) throw error
+    await session.page.goto(input.url)
+    return { url: await session.page.url() }
   },
 })
 ```
