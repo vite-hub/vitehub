@@ -1206,7 +1206,7 @@ test("Short fields that follow each other share a row when the form is wide", { 
     },
   };
   const names = ["description", "date", "summary", "featured", "accent", "publishedAt", "category", "stage", "price"];
-  const pairs = [["description", "date"], ["featured", "accent"], ["publishedAt", "category"]];
+  const pairs = [["featured", "accent"], ["publishedAt", "category"]];
   try {
     for (const width of [1280, 1024, 390]) {
       const { page } = await openSchemaFields(browser, { ...fields, width });
@@ -1224,7 +1224,7 @@ test("Short fields that follow each other share a row when the form is wide", { 
       assert.deepEqual(layout.order, names.map((name) => `field-${name}`), "the rows follow the field order");
       for (const name of names) assert.ok(rows[name].overflow <= 0.5, `${name} at ${width}px overflows its row by ${rows[name].overflow}px`);
       const full = (name) => assert.ok(rows[name].width >= form - 1, `${name} at ${width}px is ${rows[name].width}px of ${form}px`);
-      for (const name of ["summary", "stage", "price"]) full(name);
+      for (const name of ["description", "date", "summary", "stage", "price"]) full(name);
       if (width === 1280) assert.ok(form >= 672, `the form is ${form}px at 1280px`);
       if (form >= 672) {
         for (const [first, second] of pairs) {
