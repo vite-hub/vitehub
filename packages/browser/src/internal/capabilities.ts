@@ -1,6 +1,6 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
-import type { BrowserAction } from "../types.ts"
+import type { BrowserAction, BrowserNetworkEnforcement } from "../types.ts"
 
 /**
  * What a Browser driver can do. `createBrowser().capabilities` and `useBrowser().capabilities` return it, and
@@ -19,6 +19,11 @@ export type BrowserCapabilities = {
   readonly liveHandoff: boolean
   /** The largest viewport of a page, in CSS pixels. */
   readonly maxViewport: { readonly height: number, readonly width: number }
+  /**
+   * How the driver enforces `network: "public"`: `connections` checks each connection that the browser opens, and
+   * `requests` checks request URLs on a managed Definition page. A raw session can only use `connections`.
+   */
+  readonly publicNetwork: readonly BrowserNetworkEnforcement[]
   /** `page.screenshot({ scale })` multiplies the image dimensions. */
   readonly scale: boolean
 }
@@ -40,11 +45,13 @@ export const cloudflareBrowserCapabilities: BrowserCapabilities = defineDriverCa
   idleTimeout: true,
   liveHandoff: true,
   maxViewport,
+  publicNetwork: ["requests"],
   scale: true,
 }, {
   extensions: noExtensions,
   fullChromium: "Browser Run uses Kitesurf by default. `open({ require: [\"fullChromium\"] })` uses Chromium.",
   liveHandoff: "Browser Run uses Chromium for a session that `open({ require: [\"liveHandoff\"] })` opens.",
+  publicNetwork: "Browser Run runs the browser on the network of Cloudflare, so ViteHub checks the URL of each request and cannot check the address that a connection goes to.",
 })
 
 /** A Chromium that `localBrowser()` starts on this server. */
@@ -55,14 +62,14 @@ export const localBrowserCapabilities: BrowserCapabilities = defineDriverCapabil
   idleTimeout: false,
   liveHandoff: true,
   maxViewport,
+  publicNetwork: ["connections"],
   scale: true,
 }, {
   actions: `The local driver ${portableActionsReason}`,
   idleTimeout: "A local Chromium runs until `session.close()`, so it has no idle timeout.",
 })
 
-/** A remote Chromium at a Chrome DevTools Protocol URL. */
-export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", {
+const cdpFlags = {
   actions: portableActions,
   extensions: false,
   fullChromium: true,
@@ -70,11 +77,18 @@ export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilit
   liveHandoff: false,
   maxViewport,
   scale: true,
-}, {
+} as const
+const cdpReasons = {
   actions: `The cdp driver ${portableActionsReason}`,
   extensions: noExtensions,
   idleTimeout: "The remote browser service sets its own idle timeout. Set it in the service.",
   liveHandoff: "The cdp driver disposes the Browser Context of the session when it disconnects, so another process cannot claim it.",
+}
+
+/** A remote Chromium at a Chrome DevTools Protocol URL. */
+export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", { ...cdpFlags, publicNetwork: ["requests"] }, {
+  ...cdpReasons,
+  publicNetwork: "ViteHub did not start the remote browser and cannot see its network, so it checks the URL of each request only. It does not see DNS rebinding, WebSockets, service workers, or new windows.",
 })
 
 const noDriver = "This build has no Browser driver. Enable `browser` in `vitehub()` and build for a host with a Browser driver."
@@ -87,6 +101,7 @@ export const unavailableBrowserCapabilities: BrowserCapabilities = defineDriverC
   idleTimeout: false,
   liveHandoff: false,
   maxViewport: { height: 0, width: 0 },
+  publicNetwork: [],
   scale: false,
 }, {
   actions: noDriver,
@@ -94,5 +109,6 @@ export const unavailableBrowserCapabilities: BrowserCapabilities = defineDriverC
   fullChromium: noDriver,
   idleTimeout: noDriver,
   liveHandoff: noDriver,
+  publicNetwork: noDriver,
   scale: noDriver,
 })

@@ -43,7 +43,7 @@ describe("Browser extensions", () => {
     const { driver, open } = fakeDriver(false)
     const session = await ok(createBrowser({ driver }).open({ extensions: { paths: [markerExtension], required: false } }))
 
-    expect(open).toHaveBeenCalledWith({ idleTimeoutMs: undefined })
+    expect(open).toHaveBeenCalledWith({ idleTimeout: undefined })
     expect(session.inspect().features).toEqual({ extensions: false, liveHandoff: false })
   })
 
@@ -54,7 +54,7 @@ describe("Browser extensions", () => {
     const loaded = await ok(browser.open({ extensions: { paths: [markerExtension] } }))
     const plain = await ok(browser.open())
 
-    expect(open).toHaveBeenNthCalledWith(1, { extensions: { paths: [markerExtension] }, idleTimeoutMs: undefined })
+    expect(open).toHaveBeenNthCalledWith(1, { extensions: { paths: [markerExtension] }, idleTimeout: undefined })
     expect(loaded.inspect().features.extensions).toBe(true)
     expect(plain.inspect().features.extensions).toBe(false)
   })

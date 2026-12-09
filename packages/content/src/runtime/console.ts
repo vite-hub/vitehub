@@ -25,6 +25,7 @@ import type {
   ViteHubConsoleDocumentSearchResult,
   ViteHubConsoleDocumentSchedule,
   ViteHubConsoleDocumentScheduled,
+  ViteHubConsoleDocumentRecent,
   ViteHubConsoleDocumentScheduledChange,
   ViteHubConsoleDocumentPresence,
   ViteHubConsoleDocumentSession,
@@ -45,9 +46,10 @@ import { contentErrorDiagnostics } from "../error-diagnostics.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
+import { mapContentReferrers } from "../reference.ts"
 import { revisionDocuments } from "../renames.ts"
 
-type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule" | "usedIn">
+type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
 
 const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report", "acquire", "takeover", "release"]
@@ -55,6 +57,7 @@ const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report"
 const documentStates: readonly ViteHubConsoleDocumentState[] = ["draft", "published", "changed", "deleted"]
 const maximumListLimit = 200
 const maximumActivity = 50
+const maximumRecent = 3
 const maximumActivityScanPerRef = 500
 const maximumSearchLimit = 50
 const maximumReferencePathnames = 100
@@ -71,7 +74,6 @@ function isContentRuntime(value: unknown): value is ContentRuntime {
     && value.schedule instanceof Function
     && value.schedules instanceof Function
     && value.unschedule instanceof Function
-    && value.usedIn instanceof Function
 }
 
 function contentRuntime(value: unknown): ContentRuntime {
@@ -151,6 +153,7 @@ function translate(error: unknown): never {
   }
   if (code === "CONTENT_NOT_FOUND") throw failure(404, "CONTENT_NOT_FOUND", "This document does not exist.")
   if (code === "CONTENT_RENAME_TARGET_EXISTS") throw failure(409, code, "A document with this id already exists.")
+  if (code === "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED") throw failure(409, code, "Open the collection and publish both the new draft and the old id’s deletion together.")
   if (code === "CONTENT_RENAME_SCHEDULED") throw failure(409, code, "A schedule publishes this document. Cancel the schedule, then rename it.")
   if (code === "CONTENT_LEASE_HELD" && isRecord(details) && isRecord(details.holder)) {
     const holder = details.holder
@@ -445,6 +448,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       translated ? collection.status(document.id) : undefined,
     ])
     if (status) result.state = status.state
+    if (status?.renamedFrom !== undefined || status?.renamedTo !== undefined) result.pendingRename = true
     if (status?.schedule) result.schedule = scheduleView(status.schedule)
     if (status?.conflict) result.conflict = { published: status.published }
     const translations = (source ?? status)?.translations
@@ -453,15 +457,10 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
   }
 
   async function linksTo(context: ViteHubConsoleDocumentActionContext, collection: AnyContentCollection, id: string): Promise<ViteHubConsoleDocumentLink[]> {
-    const referrers = await content.usedIn(collection.name, id, { ref: "draft" })
-    const links = await Promise.all([...new Set(referrers.map(referrer => referrer.collection))].map(async (name) => {
-      const source = content.collection(name)
-      const ids = await readableIds(context, source, referrers.filter(referrer => referrer.collection === name).map(referrer => referrer.id))
-      if (!ids.size) return []
-      const page = await source.list({ ref: "draft", filter: { id: [...ids] }, limit: Math.min(ids.size, 1_000) })
-      return page.items.map(item => ({ collection: name, id: item.id, title: titleOf(source, item.data, item.id) }))
-    }))
-    return links.flat()
+    const links = await mapContentReferrers(content.collections(), collection.name, id, "draft",
+      (name, id) => content.can({ user: context.user, collection: name, action: "read-draft", ...(id === undefined ? {} : { id }) }),
+      ({ collection, id, locale }, source, document) => ({ collection, id, ...(locale === undefined ? {} : { locale }), title: titleOf(source, document.data, id) }))
+    return [...new Map(links.map(link => [JSON.stringify([link.collection, link.id, link.locale]), link])).values()]
   }
 
   async function readable(context: ViteHubConsoleDocumentActionContext): Promise<AnyContentCollection[]> {
@@ -483,6 +482,24 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       : []
     const pages = await Promise.all([read("draft", onDraft), read("published", onPublished)])
     return new Map(pages.flat().map(item => [item.id, item]))
+  }
+
+  async function recentDocuments(collection: AnyContentCollection, statuses: readonly ContentDocumentStatus[]): Promise<ViteHubConsoleDocumentRecent[]> {
+    const draft: string[] = []
+    const published: string[] = []
+    for (const status of statuses) {
+      if (status.state === "deleted") continue
+      const ids = status.state === "published" && status.draft !== status.published ? published : draft
+      ids.push(status.id)
+    }
+    const list = async (ref: "draft" | "published", ids: string[]) => ids.length
+      ? (await collection.list({ ref, filter: { id: ids }, sort: { field: "updatedAt", direction: "desc" }, limit: maximumRecent })).items
+      : []
+    const pages = await Promise.all([list("draft", draft), list("published", published)])
+    return pages.flat()
+      .flatMap(({ id, data, updatedAt }) => updatedAt ? [{ id, title: titleOf(collection, data, id), updatedAt }] : [])
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
+      .slice(0, maximumRecent)
   }
 
   const actions: ViteHubConsoleDocumentActions = {
@@ -659,7 +676,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       await allow(context, collection, "read-draft", id)
       const revision = optionalText(input.revision, "revision")
       return await attempt(async () => {
-        const file = await collection.raw(id, revision ? { revision, ...localeInput(input) } : { ref: "draft", ...localeInput(input) })
+        const file = await collection.raw(id, revision ? { revision, ...localeInput(input), canReadDocument: canReadDocument(context) } : { ref: "draft", ...localeInput(input) })
         return file ? { ...file } : null
       })
     },
@@ -710,6 +727,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       return await attempt(async () => {
         const result = await content.publish({
           expect: expected.map(({ id, digest, locale }) => ({ collection: collection.name, id, digest, ...(locale === undefined ? {} : { locale }) })),
+          requireRenamePairs: true,
           metadata: writeMetadata(context),
         })
         return {
@@ -730,6 +748,12 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const expected = expectations(input.expect)
       if (expected.some(entry => entry.locale !== undefined)) throw invalidInput("schedule() publishes the source locale only. Publish translations with publish().")
       for (const { id } of expected) await allow(context, collection, "publish", id)
+      for (const { id } of expected) {
+        const status = await collection.status(id)
+        if (status?.renamedFrom !== undefined || status?.renamedTo !== undefined) {
+          throw failure(409, "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED", "Publish both sides of the rename from the collection before scheduling this document.")
+        }
+      }
       return await attempt(async () => {
         const schedule = await content.schedule({
           at,
@@ -923,6 +947,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           const visible = mentions.filter(id => byId.has(id) || others.has(id))
           readableMentions.set(collection.name, new Set(visible))
           const withSchedule = statuses.filter(status => status.schedule)
+          const recent = limit ? await recentDocuments(collection, statuses) : []
           const found = await summaries(collection, new Set([...pending.map(status => status.id), ...withSchedule.map(status => status.id), ...visible]), byId)
           for (const [id, summary] of found) titles.set(`${collection.name}\u0000${id}`, titleOf(collection, summary.data, id))
           const changes: ViteHubConsoleDocumentPendingChange[] = pending.map((status) => {
@@ -942,7 +967,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           const scheduled: ViteHubConsoleDocumentScheduledChange[] = withSchedule
             .flatMap(status => status.schedule ? [{ id: status.id, title: titleOf(collection, found.get(status.id)?.data, status.id), schedule: scheduleView(status.schedule) }] : [])
             .sort((left, right) => left.schedule.at.localeCompare(right.schedule.at) || left.id.localeCompare(right.id))
-          return { name: collection.name, states, changes, scheduled }
+          return { name: collection.name, states, changes, scheduled, recent }
         }))
         const visibleActivity = activity.flatMap((entry) => {
           const documents = entry.documents.filter(document => readableMentions.get(document.collection)?.has(document.id))

@@ -213,11 +213,16 @@ The [Console editor](/docs/content/console#translations) switches between locale
 
 `fields` is a record, not one object schema, so each field can come from a different library. Zod 4 and Valibot object schemas reject other libraries' validators, such as `image()`. A record accepts any [Standard Schema](https://standardschema.dev) as written.
 
-`vite-hub/content` exports every field helper: `image()` and `file()` for a [Blob reference](/docs/blob/server-api#blob-reference-schemas) (also exported by `vite-hub/blob`), `seo()`, `reference()`, and `optional()`. The Workspace `file()` mount loader from `vite-hub/workspace` is a different helper. To use both, rename one import, such as `import { file as fileField } from 'vite-hub/content'`.
+`vite-hub/content` exports every field helper: `image()` and `file()` for a [Blob reference](/docs/blob/server-api#blob-reference-schemas) (also exported by `vite-hub/blob`), `seo()`, `reference()`, `color()`, `markdown()`, and `optional()`. The Workspace `file()` mount loader from `vite-hub/workspace` is a different helper. To use both, rename one import, such as `import { file as fileField } from 'vite-hub/content'`.
+
+`markdown()` stores Markdown text in a JSON or YAML document, such as opening hours on a settings singleton. The Console edits it with the same editor as a document body, in a full-width row, and the Agent tool input describes it as Markdown. If the rich editor cannot keep the Markdown unchanged, the field shows a text area to edit the source. Render it with `renderContentHtml()`.
+
+`color()` stores a hex color such as `#1e90ff`. The Console shows it as a swatch that opens the color picker, next to a hex text input, and a value that is not a `#rrggbb` color is a field error. Wrap it in `optional()` when the field can be empty.
 
 - **Typed data.** `data` has each field's output type, so `date` is a `Date`. `save()` takes the input type.
 - **Optional fields.** A field is optional when its validator accepts a missing value, as with `.optional()` or `.default()`. Wrap a validator without `.optional()` in `optional()` from `vite-hub/content`.
 - **Stored values.** Saved frontmatter is YAML. Values go through a JSON round trip before validation, so a `Date` is stored as an ISO string. Use validators that accept the stored form, such as `z.coerce.date()`, not `z.date()`. Nested objects and lists are YAML blocks, one value per line, so a diff shows what changed.
+- **Hand-written frontmatter stays when possible.** A save with LF line endings and block-style YAML writes only the keys whose value changed. Comments, quotes, and the order of the other keys stay. A new key goes after the key before it in field order. New documents, CRLF files, and frontmatter that cannot be edited safely render in field order. For example, a YAML alias can make a change to one key affect another.
 - **Other keys.** Frontmatter keys without a field stay in the file and are left out of `data`.
 
 #### References
@@ -577,7 +582,7 @@ Content's collaborative editor and the Console use `createContentEditorCodec()` 
 
 ### Render HTML on the server
 
-A server route without Vue renders a document with `renderContentHtml()` from `vite-hub/content`. It uses Content's Comark UI preset, so math and other preset components render as HTML. You do not install `@comark/html` or `comark-ui`.
+A server route without Vue renders a document with `renderContentHtml()` from `vite-hub/content`. It uses Content's Comark UI preset, so math and other preset components render as HTML. You do not install `@comark/html` or `comark-ui`. It also takes a Markdown string, such as a `markdown()` field value: `await renderContentHtml(settings.data.hours)` for the document that `get()` returns.
 
 ```ts [server/routes/guides/[slug].get.ts]
 import { defineHandler, getRouterParam } from 'vite-hub/server'

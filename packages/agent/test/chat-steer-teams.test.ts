@@ -4,7 +4,7 @@ import { MockLanguageModelV3 } from "ai/test"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAgent, defineCapability } from "../src/index.ts"
-import { teams } from "../src/channels.ts"
+import { teams } from "@vite-hub/channels/adapters"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 
 const steering = vi.hoisted(() => ({ submitted: [] as Array<() => void> }))

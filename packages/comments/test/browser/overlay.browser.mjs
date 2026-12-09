@@ -427,7 +427,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     }
   })
 
-  await t.test("the top island keeps attachment removal in reach at 375px", async (t) => {
+  await t.test("the top island previews attachments and keeps removal in reach at 375px", async (t) => {
     t.after(async () => {
       await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
       await page.setViewportSize({ width: 1024, height: 720 })
@@ -442,6 +442,13 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
       buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"),
     })
     await island.getByRole("button", { name: /^Show .*picture/ }).hover({ timeout: 5000 })
+    const preview = island.getByRole("button", { name: "Preview preview.png" })
+    const dialog = page.locator("vitehub-comments").getByRole("dialog", { name: "preview.png" })
+    await preview.click({ timeout: 5000 })
+    await dialog.getByRole("img", { name: "preview.png" }).waitFor({ timeout: 5000 })
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached", timeout: 5000 })
+    assert.ok(await preview.evaluate(button => button.getRootNode().activeElement === button))
     const remove = island.getByRole("button", { name: "Remove preview.png" })
     await remove.click({ timeout: 5000 })
     await remove.waitFor({ state: "detached" })

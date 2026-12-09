@@ -180,7 +180,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0069: {
-      fix: "Name a Source from `defineContent({ sources })`, pass `sha` only for a `github()` Source, and check that GitHub can serve the commit. In local mode, pass a folder that exists.",
+      fix: "Name a Source from `defineContent({ sources })`, pass `sha` only for a `github()` Source or for collections on the GitHub store, and check that GitHub can serve the commit. In local mode, pass a folder that exists.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0070: {
@@ -283,6 +283,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_DOCUMENTS_URL_INVALID: {
       fix: "Set `url` to a pattern that starts with `/` and names only `:id`, `:locale`, and fields, such as `/blog/:id`, or to a function that returns such a path or null. Set `markdown` to a function, and only with `url`.",
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
+    },
+    CONTENT_DOCUMENT_FIELDS_INVALID: {
+      fix: "Change the field that the finding names so it matches the `fields` of the collection, or change the `fields`. `vitehub content get <collection> <id>` shows the document.",
+      why: "A document of a Content collection does not match the `fields` of its collection, so `published` reads leave it out and `publish()` refuses it.",
     },
     CONTENT_DOCUMENT_ID_INVALID: {
       fix: "Pass a document id as a relative path without an extension, such as `hello` or `2026/hello`.",
@@ -390,9 +394,17 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Call `reference()` with a collection name and optional `{ many: true }`, such as `reference(\"authors\")`.",
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
     },
+    CONTENT_REFERENCE_MISSING: {
+      fix: "Create the document that the reference names, or change the `reference()` field to the id of a document that exists. A missing target is a warning: the document stays valid.",
+      why: "A `reference()` field names a document that does not exist on the ref that the check read.",
+    },
     CONTENT_REF_INVALID: {
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,
+    },
+    CONTENT_RENAME_PUBLISH_PAIR_REQUIRED: {
+      fix: "Review and publish the old id's deletion and the new id's draft together.",
+      why: "Publishing one side of the rename would leave the rename incomplete. Nothing was published.",
     },
     CONTENT_RENAME_SCHEDULED: {
       fix: "Cancel the schedule with `content.unschedule(id)` or `vitehub content unschedule <schedule>`, rename the document, then schedule the new id again.",

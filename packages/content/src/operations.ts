@@ -24,6 +24,7 @@ import type {
   ContentListOptions,
   ContentPublishOptions,
   ContentRawDocument,
+  ContentRef,
   ContentRevisionsOptions,
   ContentWriteOptions,
 } from "./collections-types.ts"
@@ -818,21 +819,23 @@ const previews = defineOperation({
   section: "content",
 })
 
-function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string }) => Promise<ContentCheckResult> {
+function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string, ref?: ContentRef }, canRead: ReferenceReadPolicy) => Promise<ContentCheckResult> {
   const method: unknown = Reflect.get(Object(content), "check")
   if (typeof method !== "function") throw invalid("This Content runtime has no check(). Update @vite-hub/content.")
-  return options => Reflect.apply(method, content, [options]) as Promise<ContentCheckResult>
+  return (options, canRead) => Reflect.apply(method, content, [options, canRead]) as Promise<ContentCheckResult>
 }
 
 const check = defineOperation({
   cli: { command: "check", positional: ["source"] },
-  description: "Check the documents of the Sources: frontmatter against the schema, links to missing pages or headings, and title and description rules. A github() Source is checked at sha, or at the latest commit of its branch.",
-  input: v.strictObject({ source: sourceName, sha: v.optional(text) }),
+  description: "Check the documents of the Sources: frontmatter against the schema, links to missing pages or headings, and title and description rules. A github() Source is checked at sha, or at the latest commit of its branch. Without source, also check each document of each collection on ref (default published) against its fields, and warn about references with no target. With no github() Source, sha names the commit of the collections on the GitHub store.",
+  input: v.strictObject({ source: sourceName, sha: v.optional(text), ref: v.optional(ref) }),
   kind: "read",
   name: "content.check",
-  run: async (input): Promise<ContentCheckResult> => attempt(async () => {
-    const run = contentChecker(await contentRuntime())
-    return await run({ ...(input.source === undefined ? {} : { source: input.source }), ...(input.sha === undefined ? {} : { sha: input.sha }) })
+  run: async (input, context): Promise<ContentCheckResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const run = contentChecker(content)
+    const access = guard(content, context)
+    return await run(input, (name, id) => access.can("read-draft", name, id))
   }),
   section: "content",
 })

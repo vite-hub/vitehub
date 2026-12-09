@@ -8,7 +8,7 @@
 import type { Forge } from "@vite-hub/forge"
 import { forgeEnv, forgeErrorStatus } from "@vite-hub/internal/forge"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { channelEnv } from "../channel-env.ts"
+import { channelEnv } from "@vite-hub/channels/server"
 import { sameGitHubHost } from "../internal/forge-access.ts"
 import { loadForge } from "../internal/forge-module.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
@@ -22,7 +22,7 @@ import type {
 } from "../types.ts"
 import { githubCommandFromEffect } from "./github-input.ts"
 import type { GitHubAppAccess, GitHubAppContext, GitHubAppOptions, GitHubAppValue } from "./github-options.ts"
-import { cleanSecret, unseal } from "./values.ts"
+import { cleanSecret, unseal } from "@vite-hub/channels/server/internal"
 
 export async function resolveGithubAppOption<T, TRuntimeConfig extends AgentRuntimeConfig>(
   value: GitHubAppValue<T, TRuntimeConfig> | undefined,

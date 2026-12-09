@@ -144,7 +144,7 @@ Available namespaces:
 | `vitehub content advance` | Available | Content Package | Move the head of a `github()` Source to the latest commit of its branch when every document parses and `content check` finds no error. Exits 1 when the head is held back. |
 | `vitehub content pin` | Available | Content Package | Serve one commit of a `github()` Source until `unpin`, for example to roll back. |
 | `vitehub content unpin` | Available | Content Package | Remove the pin of a `github()` Source and move to the latest valid commit. |
-| `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents. With `--dir`, check a folder without an app. Exits 1 on errors. |
+| `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents, and each collection document against its fields. With `--dir`, check a folder without an app. Exits 1 on errors. |
 | `vitehub content infer` | Available | Content Package | Read the frontmatter of existing files and print the `documents()` call that describes them. Writes no file and needs no running app. |
 | `vitehub content import` | Available | Content Package | Save each Markdown, JSON, or YAML file of a folder as a draft of one collection. Skips files that the draft already holds. Exits 1 when a write fails. |
 | `vitehub daemon list` | Available | Daemon Package | List the Daemons with their status, holder, last heartbeat, restarts, and last error. |
@@ -201,6 +201,7 @@ Available namespaces:
 | `vitehub queue list` | Available | Queue Package | List the Queue Definitions of the app and the provider that sends their jobs. |
 | `vitehub queue send` | Available | Queue Package | Send one job to a Queue Definition. |
 | `vitehub queue jobs` | Available | Queue Package | List, show, retry, or clear stored jobs in development or on a Node server with the local provider. Supports `--json` and `--url`. Clearing jobs asks for confirmation, or needs `--yes` without a terminal. |
+| `vitehub queue outbox` | Available | Queue Package | List, send, or retry the jobs in the outbox of the Default Database, which keeps a job that `send({ transaction })` saved until it is sent. Needs a Default Database. |
 | `vitehub task list` | Available | ViteHub Framework | List the Nitro tasks that the app registers. |
 | `vitehub task run` | Available | ViteHub Framework | Run one Nitro task, such as a seed or a backfill, with the app's bindings. |
 | `vitehub durability list` | Available | ViteHub Framework | Show where each primitive of a Node server keeps its state (`shared`, `host`, or `process`), and the instance count. See [Durability and instances](/docs/frameworks-hosts/node-self-hosted#durability-and-instances). |

@@ -19,6 +19,7 @@ import type {
 } from "comark-content"
 import type { ContentListFile, ContentRegistry, RegistryData, SourceData } from "comark-content"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
+import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
 import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance } from "./content-source.ts"
 import { withSourcePathRules } from "./source-paths.ts"
@@ -89,7 +90,7 @@ import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } fro
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
 import type { ContentCollectionsOptions } from "./collections-runtime.ts"
-import type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
+import type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferencesOptions, ContentReferrer, ReferenceReadPolicy } from "./reference.ts"
 import type { ContentSessions } from "./sessions.ts"
 export { contentSource } from "./content-source.ts"
 export { contentCheckLimits, contentCheckRules } from "./check.ts"
@@ -142,6 +143,10 @@ export type {
   ContentSessionUser,
 } from "./sessions.ts"
 export { optional } from "./documents.ts"
+export { color } from "./color.ts"
+export type { ContentColorField } from "./color.ts"
+export { markdown } from "./markdown-field.ts"
+export type { ContentMarkdownField } from "./markdown-field.ts"
 export { contentSeoLengths, seo } from "./seo.ts"
 export { reference } from "./reference.ts"
 export type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferenceField, ContentReferenceHint, ContentReferenceOptions, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
@@ -526,9 +531,12 @@ export type ContentRuntime = Omit<ContentHub<ComarkContent[]>, "list" | "search"
    * Check the documents of the Sources, with no built HTML and no network: frontmatter against the Source `schema`,
    * links to pages that do not exist, links to missing headings, and the search rules of `@vite-hub/docs` (title and
    * description length, duplicates, heading order). A `github()` Source is checked at `sha`, or at the latest commit of
-   * its branch, and its head does not move. `vitehub content check` prints the same result.
+   * its branch, and its head does not move. Without `source`, it also validates each document of each collection on
+   * `ref` (default `published`) against its `fields`, and warns about `reference()` values with no target. When the
+   * app has no `github()` Source, `sha` names the revision of the collections, such as a commit on the GitHub store.
+   * `vitehub content check` prints the same result.
    */
-  check(options?: { source?: string, sha?: string }): Promise<ContentCheckResult>
+  check(options?: { source?: string, sha?: string, ref?: ContentRef }): Promise<ContentCheckResult>
   search(names: string[], query: string, options?: Parameters<ContentHub["search"]>[1]): ReturnType<ContentHub["search"]>
   /**
    * Every document of the Sources split by heading, for a search that ranks in the browser or in another index. Each
@@ -1233,14 +1241,16 @@ export function defineContent<
     get instances() { return previewHub().instances },
     sources: Object.assign(heads.api, previewRoutes),
     history: historyApi.history,
-    async check(checkInput = {}) {
-      const { source: only, sha } = checkInput
+    async check(checkInput = {}, canRead?: ReferenceReadPolicy) {
+      const { source: only, sha, ref } = checkInput
       if (only !== undefined && !Object.hasOwn(inputs, only)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check() found no Content source ${JSON.stringify(only)}. Sources: ${Object.keys(inputs).join(", ") || "none"}.` })
+      if (sha !== undefined && ref !== undefined) throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method: "check" })
       const names = only === undefined ? Object.keys(inputs) : [only]
+      const collections = only === undefined && documentsRuntime ? documentCollections() : []
       if (sha !== undefined) {
         const github = names.filter(name => heads.github(name))
-        if (github.length !== 1) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check({ sha }) needs one github() Source. Name it with content.check({ source, sha }).` })
-        names.splice(0, names.length, github[0]!)
+        if (github.length > 1 || (!github.length && !collections.length)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check({ sha }) needs one github() Source, or collections on the GitHub store. Name the Source with content.check({ source, sha }).` })
+        names.splice(0, names.length, ...github)
       }
       const sources: ContentCheckResult["sources"] = []
       const findings: ContentCheckFinding[] = []
@@ -1255,7 +1265,9 @@ export function defineContent<
         sources.push({ source: name, sha: inspected.sha, pages: checked.pages })
         findings.push(...checked.findings)
       }
-      return contentCheckResult(sources, findings)
+      if (!collections.length || (sha !== undefined && names.length)) return contentCheckResult(sources, findings)
+      const checked = await checkContentCollections(documentsRuntime!, collections, sha === undefined ? { ref: ref ?? "published" } : { revision: sha }, canRead)
+      return contentCheckResult(sources, [...findings, ...checked.findings], checked.collections)
     },
     // SAFETY: The wrapper forwards the path and options without changing the generic document result.
     get: fresh((target, key: string, opts?: Parameters<ContentHub["get"]>[1]) => target.get(key, opts), readScope.key, rewriteContentLinks) as ContentHub["get"],

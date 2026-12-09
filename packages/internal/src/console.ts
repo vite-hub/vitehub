@@ -549,6 +549,8 @@ export interface ViteHubConsoleDocument {
   /** When the document last changed on the draft, as an ISO timestamp, or null when the owner cannot tell. */
   updatedAt: string | null
   state?: ViteHubConsoleDocumentState
+  /** The draft must be published together with the other side of a pending rename. */
+  pendingRename?: true
   /** Public URL path of the document, such as `/blog/hello`, when the owner maps documents to pages. */
   url?: string | null
   /** App-relative route for a token-free draft share link, when the app supports direct previews. */
@@ -586,10 +588,11 @@ export interface ViteHubConsoleDocument {
   usedIn?: ViteHubConsoleDocumentLink[]
 }
 
-/** A document that refers to another document. */
+/** A stored version of a document that refers to another document. */
 export interface ViteHubConsoleDocumentLink {
   collection: string
   id: string
+  locale?: string
   title: string
 }
 
@@ -650,6 +653,16 @@ export interface ViteHubConsoleDocumentOverviewCollection {
   changes: ViteHubConsoleDocumentPendingChange[]
   /** Every document with a scheduled publish, soonest first. Its length is the collection's scheduled count. */
   scheduled: ViteHubConsoleDocumentScheduledChange[]
+  /** The three readable documents changed last, newest first. Empty when `activity` is 0. */
+  recent: ViteHubConsoleDocumentRecent[]
+}
+
+/** One document that someone changed lately, for the dashboard row of its collection. */
+export interface ViteHubConsoleDocumentRecent {
+  id: string
+  title: string
+  /** When the latest revision that changed the document was made, as an ISO timestamp. */
+  updatedAt: string
 }
 
 /** One document with a scheduled publish, for the dashboard. */

@@ -94,6 +94,8 @@ export interface ConsoleDocument {
   /** The locale of this version, in a collection with locales. With `fallback`, it is the source locale. */
   locale?: string
   path: string
+  /** Publish both sides of this pending rename from the collection. */
+  pendingRename?: true
   revision: string
   schedule?: ConsoleDocumentSchedule
   /** The source locale version on the draft when this was read. Save a translation made from it with `sourceDigest: source.digest`. */
@@ -108,10 +110,11 @@ export interface ConsoleDocument {
   usedIn?: ConsoleDocumentLink[]
 }
 
-/** A document that refers to another document. */
+/** A stored version of a document that refers to another document. */
 export interface ConsoleDocumentLink {
   collection: string
   id: string
+  locale?: string
   title: string
 }
 
@@ -166,6 +169,7 @@ export interface ConsoleDocumentOverviewCollection {
   /** Every unpublished change, most recently changed first. */
   changes: ConsoleDocumentPendingChange[]
   name: string
+  recent?: { id: string, title: string, updatedAt: string }[]
   /** Every document with a scheduled publish, soonest first. Owners that predate scheduling leave it out. */
   scheduled?: ConsoleDocumentScheduledChange[]
   states: Record<ConsoleDocumentState, number>

@@ -57,6 +57,9 @@ export interface ContentMissingReference extends ContentReferrer {
   target: { collection: string, id: string }
 }
 
+/** A ref head, or one history revision such as a commit SHA on the GitHub store. */
+export type ContentReferenceRead = ContentRef | { revision: string }
+
 export interface ReferenceField {
   field: string
   collection: string
@@ -140,14 +143,14 @@ function fieldValue(document: ContentDocumentSummary, field: string): unknown {
   return Object.hasOwn(document.data, field) ? document.data[field] : undefined
 }
 
-async function documentsOf(collection: AnyContentCollection, ref: ContentRef | undefined): Promise<ContentDocumentSummary[]> {
+async function documentsOf(collection: AnyContentCollection, ref: ContentReferenceRead | undefined): Promise<ContentDocumentSummary[]> {
   const items: ContentDocumentSummary[] = []
   let revision: string | null = null
   const locales = collection.kind === "documents" ? collection.locales ?? [undefined] : [undefined]
   for (const locale of locales) {
     let cursor: string | null = null
     do {
-      const read = revision ? { revision } : ref ? { ref } : {}
+      const read = revision ? { revision } : typeof ref === "object" ? ref : ref ? { ref } : {}
       const page: ContentPage = await collection.list({ ...read, limit: 1000, ...locale ? { locale } : {}, ...cursor ? { cursor } : {} })
       items.push(...page.items.filter(document => !document.fallback))
       cursor = page.nextCursor
@@ -171,7 +174,7 @@ async function readableEntries<T>(entries: T[], target: (entry: T) => { collecti
   return entries.filter((_entry, index) => allowed[index])
 }
 
-async function existingIds(collections: readonly AnyContentCollection[], targets: ReadonlyArray<{ collection: string }>, ref: ContentRef | undefined): Promise<Map<string, Set<string>>> {
+async function existingIds(collections: readonly AnyContentCollection[], targets: ReadonlyArray<{ collection: string }>, ref: ContentReferenceRead | undefined): Promise<Map<string, Set<string>>> {
   const names = new Set(targets.map(target => target.collection))
   const found = new Map<string, Set<string>>()
   await Promise.all(collections.filter(collection => names.has(collection.name)).map(async (collection) => {
@@ -204,18 +207,23 @@ function referrer(collection: string, document: ContentDocumentSummary, field: s
  * `reference()` field to the collection of the document, so its cost grows with those collections.
  */
 export async function contentUsedIn(collections: readonly AnyContentCollection[], collection: string, id: string, ref?: ContentRef, canRead?: ReferenceReadPolicy): Promise<ContentReferrer[]> {
+  return await mapContentReferrers(collections, collection, id, ref, canRead, entry => entry)
+}
+
+export async function mapContentReferrers<T>(collections: readonly AnyContentCollection[], collection: string, id: string, ref: ContentRef | undefined, canRead: ReferenceReadPolicy | undefined, map: (entry: ContentReferrer, source: AnyContentCollection, document: ContentDocumentSummary) => T): Promise<T[]> {
   const found = await Promise.all(collections.map(async (source) => {
     const fields = contentReferenceFields(source.schema).filter(field => field.collection === collection)
     if (!fields.length || (canRead && !await canRead(source.name))) return []
     const documents = await documentsOf(source, ref)
-    return fields.flatMap(({ field }) => documents.filter(document => idsOf(fieldValue(document, field)).includes(id)).map(document => referrer(source.name, document, field)))
+    return fields.flatMap(({ field }) => documents.filter(document => idsOf(fieldValue(document, field)).includes(id)).map(document => ({ entry: referrer(source.name, document, field), source, document })))
   }))
-  return await readableEntries(found.flat(), entry => entry, canRead)
+  const readable = await readableEntries(found.flat(), match => match.entry, canRead)
+  return readable.map(({ entry, source, document }) => map(entry, source, document))
 }
 
 /** Every `reference()` value whose target does not exist, in the documents of `only` or of every collection. */
-export async function contentMissingReferences(collections: readonly AnyContentCollection[], ref?: ContentRef, only: readonly AnyContentCollection[] = collections, canRead?: ReferenceReadPolicy): Promise<ContentMissingReference[]> {
-  const named = (await Promise.all(only.map(async (collection) => {
+export async function contentMissingReferences(collections: readonly AnyContentCollection[], ref?: ContentReferenceRead, only: readonly AnyContentCollection[] | undefined = collections, canRead?: ReferenceReadPolicy): Promise<ContentMissingReference[]> {
+  const named = (await Promise.all((only ?? collections).map(async (collection) => {
     const fields = contentReferenceFields(collection.schema)
     if (!fields.length || (canRead && !await canRead(collection.name))) return []
     return (await documentsOf(collection, ref)).flatMap(document => fields.flatMap(({ field, collection: target }) =>

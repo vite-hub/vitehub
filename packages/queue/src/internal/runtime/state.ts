@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
-import type { CloudflareQueueIdempotency, QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
+import type { CloudflareQueueIdempotency, QueueClient, QueueOutboxStore, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
 
@@ -15,6 +15,7 @@ let registryOverride: QueueDefinitionRegistry | undefined
 let jobStore: (() => Promise<QueueJobStore> | QueueJobStore) | undefined
 let jobWorkers: boolean | undefined
 let cloudflareIdempotency: CloudflareQueueIdempotency | undefined
+let outbox: (() => QueueOutboxStore) | undefined
 
 const queueEventStorage = new AsyncLocalStorage<unknown>()
 let queueEventDefaults: unknown
@@ -56,6 +57,22 @@ export function setQueueRuntimeIdempotency(idempotency: CloudflareQueueIdempoten
 
 export function getQueueRuntimeIdempotency(): CloudflareQueueIdempotency | undefined {
   return cloudflareIdempotency
+}
+
+/**
+ * The generated server sets it when the app has a Default Database. `send({ transaction })` keeps the jobs of drivers
+ * that cannot join the transaction in this outbox until the commit.
+ */
+export function setQueueRuntimeOutbox(store: (() => QueueOutboxStore) | undefined): void {
+  outbox = store
+}
+
+export function hasQueueRuntimeOutbox(): boolean {
+  return outbox !== undefined
+}
+
+export function getQueueRuntimeOutbox(): QueueOutboxStore | undefined {
+  return outbox?.()
 }
 
 export function getQueueRuntimeConfig(): false | QueueRuntimeOptions | undefined {

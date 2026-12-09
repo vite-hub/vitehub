@@ -47,6 +47,7 @@ import {
 } from "../client/schema-form";
 import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
+import { consoleMarkdownFieldsKey, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
@@ -138,9 +139,13 @@ const conflictOpen = ref(false);
 const deleteOpen = ref(false);
 const linkedFrom = ref<ConsoleDocumentLink[]>([]);
 const linkNote = computed(() => {
-  const count = linkedFrom.value.length;
-  if (count === 1) return { rename: "1 document links here. It keeps the old name until you change it.", remove: "1 document links here. Its link breaks until you change it." };
-  return { rename: `${count} documents link here. They keep the old name until you change them.`, remove: `${count} documents link here. Their links break until you change them.` };
+  const count = new Set(linkedFrom.value.map(link => JSON.stringify([link.collection, link.id]))).size;
+  const summary = count === 1 ? "1 document links here." : `${count} documents link here.`;
+  const rename = count === 1 ? "It keeps the old name until you change it." : "They keep the old name until you change them.";
+  const remove = props.collection.locales?.length
+    ? "Deleting this version may change which language the links open or make the target unavailable."
+    : count === 1 ? "Its link breaks until you change it." : "Their links break until you change them.";
+  return { rename: `${summary} ${rename}`, remove: `${summary} ${remove}` };
 });
 const deleting = ref(false);
 const historyOpen = ref(false);
@@ -159,6 +164,8 @@ const siteConflictError = ref<string>();
 const siteConflictShared = ref<ConsoleDocument>();
 const resolvingSite = ref(false);
 const bodyEditor = ref<InstanceType<typeof ConsoleMarkdownEditor>>();
+const markdownFields = new Set<ConsoleMarkdownFieldEditor>();
+provide(consoleMarkdownFieldsKey, markdownFields);
 const titleInput = ref<HTMLTextAreaElement>();
 const mode = ref<"rich" | "source">("rich");
 const storedFile = ref<string>();
@@ -525,8 +532,8 @@ function listRoute() {
   return { name: route.name ?? undefined, params: { collection: props.collection.name, document: [] }, query: consoleListQueryFor(props.collection.name) };
 }
 
-function documentRoute(documentId: string, collection = props.collection.name) {
-  return { name: route.name ?? undefined, params: { collection, document: documentId.split("/") }, query: {} };
+function documentRoute(documentId: string, collection = props.collection.name, locale?: string) {
+  return { name: route.name ?? undefined, params: { collection, document: documentId.split("/") }, query: locale ? { locale } : {} };
 }
 
 const seenDigests = new Set<string>();
@@ -644,6 +651,7 @@ let roomSaved: string | null = null;
 
 async function saveLive(): Promise<boolean> {
   if (!live) return false;
+  await commitEditors();
   saving.value = true;
   saveError.value = undefined;
   try {
@@ -663,7 +671,11 @@ async function saveLive(): Promise<boolean> {
 
 async function focusFirstInvalid(): Promise<void> {
   await nextTick();
-  const target = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const invalid = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const radio = "[role='radio']:not(:disabled):not([aria-disabled='true'])";
+  const target = invalid?.getAttribute("role") === "radiogroup"
+    ? invalid.querySelector<HTMLElement>(`${radio}[aria-checked='true']`) ?? invalid.querySelector<HTMLElement>(radio)
+    : invalid;
   target?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: "center", behavior: "instant" });
 }
@@ -697,7 +709,7 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     return;
   }
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (creating.value && !isConsoleDocumentId(id.value)) {
     fieldErrors.value = { "": [id.value ? "Id can use letters, numbers, dashes, and slashes." : "Id is required."] };
     errorSnapshot = {};
@@ -909,7 +921,7 @@ async function publish(): Promise<void> {
     return;
   }
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   if (liveActive.value && !(await saveLive())) return;
   if (liveActive.value && errorCount.value) return;
@@ -969,7 +981,7 @@ function keepLocal(): void {
 async function startLocal(): Promise<void> {
   if (local.value || !canWrite.value || creating.value || !base.value) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -995,7 +1007,7 @@ async function startLocal(): Promise<void> {
 
 async function requestShared(): Promise<void> {
   if (!local.value) return;
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (localChanged.value || sharedGone.value) {
     localExitOpen.value = true;
     return;
@@ -1025,7 +1037,7 @@ async function discardLocal(): Promise<void> {
 
 async function applyLocal(ifDigest: string | null = localBase.value): Promise<void> {
   if (!local.value || applyingLocal.value || props.documentId === undefined) return;
-  await bodyEditor.value?.commit();
+  await commitEditors();
   const roomFor = Boolean(liveDefinition && hasBody.value && !liveFallback.value);
   if (!roomFor && !(await session.acquire())) {
     refuseLocal(() => void applyLocal(ifDigest));
@@ -1040,7 +1052,7 @@ async function applyLocal(ifDigest: string | null = localBase.value): Promise<vo
       session: consoleTabSession,
       ...(roomFor ? { live: true } : {}),
     });
-    await bodyEditor.value?.commit();
+    await commitEditors();
     const editedDuringApply = draft.value.body !== sent.body || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(sent.data);
     if (editedDuringApply) {
       takeState(saved);
@@ -1190,7 +1202,7 @@ let scheduleWarned: string | undefined;
 async function openSchedule(): Promise<void> {
   if (props.setup?.schedule) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   if (liveActive.value && !(await saveLive())) return;
   if (dirty.value) {
@@ -1374,7 +1386,7 @@ async function restore(): Promise<void> {
   if (!preview.value?.document) return;
   if (!(await session.claim())) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -1443,13 +1455,18 @@ async function loadStoredFile(): Promise<void> {
   }
 }
 
-async function saveFromShortcut(): Promise<void> {
+async function commitEditors(): Promise<void> {
   await bodyEditor.value?.commit();
-  if (dirty.value || conflict.value) await save();
+  for (const field of markdownFields) await field.commit();
+}
+
+async function saveFromShortcut(): Promise<void> {
+  await commitEditors();
+  if (dirty.value || conflict.value || (liveActive.value && markdownFields.size)) await save();
 }
 
 async function changeMode(next: "rich" | "source"): Promise<void> {
-  if (next === "source") await bodyEditor.value?.commit();
+  if (next === "source") await commitEditors();
   mode.value = next;
 }
 
@@ -1476,7 +1493,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
-  if (!dirty.value && !localChanged.value && !sharedGone.value) return;
+  if (!dirty.value && !localChanged.value && !sharedGone.value && ![...markdownFields].some(field => field.pending())) return;
   event.preventDefault();
 }
 
@@ -1523,7 +1540,7 @@ async function resolveSiteConflict(choice: "site" | "draft"): Promise<void> {
   }
   if (!(await session.claim())) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -1815,7 +1832,7 @@ watch(() => props.changes, (next, previous) => {
 });
 
 async function beforeLeaveDocument(): Promise<false | undefined> {
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (localChanged.value || sharedGone.value) {
     localExitOpen.value = true;
     return false;
@@ -1827,7 +1844,8 @@ async function beforeLeaveDocument(): Promise<false | undefined> {
 }
 onBeforeRouteLeave(beforeLeaveDocument);
 onBeforeRouteUpdate((to, from) => {
-  if (local.value && to.path !== from.path) return beforeLeaveDocument();
+  const leavingFields = markdownFields.size && !deleting.value && !(creating.value && saving.value);
+  if (to.path !== from.path && (local.value || leavingFields)) return beforeLeaveDocument();
   if (to.query.locale !== from.query.locale) return beforeLeaveDocument();
 });
 onMounted(() => {
@@ -1995,6 +2013,7 @@ const menuItems = computed(() => [[
         />
       </ConsoleTooltip>
       <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
+      <Button v-else-if="publishable && base?.pendingRename" data-variant="outline" data-size="sm" aria-description="Publish the new draft and the old id’s deletion together in the collection." @click="router.push(listRoute())"><span data-slot="label">Review rename in collection</span></Button>
       <!-- A split button: Publish now, or Schedule… from the arrow. A deleted document publishes its deletion now only. -->
       <div v-else-if="publishable" class="relative inline-flex -space-x-px" data-orientation="horizontal">
         <ConsoleTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount">
@@ -2185,11 +2204,8 @@ const menuItems = computed(() => [[
                 :aria-invalid="idError ? 'true' : undefined"
                 :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
                 @update:model-value="idEdited = true"
-              >
-                <template #trailing>
-                  <span id="field-id-hint" class="text-xs text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</span>
-                </template>
-              </ConsoleInput>
+              />
+              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
             </ConsolePropertyRow>
             <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File" :control="renaming ? 'field-file' : undefined" :error="renaming ? renameError : undefined">
               <template v-if="renaming">
@@ -2649,10 +2665,10 @@ const menuItems = computed(() => [[
     <template v-if="linkedFrom.length">
       <p>{{ linkNote.remove }}</p>
       <ul class="grid gap-px" aria-label="Documents that link here">
-        <li v-for="link in linkedFrom" :key="`${link.collection}/${link.id}`">
-          <RouterLink :to="documentRoute(link.id, link.collection)" class="flex h-8 items-center gap-2 rounded-md px-2 text-highlighted hover:bg-elevated" @click="deleteOpen = false">
+        <li v-for="link in linkedFrom" :key="JSON.stringify([link.collection, link.id, link.locale])">
+          <RouterLink :to="documentRoute(link.id, link.collection, link.locale)" class="flex h-8 items-center gap-2 rounded-md px-2 text-highlighted hover:bg-elevated" @click="deleteOpen = false">
             <Icon name="i-lucide-file-text" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
-            <span class="min-w-0 truncate">{{ link.title }}</span>
+            <span class="min-w-0 truncate">{{ link.locale ? `${link.title} · ${consoleLocaleName(link.locale)}` : link.title }}</span>
           </RouterLink>
         </li>
       </ul>

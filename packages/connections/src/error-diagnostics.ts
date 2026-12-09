@@ -232,12 +232,10 @@ const codes = {
   CONNECTIONS_AUTH_REQUIRED: {
     why: ({ problem }: { problem: "actor-policy" | "development" | "management-actor" }): string => {
       if (problem === "actor-policy") return "createConnectionsHandler() requires an actor policy."
-      if (problem === "management-actor") return "Connections management in a production build requires an actor module."
+      if (problem === "management-actor") return "The configured Connections management actor module path is blank."
       return "Connections management requires an actor module outside local development."
     },
-    fix: ({ problem }: { problem: "actor-policy" | "development" | "management-actor" }): string => problem === "management-actor"
-      ? "Set `connections: { management: { actor: './server/connections-auth.ts' } }`. The actor module decides who may manage Connections."
-      : "Pass an actor function to createConnectionsHandler(), or set an actor module.",
+    fix: "Pass an actor function to createConnectionsHandler(), or set an actor module.",
   },
   CONNECTIONS_AUTHORIZATION_EXPIRED: {
     why: "The authorization link expired or was already used. Each link works one time, for 10 minutes.",
@@ -317,7 +315,7 @@ const codes = {
   },
   CONNECTIONS_CLI_MANAGEMENT_OFF: {
     why: ({ origin }: { origin: string }): string => `${origin} does not serve the Connections management route. A production build mounts it only when the ViteHub config sets \`connections.management\`.`,
-    fix: "Set `connections: { management: { actor: './server/connections-actor.ts' } }` in the ViteHub config, then build and deploy again. Use a session-based actor such as the signed-in admin example at https://vitehub.dev/docs/connections/server-api#management-routes. Pass an authorized manager's session cookie with `--cookie` or `VITEHUB_CONNECTIONS_COOKIE`.",
+    fix: "Set `connections: { management: true }` in the ViteHub config, then build and deploy again. The route then accepts requests that a Console key signs. To use your own check, set `management: { actor: './server/connections-actor.ts' }` with a session-based actor such as the signed-in admin example at https://vitehub.dev/docs/connections/server-api#management-routes, and pass a manager's session cookie with `--cookie` or `VITEHUB_CONNECTIONS_COOKIE`.",
   },
   CONNECTIONS_CLI_REQUEST_FAILED: {
     why: ({ problem }: { problem: string }): string => problem,

@@ -1,11 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { ViteHubError } from "@vite-hub/runtime"
-import { readBuiltInEnv } from "../src/internal/builtin-env.ts"
-import { installAgentServerEnv } from "../src/server/registry.ts"
+import { installChannelServerEnv, readBuiltInEnv } from "@vite-hub/channels/server/internal"
 
 afterEach(() => {
-  installAgentServerEnv(undefined)
+  installChannelServerEnv(undefined)
   vi.unstubAllEnvs()
 })
 
@@ -20,13 +19,13 @@ it("reads installed Server Env defaults and provider values, replaces cached sna
       get: () => { throw new ViteHubError("ENV_ASYNC_REQUIRED", "Provider value requires async loading") },
     })
     const loadServerEnv = vi.fn(async () => ({ telegram: { botToken: token } }))
-    installAgentServerEnv({ useServerEnv: () => ({ telegram: group }), loadServerEnv })
+    installChannelServerEnv({ useServerEnv: () => ({ telegram: group }), loadServerEnv })
     await expect(read()).resolves.toEqual({ botToken: token, userName: "default-name" })
     await expect(read()).resolves.toEqual({ botToken: token, userName: "default-name" })
     expect(loadServerEnv).toHaveBeenCalledExactlyOnceWith(undefined, { signal: context.abortSignal })
   }
-  installAgentServerEnv({ useServerEnv: () => ({ telegram: { botToken: undefined } }) })
+  installChannelServerEnv({ useServerEnv: () => ({ telegram: { botToken: undefined } }) })
   await expect(read()).resolves.toEqual({ botToken: undefined, userName: undefined })
-  installAgentServerEnv(undefined)
+  installChannelServerEnv(undefined)
   await expect(read()).resolves.toEqual({ botToken: "host-token", userName: undefined })
 })
