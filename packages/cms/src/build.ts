@@ -191,8 +191,12 @@ let lastStoreCheck: { file: string, source: string, store: "blob-database" | "gi
 export interface CmsWorkspaceImports {
   /** Exports `createBlobDatabaseWorkspaceStore` and `workspaceHistorySchema`. */
   blobDatabase: string
+  /** Exports `workspaceHistorySchema` for Postgres. */
+  blobDatabasePostgres?: string
   /** Exports `contentSessionsSchema`, the presence and edit lease table that the store adds to its Database. */
   contentDatabase?: string
+  /** Exports `contentSessionsSchema` for Postgres. */
+  contentDatabasePostgres?: string
   /** Exports `databases`, the runtime Database registry. */
   database: string
   /** Exports `defineWorkspace`. */
