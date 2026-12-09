@@ -27,6 +27,7 @@ import { describeConsoleSchemaFields, humanizeConsoleFieldIssues } from "../clie
 import { useConsoleDocumentSessions } from "../client/presence";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCheckbox from "./console-checkbox.vue";
+import ConsoleDocumentFields from "./console-document-fields.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
@@ -332,6 +333,7 @@ onBeforeUnmount(() => {
 <template>
   <ConsolePageHeader :title="collection.label" :description="collection.path">
     <template #right>
+      <ConsoleDocumentFields :collection="collection" />
       <Status v-if="publishing" label="Publishing…" pulse />
       <ConsolePopover v-if="collection.access.publish && pendingChanges" v-model:open="publishOpen">
         <Button

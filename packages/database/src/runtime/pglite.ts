@@ -9,7 +9,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { readStartMigrations } from "../internal/migrate-on-start.ts"
 import { migratePostgres, toPgliteMigrationClient } from "./migrate-on-start.ts"
 import { runsOnPglite } from "./postgres-env.ts"
-import { trackPostgresTransactionScopes } from "./postgres-transaction.ts"
+import { addPostgresQuery, trackPostgresTransactionScopes } from "./postgres-transaction.ts"
 import { keepOwnClient, trackPgliteClient } from "./request-stats.ts"
 
 import type { PGlite as PgliteClient } from "@electric-sql/pglite"
@@ -51,8 +51,8 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   definition: PostgresDatabaseDefinition<TSchema, TRelations>,
   url: DatabaseConfigValue | undefined,
   options: PgliteOptions,
-): LocalPostgresDatabase<TRelations> | undefined {
-  if (!runsOnPglite(definition.driver, resolveConfigValue(definition.connection?.url ?? url))) return
+): LocalPostgresDatabase<TRelations> {
+  const fallback = runsOnPglite(definition.driver, resolveConfigValue(definition.connection?.url ?? url))
   const always = definition.driver === "pglite"
 
   const { relations } = definition
@@ -60,6 +60,7 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   function open(drizzle: typeof import("drizzle-orm/pglite").drizzle, client: PgliteClient): PostgresDrizzle<TRelations> {
     const db = drizzle({ client: trackPgliteClient(client), relations })
     trackPostgresTransactionScopes(db)
+    addPostgresQuery(db, db)
     return keepOwnClient(db, client)
   }
 
@@ -86,13 +87,14 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
 
   let folderDatabase: PostgresDrizzle<TRelations> | undefined
   return {
-    always,
+    always: () => always || Boolean(getViteHubTestMode()),
+    fallback,
     get() {
+      const test = getViteHubTestMode()
       const modules = loadModules()
       if ("error" in modules) {
-        throw databaseErrorDiagnostics.DATABASE_PGLITE_NOT_INSTALLED({ cause: modules.error, database: definition.name, reason: always ? "driver" : "no-connection" })
+        throw databaseErrorDiagnostics.DATABASE_PGLITE_NOT_INSTALLED({ cause: modules.error, database: definition.name, reason: test ? "test" : always ? "driver" : "no-connection" })
       }
-      const test = getViteHubTestMode()
       if (test) return test.backend(`database:${definition.name}`, () => openTestDatabase(modules), ({ client }) => client.close()).db
       if (!folderDatabase) {
         let client = folderClients.get(options.dataDir)

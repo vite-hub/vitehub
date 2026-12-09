@@ -45,9 +45,25 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ reason }: { reason: string }) => reason,
       fix: "Pass `extensions: { paths: [\"./extensions/my-extension\"] }`. Each path is a folder with the `manifest.json` of an unpacked extension, absolute or relative to the working directory. `required` is a boolean.",
     },
+    BROWSER_GOTO_OPTIONS_INVALID: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Set `waitUntil` of `page.goto()` to `\"load\"` or `\"networkidle\"`, or remove it to wait for the load event.",
+    },
     BROWSER_MINIFLARE_REQUIRES_REMOTE: {
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
       fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
+    },
+    BROWSER_NETWORK_BLOCKED: {
+      why: ({ reason, url }: { reason: string, url: string }) => `The Browser Definition sets \`network: "public"\`, so the page did not load ${url}: ${reason}.`,
+      fix: "If the URL comes from a user or a web page, skip it or tell the user that the address is not public. To open a page on a private network on purpose, use a Browser Definition without `network: \"public\"` for URLs that your code controls.",
+    },
+    BROWSER_NETWORK_ENFORCE_UNAVAILABLE: {
+      why: ({ definition, driver, file }: { definition: string, driver: string, file: string }) => `Browser Definition "${definition}" (${file}) sets \`network: "public"\`, which needs a check of each connection, but the "${driver}" driver of this build checks request URLs only.`,
+      fix: "Build for a Node or Docker host, where `localBrowser()` checks each connection. If the browser has no route to your private network, accept checks of request URLs only with `network: { access: \"public\", enforce: \"requests\" }`.",
+    },
+    BROWSER_NETWORK_UNSUPPORTED: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Use a Chromium session and a page whose child targets support request interception. Do not pass a CDP client that connects to Kitesurf.",
     },
     BROWSER_PAGE_CRASHED: {
       why: ({ engine, reason }: { engine: "chromium" | "kitesurf", reason?: string }) => `${engine === "kitesurf" ? "Kitesurf" : "The browser"} stopped the page${reason ? ` (${reason})` : ""}, so the Browser Session cannot run more page steps.`,

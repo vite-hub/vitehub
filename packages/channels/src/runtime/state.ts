@@ -1,13 +1,14 @@
-import discoveredRegistry, { enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
+import discoveredRegistry, { adapters as discoveredAdapters, enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
 import { isPlainObject } from "@vite-hub/internal/object"
-import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
+import { unavailableCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { createChannel, runChannelHandler } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"
 
+import { blueskyCapabilities, stripeCapabilities, webhookCapabilities } from "../capabilities.ts"
 import type { ChannelCapabilities } from "../capabilities.ts"
 import type { CreateChannelOptions } from "../client.ts"
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions } from "../types.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, KnownChannelAdapter } from "../types.ts"
 import type { ChannelDefinitionClient, ChannelDefinitionName, ChannelRegistryDefinition } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -15,6 +16,7 @@ type RuntimeClient = ChannelClient<unknown, unknown, unknown, unknown>
 
 interface ChannelRuntime {
   registry: ChannelDefinitionRegistry
+  knownAdapters?: Readonly<Record<string, KnownChannelAdapter>>
   agentChannel: AgentChannelLoader | undefined
   options: CreateChannelOptions
   channels: Map<string, Promise<RuntimeClient>>
@@ -28,23 +30,28 @@ interface RuntimeConfiguration {
 const runtimeKey = Symbol.for("vitehub.channels.runtime.v1")
 let discovery: { configuration: RuntimeConfiguration, runtime: ChannelRuntime } | undefined
 
-const notLoaded = "The Channel has not loaded yet. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
+const notLoaded = "ViteHub cannot read the adapter of this Channel before it loads. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
 
-const unloadedCapabilities: ChannelCapabilities = defineDriverCapabilities("unknown", {
+const unloadedCapabilities: ChannelCapabilities = unavailableCapabilities({
   send: false,
   pull: false,
   thread: false,
   update: false,
   delete: false,
   react: false,
-}, {
-  send: notLoaded,
-  pull: notLoaded,
-  thread: notLoaded,
-  update: notLoaded,
-  delete: notLoaded,
-  react: notLoaded,
-})
+}, notLoaded)
+
+const knownCapabilities: Readonly<Record<KnownChannelAdapter, ChannelCapabilities>> = {
+  bluesky: blueskyCapabilities,
+  stripe: stripeCapabilities,
+  webhook: webhookCapabilities,
+}
+
+function peekCapabilities(name: string, runtime: ChannelRuntime): ChannelCapabilities | undefined {
+  const { knownAdapters } = runtime
+  const known = knownAdapters && Object.hasOwn(knownAdapters, name) ? knownAdapters[name] : undefined
+  return known ? knownCapabilities[known] : undefined
+}
 
 /**
  * Replaces the discovered Channels, and the Channels that Agents define inline, for tests and custom hosts. `options`
@@ -77,10 +84,13 @@ function getRuntime(): ChannelRuntime {
   if (discovery?.configuration !== configuration) {
     discovery = {
       configuration,
-      runtime: createRuntime(discoveredRegistry, discoveredAgentChannel, {
-        ...(discoveredStore ? { store: discoveredStore } : {}),
-        ...(discoveredEnqueue ? { enqueue: discoveredEnqueue } : {}),
-      }),
+      runtime: {
+        ...createRuntime(discoveredRegistry, discoveredAgentChannel, {
+          ...(discoveredStore ? { store: discoveredStore } : {}),
+          ...(discoveredEnqueue ? { enqueue: discoveredEnqueue } : {}),
+        }),
+        knownAdapters: discoveredAdapters,
+      },
     }
   }
   return discovery.runtime
@@ -179,10 +189,12 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
   return {
     name,
     get capabilities() {
-      return getRuntime().loaded.get(name)?.capabilities ?? unloadedCapabilities
+      const runtime = getRuntime()
+      return runtime.loaded.get(name)?.capabilities ?? peekCapabilities(name, runtime) ?? unloadedCapabilities
     },
     get capabilitiesLoaded() {
-      return getRuntime().loaded.has(name)
+      const runtime = getRuntime()
+      return runtime.loaded.has(name) || peekCapabilities(name, runtime) !== undefined
     },
     async loadCapabilities() {
       try {

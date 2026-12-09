@@ -255,6 +255,22 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     })
   })
 
+  it("lists the three documents changed last in each collection, newest first", async () => {
+    const workspace = await historyWorkspace()
+    const { actions } = await setup(workspace)
+    for (const id of ["one", "two", "three", "four"]) {
+      await actions.save({ ...hello, id, data: { title: id.toUpperCase(), date: "2026-10-01" } }, editor)
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const one = await actions.get({ collection: "posts", id: "one" }, editor)
+    await actions.save({ ...hello, id: "one", data: { title: "ONE v2", date: "2026-10-01" }, ifDigest: one!.digest }, editor)
+
+    const posts = (await actions.overview({}, editor)).collections.find(entry => entry.name === "posts")!
+    expect(posts.recent.map(entry => [entry.id, entry.title])).toEqual([["one", "ONE v2"], ["four", "FOUR"], ["three", "THREE"]])
+    expect(posts.recent[0]!.updatedAt >= posts.recent[1]!.updatedAt).toBe(true)
+    expect((await actions.overview({ activity: 0 }, editor)).collections.find(entry => entry.name === "posts")!.recent).toEqual([])
+  })
+
   it("summarizes the collections a user may read for the dashboard", async () => {
     const workspace = await historyWorkspace()
     const { actions } = await setup(workspace)
@@ -277,12 +293,14 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
           { id: "hello", state: "deleted", digest: null, title: "Hello", updatedAt: null },
         ],
         scheduled: [],
+        recent: [{ id: "launch", title: "Launch v2", updatedAt: expect.any(String) }],
       },
       {
         name: "notes",
         states: { draft: 1, published: 0, changed: 0, deleted: 0 },
         changes: [{ id: "todo", state: "draft", digest: expect.any(String), title: "todo", updatedAt: expect.any(String) }],
         scheduled: [],
+        recent: [{ id: "todo", title: "todo", updatedAt: expect.any(String) }],
       },
     ])
     expect(overview.activity[0]).toMatchObject({ action: "remove", ref: "draft", author: "Ada", documents: [{ collection: "posts", id: "hello", title: "Hello" }] })
@@ -415,7 +433,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(listed.states).toEqual({ draft: 0, published: 1, changed: 0, deleted: 0 })
 
     const overview = await actions.overview({}, reader)
-    expect(overview.collections).toEqual([{ name: "posts", states: { draft: 0, published: 1, changed: 0, deleted: 0 }, changes: [], scheduled: [] }])
+    expect(overview.collections).toEqual([{ name: "posts", states: { draft: 0, published: 1, changed: 0, deleted: 0 }, changes: [], scheduled: [], recent: [{ id: "hello", title: "Hello", updatedAt: expect.any(String) }] }])
     const named = overview.activity.flatMap(entry => entry.documents)
     expect(named.length).toBeGreaterThan(0)
     expect(named.map(document => document.id)).toEqual(named.map(() => "hello"))

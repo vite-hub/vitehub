@@ -772,6 +772,11 @@
       "import": "./dist/runtime.js",
       "default": "./dist/runtime.js"
     },
+    "./runtime/body": {
+      "types": "./dist/runtime/body.d.ts",
+      "import": "./dist/runtime/body.js",
+      "default": "./dist/runtime/body.js"
+    },
     "./runtime/durability": {
       "types": "./dist/runtime/durability.d.ts",
       "import": "./dist/runtime/durability.js",
@@ -781,6 +786,11 @@
       "types": "./dist/runtime/event-loop.d.ts",
       "import": "./dist/runtime/event-loop.js",
       "default": "./dist/runtime/event-loop.js"
+    },
+    "./runtime/fetch": {
+      "types": "./dist/runtime/fetch.d.ts",
+      "import": "./dist/runtime/fetch.js",
+      "default": "./dist/runtime/fetch.js"
     },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",

@@ -244,7 +244,9 @@ function postgresClientType(database: ResolvedDrizzleDatabaseConfig, definition:
   const client = database.driver === "node-postgres"
     ? 'import("pg").Pool'
     : database.driver === "drizzle-postgres" ? 'import("drizzle-orm/postgres/client").Pool' : 'import("postgres").Sql'
-  if (!fallback || database.driver) return client
+  if (!fallback) return client
+  if (fallback === pgliteClient) return `${client} | ${pgliteClient}`
+  if (database.driver) return client
   const url = database.connection?.url
   const fixedUrl = typeof url === "string" && url.trim() && readDatabaseDefinitionConnectionIsStatic(definition.handler)
   return fixedUrl ? client : `${client} | ${fallback}`

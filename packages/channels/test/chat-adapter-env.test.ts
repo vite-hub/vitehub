@@ -12,6 +12,8 @@ vi.mock("@chat-adapter/telegram", () => ({ createTelegramAdapter }))
 vi.mock("@vite-hub/kv", () => { throw new Error("KV is not configured") })
 
 import { createDiscordAdapterFromEnv, createTeamsAdapterFromEnv, createTelegramAdapterFromEnv, discordConnector, installChannelKV, installChannelServerEnv, slackConnector, teamsConnector, telegramConnector } from "../src/server/internal.ts"
+import { createChannel } from "../src/index.ts"
+import { discord } from "../src/adapters.ts"
 
 function failingServerEnv() {
   return { useServerEnv: () => { throw new Error("unused provider module failed") } }
@@ -82,12 +84,15 @@ describe("Discord adapter from Server Env", () => {
   })
 
   it("marks Discord adapters for long-content splitting without passing ViteHub options through", async () => {
-    installChannelServerEnv({ useServerEnv: () => ({ discord: {} }) })
+    installChannelServerEnv({ useServerEnv: () => ({ discord: { applicationId: "app-id" } }) })
     const adapter = { name: "discord" }
     createDiscordAdapter.mockImplementation(() => adapter)
     const resolved = await createDiscordAdapterFromEnv({ botToken: "bot-token", longContent: { mode: "split" } }, {})
     expect(resolved).toBe(adapter)
-    expect(createDiscordAdapter).toHaveBeenCalledWith({ botToken: "bot-token" })
+    expect(createDiscordAdapter).toHaveBeenCalledWith({ applicationId: "app-id", botToken: "bot-token", webhookVerifier: expect.any(Function) })
+    const verifier: unknown = createDiscordAdapter.mock.calls[0]?.[0]?.webhookVerifier
+    if (typeof verifier !== "function") throw new Error("Expected a webhook verifier.")
+    expect(await verifier(new Request("https://example.com"), "{}")).toBe(false)
     expect(Reflect.get(resolved, Symbol.for("vitehub.discord.longContent.mode"))).toBe("split")
   })
 
@@ -117,6 +122,18 @@ describe("Discord adapter from Server Env", () => {
     expect(fetch).toHaveBeenNthCalledWith(1, "https://discord.test/api/channels/thread-1", request("New Thread Title"))
     expect(fetch).toHaveBeenNthCalledWith(2, "https://discord.test/api/channels/thread-1", request(longTitle.slice(0, 100)))
   })
+})
+
+it("marks a send with the Discord adapter package missing as non-retryable", async () => {
+  vi.doMock("@chat-adapter/discord", () => { throw new Error("Cannot find package") })
+  try {
+    const channel = createChannel("discord", { adapter: discord({ adapter: true }) })
+    const [error] = await channel.send("Hello", { recipient: "discord:channel" })
+    expect(error).toMatchObject({ code: "CHANNEL_SEND_FAILED", cause: { code: "CHANNEL_CHAT_PACKAGE_MISSING", isRetryable: false } })
+  }
+  finally {
+    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
+  }
 })
 
 describe("Teams adapter from Server Env", () => {

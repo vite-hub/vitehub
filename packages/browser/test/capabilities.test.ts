@@ -24,16 +24,16 @@ describe("Browser capabilities", () => {
   it("lists what each driver can do", () => {
     expect(inspectCapabilities(cloudflareBrowserCapabilities)).toMatchObject({
       driver: "cloudflare",
-      flags: { actions: allActions, idleTimeout: true, liveHandoff: true, maxViewport: { height: 10_000, width: 10_000 }, scale: true },
+      flags: { actions: allActions, idleTimeout: true, liveHandoff: true, maxViewport: { height: 10_000, width: 10_000 }, publicNetwork: ["requests"], scale: true },
     })
     expect(inspectCapabilities(localBrowserCapabilities)).toMatchObject({
       driver: "local",
-      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: true, scale: true },
+      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: true, publicNetwork: ["connections"], scale: true },
       reasons: { actions: expect.stringContaining("`json`") },
     })
     expect(inspectCapabilities(cdpBrowserCapabilities)).toMatchObject({
       driver: "cdp",
-      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: false, scale: true },
+      flags: { actions: allActions.filter(action => action !== "json"), idleTimeout: false, liveHandoff: false, publicNetwork: ["requests"], scale: true },
       reasons: { liveHandoff: expect.stringContaining("Browser Context") },
     })
   })
@@ -44,6 +44,14 @@ describe("Browser capabilities", () => {
     const driver = cdpBrowser({ url: "ws://127.0.0.1:9222/devtools/browser/id" })
     expect(driver.capabilities).toBe(cdpBrowserCapabilities)
     expect(createBrowser({ driver }).capabilities).toBe(cdpBrowserCapabilities)
+  })
+
+  it.each([
+    localBrowser(),
+    cdpBrowser({ url: "ws://127.0.0.1:9222/devtools/browser/id" }),
+  ])("validates the idle timeout before $name rejects the unsupported option", async (driver) => {
+    await expect(driver.open({ idleTimeout: 120_000 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    await expect(driver.open({ idleTimeout: "2m" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
   })
 
   it("refuses a session that needs a capability that the driver lacks", async () => {

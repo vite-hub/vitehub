@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { parseDuration, type Duration } from "@vite-hub/runtime"
 
 import type { BlueskyApis, BlueskyPostRecord } from "@vite-hub/connections/bluesky"
 import type { ConnectionClient } from "@vite-hub/connections"
@@ -114,6 +115,11 @@ export interface BlueskyAdapterOptions {
    * Without it, replies go to any account. A function can read the list from Server Env.
    */
   replyTo?: { dids: readonly string[] | (() => MaybePromise<readonly string[]>) }
+  /**
+   * How far back `pull()` reads mentions, such as `"6h"`. The first pull has no cursor and starts at now. After a long
+   * stop, the pull reads at most this window, not the whole backlog. Defaults to `"1h"`.
+   */
+  maxReplay?: Duration
 }
 
 /** The adapter from `bluesky()`. */
@@ -130,6 +136,7 @@ const textLimit = 300
 const textByteLimit = 3_000
 const pullOverlapMs = 5 * 60_000
 const pullPageBudget = 10
+const missingRetryMs = 30_000
 const labels = new Set<string>(["porn", "sexual", "nudity", "graphic-media"])
 const postCollection = "app.bsky.feed.post"
 
@@ -193,9 +200,9 @@ function mentionFrom(uri: string, cid: string, did: string, handle: string | und
   return { uri, cid, author: { did, ...(handle ? { handle } : {}) }, text: record.text, links, ...(typeof record.createdAt === "string" ? { createdAt: record.createdAt } : {}), reply }
 }
 
-function mentionsDid(record: unknown, did: string): boolean {
-  if (!isRecord(record) || !Array.isArray(record.facets)) return false
-  return record.facets.some(facet => isRecord(facet) && Array.isArray(facet.features) && facet.features.some(feature => isRecord(feature) && feature.$type === "app.bsky.richtext.facet#mention" && feature.did === did))
+function mentionedDids(record: unknown): string[] {
+  if (!isRecord(record) || !Array.isArray(record.facets)) return []
+  return record.facets.flatMap(facet => isRecord(facet) && Array.isArray(facet.features) ? facet.features : []).flatMap(feature => isRecord(feature) && feature.$type === "app.bsky.richtext.facet#mention" && typeof feature.did === "string" ? [feature.did] : [])
 }
 
 /**
@@ -203,7 +210,8 @@ function mentionsDid(record: unknown, did: string): boolean {
  *
  * `send()` takes text or `{ text, card, images, labels, reply }`. `receive()` reads a Jetstream or Firehose post event,
  * or an item of `listNotifications`, into a `mention` event with the post URI as its ID. `pull()` reads the mention
- * notifications with a five-minute overlap at the cursor, for a Schedule.
+ * notifications with a five-minute overlap at the cursor, for a Schedule. The Channel keeps the cursor. The first pull
+ * starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay`.
  *
  * @example
  * export default defineChannel({
@@ -213,7 +221,10 @@ function mentionsDid(record: unknown, did: string): boolean {
  */
 export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
   const { connection, actor } = options
+  const maxReplayMs = parseDuration(options.maxReplay ?? "1h", "maxReplay")
   let account: Promise<string> | undefined
+  let missingUntil = 0
+  let warned = false
 
   async function client(): Promise<ConnectionClient<BlueskyApis>> {
     const { useConnection } = await loadConnections()
@@ -231,6 +242,27 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
       account = undefined
       throw error
     })
+  }
+
+  /**
+   * The account DID for firehose events, or `undefined` while the Connection has no account. A firehose cannot
+   * mention an account that does not exist, so the events are skipped, with one warning until the account appears.
+   * The Connection is read again at most every 30 seconds.
+   */
+  async function firehoseAccount(): Promise<string | undefined> {
+    if (Date.now() < missingUntil) return
+    try {
+      const id = await did()
+      warned = false
+      return id
+    }
+    catch (error) {
+      if (!blueskyErrors.BLUESKY_NOT_CONNECTED.is(error)) throw error
+      missingUntil = Date.now() + missingRetryMs
+      if (warned) return
+      warned = true
+      console.warn(`[channels] The Bluesky adapter skips firehose mentions, because the Connection "${connection}" has no Bluesky account yet. Run \`vitehub connections set-key ${connection}\`.`)
+    }
   }
 
   async function checkReply(reply: BlueskyReplyRefs): Promise<void> {
@@ -311,17 +343,24 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
       const commit = jetstream ? event.commit : event
       if (!isRecord(commit) || (jetstream ? commit.operation : commit.event) !== "create" || commit.collection !== postCollection || typeof event.did !== "string" || typeof commit.rkey !== "string") return
       const cid = readCid(commit.cid)
-      if (!cid) return
-      const self = await did()
-      if (event.did === self || !mentionsDid(commit.record, self)) return
+      const mentioned = mentionedDids(commit.record)
+      if (!cid || !mentioned.length) return
+      const self = await firehoseAccount()
+      if (!self || event.did === self || !mentioned.includes(self)) return
       const data = mentionFrom(`at://${event.did}/${postCollection}/${commit.rkey}`, cid, event.did, undefined, commit.record)
       return data && { name: "mention", id: data.uri, data }
     },
 
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
-      const checkpoint = cursor === undefined ? -Infinity : Date.parse(cursor)
-      if (Number.isNaN(checkpoint)) throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
-      const since = checkpoint - pullOverlapMs
+      const now = Date.now()
+      if (cursor === undefined) return { events: [], cursor: `bluesky:${now}:${now}` }
+      const managed = /^bluesky:(-?\d+):(-?\d+)$/.exec(cursor)
+      const startedAt = managed ? Number(managed[1]) : undefined
+      const checkpoint = managed ? Number(managed[2]) : Date.parse(cursor)
+      if (!Number.isSafeInteger(checkpoint) || (startedAt !== undefined && (!Number.isSafeInteger(startedAt) || startedAt > checkpoint))) {
+        throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
+      }
+      const since = Math.max(checkpoint - pullOverlapMs, now - maxReplayMs, startedAt ?? -Infinity)
       const { bsky } = await client()
       const events: BlueskyNotificationInput[] = []
       let newest = checkpoint
@@ -336,11 +375,11 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
           events.push(item)
           if (time > newest) {
             newest = time
-            nextCursor = item.indexedAt
+            nextCursor = startedAt === undefined ? item.indexedAt : `bluesky:${startedAt}:${time}`
           }
         }
         page = listed.cursor
-        if (!page || cursor === undefined) return { events: events.reverse(), cursor: nextCursor }
+        if (!page) return { events: events.reverse(), cursor: nextCursor }
       }
       throw blueskyErrors.BLUESKY_PULL_INCOMPLETE({ pages: pullPageBudget })
     },

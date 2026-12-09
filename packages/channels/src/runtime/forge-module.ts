@@ -1,14 +1,10 @@
 import { forgeImportError } from "@vite-hub/internal/forge"
 
-/**
- * Load the optional Forge peer from its caller's package, without exposing
- * the peer's types in Channels' declarations.
- */
-export async function loadForge<TModule>(importForge: () => Promise<TModule>, consumer = "A Forge Channel"): Promise<TModule> {
-  try {
-    return await importForge()
-  }
-  catch (error) {
-    throw forgeImportError(error, consumer)
-  }
+/** Use as a direct catch handler so the bundler knows that Forge is optional. */
+export function rejectForgeImport(error: unknown): never {
+  throw forgeImportError(error, "A Forge Channel or the forge() Capability")
+}
+
+export function rejectForgeChannelImport(error: unknown): never {
+  throw forgeImportError(error, "A Forge Channel")
 }

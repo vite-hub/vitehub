@@ -38,7 +38,11 @@ export type TagsInputOptions = {
    * @defaultValue ","
    */
   delimiter?: string;
-  /** Whether a paste adds its text as tags at once, split at the delimiter. */
+  /**
+   * Whether a paste adds its text as tags at once, split at commas, new lines,
+   * and the delimiter. A paste with none of them stays text in the input.
+   * @defaultValue true
+   */
   addOnPaste?: boolean;
   /** Whether Tab adds the text as a tag before focus moves on. */
   addOnTab?: boolean;
@@ -301,7 +305,7 @@ export const tagsInputPrimitive: TagsInputPrimitive = definePrimitive({
         },
         input(event, input) {
           if (store.get().invalid) store.set({ invalid: false });
-          if (isComposing(event)) return;
+          if (isComposing(event) || event.inputType === "insertFromPaste") return;
           const delimiter = options().delimiter ?? ",";
           if (!delimiter || !input.value.includes(delimiter)) return;
           const texts = input.value.split(delimiter);
@@ -311,11 +315,16 @@ export const tagsInputPrimitive: TagsInputPrimitive = definePrimitive({
         },
         paste(event, input) {
           const text = event.clipboardData?.getData("text");
-          if (!options().addOnPaste || !text) return;
+          if (options().addOnPaste === false || !text) return;
+          const delimiter = options().delimiter;
+          const separator = delimiter
+            ? new RegExp(`${delimiter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|[,\\r\\n]`)
+            : /[,\r\n]/;
+          const parts = text.split(separator);
+          if (parts.length < 2) return;
           event.preventDefault();
-          const delimiter = options().delimiter ?? ",";
-          const { remaining } = addAll(delimiter ? text.split(delimiter) : [text], { reason: "input-change", event });
-          input.setRangeText(remaining.join(delimiter), input.selectionStart ?? input.value.length,
+          const { remaining } = addAll(parts, { reason: "input-change", event });
+          input.setRangeText(remaining.join(delimiter || ","), input.selectionStart ?? input.value.length,
             input.selectionEnd ?? input.value.length, "end");
         },
         focusout(event, input) {

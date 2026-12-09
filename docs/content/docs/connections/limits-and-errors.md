@@ -10,9 +10,9 @@ icon: i-lucide-circle-alert
 
 - Grants are encrypted with AES-GCM and the encryption key. Each row stores the key id. With a different key, the status is `needs-reconnect`.
 - The connect flow uses PKCE (`S256`), a one-time ticket that expires after 10 minutes, and a `state` cookie. Tokens never go to the browser or the CLI.
-- Connect, callback, and management routes exist in dev, and in production only with `connections: { management: { actor } }`. Each route checks the `actor` policy of the app. See [Management routes](/docs/connections/server-api#management-routes).
+- Connect, callback, and management routes exist in dev, and in production only with `connections: { management: true }` or `{ management: { actor } }`. Each route checks the `actor` policy of the app, or a Console key signature when there is no `actor`. See [Management routes](/docs/connections/server-api#management-routes).
 - Without `management`, production serves only the callback of sign-ins that the Console starts. See [Manage Connections](/docs/console/sections#content-and-people).
-- When the Console fallback returns `404 CONSOLE_NOT_FOUND` to a CLI management request, the CLI reports `CONNECTIONS_CLI_MANAGEMENT_OFF`. An uncoded `404` (for example, when the Console is disabled) can also come from an actor, so the CLI only suggests checking whether the route is mounted if the response gives no fix. To mount the route, set `connections: { management: { actor } }`, then build and deploy again.
+- When the Console fallback returns `404 CONSOLE_NOT_FOUND` to a CLI management request, the CLI reports `CONNECTIONS_CLI_MANAGEMENT_OFF`. An uncoded `404` (for example, when the Console is disabled) can also come from an actor, so the CLI only suggests checking whether the route is mounted if the response gives no fix. To mount the route, set `connections: { management: true }`, then build and deploy again.
 - The OAuth callback accepts a `state` once, only from the browser and manager that started the flow.
 - The routes keep the Vite `base` in management, connect, callback, and return URLs.
 - A database lease lets only one request refresh a rotating refresh token.
@@ -35,7 +35,7 @@ The provider did not grant access.
 
 ### CONNECTIONS_AUTH_REQUIRED
 
-Management needs Auth outside local dev. A host that calls `createConnectionsHandler()` itself also gets this code when it passes no actor policy.
+A route that has the `'development'` actor ran outside local dev. A host that calls `createConnectionsHandler()` itself also gets this code when it passes no actor policy.
 
 ### CONNECTIONS_CONTENT_TYPE_REJECTED
 

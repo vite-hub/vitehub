@@ -14,6 +14,7 @@ icon: i-lucide-code-2
 | `documents`, `singleton` from `vite-hub/content/collections` | Define an editable collection or a singleton. This entry needs `@vite-hub/workspace`. |
 | `optional` from `vite-hub/content` | Mark a field optional. |
 | `seo` from `vite-hub/content` | A per-document [SEO field](/docs/content/seo#seo-fields). |
+| `reference` from `vite-hub/content` | A field that stores the id of a document in another collection. See [References](#references). |
 | `image`, `file` from `vite-hub/content` | [Blob reference](/docs/blob/server-api#blob-reference-schemas) fields. Blob owns them, and `vite-hub/blob` exports them too. |
 | `contentSessionsSchema` from `vite-hub/content/database` | The table behind [`content.sessions`](/docs/content/editing-together). Add it to the Workspace history Database. |
 | `contentSessionTimeouts` from `vite-hub/content` | Presence, lease, and idle durations in milliseconds: `{ presence: 45_000, lease: 300_000, idle: 900_000 }`. |
@@ -145,6 +146,7 @@ export default defineEventHandler(async (event) => {
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
 | `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. |
+| `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
 | `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
@@ -268,6 +270,17 @@ await posts.remove('old-post')
 
 Saving content equal to the draft keeps the draft revision, unless you pass `ifPublishedDigest` to record a reviewed base. A first save on an empty draft starts it from `published`, so no published file is lost.
 
+### Rename
+
+```ts fragment
+const draft = await posts.get('old-id', { ref: 'draft' })
+const moved = await posts.rename('old-id', 'new-id', { ifDigest: draft?.digest })
+```
+
+`rename()` commits one `draft` revision that adds the new path and deletes the old one, and returns the document at its new id. In a collection with [locales](/docs/content/configure#locales), it moves every locale, and a translation's `derivedFrom` points at the moved source file. It takes `ifDigest`, `message`, `metadata`, `session`, and `lease` like `save()`; `ifDigest` is the source locale draft digest. It throws `CONTENT_RENAME_TARGET_EXISTS` when the draft has `to` in any locale, `CONTENT_RENAME_SCHEDULED` while a schedule for `id` is pending or overdue, and `CONTENT_NOT_FOUND` when the draft has no `id`.
+
+The revision metadata lists the new id with `renamedFrom`. Until the next publish, `status()` gives the new id `renamedFrom` and the old id `renamedTo`. When `publish()` includes both changes in one locale, it returns the new id with `renamedFrom`. `content.revisions(collection, to)` follows the rename and also lists the revisions of the old id. Use the new id to read or restore an earlier version. The read returns the document as it was stored then. The restore saves it to the new draft path.
+
 ### Conflicts
 
 If another save moved the draft head, Content commits again on the new head. It fails with `WORKSPACE_CONFLICT` only when `ifDigest` no longer matches. `details` has `collection`, `id`, `path`, `ref: 'draft'`, `expected`, and `actual`. Reload, merge, and save with the new digest. With `ifPublishedDigest`, the published version must also match and stay at the checked revision until the commit, else the conflict names the published ref.
@@ -286,6 +299,29 @@ If another save moved the draft head, Content commits again on the new head. It 
 In a collection with [locales](/docs/content/configure#locales), `status()` and `status(id)` compare the source locale, and each entry has `locale` and `translations`, such as `{ es: 'stale', fr: 'missing' }`. Pass `{ locale }` to compare another locale: `status({ locale: 'es' })` or `status('guide', { locale: 'es' })`.
 
 On the [GitHub store](/docs/cms/configure#github-store), `conflict: { base }` marks a document that both the draft and the published branch changed since the draft took it, for example with a Git commit. `base` is the digest the draft started from. `publish()` refuses the document until a save with `ifPublishedDigest` records the reviewed published version. `status()` shows it before anyone publishes.
+
+### References
+
+Fields made with [`reference()`](/docs/content/configure#references) store ids. Three methods read the links between documents. Each one takes `{ ref }`. Without it, they read the same ref as `get()`: `published`, or the draft in a [preview](#preview).
+
+```ts fragment
+await content.references('posts', 'hello')
+// [{ field: 'author', collection: 'authors', id: 'ada', missing: false }]
+await content.usedIn('authors', 'ada')
+// [{ collection: 'posts', id: 'hello', field: 'author' }]
+await content.missingReferences({ collection: 'posts' })
+// [{ collection: 'posts', id: 'hello', field: 'author', target: { collection: 'authors', id: 'grace' } }]
+```
+
+- `references(collection, id)` reads one document and checks that each id it references exists. It returns `[]` when the document does not exist.
+- `usedIn(collection, id)` lists the documents that reference this one. The id must match exactly.
+- `missingReferences({ collection? })` lists the references whose target does not exist, in all collections or in one.
+
+`usedIn()` and `missingReferences()` scan stored translations as well as source versions. A result from a localized collection includes the referring version's `locale`; fallbacks aren't counted again. A target id exists if it has a readable stored version in any locale on the selected ref.
+
+Content keeps no index of references. `usedIn()` lists every document of each collection that has a reference to the target collection, one page of 1,000 at a time, so its cost grows with the size of those collections. `missingReferences()` lists the target collections too. Content caches file texts by digest, so a later call reads fewer files from the store. `status`, `get`, and `publish --dry-run` in the CLI call these methods.
+
+The `published` ref leaves out documents with field issues, so on `published`, `usedIn()` does not see them.
 
 ### Publish
 

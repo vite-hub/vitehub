@@ -156,6 +156,7 @@ export interface ConsoleDocumentOverviewCollection {
   /** Every unpublished change, most recently changed first. */
   changes: ConsoleDocumentPendingChange[]
   name: string
+  recent?: { id: string, title: string, updatedAt: string }[]
   /** Every document with a scheduled publish, soonest first. Owners that predate scheduling leave it out. */
   scheduled?: ConsoleDocumentScheduledChange[]
   states: Record<ConsoleDocumentState, number>

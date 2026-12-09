@@ -153,6 +153,8 @@ export const blobRenames: readonly RenameRow[] = [
   { kind: "renamed-result-field", module: "blob", use: "blob", calls: ["list"], from: "blobs", to: "items" },
   { kind: "renamed-option", module: "blob/vite", call: "hubBlob", argument: 0, from: "downloadTimeoutMs", to: "downloadTimeout" },
   { kind: "number-duration", module: "blob/vite", call: "hubBlob", argument: 0, option: "downloadTimeout", unit: "ms" },
+  { kind: "renamed-option", module: "blob/vite", call: "hubBlob", argument: 0, from: "stores.*.downloadTimeoutMs", to: "stores.*.downloadTimeout" },
+  { kind: "number-duration", module: "blob/vite", call: "hubBlob", argument: 0, option: "stores.*.downloadTimeout", unit: "ms" },
   { kind: "renamed-option", module: "blob", call: "blob.put", argument: 2, from: "customMetadata", to: "metadata" },
   { kind: "renamed-option", module: "blob", call: "blob.createMultipartUpload", argument: 1, from: "customMetadata", to: "metadata" },
   ...hostTypeExports.map((name): RenameRow => ({ kind: "removed-export", module: "blob", name, fix: "Import the type from `vite-hub/blob/types`." })),
