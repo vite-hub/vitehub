@@ -634,7 +634,7 @@ test("A collection with a default sort opens its list in that order", { timeout:
     await page.goto(`${origin}/_vitehub/content/es`);
     await page.getByText("July in Thailand").first().waitFor();
     assert.deepEqual(controls.lists[0], { field: "title", direction: "desc" });
-    const titles = await page.locator("main a", { hasText: /^(July in Thailand|Document \d)$/ }).allInnerTexts();
+    const titles = await page.locator("tbody").getByText(/^(July in Thailand|Document \d)$/).allInnerTexts();
     assert.deepEqual(titles.slice(0, 3), ["July in Thailand", "Document 8", "Document 7"]);
     await page.getByRole("button", { name: "Fields of Español" }).click();
     assert.ok((await page.locator(".console-popover").innerText()).includes("Sorted by"));
