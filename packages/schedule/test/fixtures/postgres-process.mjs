@@ -10,9 +10,9 @@ const sql = postgres(DATABASE_URL, { max: 2, onnotice: () => {} })
 const now = () => new Date(Number(FAKE_START) + (Date.now() - Number(REAL_START)) * Number(SPEED))
 
 const controller = await installProcessScheduleRuntime({
-  catchUpMs: 0,
-  intervalMs: 200,
-  leaseTtlMs: Number(LEASE_TTL_MS),
+  catchUp: "0s",
+  interval: "200ms",
+  leaseTtl: `${LEASE_TTL_MS}ms`,
   leases: createSqlLeaseStore({ dialect: "postgresql", query: async (text, params) => await sql.unsafe(text, params) }),
   now,
   onError: error => console.error(`[${process.pid}]`, error),

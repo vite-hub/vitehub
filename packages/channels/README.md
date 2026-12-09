@@ -123,7 +123,7 @@ The integration writes Channel registry types to `.vitehub/types/channels.d.ts` 
 
 ## Receive webhooks
 
-`webhook()` and `stripe()` are adapters for HTTP senders. They are plain data: `@vite-hub/agent` serves their webhooks on its Agent webhook route, which checks the signature, stores the delivery, drops repeats by delivery ID, and retries the target. The Vite plugin fails the build when a Channel imports `webhook()` or `stripe()` and the Agent Vite plugin is off.
+`webhook()` and `stripe()` are adapters for HTTP senders. Channels serves their webhooks at `/_vitehub/channels/<name>` and at the adapter `path`: `handleChannelWebhook(name, request)` from `@vite-hub/channels/server` checks the signature through `@vite-hub/webhooks/verify`, and `receive()` drops repeats by delivery ID and retries the target on the Queue. When the Agent Vite plugin is on, the Agent webhook route serves them instead.
 
 ```ts
 // server/channels/stripe.ts
