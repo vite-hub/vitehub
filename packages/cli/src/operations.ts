@@ -317,7 +317,7 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: O
   for (const key of Object.keys(whole)) named.add(key)
   const count = assignments.filter(value => typeof value === "string").length
   const keys = positionalKeysSkippingLeadingOptionals(positional, flags, named, count)
-  if (shadowed && keys.slice(0, count).includes(camel(shadowed.name))) throw shadowedFlagError(operation, shadowed)
+  if (shadowed && (Object.hasOwn(whole, camel(shadowed.name)) || keys.slice(0, count).includes(camel(shadowed.name)))) throw shadowedFlagError(operation, shadowed)
   let position = 0
   for (const assignment of assignments) {
     if (typeof assignment !== "string") assignment()

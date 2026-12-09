@@ -266,6 +266,8 @@ describe("generated operation commands", () => {
     it.each([
       [["pages", "fetch", "https://example.com/a", "--url", "https://app.example.com"]],
       [["scans", "submit", "--url", "https://app.example.com", "--url", "https://site.example"]],
+      [["pages", "fetch", "--input", "{\"url\":\"https://example.com/a\"}", "--url", "https://app.example.com"]],
+      [["scans", "submit", "--url", "https://app.example.com", "--input", "{\"url\":\"https://site.example\"}"]],
     ])("rejects a second url after the command name: %j", async (args) => {
       const result = await run(args, { operations: [submit, fetchPage] })
       expect(result.code).toBe(1)
