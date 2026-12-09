@@ -230,7 +230,7 @@ export default defineConnection({
 
 The Agent that uses the Channel is the actor of each Gmail request: in pushes, polls, hooks such as `message.label()`, `gmailClient()`, `syncGmailChannel()`, and replays. The Channel sends Gmail REST requests with `fetch`, so its [access rule](/docs/connections/configure#access-rules) needs `write: ['fetch']`. Agent writes ask for approval by default, and a Channel cannot wait for one, so set `approve: false`. The Connection records each request as activity of the Agent.
 
-A Connection error, such as a denied request or a Connection that needs a reconnect, fails the sync with `AGENT_GMAIL_CONNECTION_FAILED` and the Connection error in `error.cause`. The Channel handles it like a Gmail `401` or `403`: a push answers `503`, the cursor stays, and the failure does not count toward [`maxAttempts`](#failed-messages).
+A Connection error, such as a denied request or a Connection that needs a reconnect, fails the sync with `CHANNEL_GMAIL_CONNECTION_FAILED` and the Connection error in `error.cause`. The Channel handles it like a Gmail `401` or `403`: a push answers `503`, the cursor stays, and the failure does not count toward [`maxAttempts`](#failed-messages).
 
 Outside a push, a poll, or an Invocation, such as in `gmailClient()` or `syncGmailChannel()`, the Channel acts as the one Agent of the app that uses it. When more than one Agent uses the same Channel, that call fails with `AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED`, so give each Agent its own `gmail()` Channel.
 

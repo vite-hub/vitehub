@@ -71,7 +71,7 @@ it.each(["deno", "netlify"] as const)("serves listed Channel registration paths 
     ].join("\n"))
     await writeFile(join(root, "server/channels/chat.ts"), [
       "import { defineChannel } from '@vite-hub/channels'",
-      "import * as channels from '@vite-hub/agent/channels'",
+      "import * as channels from '@vite-hub/channels/adapters'",
       "export default defineChannel({ adapter: channels.teams({ webhooks: { path: '/chat', aliases: ['/old-chat'] } }) })",
     ].join("\n"))
     await writeFile(join(root, "server/channels/tasks.ts"), [

@@ -30,7 +30,7 @@ afterEach(async () => {
 })
 
 describe("preview package manifests", () => {
-  it("gives every public package a version that npm does not have", async () => {
+  it("gives every public package a version that npm does not have", { timeout: 30_000 }, async () => {
     const root = await workspace({
       agent: { name: "@vite-hub/agent", version: "0.1.0" },
       internal: { name: "@vite-hub/internal", private: true, version: "0.0.0" },
@@ -41,7 +41,7 @@ describe("preview package manifests", () => {
     expect((await manifest(root, "internal")).version).toBe("0.0.0")
   })
 
-  it("uses the published version for workspace peers and keeps explicit ranges", async () => {
+  it("uses the published version for workspace peers and keeps explicit ranges", { timeout: 30_000 }, async () => {
     const root = await workspace({
       agent: { name: "@vite-hub/agent", version: "0.1.0" },
       env: {

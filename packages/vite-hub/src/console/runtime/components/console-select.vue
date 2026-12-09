@@ -18,7 +18,8 @@ import Icon from "./console-icon.vue";
  * a number, or `{ label, value, description, disabled }`, and `v-model` binds its value. Attributes such as `class`,
  * `id` and `aria-label` go to the trigger. `search` adds a search field to the list (its text is the placeholder when it
  * is a string). With `create`, a search that matches no item offers to create it and emits `create` with the text,
- * as `USelectMenu` with `create-item` did. `multiple` binds an array. The look comes from `client/form.css`.
+ * as `USelectMenu` with `create-item` did. `multiple` binds an array, and `chips` with it shows each chosen item as a chip
+ * in the trigger. The look comes from `client/form.css`.
  */
 export interface ConsoleSelectItem {
   label: string;
@@ -35,6 +36,7 @@ export interface ConsoleSelectProps {
   invalid?: boolean;
   disabled?: boolean;
   multiple?: boolean;
+  chips?: boolean;
   search?: boolean | string;
   create?: boolean;
   contentAlign?: "start" | "center" | "end";
@@ -98,7 +100,12 @@ function pick(value: unknown) {
       :data-invalid="invalid || undefined"
       :data-focus-ring-frame="variant === 'outline' ? (invalid ? 'error' : '') : undefined"
     >
-      <SelectValue data-console="select-value" :placeholder="placeholder" />
+      <SelectValue data-console="select-value" :data-chips="chips || undefined" :placeholder="placeholder">
+        <template v-if="chips" #default="{ state }">
+          <template v-if="state.placeholder">{{ placeholder }}</template>
+          <span v-for="label in state.labels" v-else :key="label" data-console="select-chip">{{ label }}</span>
+        </template>
+      </SelectValue>
       <span data-console="select-trailing"><Icon name="i-lucide-chevron-down" data-console="select-trailing-icon" /></span>
     </SelectTrigger>
     <SelectContent

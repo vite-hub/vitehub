@@ -58,6 +58,18 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
       why: "`access` is not a `put()` option. One object cannot be private on its own: the store and `blob.serve` decide who may read it.",
       fix: "Remove `access` from the `put()` options. Keep private files in a store that `blob.serve` does not serve, or serve it with `blob.serve.authorize: true`. On Vercel Blob, set `access` on the store in the Vite config.",
     },
+    BLOB_READ_LIMIT_INVALID: {
+      status: 400,
+      why: ({ maxBytes }: { maxBytes: string }) => `The \`maxBytes\` of \`get()\` is ${maxBytes}. It must be a safe integer of 0 or more.`,
+      data: ({ maxBytes }: { maxBytes: string }) => ({ maxBytes }),
+      fix: "Pass `maxBytes` as a whole number of bytes, 0 or more, or omit it.",
+    },
+    BLOB_READ_TOO_LARGE: {
+      status: 413,
+      why: ({ maxBytes, pathname }: { maxBytes: number, pathname: string }) => `Blob ${pathname} is larger than the limit of ${maxBytes} bytes that \`get()\` was given.`,
+      data: ({ maxBytes, pathname }: { maxBytes: number, pathname: string }) => ({ maxBytes, pathname }),
+      fix: "Refuse the request, raise `maxBytes`, or read the object in pieces with `blob.stream(pathname, { range })`.",
+    },
     BLOB_RESERVED_PATH: {
       status: 403,
       why: ({ operation, pathname }: { operation: string, pathname: string }) => `The ${operation} operation cannot change ${pathname}. ViteHub owns the paths under \`_vitehub/\`.`,

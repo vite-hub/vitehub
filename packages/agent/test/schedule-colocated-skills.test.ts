@@ -36,7 +36,7 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
       await mkdir(join(root, "server", "channels"), { recursive: true })
       await writeFile(join(root, "server", "channels", "teams.ts"), [
         "import { defineChannel } from '@vite-hub/channels'",
-        "import { teams } from '@vite-hub/agent/channels'",
+        "import { teams } from '@vite-hub/channels/adapters'",
         "import { instructions } from '../../channel-options'",
         "export default defineChannel({ adapter: teams({ instructions }) })",
       ].join("\n"))
