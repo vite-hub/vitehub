@@ -158,10 +158,17 @@ export function metadata(context: OperationContext): Record<string, unknown> {
   }
 }
 
-export async function statusesOf(collection: AnyContentCollection): Promise<ContentDocumentStatus[]> {
-  if (collection.kind === "documents") return await collection.status()
+export async function statusesOf(collection: AnyContentCollection, locale?: string): Promise<ContentDocumentStatus[]> {
+  if (collection.kind === "documents") return await collection.status(locale === undefined ? {} : { locale })
   const status = await collection.status()
   return status ? [status] : []
+}
+
+export async function readableRename<T extends { collection: string, id: string, renamedFrom?: string, renamedTo?: string }>(document: T, canRead: (collection: string, id: string) => Promise<boolean>): Promise<T> {
+  const visible = { ...document }
+  if (visible.renamedFrom !== undefined && !await canRead(document.collection, visible.renamedFrom)) delete visible.renamedFrom
+  if (visible.renamedTo !== undefined && !await canRead(document.collection, visible.renamedTo)) delete visible.renamedTo
+  return visible
 }
 
 export function titleOf(collection: AnyContentCollection, data: Record<string, unknown> | undefined, id: string): string {
@@ -201,5 +208,5 @@ export const text: v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.MinLe
 export const optionalText: v.OptionalSchema<typeof text, undefined> = v.optional(text)
 export const ref: v.PicklistSchema<readonly ["draft", "published"], undefined> = v.picklist(["draft", "published"])
 export const digest: v.NullableSchema<typeof text, undefined> = v.nullable(text)
-export const expectation: v.ObjectSchema<{ readonly collection: typeof text, readonly digest: typeof digest, readonly id: typeof text }, undefined> = v.object({ collection: text, digest, id: text })
+export const expectation: v.ObjectSchema<{ readonly collection: typeof text, readonly digest: typeof digest, readonly id: typeof text, readonly locale: typeof optionalText }, undefined> = v.object({ collection: text, digest, id: text, locale: optionalText })
 export const limit: v.SchemaWithPipe<readonly [v.NumberSchema<undefined>, v.IntegerAction<number, undefined>, v.MinValueAction<number, 1, undefined>]> = v.pipe(v.number(), v.integer(), v.minValue(1))

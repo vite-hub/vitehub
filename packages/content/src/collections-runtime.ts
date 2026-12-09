@@ -18,6 +18,7 @@ import {
   fieldsJsonSchema,
   localeGlobs,
   normalizeFrontmatter,
+  orderFrontmatter,
   parseDocumentFile,
   renderDocumentFile,
   validateFields,
@@ -31,7 +32,7 @@ import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
 import { mergeContentDocument } from "./merge.ts"
 import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./sessions.ts"
 import { publishBranchPrefix } from "./source-access.ts"
-import { followCursor, pendingRenames, readFollowCursor, revisionDocuments, revisionEntry } from "./renames.ts"
+import { canReadRenameRevision, lineageAt, pendingRenames, predecessor, revisionDocuments, revisionEntry } from "./renames.ts"
 
 import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
@@ -248,6 +249,8 @@ export interface ContentSaveInput<TInput = Record<string, unknown>> {
 }
 
 export interface ContentWriteOptions {
+  /** For restore, checks read access to the id that held the selected version. */
+  canReadDocument?: ContentRevisionsOptions["canReadDocument"]
   /**
    * Expected digest of the document on the `draft` ref. `null` requires that it does not exist yet. A different
    * digest throws `WORKSPACE_CONFLICT`. Omit it to overwrite whatever the draft holds.
@@ -455,6 +458,8 @@ export interface ContentResolveOptions {
 }
 
 export interface ContentRevisionsOptions {
+  /** Omit rename revisions and stop following a rename when this caller cannot read its other id. */
+  canReadDocument?: (collection: string, id: string) => boolean | Promise<boolean>
   /** `draft` (default) for saves, or `published` for publishes. */
   ref?: ContentRef
   /** Revisions to return, default 20, at most 100. */
@@ -1405,14 +1410,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       ...(format === "markdown" ? ["body"] : []),
     ]).map(fieldPath)
 
-    function inFieldOrder(values: Record<string, unknown>): Record<string, unknown> {
-      const ordered: Record<string, unknown> = {}
-      for (const field of fieldNames) {
-        if (Object.hasOwn(values, field)) ordered[field] = values[field]
-      }
-      return Object.assign(ordered, values)
-    }
-
     function fieldPath(field: string): string {
       return fieldNames.has(field) ? `data.${field}` : field
     }
@@ -1586,7 +1583,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (target.document && frontmatter && "data" in frontmatter) {
         let posted: { text: string, document: IndexedDocument } | undefined
         try {
-          const text = renderDocumentFile(inFieldOrder(frontmatter.data), format === "markdown" ? target.document.body ?? "" : "", format)
+          const text = renderDocumentFile(orderFrontmatter(frontmatter.data, fieldNames), format === "markdown" ? target.document.body ?? "" : "", format)
           const parsed = await parseText(text)
           if (!parsed.malformed) posted = { text, document: documentOf(target.id, { path: target.path, digest: await sha256(text) }, parsed, opened.revision, updatedAt, sourceLocale) }
         }
@@ -1660,9 +1657,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (target?.path === path) return await withLocales(await frameDraft(target, true), (await refState("draft")).opened)
       const opened = await openFor("get", options)
       if (!opened) return null
-      if (opened.files.has(path)) return await withLocales(await read(opened, id, locale), opened)
+      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale)
+      if (historical === undefined) return null
+      if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale), opened)
       if (locale === sourceLocale) return null
-      const source = await read(opened, id, sourceLocale)
+      const source = await read(opened, historical, sourceLocale)
       return await withLocales(source && fallbackOf(source, locale), opened)
     }
 
@@ -1714,11 +1713,15 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
     async function raw(id: string, options: ContentReadOptions = {}): Promise<ContentRawDocument | null> {
       const locale = localeOf(options.locale)
-      const path = pathFor(id, locale)
+      pathFor(id, locale)
       const opened = await openFor("raw", options)
-      const digest = opened?.files.get(path)
-      if (!opened || digest === undefined) return null
-      return { collection: name, id, path, text: await readText(opened, path), digest, revision: opened.revision.id, ...localeKey(locale) }
+      if (!opened) return null
+      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale)
+      if (historical === undefined) return null
+      const path = pathFor(historical, locale)
+      const digest = opened.files.get(path)
+      if (digest === undefined) return null
+      return { collection: name, id: historical, path, text: await readText(opened, path), digest, revision: opened.revision.id, ...localeKey(locale) }
     }
 
     async function commitDocument(
@@ -1863,7 +1866,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
       }
       const validated = await validateFields(definition.fields, frontmatter)
-      const text = renderDocumentFile(inFieldOrder(frontmatter), body, format)
+      const text = renderDocumentFile(orderFrontmatter(frontmatter, fieldNames), body, format)
       const stored = parseDocumentFile(text, format)
       if ("issues" in stored) throw contentInvalid(name, id, path, stored.issues)
       const derivedFrom = derivedFromOf(stored.frontmatter)
@@ -1917,8 +1920,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         touched[from] = opened.files.get(from) ?? null
         touched[target] = null
       }
-      const entries = (renamed: string, extra: { renamedFrom?: string }) => moves.map(move => ({ collection: name, id: renamed, ...localeKey(move.locale), ...extra }))
-      return { changes: { put, delete: moves.map(move => move.from) }, documents: [...entries(to, { renamedFrom: id }), ...entries(id, {})], touched }
+      const entries = (renamed: string, extra: { renamedFrom?: string, removed?: boolean }) => moves.map(move => ({ collection: name, id: renamed, ...localeKey(move.locale), ...extra }))
+      return { changes: { put, delete: moves.map(move => move.from) }, documents: [...entries(to, { renamedFrom: id }), ...entries(id, { removed: true })], touched }
     }
 
     async function rename(id: string, to: string, renameOptions: ContentRenameOptions = {}): Promise<IndexedDocument> {
@@ -1935,12 +1938,21 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const locale = localeOf(writeOptions.locale)
       const path = pathFor(id, locale)
       const opened = await openRevision(String(revision))
-      if (!opened.files.has(path)) throw contentNotFound(name, id)
-      const text = await readText(opened, path)
+      const historical = await historicalId(opened, name, id, locale, sourceLocale, writeOptions.canReadDocument)
+      if (historical === undefined) throw contentNotFound(name, id)
+      const sourcePath = pathFor(historical, locale)
+      const previousDigest = opened.files.get(sourcePath)
+      if (previousDigest === undefined) throw contentNotFound(name, id)
+      const text = await readText(opened, sourcePath)
       const parsed = await parseText(text)
       if (parsed.malformed) throw contentInvalid(name, id, path, parsed.issues)
+      const file = parseDocumentFile(text, format)
+      const moved = historical !== id && "frontmatter" in file && parsed.derivedFrom?.path === pathFor(historical, sourceLocale)
+        ? { ...parsed.derivedFrom, path: pathFor(id, sourceLocale) }
+        : undefined
+      const restored = moved && "frontmatter" in file ? renderDocumentFile({ ...file.frontmatter, derivedFrom: moved }, file.body, format) : text
       // SAFETY: A put always returns the stored document.
-      return (await commitDocument(id, path, { text, digest: opened.files.get(path)!, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: parsed.derivedFrom }, writeOptions, "restore", locale))!
+      return (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
     }
 
     /**
@@ -1973,7 +1985,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
       const draftEntries = draft.opened ? entries(draft.opened.files, locale) : new Map<string, CollectionEntry>()
       const publishedEntries = published.opened ? entries(published.opened.files, locale) : new Map<string, CollectionEntry>()
-      const renamedFrom = await draftRenames(name, [...draftEntries.keys()].filter(key => !publishedEntries.has(key)), new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))))
+      const renamedFrom = await draftRenames(name, locale, [...draftEntries.keys()].filter(key => !publishedEntries.has(key)), new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))))
       const renamedTo = new Map([...renamedFrom].map(([to, from]) => [from, to]))
       const issueCounts = new Map<string, number>()
       const counted = id === undefined ? [...draftEntries] : draftEntries.has(id) ? [[id, draftEntries.get(id)!] as const] : []
@@ -2321,18 +2333,22 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (invalid.length) throw contentInvalidDocuments("publish", invalid)
       if (!documents.length) return { revision: null, documents: [] }
       for (const collection of new Set(documents.map(document => document.collection))) {
-        const ids = (change: ContentPublishedDocument["change"]) => documents.flatMap(document => document.collection === collection && document.change === change ? [document.id] : [])
-        const renamed = await draftRenames(collection, ids("add"), new Set(ids("delete")))
-        for (const document of documents) {
-          const from = document.collection === collection && document.change === "add" ? renamed.get(document.id) : undefined
-          if (from !== undefined) document.renamedFrom = from
+        const group = documents.filter(document => document.collection === collection)
+        for (const locale of new Set(group.map(document => document.locale))) {
+          const localized = group.filter(document => document.locale === locale)
+          const ids = (change: ContentPublishedDocument["change"]) => localized.filter(document => document.change === change).map(document => document.id)
+          const renamed = await draftRenames(collection, locale, ids("add"), new Set(ids("delete")))
+          for (const document of localized) {
+            const from = document.change === "add" ? renamed.get(document.id) : undefined
+            if (from !== undefined) document.renamedFrom = from
+          }
         }
       }
       const commitMessage = publishOptions.message ?? `Publish ${documents.length} Content document${documents.length === 1 ? "" : "s"}`
       const commitMetadata = writeMetadata(publishOptions.metadata, {
         action: "publish",
         draft: draftHead.id,
-        documents: documents.map(({ collection, id, locale, renamedFrom }) => ({ collection, id, ...(locale === undefined ? {} : { locale }), ...(renamedFrom === undefined ? {} : { renamedFrom }) })),
+        documents: documents.map(({ collection, id, locale, renamedFrom, change }) => ({ collection, id, ...(locale === undefined ? {} : { locale }), ...(renamedFrom === undefined ? {} : { renamedFrom }), ...(change === "delete" ? { removed: true } : {}) })),
         ...(schedule ? { schedule } : {}),
       })
       /** Commit the changes to `published`, or to a branch with a pull request into it. */
@@ -2466,7 +2482,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   /** Walks one ref newest first and keeps the revisions that `matches` accepts, scanning at most 1,000 per call. */
-  async function scanRevisions(revisionOptions: ContentRevisionsOptions, matches: (revision: WorkspaceRevision) => boolean): Promise<ContentRevisionsResult> {
+  async function scanRevisions(revisionOptions: ContentRevisionsOptions, matches: (revision: WorkspaceRevision) => boolean | Promise<boolean>): Promise<ContentRevisionsResult> {
     const ref = assertRef(revisionOptions.ref, "draft")
     const limit = revisionOptions.limit ?? 20
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
@@ -2484,13 +2500,22 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const page = await retained.list({ ref, limit: Math.min(100, scanLimit - scanned), cursor })
       for (const revision of page.revisions) {
         scanned++
-        if (!matches(revision)) continue
+        if (!await matches(revision)) continue
         found.push(revision)
         if (found.length === limit) return { revisions: found, cursor: revision.id, scanned }
       }
       cursor = page.cursor
     } while (cursor && scanned < scanLimit)
     return cursor ? { revisions: found, cursor, scanned } : { revisions: found, scanned }
+  }
+
+  async function historicalId(opened: OpenedRevision, collection: string, id: string, locale: string | undefined, sourceLocale: string | undefined, canRead?: ContentRevisionsOptions["canReadDocument"]): Promise<string | undefined> {
+    if (canRead && !await canRead(collection, id)) return undefined
+    const { ref, id: revision } = opened.revision
+    if (ref !== "draft" && ref !== "published") return id
+    const retained = await history()
+    const lineage = await lineageAt(cursor => retained.list({ ref, limit: 100, cursor }), collection, id, locale, sourceLocale, revision, false, canRead)
+    return lineage ? lineage.id : id
   }
 
   async function documentRevisions(collection: string, documentId: string | undefined, revisionOptions: ContentRevisionsOptions = {}): Promise<ContentRevisionsResult> {
@@ -2501,34 +2526,42 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     // SAFETY: pathFor() accepts only nonempty string ids.
     const touched = id as string
     const retained = await history()
-    if (assertRef(revisionOptions.ref, "draft") === "published" && await retained.forksFrom?.("draft") !== undefined) {
+    const ref = assertRef(revisionOptions.ref, "draft")
+    const canRead = revisionOptions.canReadDocument
+    if (canRead && !await canRead(runtime.name, touched)) return { revisions: [], scanned: 0 }
+    if (ref === "published" && await retained.forksFrom?.("draft") !== undefined) {
       const limit = revisionOptions.limit ?? 20
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
         throw contentErrorDiagnostics.CONTENT_REVISIONS_LIMIT_INVALID({ option: "limit" })
       }
       const page = await retained.list({ ref: "published", path: runtime.pathFor(touched, locale), limit, cursor: revisionOptions.cursor })
-      return { revisions: page.revisions, ...(page.cursor ? { cursor: page.cursor } : {}), scanned: page.revisions.length }
+      const visible = await Promise.all(page.revisions.map(revision => canReadRenameRevision(revision, canRead)))
+      return { revisions: page.revisions.filter((_revision, index) => visible[index]), ...(page.cursor ? { cursor: page.cursor } : {}), scanned: page.revisions.length }
     }
-    const followed = readFollowCursor(revisionOptions.cursor)
-    let tracked = followed?.id ?? touched
-    const result = await scanRevisions(followed ? { ...revisionOptions, cursor: followed.cursor } : revisionOptions, (revision) => {
+    const sourceLocale = runtime.locales?.[0]
+    let tracked = revisionOptions.cursor === undefined
+      ? touched
+      : (await lineageAt(cursor => retained.list({ ref, limit: 100, cursor }), runtime.name, touched, locale, sourceLocale, revisionOptions.cursor, true, canRead))?.id
+    if (tracked === undefined) return { revisions: [], scanned: 0 }
+    return await scanRevisions(revisionOptions, async (revision) => {
+      if (tracked === undefined) return false
       const entry = revisionEntry(revision, runtime.name, tracked, locale, runtime.locales?.[0])
-      if (typeof entry?.renamedFrom === "string") tracked = entry.renamedFrom
-      return entry !== undefined
+      if (!entry) return false
+      tracked = await predecessor(runtime.name, tracked, entry, canRead)
+      return tracked !== undefined && await canReadRenameRevision(revision, canRead)
     })
-    return result.cursor && tracked !== touched ? { ...result, cursor: followCursor(result.cursor, tracked) } : result
   }
 
   /** Pending renames of one collection: each added draft id that a rename moved from an id the draft deleted, to that old id. */
-  async function draftRenames(collection: string, added: readonly string[], deleted: ReadonlySet<string>): Promise<Map<string, string>> {
+  async function draftRenames(collection: string, locale: string | undefined, added: readonly string[], deleted: ReadonlySet<string>): Promise<Map<string, string>> {
     if (!added.length || !deleted.size) return new Map()
     const retained = await history()
-    return await pendingRenames(cursor => retained.list({ ref: "draft", limit: 100, cursor }), collection, added, deleted, maxRevisionScan)
+    return await pendingRenames(cursor => retained.list({ ref: "draft", limit: 100, cursor }), collection, locale, requireCollection(collection).locales?.[0], added, deleted, maxRevisionScan)
   }
 
   /** Revisions that Content wrote for documents of a defined collection, such as saves and publishes. */
   async function contentHistory(revisionOptions: ContentRevisionsOptions = {}): Promise<ContentRevisionsResult> {
-    return await scanRevisions(revisionOptions, revision => revisionDocuments(revision).some(document => collections.has(String(Reflect.get(Object(document), "collection")))))
+    return await scanRevisions(revisionOptions, async revision => revisionDocuments(revision).some(document => collections.has(String(Reflect.get(Object(document), "collection")))) && await canReadRenameRevision(revision, revisionOptions.canReadDocument))
   }
 
   const sessions = createContentSessions({

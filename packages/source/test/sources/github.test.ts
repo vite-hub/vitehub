@@ -82,7 +82,7 @@ describe("@vite-hub/source GitHub source", () => {
     const docs = github({ ref: "main", repo: "acme/app", root: "docs" })
 
     await expect(docs.getItem("../secret.md", {
-      abortSignal: new AbortController().signal,
+      signal: new AbortController().signal,
       rootDir: process.cwd(),
     })).rejects.toThrow("could not find")
     expect(fetch).not.toHaveBeenCalled()
@@ -124,12 +124,12 @@ describe("@vite-hub/source GitHub source", () => {
     registerSources({ docs: github({ ref: "main", repo: "acme/app" }) })
 
     const docs = useSource("docs")
-    await expect(docs.revision()).resolves.toEqual({
+    await expect(docs.revision()).resolves.toEqual([undefined, {
       id: "latest-commit-sha",
       immutable: true,
       ref: "main",
-    })
-    await expect(docs.read("README.md")).resolves.toBe("# Readme\n")
+    }])
+    await expect(docs.read("README.md")).resolves.toEqual([undefined, "# Readme\n"])
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/tar.gz/latest-commit-sha"))).toBe(true)
   })
 
@@ -223,11 +223,11 @@ describe("@vite-hub/source GitHub source", () => {
     const active = new AbortController()
 
     alreadyCanceled.abort()
-    await expect(docs.getKeys({ abortSignal: alreadyCanceled.signal, rootDir: process.cwd() })).rejects.toMatchObject({ name: "AbortError" })
+    await expect(docs.getKeys({ signal: alreadyCanceled.signal, rootDir: process.cwd() })).rejects.toMatchObject({ name: "AbortError" })
     expect(loadGitArchiveFiles).not.toHaveBeenCalled()
 
-    const canceledKeys = docs.getKeys({ abortSignal: canceled.signal, rootDir: process.cwd() })
-    const activeKeys = docs.getKeys({ abortSignal: active.signal, rootDir: process.cwd() })
+    const canceledKeys = docs.getKeys({ signal: canceled.signal, rootDir: process.cwd() })
+    const activeKeys = docs.getKeys({ signal: active.signal, rootDir: process.cwd() })
     await vi.waitFor(() => expect(finishMaterialization).toBeTypeOf("function"))
     canceled.abort()
 
@@ -264,8 +264,8 @@ describe("@vite-hub/source GitHub source", () => {
       repo: "acme/app",
     })
 
-    await expect(source.getKeys({ abortSignal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual(["README.md"])
-    await expect(source.getItems?.({ abortSignal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual([{
+    await expect(source.getKeys({ signal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual(["README.md"])
+    await expect(source.getItems?.({ signal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual([{
       content: new TextEncoder().encode("first\n"),
       key: "README.md",
       metadata: { ref: "first-commit", sha: "first-commit" },
@@ -320,10 +320,10 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ dbt: github({ repo: "acme/app", root: "dbt" }) })
 
-    await expect(useSource("dbt").keys()).resolves.toEqual([
+    await expect(useSource("dbt").keys()).resolves.toEqual([undefined, [
       "dbt_project.yml",
       "models/marts/orders.sql",
-    ])
+    ]])
   })
 
   it("normalizes relative GitHub root paths before filtering tree entries", async () => {
@@ -334,10 +334,10 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ docs: github({ repo: "acme/app", root: "./docs" }) })
 
-    await expect(useSource("docs").keys()).resolves.toEqual([
+    await expect(useSource("docs").keys()).resolves.toEqual([undefined, [
       "README.md",
       "guide.md",
-    ])
+    ]])
   })
 
   it("applies GitHub include and ignore filters to root-relative keys", async () => {
@@ -357,10 +357,10 @@ describe("@vite-hub/source GitHub source", () => {
       }),
     })
 
-    await expect(useSource("dbt").keys()).resolves.toEqual([
+    await expect(useSource("dbt").keys()).resolves.toEqual([undefined, [
       "models/marts/orders.sql",
       "macros/date_spine.sql",
-    ])
+    ]])
   })
 
   it("uses GitHub archives when the API is rate limited", async () => {
@@ -373,8 +373,8 @@ describe("@vite-hub/source GitHub source", () => {
 
     const dbt = useSource("dbt")
 
-    await expect(dbt.keys()).resolves.toEqual(["models/marts/orders.sql"])
-    await expect(dbt.read("models/marts/orders.sql")).resolves.toBe("select 1\n")
+    await expect(dbt.keys()).resolves.toEqual([undefined, ["models/marts/orders.sql"]])
+    await expect(dbt.read("models/marts/orders.sql")).resolves.toEqual([undefined, "select 1\n"])
   })
 
   it("downloads the public archive without the token when the token is rate limited", async () => {
@@ -400,8 +400,8 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ dbt: github({ repo: "acme/app", root: "dbt" }) })
 
-    await expect(useSource("dbt").keys()).resolves.toEqual(["models/marts/orders.sql"])
-    await expect(useSource("dbt").read("models/marts/orders.sql")).resolves.toBe("select 1\n")
+    await expect(useSource("dbt").keys()).resolves.toEqual([undefined, ["models/marts/orders.sql"]])
+    await expect(useSource("dbt").read("models/marts/orders.sql")).resolves.toEqual([undefined, "select 1\n"])
   })
 
   it("reads a single GitHub file through the contents API without downloading the archive", async () => {
@@ -413,7 +413,7 @@ describe("@vite-hub/source GitHub source", () => {
     const docs = github({ repo: "acme/app", root: "docs" })
 
     await expect(docs.getItem("README.md", {
-      abortSignal: new AbortController().signal,
+      signal: new AbortController().signal,
       rootDir: process.cwd(),
     })).resolves.toMatchObject({
       content: new TextEncoder().encode("# Docs\n"),
@@ -434,7 +434,7 @@ describe("@vite-hub/source GitHub source", () => {
 
     const docs = github({ repo: "acme/app", root: "docs" })
 
-    await expect(docs.getMeta?.("README.md", { abortSignal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual({
+    await expect(docs.getMeta?.("README.md", { signal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual({
       ref: "latest-commit-sha",
       sha: "sha-docs/README.md",
     })
@@ -454,7 +454,7 @@ describe("@vite-hub/source GitHub source", () => {
     }))
 
     const docs = github({ ref: "main", repo: "acme/app", root: "docs" })
-    const ctx = { abortSignal: new AbortController().signal, rootDir: process.cwd() }
+    const ctx = { signal: new AbortController().signal, rootDir: process.cwd() }
 
     await expect(docs.getMeta?.("guide", ctx)).resolves.toBeUndefined()
     await expect(docs.getItem("guide", ctx)).rejects.toThrow("expected \"docs/guide\" to be a file")
@@ -468,11 +468,11 @@ describe("@vite-hub/source GitHub source", () => {
 
     const docs = github({ cache: { maxAge: 3600 }, repo: "acme/app", root: "docs" })
 
-    await expect(docs.getMeta?.("README.md", { abortSignal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual({
+    await expect(docs.getMeta?.("README.md", { signal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual({
       ref: "latest-commit-sha",
       sha: "sha-docs/README.md",
     })
-    await expect(docs.getMeta?.("README.md", { abortSignal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual({
+    await expect(docs.getMeta?.("README.md", { signal: new AbortController().signal, rootDir: process.cwd() })).resolves.toEqual({
       ref: "latest-commit-sha",
       sha: "sha-docs/README.md",
     })
@@ -533,8 +533,8 @@ describe("@vite-hub/source GitHub source", () => {
       const docs = github({ auth: false, cache: cached ? { maxAge: 3600 } : false, ref: "main", repo, root: "docs" })
       const canceled = new AbortController()
       const active = new AbortController()
-      const canceledMetadata = docs.getMeta?.("README.md", { abortSignal: canceled.signal, rootDir: process.cwd() })
-      const activeMetadata = docs.getMeta?.("README.md", { abortSignal: active.signal, rootDir: process.cwd() })
+      const canceledMetadata = docs.getMeta?.("README.md", { signal: canceled.signal, rootDir: process.cwd() })
+      const activeMetadata = docs.getMeta?.("README.md", { signal: active.signal, rootDir: process.cwd() })
       await metadataStarted
       if (phase === "archive") {
         finishMetadata(jsonResponse({ message: "rate limited" }, 429))
@@ -578,7 +578,7 @@ describe("@vite-hub/source GitHub source", () => {
     vi.stubGlobal("fetch", fetch)
     const docs = github({ auth: false, ref: "main", repo: "acme/app" })
     const controller = new AbortController()
-    const ctx = { abortSignal: controller.signal, rootDir: process.cwd() }
+    const ctx = { signal: controller.signal, rootDir: process.cwd() }
     const result = operation === "file" ? docs.getItem("README.md", ctx) : docs.resolveRevision?.(ctx)
     await started
 
@@ -615,7 +615,7 @@ describe("@vite-hub/source GitHub source", () => {
     const docs = github({ ref: "main", repo: "acme/app", root: "docs" })
 
     await expect(docs.getMeta?.("missing.md", {
-      abortSignal: new AbortController().signal,
+      signal: new AbortController().signal,
       rootDir: process.cwd(),
     })).resolves.toBeUndefined()
 
@@ -636,7 +636,7 @@ describe("@vite-hub/source GitHub source", () => {
     const docs = github({ ref: "missing-ref", repo: "acme/app", root: "docs" })
 
     await expect(docs.getMeta?.("README.md", {
-      abortSignal: new AbortController().signal,
+      signal: new AbortController().signal,
       rootDir: process.cwd(),
     })).rejects.toThrow("could not access the repository or ref")
   })
@@ -648,8 +648,8 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ docs: github({ repo: "acme/app", root: "docs" }) })
 
-    await expect(useSource("docs").keys()).resolves.toEqual(["café.md"])
-    await expect(useSource("docs").read("café.md" as any)).resolves.toBe("# Café\n")
+    await expect(useSource("docs").keys()).resolves.toEqual([undefined, ["café.md"]])
+    await expect(useSource("docs").read("café.md" as any)).resolves.toEqual([undefined, "# Café\n"])
   })
 
   it("sends GitHub auth to the API tarball but not to the codeload redirect", async () => {
@@ -659,7 +659,7 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ docs: github({ auth: () => "github-token", repo: "acme/app", root: "docs" }) })
 
-    await expect(useSource("docs").keys()).resolves.toEqual(["README.md"])
+    await expect(useSource("docs").keys()).resolves.toEqual([undefined, ["README.md"]])
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
     expect(archiveCalls.map(([url, init]) => [String(url), requestAuthorization(init)])).toEqual([
@@ -675,7 +675,7 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ docs: github({ auth: async () => "github-token", repo: "acme/app", root: "docs" }) })
 
-    await expect(useSource("docs").keys()).resolves.toEqual(["README.md"])
+    await expect(useSource("docs").keys()).resolves.toEqual([undefined, ["README.md"]])
 
     expect(vi.mocked(fetch).mock.calls.every(([url, init]) => String(url).startsWith("https://codeload.github.com/") || requestAuthorization(init) === "Bearer github-token")).toBe(true)
   })
@@ -721,7 +721,7 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ docs: github({ auth: false, repo: "acme/app", root: "docs" }) })
 
-    await expect(useSource("docs").keys()).resolves.toEqual(["README.md"])
+    await expect(useSource("docs").keys()).resolves.toEqual([undefined, ["README.md"]])
 
     expect(vi.mocked(fetch).mock.calls.every(([, init]) => requestAuthorization(init) === undefined)).toBe(true)
   })
@@ -750,11 +750,11 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ docs: github({ auth: () => token, repo: "acme/private" }) })
 
-    await expect(useSource("docs").keys()).resolves.toEqual(["first.md"])
+    await expect(useSource("docs").keys()).resolves.toEqual([undefined, ["first.md"]])
 
     token = "second-token"
 
-    await expect(useSource("docs").keys()).resolves.toEqual(["second.md"])
+    await expect(useSource("docs").keys()).resolves.toEqual([undefined, ["second.md"]])
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
     expect(archiveCalls.map(([, init]) => requestAuthorization(init))).toEqual([
@@ -787,7 +787,7 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ github: github({ auth: () => tokens.shift(), repo: "acme/private" }) })
 
-    await expect(useSource("github").read("first.md")).resolves.toBe("first\n")
+    await expect(useSource("github").read("first.md")).resolves.toEqual([undefined, "first\n"])
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
     expect(archiveCalls.map(([, init]) => requestAuthorization(init))).toEqual([
@@ -815,7 +815,7 @@ describe("@vite-hub/source GitHub source", () => {
 
     registerSources({ github: github({ auth: () => "token", repo: "acme/app" }) })
 
-    await expect(useSource("github").read("metadata.xml")).resolves.toBe("<metadata />\n")
+    await expect(useSource("github").read("metadata.xml")).resolves.toEqual([undefined, "<metadata />\n"])
   })
 
   it("dedupes cached GitHub archive reads", async () => {
@@ -836,7 +836,7 @@ describe("@vite-hub/source GitHub source", () => {
     await expect(Promise.all([
       docs.read("README.md"),
       docs.read("README.md"),
-    ])).resolves.toEqual(["# Docs\n", "# Docs\n"])
+    ])).resolves.toEqual([[undefined, "# Docs\n"], [undefined, "# Docs\n"]])
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
     expect(archiveCalls).toHaveLength(1)
@@ -859,7 +859,7 @@ describe("@vite-hub/source GitHub source", () => {
     await expect(Promise.all([
       docs.read("README.md"),
       docs.read("README.md"),
-    ])).resolves.toEqual(["# Docs\n", "# Docs\n"])
+    ])).resolves.toEqual([[undefined, "# Docs\n"], [undefined, "# Docs\n"]])
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
     expect(archiveCalls).toHaveLength(1)
@@ -892,8 +892,8 @@ describe("@vite-hub/source GitHub source", () => {
 
     const docs = useSource("docs")
 
-    await expect(docs.read("README.md")).resolves.toBe("first\n")
-    await expect(docs.read("README.md")).resolves.toBe("second\n")
+    await expect(docs.read("README.md")).resolves.toEqual([undefined, "first\n"])
+    await expect(docs.read("README.md")).resolves.toEqual([undefined, "second\n"])
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
     expect(archiveCalls).toHaveLength(2)
