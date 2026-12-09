@@ -44,6 +44,7 @@ export default defineDaemon<{ cursor: number }>({
 | `shutdownTimeout` | How long ViteHub waits for `run()` and the `onStop()` callbacks after a stop. A duration such as `'25s'`. Default: `'25s'`. |
 | `memory` | A string literal such as `'1GB'` or `'512MB'`. The build reads it for hosts that size the process of a Daemon. |
 | `instances` | `1` or `0`, as a literal. Default: `1`. With `0`, no server runs the Daemon. See [Turn a Daemon off](#turn-a-daemon-off). |
+| `disabled()` | Returns why the Daemon stays off on this deployment, such as a missing variable, or `undefined` to run it. See [Turn a Daemon off without a value](#turn-a-daemon-off-without-a-value). |
 
 `run()` gets one context object:
 
@@ -54,7 +55,7 @@ export default defineDaemon<{ cursor: number }>({
 | `state` | `get()` and `set(value)` for one JSON value. See [Keep state](#keep-state). |
 | `onStop(callback)` | Adds a callback that runs when the Daemon stops. See [Stop a Daemon](#stop-a-daemon). |
 
-`memory` and `instances` must be literals, because the build reads the file and does not run it. A `memory` that is not a size, an `instances` that is not `0` or `1`, or a `run` that is not a function, fails with `DAEMON_DEFINITION_INVALID`.
+`memory` and `instances` must be literals, because the build reads the file and does not run it. A `memory` that is not a size, an `instances` that is not `0` or `1`, or a `run` or `disabled` that is not a function, fails with `DAEMON_DEFINITION_INVALID`.
 
 For Vercel, default-export `defineDaemon()` with an inline options object. If a spread or computed key could set `instances`, put an explicit `instances: 0` or `instances: 1` after it so the build can determine the count.
 
@@ -66,6 +67,23 @@ A Daemon runs on one server at a time, so `instances` is `1` or `0`. Set `instan
 - On Vercel, run `vitehub prepare` before you deploy the new count. CLI and dashboard scaling overrides take precedence across deployments. If an override is set, run `vercel daemons scale <name> --reset` to use the deployed count. See [Quota and cost](/docs/daemon/hosts#quota-and-cost).
 - On Cloudflare, the Worker skips startup for a disabled Daemon. If an alarm from an earlier deployment fires, it does not start the Daemon or schedule another alarm.
 - On Netlify and Deno, the build fails for every Daemon, including one with `instances: 0`.
+
+### Turn a Daemon off without a value
+
+Use `disabled()` when the Daemon cannot work without a value that the deployment may not set, such as a token. ViteHub calls it once when the server starts. When it returns a string, ViteHub does not run the Daemon and logs one line, for example `[vitehub:daemon] reader is off. Set READER_TOKEN to turn it on.` `vitehub daemon list` shows `off`, and `vitehub daemon get <name>` shows the reason in `disabled` and the server role `off`. Set the value and restart the server to run the Daemon.
+
+```ts [server/daemons/reader.ts] fragment
+import { defineDaemon } from 'vite-hub/daemon'
+
+export default defineDaemon({
+  disabled: () => process.env.READER_TOKEN ? undefined : 'Set READER_TOKEN to turn it on.',
+  async run({ signal }) {
+    await startReader(process.env.READER_TOKEN, signal)
+  },
+})
+```
+
+On Cloudflare, the Worker calls `disabled()` at its first event and does not start the Daemon object.
 
 Other ViteHub packages can add Daemons too. A `discord()` Channel with an `on.mention` handler adds `discord-gateway/<channel>`, which keeps the Discord Gateway open. See [Keep the Discord Gateway open](/docs/channels/server-api#keep-the-discord-gateway-open). Added Daemons run, show, and restart like your files. A file with the same name fails with `DAEMON_DEFINITION_INVALID`.
 

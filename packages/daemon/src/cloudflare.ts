@@ -169,10 +169,11 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
   let namespace: DaemonNamespace | undefined
   const id = (name: string) => namespace!.idFromName(name)
   const stub = (name: string) => namespace!.get(id(name))
-  const enabled: string[] = []
+  const enabled: [string, DaemonDefinition][] = []
+  const reasons = new Map<string, string>()
   for (const [name, definition] of Object.entries(options.daemons)) {
     const disabled = definition.instances === 0
-    if (!disabled) enabled.push(name)
+    if (!disabled) enabled.push([name, definition])
     installDaemonHost({
       name,
       definition,
@@ -182,8 +183,9 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
       get owner() {
         return id(name).toString()
       },
-      role: () => disabled ? "off" : "holder",
-      holder: () => disabled ? undefined : id(name).toString(),
+      role: () => disabled || reasons.has(name) ? "off" : "holder",
+      disabled: () => reasons.get(name),
+      holder: () => disabled || reasons.has(name) ? undefined : id(name).toString(),
       restart: () => stub(name).restart(name),
       stop: async () => {},
     })
@@ -194,7 +196,12 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
     namespace ??= event.env[daemonBinding] as DaemonNamespace
     if (ensured || !enabled.length) return
     ensured = true
-    event.context.waitUntil(Promise.all(enabled.map(name => stub(name).ensure(name))).catch((error: unknown) => {
+    event.context.waitUntil(runWithActiveCloudflareEnv(event.env, () => Promise.all(enabled.map(async ([name, definition]) => {
+      const reason = await definition.disabled?.()
+      if (!reason) return await stub(name).ensure(name)
+      if (!reasons.has(name)) console.info(`[vitehub:daemon] ${name} is off. ${reason}`)
+      reasons.set(name, reason)
+    }))).catch((error: unknown) => {
       ensured = false
       console.error("[vitehub:daemon] Could not start the Daemon objects:", error)
     }))

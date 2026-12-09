@@ -6,6 +6,8 @@ import { Miniflare } from "miniflare"
 import { build } from "vite"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
+
 import { createDaemonObject, daemonBinding, daemonClassName, startCloudflareDaemons } from "../src/cloudflare.ts"
 import { getDaemon } from "../src/runtime.ts"
 
@@ -32,6 +34,22 @@ it("does not schedule alarms for a disabled Daemon, even after an earlier deploy
   await object.alarm()
   expect(storage.setAlarm).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
+})
+
+it("does not start the object of a Daemon that is off, and shows why", async () => {
+  const info = vi.spyOn(console, "info").mockImplementation(() => {})
+  const run = vi.fn()
+  const daemons = { reader: { disabled: () => getActiveCloudflareBinding("READER_TOKEN") ? undefined : "Set READER_TOKEN to turn it on.", run } }
+  const ensure = vi.fn()
+  const get = vi.fn(() => ({ ensure, read: async () => undefined }))
+  const waits: Promise<unknown>[] = []
+  const dispatch = startCloudflareDaemons({ daemons })
+  dispatch({ env: { [daemonBinding]: { idFromName: () => ({ toString: () => "reader-id" }), get } }, context: { waitUntil: promise => void waits.push(promise) } })
+  await Promise.all(waits)
+  expect(ensure).not.toHaveBeenCalled()
+  expect(info).toHaveBeenCalledWith("[vitehub:daemon] reader is off. Set READER_TOKEN to turn it on.")
+  expect(await getDaemon("reader")).toMatchObject({ disabled: "Set READER_TOKEN to turn it on.", server: { role: "off" } })
+  info.mockRestore()
 })
 
 let root: string

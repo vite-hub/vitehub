@@ -6,7 +6,7 @@ import { createMemoryLeaseStore } from "@vite-hub/runtime"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDaemon } from "../src/index.ts"
-import { createFileDaemonStore, getDaemon, listDaemons, restartDaemon, startDaemonHost, startDaemons, startVercelDaemons } from "../src/runtime.ts"
+import { createFileDaemonStore, getDaemon, installDaemonHost, listDaemons, restartDaemon, startDaemonHost, startDaemons, startVercelDaemons } from "../src/runtime.ts"
 import { applyDaemonPatch } from "../src/store.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
@@ -293,6 +293,22 @@ describe("state", () => {
     await expect(state!.set("x".repeat(70_000))).rejects.toMatchObject({ code: "DAEMON_STATE_TOO_LARGE" })
     await expect(state!.set(undefined)).rejects.toMatchObject({ code: "DAEMON_STATE_INVALID" })
     await expect(state!.set(1n)).rejects.toMatchObject({ code: "DAEMON_STATE_INVALID" })
+  })
+})
+
+describe("disabled", () => {
+  it("does not run a Daemon that is off, logs why once, and shows it in inspection", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    const run = vi.fn()
+    const started = host("a", defineDaemon({ disabled: async () => "Set READER_TOKEN to turn it on.", run }))
+    await vi.waitFor(() => expect(info).toHaveBeenCalledWith("[vitehub:daemon] reader is off. Set READER_TOKEN to turn it on."))
+    await sleep(200)
+    expect(run).not.toHaveBeenCalled()
+    expect(info).toHaveBeenCalledTimes(1)
+    expect(started.role()).toBe("off")
+    installDaemonHost(started)
+    expect(await getDaemon("reader")).toMatchObject({ disabled: "Set READER_TOKEN to turn it on.", server: { role: "off" } })
+    info.mockRestore()
   })
 })
 

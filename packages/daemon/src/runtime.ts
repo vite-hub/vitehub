@@ -75,6 +75,8 @@ export interface DaemonHost {
   /** Whether a stop aborts `signal`, runs `onStop`, and waits for `shutdownTimeout`. `false` on Cloudflare. */
   gracefulStop: boolean
   role(): DaemonRole
+  /** Why this server keeps the Daemon off, from the `disabled()` of its Definition. */
+  disabled(): string | undefined
   /** The server that holds the Daemon, when this server knows it. */
   holder(): string | undefined
   owner: string
@@ -285,9 +287,15 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
 
   const enabled = options.enabled !== false && definition.instances !== 0
   let loop: LeaseLoop | undefined
+  let disabled: string | undefined
   const starting = enabled
-    ? Promise.resolve(options.after).catch(report).then(() => {
-        if (!stopping) loop = startLeaseLoop({ key: daemonLeaseKey(name), leases: options.leases, owner, ttlMs: timing.leaseTtlMs, intervalMs: timing.leaseIntervalMs, promote, demote, onError: report })
+    ? Promise.resolve(options.after).catch(report).then(async () => {
+        disabled = await Promise.resolve().then(() => definition.disabled?.()).catch((error: unknown) => {
+          report(error)
+          return undefined
+        })
+        if (disabled) console.info(`[vitehub:daemon] ${name} is off. ${disabled}`)
+        else if (!stopping) loop = startLeaseLoop({ key: daemonLeaseKey(name), leases: options.leases, owner, ttlMs: timing.leaseTtlMs, intervalMs: timing.leaseIntervalMs, promote, demote, onError: report })
       })
     : undefined
 
@@ -298,7 +306,8 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     owner,
     heartbeatMs: timing.heartbeatMs,
     gracefulStop: true,
-    role: () => !enabled ? "off" : loop?.current() ? "holder" : "standby",
+    role: () => !enabled || disabled ? "off" : loop?.current() ? "holder" : "standby",
+    disabled: () => disabled,
     holder: () => loop?.holder(),
     restart,
     async stop() {
@@ -403,6 +412,8 @@ export interface DaemonInfo {
   restarts: number
   lastError?: { message: string, at: string }
   state?: unknown
+  /** Why this server keeps the Daemon off, such as a missing variable. */
+  disabled?: string
   /** Whether a stop runs `onStop` and waits for `shutdownTimeout`. `true` on Node, `false` on Cloudflare. */
   gracefulStop: boolean
   shutdownTimeout: string
@@ -425,6 +436,7 @@ function toInfo(host: DaemonHost, record: DaemonRecord | undefined): DaemonInfo 
     restarts: record?.restarts ?? 0,
     lastError: record?.lastError ? { message: record.lastError.message, at: new Date(record.lastError.at).toISOString() } : undefined,
     state: record?.state === undefined ? undefined : JSON.parse(record.state),
+    disabled: host.disabled(),
     gracefulStop: host.gracefulStop,
     shutdownTimeout: host.definition.shutdownTimeout ?? defaultDaemonShutdownTimeout,
     memory: host.definition.memory,

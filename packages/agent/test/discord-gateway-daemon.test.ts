@@ -189,4 +189,15 @@ describe("the Discord Gateway Daemon", () => {
     fake.connections[0]!.close(4004)
     await expect(running).rejects.toThrow(/4004/)
   })
+
+  it("is off without DISCORD_BOT_TOKEN and names the variable", async () => {
+    vi.stubEnv("DISCORD_BOT_TOKEN", "")
+    try {
+      expect(await discordGatewayDaemon("support").disabled()).toBe("Set DISCORD_BOT_TOKEN to turn on the Discord Channel \"support\".")
+      expect(await discordGatewayDaemon("support", { token: "token" }).disabled()).toBeUndefined()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
 })
