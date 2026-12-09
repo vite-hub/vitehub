@@ -636,7 +636,7 @@ export interface ViteHubConsoleDocumentOverviewCollection {
   changes: ViteHubConsoleDocumentPendingChange[]
   /** Every document with a scheduled publish, soonest first. Its length is the collection's scheduled count. */
   scheduled: ViteHubConsoleDocumentScheduledChange[]
-  /** The three documents changed last, newest first, from the same revision scan as `activity`. Empty when `activity` is 0. */
+  /** The three readable documents changed last, newest first. Empty when `activity` is 0. */
   recent: ViteHubConsoleDocumentRecent[]
 }
 

@@ -466,6 +466,24 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     return new Map(pages.flat().map(item => [item.id, item]))
   }
 
+  async function recentDocuments(collection: AnyContentCollection, statuses: readonly ContentDocumentStatus[]): Promise<ViteHubConsoleDocumentRecent[]> {
+    const draft: string[] = []
+    const published: string[] = []
+    for (const status of statuses) {
+      if (status.state === "deleted") continue
+      const ids = status.state === "published" && status.draft !== status.published ? published : draft
+      ids.push(status.id)
+    }
+    const list = async (ref: "draft" | "published", ids: string[]) => ids.length
+      ? (await collection.list({ ref, filter: { id: ids }, sort: { field: "updatedAt", direction: "desc" }, limit: maximumRecent })).items
+      : []
+    const pages = await Promise.all([list("draft", draft), list("published", published)])
+    return pages.flat()
+      .flatMap(({ id, data, updatedAt }) => updatedAt ? [{ id, title: titleOf(collection, data, id), updatedAt }] : [])
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
+      .slice(0, maximumRecent)
+  }
+
   const actions: ViteHubConsoleDocumentActions = {
     async collections(context) {
       const collections: ViteHubConsoleDocumentCollection[] = []
@@ -885,6 +903,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           const visible = mentions.filter(id => byId.has(id) || others.has(id))
           readableMentions.set(collection.name, new Set(visible))
           const withSchedule = statuses.filter(status => status.schedule)
+          const recent = limit ? await recentDocuments(collection, statuses) : []
           const found = await summaries(collection, new Set([...pending.map(status => status.id), ...withSchedule.map(status => status.id), ...visible]), byId)
           for (const [id, summary] of found) titles.set(`${collection.name}\u0000${id}`, titleOf(collection, summary.data, id))
           const changes: ViteHubConsoleDocumentPendingChange[] = pending.map((status) => {
@@ -904,14 +923,6 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           const scheduled: ViteHubConsoleDocumentScheduledChange[] = withSchedule
             .flatMap(status => status.schedule ? [{ id: status.id, title: titleOf(collection, found.get(status.id)?.data, status.id), schedule: scheduleView(status.schedule) }] : [])
             .sort((left, right) => left.schedule.at.localeCompare(right.schedule.at) || left.id.localeCompare(right.id))
-          const recent: ViteHubConsoleDocumentRecent[] = []
-          for (const entry of activity) {
-            for (const document of entry.documents) {
-              if (document.collection !== collection.name || recent.length === maximumRecent || recent.some(item => item.id === document.id)) continue
-              const state = byId.get(document.id)?.state
-              if (state && state !== "deleted" && visible.includes(document.id)) recent.push({ id: document.id, title: titleOf(collection, found.get(document.id)?.data, document.id), updatedAt: entry.createdAt })
-            }
-          }
           return { name: collection.name, states, changes, scheduled, recent }
         }))
         const visibleActivity = activity.flatMap((entry) => {

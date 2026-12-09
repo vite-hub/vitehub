@@ -60,7 +60,7 @@ describe("renderSyncHandler", () => {
   })
 
   it("types useSync() names with the default export of each file", () => {
-    expect(renderSyncTypes([{ name: "todos", file: "/app/server/sync/todos.ts" }])).toContain("\"todos\": typeof import(\"/app/server/sync/todos\").default")
+    expect(renderSyncTypes("/app/.vitehub/types/sync.d.ts", [{ name: "todos", file: "/app/server/sync/todos.ts" }])).toContain("\"todos\": typeof import(\"../../server/sync/todos\").default")
   })
 })
 
