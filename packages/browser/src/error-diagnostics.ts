@@ -91,13 +91,13 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ reason }: { reason: string }) => reason,
       fix: "Set `type` to `\"png\"`, `\"jpeg\"`, or `\"webp\"`. Set `quality` to an integer from 0 to 100 for JPEG and WebP only, and `scale` to a number greater than 0. On Kitesurf, use quality from 1 to 100 and omit `scale` or set it to `1`.",
     },
-    BROWSER_SIDECAR_UNAVAILABLE: {
-      why: ({ reason, url }: { reason: string, url: string }) => `The browser at ${url} did not confirm that it is a ViteHub Browser sidecar (${reason}), so ViteHub cannot check its connections under \`network: "public"\`.`,
-      fix: "Start the browser with `startBrowserSidecar()` from `vite-hub/browser/sidecar`, set the same token on the sidecar and in the app, and check that the sidecar runs. For a Chromium that is not a sidecar, remove `egress` from `cdpBrowser()` or `BROWSER_CDP_EGRESS`.",
-    },
     BROWSER_SIDECAR_TOKEN_REQUIRED: {
       why: ({ host }: { host: string }) => `The Browser sidecar listens on ${host} without a token, so any client on the network could control its Chromium.`,
       fix: "Pass a long random `token` to `startBrowserSidecar()`, and set the same value as `BROWSER_CDP_TOKEN` in the app. Only a sidecar on a loopback address, such as `127.0.0.1`, can run without a token.",
+    },
+    BROWSER_SIDECAR_UNAVAILABLE: {
+      why: ({ reason, url }: { reason: string, url: string }) => `The browser at ${url} did not confirm that it is a ViteHub Browser sidecar (${reason}), so ViteHub cannot check its connections under \`network: "public"\`.`,
+      fix: "Start the browser with `startBrowserSidecar()` from `vite-hub/browser/sidecar`, set the same token on the sidecar and in the app, and check that the sidecar runs. For a Chromium that is not a sidecar, remove `egress` from `cdpBrowser()` or `BROWSER_CDP_EGRESS`.",
     },
   },
 })

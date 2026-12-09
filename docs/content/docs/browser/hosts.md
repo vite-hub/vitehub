@@ -68,7 +68,7 @@ import { startBrowserSidecar } from 'vite-hub/browser/sidecar'
 await startBrowserSidecar({ token: process.env.BROWSER_CDP_TOKEN })
 ```
 
-Run the file in a container with Node, Chromium, and `vite-hub`. The sidecar listens on `0.0.0.0:9222` by default. Set `host` and `port` to change it. It takes the options of `localBrowser()`, such as `executablePath` and `sandbox`. In the app container, set:
+Use a container with Node and Chromium. Install both `vite-hub` and `@vite-hub/browser` in it, then run the file. The sidecar listens on `0.0.0.0:9222` by default. Set `host` and `port` to change it. It takes the options of `localBrowser()`, such as `executablePath` and `sandbox`. In the app container, set:
 
 ```bash [.env]
 BROWSER_CDP_URL=http://browser:9222
