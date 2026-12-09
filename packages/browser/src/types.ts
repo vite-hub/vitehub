@@ -152,7 +152,8 @@ export interface BrowserDriverInfo {
 export interface BrowserDriverOpenOptions {
   /** Unpacked Chromium extensions to load. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
-  idleTimeoutMs?: number
+  /** How long an idle session stays open, such as `"2m"`. Only Cloudflare Browser Run supports it. A bare number fails with `RUNTIME_DURATION_INVALID`. */
+  idleTimeout?: Duration
   /**
    * Which servers the browser may reach. A raw session needs `connections` in `capabilities.publicNetwork` to open
    * with `"public"`. A Browser Definition can also use request checks on its managed page.
@@ -167,10 +168,7 @@ export interface BrowserDriverOpenOptions {
   viewport?: BrowserViewport
 }
 
-export interface BrowserOpenOptions extends Omit<BrowserDriverOpenOptions, "idleTimeoutMs"> {
-  /** How long an idle session stays open, such as `"2m"`. Only Cloudflare Browser Run supports it. */
-  idleTimeout?: Duration
-}
+export interface BrowserOpenOptions extends BrowserDriverOpenOptions {}
 
 export interface BrowserDriverSession<TConnection = unknown> {
   close(): MaybePromise<void>
