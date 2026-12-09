@@ -115,9 +115,9 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
       }, TEST_TIMEOUT)
 
       it.runIf(host.capabilities.idempotency)("tells a new job from a repeated idempotencyKey", async () => {
-        const idempotencyKey = `repeat-${Date.now().toString(36)}`
-        const [firstError, first] = await host.queue("conformance").send({ order: 1 }, { idempotencyKey })
-        const [repeatError, repeat] = await host.queue("conformance").send({ order: 2 }, { idempotencyKey })
+        const options = { dedupeFor: "1h", idempotencyKey: `repeat-${Date.now().toString(36)}` } as const
+        const [firstError, first] = await host.queue("conformance").send({ order: 1 }, options)
+        const [repeatError, repeat] = await host.queue("conformance").send({ order: 2 }, options)
         expect(firstError).toBeUndefined()
         expect(repeatError).toBeUndefined()
         if (host.behavior.repeatedKey === "accepted") {
