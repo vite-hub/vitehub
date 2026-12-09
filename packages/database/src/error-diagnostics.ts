@@ -300,8 +300,12 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Use a `file:` connection URL, or remove `backup` and back up the database with its own tools, such as `pg_dump` or the snapshots of your libSQL provider. Set `keep` to a whole number of 1 or more.",
     },
     DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED: {
-      why: ({ database, problem }: { database?: string, problem: string }) => `\`database.migrateOnDeploy\` applies migrations only to Cloudflare D1 bindings, with \`wrangler d1 migrations apply\` before \`wrangler deploy\`${database ? `, and cannot migrate the database "${database}"` : ""}. ${problem}`,
-      fix: "Build with the Cloudflare host and give each database a D1 binding. Otherwise, remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy.",
+      why: ({ database, problem }: { database?: string, problem: string }) => `\`database.migrateOnDeploy\` applies migrations to Cloudflare D1 bindings, and to Postgres servers on Cloudflare and Vercel${database ? `. It cannot migrate the database "${database}"` : ""}. ${problem}`,
+      fix: "Build with the Cloudflare or Vercel host, and give each database a D1 binding or a Postgres server. Otherwise, remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy.",
+    },
+    DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING: {
+      why: ({ databases }: { databases: readonly string[] }) => `\`database.migrateOnDeploy\` applies the Postgres migrations of this deploy build, and the build environment has no migration URL for ${quoteList(databases)}: \`connection.url\` is empty and no PG* variable is set. The deploy stopped before any migration.`,
+      fix: "Set the variable that `connection.url` reads, such as `DATABASE_URL`, or PG* variables such as `PGHOST`, in the build environment: the Vercel build, or the shell of `vitehub deploy`. Use a direct Postgres URL, not the Hyperdrive binding.",
     },
     DATABASE_MIGRATIONS_MISSING: {
       why: ({ database, dir, tables }: { database: string, dir: string, tables: readonly string[] }) => `The Definitions of the database "${database}" declare tables, and ${dir} has no migrations, so \`vitehub database migrate\` would create none of them:${fileList(tables)}`,

@@ -43,7 +43,7 @@ const sdk: VercelQueueSDK = {
 }
 
 defineQueueConformanceSuite({
-  behavior: { enqueuedAt: true, stableId: true },
+  behavior: { enqueuedAt: true, repeatedKey: "accepted", stableId: true },
   capabilities: vercelQueueCapabilities,
   async deliver() {
     for (const [name, definition] of Object.entries(definitions)) {

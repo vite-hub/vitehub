@@ -110,6 +110,14 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ file, names }: { file: string, names: string }) => `${file} exports ${names}, but the Worker entry already has an export of that name. The default export of the entry is the app.`,
       fix: "Export each Durable Object, Workflow, or `WorkerEntrypoint` class from `server/cloudflare.ts` with a named export that no other export of the Worker uses, such as `export class Counter extends DurableObject {}`. Remove a default export.",
     },
+    VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID: {
+      why: ({ file }: { file: string }) => `${file} is not a valid ViteHub lock file. The root, Cloudflare section, and environment sections must be objects. Each migration list must contain unique, non-empty tags.`,
+      fix: "Restore the file from Git. If that is not possible, use the migration order of your last deployed Wrangler config to restore each list.",
+    },
+    VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED: {
+      why: ({ file }: { file: string }) => `${file} is missing one or more migration tags. CI cannot add tags to a lock file that must persist between deploys.`,
+      fix: "If the Worker is already deployed and has no lock file, seed it from the last deployed Wrangler config. Run the Cloudflare build locally, then commit the updated lock file before deploying.",
+    },
     VITE_HUB_CLOUDFLARE_RESOURCE_MISSING: {
       why: ({ file, resources }: { file: string, resources: string }) => `${file} lacks ${resources}. ViteHub generates these resources for this build, and the Worker fails when code first reads a missing one.`,
       fix: "Check the project Wrangler config and any Nitro hook or module that edits `cloudflare.wrangler` for a step that drops or renames the entry, and remove that step. Run `vitehub inspect resources` to list the resources and their names.",

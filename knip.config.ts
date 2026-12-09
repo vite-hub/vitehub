@@ -214,6 +214,7 @@ const config: KnipConfiguration = {
   workspaces: {
     ".": {
       entry: [
+        "doctor.app.config.mjs",
         "doctor.strict.config.mjs",
         "scripts/*.mjs",
         "scripts/bench/*.mjs",

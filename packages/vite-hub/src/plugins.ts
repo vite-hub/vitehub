@@ -1030,7 +1030,7 @@ function deploymentNitroModule(
         removeCheck = nitro.hooks.hookOnce("compiled", async () => {
           if (nitro.options.cloudflare?.deployConfig === false) return
           const project = readProjectWranglerConfig(nitro.options.rootDir)
-          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { project, realtime })
+          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { project, realtime, rootDir: nitro.options.rootDir })
         })
       })
     }

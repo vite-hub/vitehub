@@ -1,0 +1,5 @@
+{
+  "cloudflare": {
+    "migrations": ["vitehub-agent-state-v1"]
+  }
+}
