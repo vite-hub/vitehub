@@ -46,4 +46,35 @@ describe("primitives: schedule", () => {
       "The context of `defineSchedule({ run })` no longer has `attemptId`. Read `id` for the run and `attempt` for the attempt number, which starts at `1`.",
     ])
   })
+
+  it("renames the duration options and turns numbers into strings", () => {
+    const code = [
+      "import { installProcessScheduleRuntime } from \"@vite-hub/schedule/internal/runtime/process\"",
+      "import { installOsSchedule } from \"vite-hub/schedule/os\"",
+      "installProcessScheduleRuntime({ catchUpMs: 3600000, intervalMs: 1000, leaseTtlMs: 90000, registry })",
+      "installOsSchedule(\"report\", schedule, { command, randomDelaySeconds: 300 })",
+      "",
+    ].join("\n")
+    const result = planRenames("a.ts", code, renames)
+    expect(result?.after).toBe([
+      "import { installProcessScheduleRuntime } from \"@vite-hub/schedule/internal/runtime/process\"",
+      "import { installOsSchedule } from \"vite-hub/schedule/os\"",
+      "installProcessScheduleRuntime({ catchUp: \"1h\", interval: \"1s\", leaseTtl: \"90s\", registry })",
+      "installOsSchedule(\"report\", schedule, { command, randomDelay: \"5m\" })",
+      "",
+    ].join("\n"))
+  })
+
+  it("renames the nested runtime duration options of hubSchedule", () => {
+    const code = [
+      "import { hubSchedule } from \"vite-hub/schedule/vite\"",
+      "export default [hubSchedule({ runtime: { driver: \"process\", catchUpMs: 0, intervalMs: 1000, leaseTtlMs: 30000 } })]",
+      "",
+    ].join("\n")
+    expect(planRenames("vite.config.ts", code, renames)?.after).toBe([
+      "import { hubSchedule } from \"vite-hub/schedule/vite\"",
+      "export default [hubSchedule({ runtime: { driver: \"process\", catchUp: \"0s\", interval: \"1s\", leaseTtl: \"30s\" } })]",
+      "",
+    ].join("\n"))
+  })
 })
