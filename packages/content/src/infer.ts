@@ -91,12 +91,19 @@ export function inferFields(documents: ReadonlyArray<{ file: string, fields: Rec
   return [...seen].sort(([a], [b]) => a.localeCompare(b)).map(([name, types]) => {
     const nullable = types.delete("null")
     const empty = types.get("empty[]")
+    const hasListEvidence = types.has("string[]") || types.has("array")
     const evidence = [...types].filter(([type]) => type !== "empty[]")
-    if (empty && !types.has("string[]") && !types.has("array")) evidence.push(["array", empty])
+    if (empty && !hasListEvidence) evidence.push(["array", empty])
     const ranked = evidence.sort(([typeA, filesA], [typeB, filesB]) => filesB.length - filesA.length || typeA.localeCompare(typeB))
     const field: ContentInferredField = { name, required: present.get(name) === documents.length, type: ranked[0]?.[0] ?? "null" }
     if (nullable && field.type !== "null") field.nullable = true
-    if (ranked.length > 1) field.conflicts = Object.fromEntries(ranked.slice(1).map(([other, files]) => [other, files]))
+    if (ranked.length > 1) {
+      const conflicts = Object.fromEntries(ranked.slice(1))
+      if (empty && hasListEvidence && field.type !== "array" && field.type !== "string[]") {
+        conflicts.array = [...(conflicts.array ?? []), ...empty].sort()
+      }
+      field.conflicts = conflicts
+    }
     return field
   })
 }

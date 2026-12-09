@@ -45,6 +45,18 @@ describe("inferFields", () => {
       { file: "c.md", fields: { views: "many" } },
     ])).toEqual([{ conflicts: { string: ["c.md"] }, name: "views", required: true, type: "number" }])
   })
+
+  it("reports empty lists as conflicts when a scalar wins the vote", () => {
+    expect(inferFields([
+      { file: "a.json", fields: { scores: 1, tags: true } },
+      { file: "b.json", fields: { scores: 2, tags: false } },
+      { file: "c.json", fields: { scores: [], tags: [] } },
+      { file: "d.json", fields: { scores: [1], tags: ["item"] } },
+    ])).toEqual([
+      { conflicts: { array: ["c.json", "d.json"] }, name: "scores", required: true, type: "number" },
+      { conflicts: { array: ["c.json"], "string[]": ["d.json"] }, name: "tags", required: true, type: "boolean" },
+    ])
+  })
 })
 
 describe("inferCollection", () => {
