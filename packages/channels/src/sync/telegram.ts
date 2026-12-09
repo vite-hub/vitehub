@@ -1,21 +1,8 @@
-import type { AgentChannelSyncPlan, AgentChannelSyncProvider } from "./channel-sync.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
-interface TelegramApiResponse<T> {
-  description?: string
-  ok: boolean
-  result?: T
-}
+import { channelErrors } from "../error-diagnostics.ts"
 
-interface TelegramWebhookInfo {
-  has_custom_certificate?: boolean
-  ip_address?: string
-  last_error_date?: number
-  last_error_message?: string
-  max_connections?: number
-  pending_update_count?: number
-  url?: string
-}
+import type { ChannelSyncPlan, ChannelSyncProvider } from "./definition.ts"
 
 interface TelegramChannelSyncOptions {
   apiBaseUrl?: string
@@ -40,12 +27,12 @@ function redactTelegramDescription(
   return redacted
 }
 
-async function telegramApi<T>(
+async function telegramApi(
   options: TelegramChannelSyncOptions,
   fetchImpl: typeof fetch,
   method: string,
   body?: Record<string, unknown>,
-): Promise<T> {
+) {
   let response: Response
   try {
     response = await fetchImpl(telegramApiUrl(options, method), {
@@ -56,19 +43,25 @@ async function telegramApi<T>(
     })
   }
   catch (error) {
-    throw agentDiagnostics.AGENT_R0584({ message: `Telegram ${method} request failed.`, cause: error })
+    throw channelErrors.CHANNEL_TELEGRAM_REQUEST_FAILED({ cause: error, method })
   }
-  const result = (await response.json().catch(() => undefined)) as
-    | TelegramApiResponse<T>
-    | undefined
-  if (!response.ok || !result?.ok || result.result === undefined) {
-    const description = redactTelegramDescription(result?.description, options)
-    throw agentDiagnostics.AGENT_R0585({ message: `Telegram ${method} failed with HTTP ${response.status}${description ? `: ${description}` : ""}.` })
+  const result: unknown = await response.json().catch(() => undefined)
+  if (!response.ok || !isRecord(result) || result.ok !== true || result.result === undefined) {
+    const description = redactTelegramDescription(isRecord(result) && typeof result.description === "string" ? result.description : undefined, options)
+    throw channelErrors.CHANNEL_TELEGRAM_REQUEST_REJECTED({ description, method, status: response.status })
   }
-  return result.result as T
+  return { result: result.result, status: response.status }
 }
 
-function telegramRemoteState(info: TelegramWebhookInfo): Record<string, unknown> {
+async function inspectTelegramWebhook(options: TelegramChannelSyncOptions, fetchImpl: typeof fetch) {
+  const { result: info, status } = await telegramApi(options, fetchImpl, "getWebhookInfo")
+  if (!isRecord(info) || typeof info.url !== "string") {
+    throw channelErrors.CHANNEL_TELEGRAM_REQUEST_REJECTED({
+      description: "Expected a webhook URL string in the response",
+      method: "getWebhookInfo",
+      status,
+    })
+  }
   return {
     customCertificate: info.has_custom_certificate === true,
     ...(typeof info.ip_address === "string" ? { ipAddress: info.ip_address } : {}),
@@ -81,24 +74,15 @@ function telegramRemoteState(info: TelegramWebhookInfo): Record<string, unknown>
     ...(typeof info.max_connections === "number" ? { maxConnections: info.max_connections } : {}),
     pendingUpdateCount:
       typeof info.pending_update_count === "number" ? info.pending_update_count : 0,
-    url: typeof info.url === "string" ? info.url : "",
+    url: info.url,
   }
-}
-
-async function inspectTelegramWebhook(
-  options: TelegramChannelSyncOptions,
-  fetchImpl: typeof fetch,
-): Promise<Record<string, unknown>> {
-  return telegramRemoteState(
-    await telegramApi<TelegramWebhookInfo>(options, fetchImpl, "getWebhookInfo"),
-  )
 }
 
 export function createTelegramChannelSyncProvider(
   options: TelegramChannelSyncOptions,
-): AgentChannelSyncProvider {
+): ChannelSyncProvider {
   if (options.secretToken && !/^[A-Za-z0-9_-]{1,256}$/.test(options.secretToken)) {
-    throw agentDiagnostics.AGENT_R0586({ message: "Telegram webhookSecret must be 1-256 letters, numbers, underscores, or hyphens." })
+    throw channelErrors.CHANNEL_TELEGRAM_WEBHOOK_SECRET_INVALID()
   }
   return {
     mode: options.mode,
@@ -106,14 +90,14 @@ export function createTelegramChannelSyncProvider(
     async apply(plan, fetchImpl) {
       if (plan.action === "none") return plan.current
       if (plan.action === "delete") {
-        await telegramApi<boolean>(options, fetchImpl, "deleteWebhook", {
+        await telegramApi(options, fetchImpl, "deleteWebhook", {
           drop_pending_updates: false,
         })
       } else {
         const url = plan.desired.url
         if (typeof url !== "string" || !url)
-          throw agentDiagnostics.AGENT_R0587({ message: "Telegram webhook synchronization requires a desired URL." })
-        await telegramApi<boolean>(options, fetchImpl, "setWebhook", {
+          throw channelErrors.CHANNEL_TELEGRAM_WEBHOOK_URL_MISSING()
+        await telegramApi(options, fetchImpl, "setWebhook", {
           allowed_updates: ["message"],
           drop_pending_updates: false,
           ...(options.secretToken ? { secret_token: options.secretToken } : {}),
@@ -122,9 +106,9 @@ export function createTelegramChannelSyncProvider(
       }
       return await inspectTelegramWebhook(options, fetchImpl)
     },
-    async plan({ desiredUrl, fetch, force }): Promise<AgentChannelSyncPlan> {
+    async plan({ desiredUrl, fetch, force }): Promise<ChannelSyncPlan> {
       const current = await inspectTelegramWebhook(options, fetch)
-      const currentUrl = typeof current.url === "string" ? current.url : ""
+      const currentUrl = current.url
       if (options.mode === "disabled") {
         return {
           action: currentUrl ? "delete" : "none",
@@ -134,12 +118,12 @@ export function createTelegramChannelSyncProvider(
         }
       }
       if (!desiredUrl)
-        throw agentDiagnostics.AGENT_R0588({ message: "Telegram webhook synchronization requires a desired URL." })
+        throw channelErrors.CHANNEL_TELEGRAM_WEBHOOK_URL_MISSING()
       const target = new URL(desiredUrl)
       if (target.protocol !== "https:")
-        throw agentDiagnostics.AGENT_R0589({ message: "Telegram webhooks require an HTTPS URL." })
+        throw channelErrors.CHANNEL_TELEGRAM_WEBHOOK_URL_INVALID()
       if (target.port && !["80", "88", "443", "8443"].includes(target.port)) {
-        throw agentDiagnostics.AGENT_R0590({ message: "Telegram webhook URLs support ports 443, 80, 88, and 8443." })
+        throw channelErrors.CHANNEL_TELEGRAM_WEBHOOK_URL_INVALID()
       }
       return {
         action: force || currentUrl !== desiredUrl ? (currentUrl ? "update" : "create") : "none",

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { defineAgent, defineCapability, runAgent, startAgentInvocation, agentWorkflow } from "../src/index.ts"
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { runAgentInline } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"

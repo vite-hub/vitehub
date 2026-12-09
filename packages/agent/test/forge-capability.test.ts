@@ -75,8 +75,8 @@ vi.mock("forges/forgejo", () => ({
   forgejo: (options: ForgeOptionsBase) => mockHost("forgejo", options),
 }))
 const envContexts: unknown[] = []
-vi.mock("../src/internal/builtin-env.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/internal/builtin-env.ts")>()
+vi.mock("@vite-hub/channels/server/internal", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vite-hub/channels/server/internal")>()
   return {
     ...actual,
     readBuiltInEnv: (...args: Parameters<typeof actual.readBuiltInEnv>) => {
