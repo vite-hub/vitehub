@@ -203,7 +203,7 @@ The rule checks these calls:
 - `callMcpTool()` from `vite-hub/agent/mcp`
 - `enqueueChannelTask()` and `cancelChannelTask()` from `vite-hub/agent/server`
 - `runAgent()` and `streamAgent()` from `vite-hub/agent`
-- `runBrowser()` and `runBrowserContent()` from `vite-hub/browser`
+- the actions of `useBrowser()` and `useBrowser(name).run()` from `vite-hub/browser`
 - `run()` and `check()` of `useSandboxTask()` from `vite-hub/sandbox/task`
 - `listAuthEvents()` and `aggregateAuthEvents()` from `vite-hub/auth/server`
 - `save()`, `list()`, and `missing()` of `useTranslations()` from `vite-hub/i18n/server`
@@ -616,7 +616,7 @@ Read [Blob server API](/docs/blob/server-api#use-with-other-schema-libraries).
 
 A Runtime Helper gets a literal name that matches no discovered Definition. The call fails only when it runs, for example with `QUEUE_DEFINITION_NOT_FOUND`.
 
-The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `useSandboxTask()`, `useSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
+The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `useBrowser()`, `useSandboxTask()`, `useSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
 
 ```ts [server/utils/signup.ts] fails=TS2345
 import { useQueue } from 'vite-hub/queue'
@@ -720,7 +720,7 @@ The rule accepts a `payload` field with no option keys, because that is app data
 
 **Dispatch jobs inside a request.** Rule `vitehub/no-module-scope-dispatch`.
 
-`useQueue(name).send()`, `useQueue(name).sendBatch()`, `useQueue(name).defer()`, `useWorkflow().start()`, `useWorkflow().defer()`, `useSandboxTask().run()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
+`useQueue(name).send()`, `useQueue(name).sendBatch()`, `useQueue(name).defer()`, `useWorkflow().start()`, `useWorkflow().defer()`, `useSandboxTask().run()`, or `useBrowser().run()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
 
 ```ts [server/queues/warmup.ts]
 import { defineQueue } from 'vite-hub/queue'
@@ -773,7 +773,7 @@ const queue = useQueue('welcome-email')
 const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
-The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `useSchedule().run()`, `runBrowser()`, `useSandboxTask().run()`, `runAgent()`, and `streamAgent()`.
+The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `useSchedule().run()`, `useBrowser().run()`, `useSandboxTask().run()`, `runAgent()`, and `streamAgent()`.
 
 ## VHUB0020
 

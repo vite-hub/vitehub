@@ -36,7 +36,7 @@ export default async function count({ width, height }: ImageSize) {
 }
 ```
 
-Set `sandboxTask: true` in the ViteHub options. The host picks the driver. In `vite dev`, each run starts a Docker container and needs no account.
+Set `sandbox: { tasks: true }` in the ViteHub options. The host picks the driver. In `vite dev`, each run starts a Docker container and needs no account.
 
 ## Public imports
 
@@ -44,7 +44,7 @@ Set `sandboxTask: true` in the ViteHub options. The host picks the driver. In `v
 | --- | --- |
 | `useSandboxTask` from `vite-hub/sandbox/task` | Get the handle of a task by name. `run()`, `check()`, and `snapshot()` return `[error, data]`. |
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
-| `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
+| `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandbox: { tasks } })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
 
 With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox/task`.
 
@@ -115,18 +115,16 @@ export default defineEventHandler(async () => {
 })
 ```
 
-| Driver | `reuse` | `warmStart` |
-| --- | --- | --- |
-| `vercel` | Yes | Yes |
-| `cloudflare` | Yes | No. Cloudflare Sandbox 1.0 has no call that saves the files of a Container. |
-| `container` | No. Each run starts a new container and removes it. | No. The container driver does not save the container as an image. |
-| `unsafeHostProcess` | No. Each run uses a new temporary folder. | No. ViteHub has no copy of the files of a host process. |
+| Capability | Vercel | Cloudflare | Container | Host process |
+| --- | --- | --- | --- | --- |
+| `reuse` | Yes | Yes | No. Each run starts a new container and removes it. | No. Each run uses a new temporary folder. |
+| `warmStart` | Yes | No. Cloudflare Sandbox 1.0 has no call that saves the files of a Container. | No. The container driver does not save the container as an image. | No. ViteHub has no copy of the files of a host process. |
 
 When a driver cannot do it, `run()` and `snapshot()` return `SANDBOX_OPERATION_UNSUPPORTED` with status 501, and `error.data.operation` is `reuse` or `warmStart`.
 
 ## Check the provider before a run
 
-`useSandboxTask(name).check({ signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { provider, capabilities, executionAuthority }]`. `capabilities` has the flags of `useSandbox().capabilities` for that driver, and `reuse` and `warmStart`. `vitehub inspect capabilities` lists them too. Read `executionAuthority` before you rely on isolation. A successful check does not guarantee that a subsequent run can start.
+`useSandboxTask(name).check({ signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { driver, capabilities, executionAuthority }]`. `capabilities` has the flags of `useSandbox().capabilities` for that driver, and `reuse` and `warmStart`. `useSandboxTask(name).capabilities` returns the same flags without a call, and never throws. When the driver is not known, every flag is `false` with a reason. `vitehub inspect capabilities` lists them too. Read `executionAuthority` before you rely on isolation. A successful check does not guarantee that a subsequent run can start.
 
 | Provider | Check |
 | --- | --- |

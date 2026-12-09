@@ -1,5 +1,6 @@
 import { lookup } from "mrmime"
 
+import { filesSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
 import { normalizeSafeSourcePath, normalizeSourcePath } from "../core/path.ts"
 
@@ -36,6 +37,7 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
 
   return {
     name: "files",
+    capabilities: filesSourceCapabilities,
     async getKeys() {
       return keys.slice()
     },

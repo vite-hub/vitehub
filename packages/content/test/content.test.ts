@@ -618,7 +618,7 @@ describe("contentSource", () => {
       },
     })
     const reader = useSource(settings)
-    expectTypeOf(await reader.get("settings.json")).toMatchTypeOf<{ data: { theme: "dark" } }>()
+    expectTypeOf((await reader.get("settings.json"))[1]).toMatchTypeOf<{ data: { theme: "dark" } } | undefined>()
     const content = defineContent({ plugins: [json()], source: settings })
     await expect(content.get("/settings")).resolves.toEqual(expect.objectContaining({ data: { theme: "dark" } }))
   })
