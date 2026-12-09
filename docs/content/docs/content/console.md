@@ -56,10 +56,11 @@ Each field is a row built from its JSON Schema. The row label is the field name 
 | `string` with `format: 'date'` | Date field with a calendar, stored as `YYYY-MM-DD`. |
 | `string` with `format: 'date-time'` | Date and time fields in UTC, stored as an ISO string. Zod date fields such as `z.coerce.date()` use this. |
 | `string` with `format: 'uri'`, `'url'`, or `'email'` | URL or email input in property rows, even with a `maxLength` over 200. The input uses the keyboard and autofill of its format. The Console checks the value when the field loses focus. |
-| `enum` | Select. |
+| `enum` | Select. A required `enum`, or one with a default, that has 3 short options or fewer shows all options as a segmented control. Click an option or use the arrow keys. A required field with no value shows no option as chosen. |
 | `number`, `integer` | Number input with `minimum` and `maximum`. |
 | `boolean` | Switch. |
 | `array` of strings | Tag input. |
+| `array` of `enum` values with `uniqueItems: true` | A checkbox for each option, for 5 options or fewer. More options show one select with search and a chip for each chosen value. The editor saves choices in schema order and lets you remove values that are no longer in the schema. Arrays that permit repeats use the row editor. |
 | `array` of any other shape, such as objects or dates | A list with one row per item. An object item shows its `label`, `title`, or `name` and opens to its fields. Rows move up, move down, or are removed. **Add item** adds one. |
 | `object` with `properties` | A one-line summary of the filled fields, such as **Label** Book a demo **To** /demo, that expands to the nested fields. |
 | `object` with `src` and `alt` strings | An image. The summary shows a thumbnail and alt text, and the expanded fields a preview. The Console loads `src` from its own origin, so images on another origin show an icon. |

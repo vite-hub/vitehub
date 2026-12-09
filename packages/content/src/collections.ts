@@ -3,6 +3,8 @@ import { documents as defineDocuments, singleton as defineSingleton, withDocumen
 
 import type { ContentFields, DocumentsDefinition, DocumentsOptions, SingletonDefinition, SingletonOptions } from "./documents.ts"
 
+export { color } from "./color.ts"
+export { markdown } from "./markdown-field.ts"
 export { optional } from "./documents.ts"
 export { reference } from "./reference.ts"
 export type { ContentReferenceField, ContentReferenceHint, ContentReferenceOptions } from "./reference.ts"
