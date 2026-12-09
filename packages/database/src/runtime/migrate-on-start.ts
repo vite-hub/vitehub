@@ -149,8 +149,26 @@ export async function readLibsqlApplied(database: StartMigrationDatabase): Promi
   if (isLibsqlClient(client)) return (await readLedger(client, [database])).applied
 }
 
-function allowsDataLoss(approval: DataLossApproval | undefined, migration: string): boolean {
-  return approval === true || (typeof approval === "object" && approval.includes(migration))
+function allowsDataLoss(approval: DataLossApproval | undefined, database: string, migration: string): boolean {
+  return approval === true || (typeof approval === "object" && approval.includes(`${database}:${migration}`))
+}
+
+function scopeDataLossApproval(
+  approval: DataLossApproval | undefined,
+  databases: Iterable<readonly [string, Pick<StartMigrationDatabase, "d1" | "migrations">]>,
+): DataLossApproval | undefined {
+  if (typeof approval !== "object" || !approval.length) return approval
+  const owners = new Map<string, Set<string>>()
+  for (const [database, { d1, migrations }] of databases) {
+    for (const migration of [...migrations.map(file => file.name), ...d1?.files.map(file => file.tag) ?? []]) {
+      owners.set(migration, (owners.get(migration) ?? new Set()).add(database))
+    }
+  }
+  return approval.flatMap((name) => {
+    if (name.includes(":")) return [name]
+    const databases = owners.get(name)
+    return databases?.size === 1 ? [...databases].map(database => `${database}:${name}`) : []
+  })
 }
 
 /** Joins the build's approval with `VITEHUB_DATABASE_ALLOW_DATA_LOSS`: `1` allows every migration, and a comma-separated list names some. */
@@ -195,7 +213,7 @@ function planByName(
   if (allowDataLoss === true) return ordered
   const checked = withoutNewTableDataLoss(ordered.map(({ migration }) => migration), dialect)
   for (const database of databases) {
-    const losses = checked.flatMap((migration, index) => ordered[index]!.name === database.name && !allowsDataLoss(allowDataLoss, migration.name)
+    const losses = checked.flatMap((migration, index) => ordered[index]!.name === database.name && !allowsDataLoss(allowDataLoss, database.name, migration.name)
       ? migration.dataLoss.map(loss => `${migration.name}: ${loss.reason}: ${loss.statement}`)
       : [])
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
@@ -226,6 +244,7 @@ function ledgerHashes(rows: readonly LedgerRow[], backfill: LedgerMatch["backfil
  * apply`. Each migration and its row go in one request, so D1 keeps neither when the migration fails.
  */
 export async function migrateOnStart(databases: StartMigrationDatabase[], options: MigrateOnStartOptions = {}, d1Owners?: Map<string, string>): Promise<void> {
+  options = { ...options, allowDataLoss: scopeDataLossApproval(options.allowDataLoss, databases.map(database => [database.name, database] as const)) }
   const log = options.log ?? (message => console.info(message))
   const postgresDatabase = databases.find(database => database.dialect === "postgresql")
   if (options.backup && postgresDatabase) {
@@ -293,7 +312,7 @@ async function planD1(client: D1HttpClient, database: StartMigrationDatabase, op
   const pending = files.filter(file => !ledger.applied.has(file.name))
   const checked = withoutNewTableDataLoss(pending, "sqlite")
   if (options.allowDataLoss !== true) {
-    const losses = checked.flatMap(file => allowsDataLoss(options.allowDataLoss, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
+    const losses = checked.flatMap(file => allowsDataLoss(options.allowDataLoss, database.name, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
   }
   return { batches: batchD1Files(pending, checked), client, database: { ...database, d1: database.d1 }, ledger }
@@ -370,7 +389,7 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
       const test = getViteHubTestMode()
       const d1Owners = d1OwnersByRegistry.get(context.databases) ?? new Map<string, string>()
       d1OwnersByRegistry.set(context.databases, d1Owners)
-      const allowDataLoss = resolveDataLossApproval(shipped.allowDataLoss)
+      const allowDataLoss = scopeDataLossApproval(resolveDataLossApproval(shipped.allowDataLoss), Object.entries(shipped.databases).flatMap(([name, database]) => "problem" in database ? [] : [[name, database] as const]))
       await migrateOnStart(missing.flatMap((name) => {
         const database = Object.hasOwn(shipped.databases, name) ? shipped.databases[name] : undefined
         if (database && "problem" in database) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: name, problem: database.problem })

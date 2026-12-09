@@ -94,9 +94,9 @@ export interface DatabaseIntegrationOptions {
   migrateOnStart?: boolean | {
     /**
      * Apply migrations that drop tables or columns or delete rows. `true` allows every pending migration. A list of
-     * migration folder names, such as `["20261204100915_drop_admin_plugin_columns"]`, allows only those migrations, and
-     * any other migration that loses data still stops the start. `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds names to the
-     * list, or `1` allows every migration.
+     * migration folder names allows only those migrations. Use `databaseName:folderName` if more than one Database
+     * ships the same folder name. Any other migration that loses data still stops the start.
+     * `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds names to the list, or `1` allows every migration.
      */
     allowDataLoss?: boolean | string[]
     /**

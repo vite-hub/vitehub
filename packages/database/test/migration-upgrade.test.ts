@@ -10,7 +10,7 @@ import { afterEach, expect, it } from "vitest"
 
 import { readMigrations, readPendingMigration } from "../src/internal/migration-journal.ts"
 import { readMigrationPlan } from "../src/internal/migration-plan.ts"
-import { migrateOnStart, resolveDataLossApproval } from "../src/runtime/migrate-on-start.ts"
+import { ensureDatabaseMigrations, migrateOnStart, resolveDataLossApproval } from "../src/runtime/migrate-on-start.ts"
 
 import type { StartMigrationDatabase } from "../src/runtime/migrate-on-start.ts"
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
@@ -100,6 +100,39 @@ it("merges the build's data loss approval with VITEHUB_DATABASE_ALLOW_DATA_LOSS"
   expect(resolveDataLossApproval(["a"], "b, c,")).toEqual(["a", "b", "c"])
   expect(resolveDataLossApproval(false, "b")).toEqual(["b"])
 })
+
+it("does not approve a folder name shared by independent databases, even when only one is selected", async () => {
+  const { root, url } = await project()
+  const migration = "20251202000000_cleanup"
+  const clients = { main: createClient({ url }), analytics: createClient({ url: `file:${join(root, "analytics.sqlite")}` }) }
+  try {
+    const databases = { main: { db: drizzle({ client: clients.main }) }, analytics: { db: drizzle({ client: clients.analytics }) } }
+    const targets = await Promise.all(Object.entries(clients).map(async ([name, client]) => {
+      const dir = join(root, name)
+      await folder(dir, "20251201000000_init", `CREATE TABLE ${name} (id INTEGER PRIMARY KEY);`)
+      const target = { db: drizzle({ client }), dialect: "sqlite" as const, migrations: startupMigrations(dir), name }
+      await migrateOnStart([target], { log: () => {} })
+      await client.execute(`INSERT INTO ${name} VALUES (1)`)
+      await folder(dir, migration, `DROP TABLE ${name};`)
+      return { ...target, migrations: startupMigrations(dir) }
+    }))
+
+    const shipped = Object.fromEntries(targets.map(({ name, dialect, migrations }) => [name, { dialect, migrations }]))
+    const blocked = { code: "DATABASE_MIGRATION_DATA_LOSS", why: expect.stringContaining(migration) }
+    await expect(migrateOnStart(targets, { allowDataLoss: [migration], log: () => {} })).rejects.toMatchObject(blocked)
+    await expect(ensureDatabaseMigrations({ databases, load: async () => ({ allowDataLoss: [migration], databases: shipped }) }, ["main"])).rejects.toMatchObject(blocked)
+    await expect(migrateOnStart(targets, { allowDataLoss: resolveDataLossApproval(false, `main:${migration}`), log: () => {} })).rejects.toMatchObject({ ...blocked, why: expect.stringContaining('database "analytics"') })
+    expect((await clients.main.execute("SELECT id FROM main")).rows.map(row => row[0])).toEqual([1])
+    expect((await clients.analytics.execute("SELECT id FROM analytics")).rows.map(row => row[0])).toEqual([1])
+
+    await ensureDatabaseMigrations({ databases, load: async () => ({ allowDataLoss: [`main:${migration}`], databases: shipped }) }, ["main"])
+    expect((await clients.main.execute("SELECT name FROM sqlite_master WHERE name = 'main'")).rows).toEqual([])
+    expect((await clients.analytics.execute("SELECT id FROM analytics")).rows.map(row => row[0])).toEqual([1])
+  }
+  finally {
+    for (const client of Object.values(clients)) client.close()
+  }
+}, 30_000)
 
 it.each([[false, false], [true, false], [true, true]])("backfills distinct NULL-ID legacy rows and remains compatible with Kit (pending: %s, hash fallback: %s)", async (pending, hashFallback) => {
   const { database, root, url } = await project()
