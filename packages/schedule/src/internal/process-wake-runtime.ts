@@ -1,3 +1,5 @@
+import { parseDuration } from "@vite-hub/runtime"
+
 import { isScheduleDue } from "../runtime/due.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -11,7 +13,7 @@ export type ProcessScheduleEntry = ScheduleCronRecord
 export interface ProcessScheduleWake {
   scheduleId: string
   scheduledAt: Date
-  /** Last minute, in epoch milliseconds, in which the occurrence can start. Defaults to `scheduledAt` plus `catchUpMs`. */
+  /** Last minute, in epoch milliseconds, in which the occurrence can start. Defaults to `scheduledAt` plus `catchUp`. */
   startBy?: number
 }
 
@@ -24,7 +26,7 @@ export interface ProcessWakeContext {
   wake(input: ProcessScheduleWake): Promise<void>
 }
 
-export type ProcessWakeDriverOptions = Pick<ProcessScheduleRuntimeOptions, "catchUpMs" | "concurrency" | "intervalMs" | "now">
+export type ProcessWakeDriverOptions = Pick<ProcessScheduleRuntimeOptions, "catchUp" | "concurrency" | "interval" | "now">
 
 export interface ProcessWakeDriver {
   close(): Promise<void>
@@ -37,14 +39,11 @@ const DEFAULT_CONCURRENCY = 1
 export const DEFAULT_CATCH_UP_MS = 60 * 60_000
 
 function validateDriverOptions(options: ProcessWakeDriverOptions): { catchUpMs: number, concurrency: number, intervalMs: number } {
-  const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS
+  const intervalMs = options.interval === undefined ? DEFAULT_INTERVAL_MS : parseDuration(options.interval, "interval")
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY
-  const catchUpMs = options.catchUpMs ?? DEFAULT_CATCH_UP_MS
-  if (!Number.isFinite(catchUpMs) || catchUpMs < 0) {
-    throw scheduleErrorDiagnostics.SCHEDULE_R0024({ message: "Process Schedule Runtime catchUpMs must be a finite number of zero or more." })
-  }
-  if (!Number.isFinite(intervalMs) || intervalMs <= 0 || intervalMs > DEFAULT_INTERVAL_MS) {
-    throw scheduleErrorDiagnostics.SCHEDULE_R0024({ message: "Process Schedule Runtime intervalMs must be a positive number no greater than 60000." })
+  const catchUpMs = options.catchUp === undefined ? DEFAULT_CATCH_UP_MS : parseDuration(options.catchUp, "catchUp")
+  if (intervalMs <= 0 || intervalMs > DEFAULT_INTERVAL_MS) {
+    throw scheduleErrorDiagnostics.SCHEDULE_R0024({ message: "Process Schedule Runtime interval must be longer than zero and at most 1 minute." })
   }
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw scheduleErrorDiagnostics.SCHEDULE_R0025({ message: "Process Schedule Runtime concurrency must be a positive integer." })

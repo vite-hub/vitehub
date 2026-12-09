@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/api/intro.get.ts",
-      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { useSource } from 'vite-hub/source'\n\n// Read one file: docs/intro.md\nexport default defineEventHandler(async () => {\n  const reader = useSource('docs')\n  return reader.read('intro.md')\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { useSource } from 'vite-hub/source'\n\n// Read one file: docs/intro.md\nexport default defineEventHandler(async () => {\n  const [error, intro] = await useSource('docs').read('intro.md')\n  if (error) throw error\n  return intro\n})"
     },
     {
       "path": "server/collections/articles.ts",
@@ -32,8 +32,9 @@ const spec: CodeResultSpec = {
     {
       "path": "server/api/intro.get.ts",
       "lines": [
-        "const reader = useSource('docs')",
-        "return reader.read('intro.md')"
+        "const [error, intro] = await useSource('docs').read('intro.md')",
+        "if (error) throw error",
+        "return intro"
       ]
     },
     {

@@ -8,7 +8,7 @@ export type BrowserRegistryDefinition<TName extends keyof ViteHubBrowserDefiniti
   = ViteHubBrowserDefinitionModules[TName] extends { default?: infer TDefinition } ? NonNullable<TDefinition> : never
 
 type BrowserDefinitionInput<TDefinition>
-  = TDefinition extends { handler: (input: infer TInput, ...args: any[]) => any } ? TInput : unknown
+  = TDefinition extends { run: (input: infer TInput, ...args: never[]) => unknown } ? TInput : unknown
 
 export type BrowserDefinitionInputArgs<TDefinition>
   = unknown extends BrowserDefinitionInput<TDefinition>
@@ -17,6 +17,6 @@ export type BrowserDefinitionInputArgs<TDefinition>
       ? [input?: BrowserDefinitionInput<TDefinition>]
       : [input: BrowserDefinitionInput<TDefinition>]
 
-/** The value that the handler of a Browser Definition returns, after `await`. */
+/** The value that `run` of a Browser Definition returns, after `await`. */
 export type BrowserDefinitionOutput<TDefinition>
-  = TDefinition extends { handler: (...args: never[]) => infer TResult } ? Awaited<TResult> : unknown
+  = TDefinition extends { run: (...args: never[]) => infer TResult } ? Awaited<TResult> : unknown

@@ -408,7 +408,7 @@ export default defineChannel({ adapter: webhook({ path: '/api/intake', aliases: 
 
 describe('standalone Channel aliases', () => {
   it('preserves an explicitly configured owner for a shared path', () => {
-    const channels = [{ agent: 'channel-intake', gateway: false, handler: '/server/channels/intake.ts', inbound: true, name: 'intake', paths: ['/shared'] }]
+    const channels = [{ agent: 'channel-intake', agentOptions: [], checksSignature: true, gateway: false, handler: '/server/channels/intake.ts', inbound: true, name: 'intake', paths: ['/shared'], webhook: true }]
     expect(standaloneChannelWebhookAliases(channels, { '/shared': { agent: 'support', webhook: 'github' } })).toEqual({
       '/shared': { agent: 'support', webhook: 'github' },
     })

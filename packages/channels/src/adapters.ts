@@ -48,7 +48,7 @@ export interface StripeAdapterOptions {
   secret?: ChannelWebhookSecret
   /** Another route next to `/_vitehub/channels/<name>`. A string literal. */
   path?: string
-  /** The old webhook State and queue scope to keep when this Channel moves. */
+  /** The old webhook State and queue scope to keep when this Channel moves. Needs `@vite-hub/agent`. */
   stateScope?: WebhookAdapterOptions<StripeEvent>["stateScope"]
   /** Maximum age of the signed timestamp, such as `"10m"`. Defaults to `"5m"`. */
   tolerance?: Duration

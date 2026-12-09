@@ -74,9 +74,9 @@ describe("hubBrowser", () => {
     await mkdir(join(root, "server", "browsers"), { recursive: true })
     await writeFile(
       join(root, "server", "browsers", "capture.ts"),
-      "const extensions = { paths: ['./extensions/consent'], required: false }; export default defineBrowser({ extensions, handler: async () => undefined })\n",
+      "const extensions = { paths: ['./extensions/consent'], required: false }; export default defineBrowser({ extensions, run: async () => undefined })\n",
     )
-    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ handler: async () => ({ extensions: [] }) })\n")
+    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ run: async () => ({ extensions: [] }) })\n")
     const warn = vi.fn()
     const plugin = hubBrowser({})
     const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn }, mode: "production", nitro: { preset }, root }
@@ -197,7 +197,7 @@ describe("hubBrowser", () => {
     await mkdir(join(root, "server", "browsers"), { recursive: true })
     await writeFile(
       join(root, "server", "browsers", "code-image.ts"),
-      "export default defineBrowser({ handler: async () => new Uint8Array() })\n",
+      "export default defineBrowser({ run: async () => new Uint8Array() })\n",
       "utf8",
     )
     const plugin = hubBrowser({ binding: "CODE_BROWSER" })
@@ -225,10 +225,11 @@ describe("hubBrowser", () => {
     expect(runtime).toContain("export const loadCloudflarePlaywright = undefined")
     expect(types).toContain("interface ViteHubBrowserDefinitionModules")
     expect(types).toContain('"code-image": typeof import(')
-    expect(types).toContain("server/browsers/code-image.ts")
+    expect(types).toContain('typeof import("../../server/browsers/code-image.ts")')
+    expect(types).not.toContain(root)
 
     const jsxDefinition = join(root, "server", "browsers", "jsx-browser.jsx")
-    await writeFile(jsxDefinition, "export default defineBrowser({ handler: async () => undefined })\n", "utf8")
+    await writeFile(jsxDefinition, "export default defineBrowser({ run: async () => undefined })\n", "utf8")
     await runHook(plugin.handleHotUpdate, {
       file: jsxDefinition,
       server: {
@@ -279,7 +280,7 @@ describe("hubBrowser", () => {
     await mkdir(join(root, "server", "browsers"), { recursive: true })
     await writeFile(
       join(root, "server", "browsers", "__proto__.mjs"),
-      'export default { handler: async () => "prototype-browser" }\n',
+      'export default { run: async () => "prototype-browser" }\n',
       "utf8",
     )
     const plugin = hubBrowser()
@@ -303,7 +304,7 @@ describe("hubBrowser", () => {
       [
         `import registry from ${JSON.stringify(pathToFileURL(registryFile).href)}`,
         'const definition = await registry["__proto__"]()',
-        'console.log(JSON.stringify({ own: Object.hasOwn(registry, "__proto__"), prototype: Object.getPrototypeOf(registry) === Object.prototype, result: await definition.default.handler() }))',
+        'console.log(JSON.stringify({ own: Object.hasOwn(registry, "__proto__"), prototype: Object.getPrototypeOf(registry) === Object.prototype, result: await definition.default.run() }))',
       ].join("\n"),
     ])
 
@@ -322,7 +323,7 @@ describe("hubBrowser", () => {
     await mkdir(appRoot)
     await writeFile(
       join(root, "server", "browsers", "parent-definition.ts"),
-      "export default defineBrowser({ handler: async () => undefined })\n",
+      "export default defineBrowser({ run: async () => undefined })\n",
       "utf8",
     )
     const plugin = hubBrowser({})
@@ -348,7 +349,7 @@ describe("hubBrowser", () => {
     await mkdir(join(root, "server", "browsers"), { recursive: true })
     await writeFile(
       join(root, "server", "browsers", "disabled-definition.ts"),
-      "export default defineBrowser({ handler: async () => undefined })\n",
+      "export default defineBrowser({ run: async () => undefined })\n",
       "utf8",
     )
     const plugin = hubBrowser(false)
@@ -367,7 +368,7 @@ describe("hubBrowser", () => {
     expect(types).not.toContain("disabled-definition")
   })
 
-  it("compiles generated runBrowser names, inputs, and results", async () => {
+  it("compiles generated useBrowser names, inputs, and results", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-types-"))
     roots.push(root)
     await mkdir(join(root, "server", "browsers"), { recursive: true })
@@ -375,7 +376,7 @@ describe("hubBrowser", () => {
       join(root, "server", "browsers", "code-image.ts"),
       [
         `import { defineBrowser } from "@vite-hub/browser"`,
-        `export default defineBrowser({ handler: async (input: { code: string }) => ({ length: input.code.length }) })`,
+        `export default defineBrowser({ run: async (input: { code: string }) => ({ length: input.code.length }) })`,
         "",
       ].join("\n"),
       "utf8",
@@ -394,16 +395,16 @@ describe("hubBrowser", () => {
     await writeFile(
       join(root, "consumer.ts"),
       [
-        `import { runBrowser } from "@vite-hub/browser"`,
+        `import { useBrowser } from "@vite-hub/browser"`,
         `export async function measure(): Promise<number> {`,
-        `  const [error, image] = await runBrowser("code-image", { code: "const ok = true" })`,
+        `  const [error, image] = await useBrowser("code-image").run({ code: "const ok = true" })`,
         `  if (error) throw error`,
         `  return image.length`,
         `}`,
         `// @ts-expect-error unknown Browser Definition`,
-        `runBrowser("missing", { code: "const ok = false" })`,
+        `useBrowser("missing")`,
         `// @ts-expect-error incorrect input`,
-        `runBrowser("code-image", { url: "https://example.com" })`,
+        `useBrowser("code-image").run({ url: "https://example.com" })`,
         "",
       ].join("\n"),
       "utf8",
@@ -450,8 +451,10 @@ describe("hubBrowser", () => {
       [
         `import { defineBrowser } from "@vite-hub/browser"`,
         `export default defineBrowser({`,
-        `  handler: async (_input, { browser }) => {`,
-        `    const { page } = await browser.open()`,
+        `  run: async (_input, { browser }) => {`,
+        `    const [error, session] = await browser.open()`,
+        `    if (error) throw error`,
+        `    const { page } = session`,
         `    await page.goto(_input.url)`,
         `    return await page.locator("title").count()`,
         `  },`,
@@ -463,8 +466,8 @@ describe("hubBrowser", () => {
     await writeFile(
       join(root, "server.ts"),
       [
-        `import { runBrowser } from "@vite-hub/browser"`,
-        `export async function render() { return await runBrowser("code-image") }`,
+        `import { useBrowser } from "@vite-hub/browser"`,
+        `export async function render() { return await useBrowser("code-image").run() }`,
         "",
       ].join("\n"),
       "utf8",
@@ -512,8 +515,8 @@ describe("hubBrowser", () => {
     await writeFile(
       join(root, "server.ts"),
       [
-        `import { runBrowserContent } from "@vite-hub/browser"`,
-        `export async function render() { return await runBrowserContent("https://example.com") }`,
+        `import { useBrowser } from "@vite-hub/browser"`,
+        `export async function render() { return await useBrowser().content("https://example.com") }`,
         "",
       ].join("\n"),
       "utf8",
@@ -542,7 +545,7 @@ describe("hubBrowser", () => {
       .join("\n")
     expect(output).toContain("quickAction")
     expect(output).toContain("CODE_BROWSER")
-    expect(output).not.toContain("@cloudflare/playwright")
+    expect(output).not.toMatch(/from\s*["']@cloudflare\/playwright["']/)
     expect(output).not.toContain("playwright-core")
   })
 

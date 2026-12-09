@@ -112,7 +112,7 @@ Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { 
 
 Binary file reads and writes, directory operations, recursive listing, removal, and command execution are required across runtimes. Long-running processes and exposed ports are explicit optional capabilities through `session.spawn` and `session.ports`. `close()` is idempotent, and every operation rejects after closure.
 
-`exec()` does not leave stdin open for interactive input. Without `stdin`, built-in runtimes start the command with empty input. To send input, pass text or bytes: `session.exec("wc", ["-l"], { stdin: "a\nb\n" })`. Trusted-host, container, Vercel, and the built-in Cloudflare runtime write the input and close stdin. Built-in sessions that cannot forward input, such as Crabbox, throw `SANDBOX_EXEC_STDIN_UNSUPPORTED`. A custom Cloudflare `getSandbox` stub needs a `startProcess()` that exposes stdin. Other custom runtimes implement input in their own `session.exec()`.
+`exec()` does not leave stdin open for interactive input. Without `stdin`, built-in runtimes start the command with empty input. To send input, pass text or bytes: `session.exec("wc", ["-l"], { stdin: "a\nb\n" })`. Trusted-host, container, Vercel, and the built-in Cloudflare runtime write the input and close stdin. Built-in sessions that cannot forward input, such as Crabbox, throw `SANDBOX_OPERATION_UNSUPPORTED` with `data.operation` set to `execStdin`. A custom Cloudflare `getSandbox` stub needs a `startProcess()` that exposes stdin. Other custom runtimes implement input in their own `session.exec()`.
 
 Spawned `vercel` processes stream `stdout` and `stderr` while they run. Consume both streams concurrently, or cancel unused output. Each channel buffers up to 1 MiB; if a log entry would exceed that limit, that stream errors with `SANDBOX_R0159` and discards its queued and subsequent output. The other channel continues streaming. Cancelling both channels stops log streaming without killing the process.
 
@@ -384,7 +384,7 @@ This transport grants arbitrary command execution as the configured user. It is 
 
 A Sandbox Task is one job that runs inside one Sandbox. `@vite-hub/sandbox/task` runs a discovered Sandbox Task Definition inside a provider-backed Sandbox. It owns discovery, package staging, typed invocation, timeouts, and result transport. The rest of this package owns the Sandbox: the execution environment and its isolation.
 
-Apps install [`vite-hub`](https://vitehub.dev/docs/getting-started/installation), turn Sandbox Tasks on with `vitehub({ sandboxTask })`, and import APIs such as `useSandboxTask` from `vite-hub/sandbox/task`. Import `@vite-hub/sandbox/task` directly in a library. `@vite-hub/sandbox/task/vite` exports `hubSandboxTask()`, the plugin that `vitehub({ sandboxTask })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
+Apps install [`vite-hub`](https://vitehub.dev/docs/getting-started/installation), turn Sandbox Tasks on with `vitehub({ sandbox: { tasks } })`, and import APIs such as `useSandboxTask` from `vite-hub/sandbox/task`. Import `@vite-hub/sandbox/task` directly in a library. `@vite-hub/sandbox/task/vite` exports `hubSandboxTask()`, the plugin that `vitehub({ sandbox: { tasks } })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ### Install
 
@@ -403,9 +403,9 @@ For Cloudflare, install `@cloudflare/sandbox` 1.x instead and use the ViteHub Cl
 `vite dev` runs each Sandbox Task in a new local Docker container, on every host, with no provider account. The Node host uses the same `container` driver in production. It needs no package other than `@vite-hub/sandbox`, only a `docker` CLI that reaches a Docker daemon:
 
 ```ts fragment
-vitehub({ host: "node", sandboxTask: true })
+vitehub({ host: "node", sandbox: { tasks: true } })
 // or, to set the driver explicitly:
-vitehub({ sandboxTask: { driver: "container" } })
+vitehub({ sandbox: { tasks: { driver: "container" } } })
 ```
 
 The container driver uses the [caged container runtime](#run-in-a-caged-container) with the `node:24-bookworm` image. Set `image` for another image with `sh` and `node`, `cpu` and `memory` (MiB) for the `docker run` limits, and `docker` for another Docker CLI. `networkPolicy` defaults to `"allow-all"` for a task, so a task can open any TCP or UDP connection, such as to a database. `"deny-all"` has no network exit, and `{ allow }` is the HTTP(S) allowlist through the broker. A policy other than `"allow-all"` needs rootful Docker Engine on native Linux. With `"allow-all"`, the driver also runs on Docker Desktop, OrbStack, WSL, and rootless Docker. On those daemons the container can reach more host routes, so the `executionAuthority` says `network: "unrestricted"`.
@@ -419,7 +419,7 @@ docker run --init -p 3000:3000 --env-file .env \
   -v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock) my-app
 ```
 
-With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and use `--user root` in place of `--group-add`. The socket gives the app root access to the Docker host, so run only your own app this way. To keep the daemon off the app host, remove the mount and set `DOCKER_HOST` to a remote daemon, such as `tcp://sandbox-host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` set to a mounted folder with the client certificates. The generated image has no `ssh` client, so `ssh://` hosts do not work there. Or set `sandboxTask: { driver: "vercel" }` to use Vercel Sandbox with Vercel credentials.
+With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and use `--user root` in place of `--group-add`. The socket gives the app root access to the Docker host, so run only your own app this way. To keep the daemon off the app host, remove the mount and set `DOCKER_HOST` to a remote daemon, such as `tcp://sandbox-host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` set to a mounted folder with the client certificates. The generated image has no `ssh` client, so `ssh://` hosts do not work there. Or set `sandbox: { tasks: { driver: "vercel" } }` to use Vercel Sandbox with Vercel credentials.
 
 ### Run one Sandbox Task
 
@@ -431,7 +431,7 @@ import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [vitehub({ sandboxTask: { driver: "vercel" } })],
+  plugins: [vitehub({ sandbox: { tasks: { driver: "vercel" } } })],
 });
 ```
 
@@ -494,14 +494,14 @@ The response is:
 
 The Definition entrypoint does not import `@vite-hub/sandbox/task`. ViteHub calls its default function with `(payload, context)` and returns its awaited result.
 
-`useSandboxTask(name).check()` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { provider, capabilities, executionAuthority }]`. `capabilities` is the same object as `useSandbox().capabilities` for that driver. On Cloudflare it checks the binding and Container without starting it, and checks for a recent start failure only for a configured `sandboxId`. On Docker it checks the daemon version and any requirements for isolated egress. On Vercel it resolves credentials without verifying API access or prompting for login. A successful check does not guarantee a run will start.
+`useSandboxTask(name).check()` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { driver, capabilities, executionAuthority }]`. `capabilities` is the same object as `useSandbox().capabilities` for that driver. On Cloudflare it checks the binding and Container without starting it, and checks for a recent start failure only for a configured `sandboxId`. On Docker it checks the daemon version and any requirements for isolated egress. On Vercel it resolves credentials without verifying API access or prompting for login. A successful check does not guarantee a run will start. `useSandboxTask(name).capabilities` is a property that never throws. When the driver is unknown, every capability is false and `reasons` says why.
 
 Pass `onOutput` to get each stdout and stderr line of the handler while it runs: `useSandboxTask("release-notes").run(payload, { onOutput: line => console.log(line.stream, line.text) })`. The result does not change. If the callback throws or rejects, the run fails with that error.
 
 ### Provider and lifecycle limits
 
-- Set `cpu` (vCPUs) and `memory` (MiB) next to `driver`, such as `vitehub({ sandboxTask: { driver: "cloudflare", cpu: 1, memory: 4096 } })`. They are minimums, and ViteHub picks the smallest driver size that fits both. Vercel gets `resources.vcpus`: 1 or an even number up to 32, with 2048 MiB for each vCPU. Cloudflare gets the smallest instance type from `lite` to `standard-4`, and the default is `standard-1` (1/2 vCPU, 4096 MiB). On Cloudflare the size belongs to the Container class, so it applies to every task of the app. ViteHub keeps the `instance_type` of your own `containers` entry and fails the build when it is smaller than `cpu` or `memory`. `maxInstances` sets the Cloudflare Container limit (default 12).
-- Driver selection belongs to application or host configuration, not to a Definition. `vitehub({ sandboxTask: { driver: "vercel" } })`, `"cloudflare"`, and `"container"` select a driver. The Node host infers `container`. `vitehub()` infers the driver from its Vercel, Cloudflare, and Node hosts.
+- Set `cpu` (vCPUs) and `memory` (MiB) next to `driver`, such as `vitehub({ sandbox: { tasks: { driver: "cloudflare", cpu: 1, memory: 4096 } } })`. They are minimums, and ViteHub picks the smallest driver size that fits both. Vercel gets `resources.vcpus`: 1 or an even number up to 32, with 2048 MiB for each vCPU. Cloudflare gets the smallest instance type from `lite` to `standard-4`, and the default is `standard-1` (1/2 vCPU, 4096 MiB). On Cloudflare the size belongs to the Container class, so it applies to every task of the app. ViteHub keeps the `instance_type` of your own `containers` entry and fails the build when it is smaller than `cpu` or `memory`. `maxInstances` sets the Cloudflare Container limit (default 12).
+- Driver selection belongs to application or host configuration, not to a Definition. `vitehub({ sandbox: { tasks: { driver: "vercel" } } })`, `"cloudflare"`, and `"container"` select a driver. The Node host infers `container`. `vitehub()` infers the driver from its Vercel, Cloudflare, and Node hosts.
 - The container driver starts and removes one container for each run. It runs on the daemon of one host, so its concurrency is the capacity of that daemon.
 - `vitehub.sandboxTask.timeout` is a Duration such as `"30s"`, longer than 0 and no longer than 2147483647 milliseconds. A bare number fails with `RUNTIME_DURATION_INVALID`. Without it, a run stops after 5 minutes on every driver. It bounds one execution attempt after driver startup, including staging and execution. The package install of a project task has its own 5 minute limit, outside the task timeout, and returns `SANDBOX_TASK_PREPARATION_TIMEOUT` with status 504 when it reaches it. Queueing, Sandbox startup, and retry delays can make the complete `run()` call take longer. An elapsed attempt timeout sends an internal abort signal to cancellable driver operations and returns `SANDBOX_TASK_TIMEOUT` in `error.code` with status 504. On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. ViteHub asks for 5 more minutes when the task installs packages. If the plan does not allow that extra time, ViteHub retries with less time for the install.
 - `vitehub.sandboxTask.transfer` accepts the same transfer limits as `defineSandboxTask()`.

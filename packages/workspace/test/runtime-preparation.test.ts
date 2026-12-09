@@ -576,7 +576,7 @@ describe("Workspace runtime preparation", () => {
         if (attempts > 1) return [{ content: "# Ready", key: "ready.md" }]
         started()
         await new Promise<void>((_resolve, reject) => {
-          const signal = ctx.abortSignal
+          const signal = ctx.signal
           if (!signal) return reject(new Error("missing preparation abort signal"))
           const abort = () => reject(signal.reason)
           if (signal.aborted) abort()

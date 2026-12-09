@@ -3,6 +3,7 @@ import type {
   BrowserClaimOptions,
   BrowserClient,
   BrowserControl,
+  BrowserDefinition,
   BrowserController,
   BrowserFeatures,
   BrowserHandoffOptions,
@@ -12,21 +13,28 @@ import type {
   BrowserSession,
   BrowserSessionInfo,
   BrowserSessionRef,
+  BrowserSessionResult,
   BrowserSessionState,
   CreateBrowserOptions,
 } from "./types.ts"
 import { parseDuration } from "@vite-hub/runtime"
-import type { Duration, TraceEvent } from "@vite-hub/runtime"
+import type { Duration, Result, TraceEvent } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import {
-  browserLiveHandoffUnsupportedError,
   browserProviderError,
   browserSessionRefError,
   browserSessionStateError,
+  settleBrowserSession,
 } from "./errors.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
+import { createBrowserActions } from "./internal/browser-actions.ts"
+import { runDefinition } from "./internal/definition-run.ts"
+import { browserRunErrors } from "./run-errors.ts"
+
+import type { CDPBrowserConnection } from "./internal/connections.ts"
+import type { BrowserDefinitionInputArgs } from "./registry-types.ts"
 
 export type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 export type {
@@ -49,7 +57,9 @@ export type {
   BrowserExtensions,
   BrowserSession,
   BrowserSessionInfo,
+  BrowserSessionErrorCode,
   BrowserSessionRef,
+  BrowserSessionResult,
   BrowserSessionState,
   CreateBrowserOptions,
 } from "./types.ts"
@@ -62,7 +72,8 @@ export type {
   BrowserDefinition,
   BrowserDefinitionBrowser,
   BrowserDefinitionContext,
-  BrowserDefinitionHandler,
+  BrowserDefinitionHandle,
+  BrowserDefinitionRun,
   BrowserDefinitionRegistry,
   BrowserLocator,
   BrowserLocatorOptions,
@@ -100,10 +111,9 @@ function randomId(prefix: string): string {
   return `${prefix}_${value}`
 }
 
-function timestamp(value: Date | string | undefined): string | undefined {
+function toDate(value: Date | string | undefined): Date | undefined {
   if (!value) return
-  if (typeof value === "string") return value
-  return Date.prototype.toISOString.call(value)
+  return new Date(typeof value === "string" ? value : Date.prototype.getTime.call(value))
 }
 
 function assertAudience(value: unknown): asserts value is string {
@@ -158,10 +168,10 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
 
   inspect(): BrowserSessionInfo {
     return {
-      expiresAt: timestamp(this.providerSession.expiresAt),
+      driver: this.owner.driver.name,
+      expiresAt: toDate(this.providerSession.expiresAt),
       features: { ...this.features },
       id: this.id,
-      provider: this.owner.driver.name,
       state: this.state,
     }
   }
@@ -170,13 +180,17 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
     if (this.state !== expected) throw browserSessionStateError(action, this.state)
   }
 
-  async attach<TClient>(
+  attach<TClient>(controller: BrowserController<TClient, TConnection>): BrowserSessionResult<BrowserControl<TClient>> {
+    return settleBrowserSession("attach a controller to the session", () => this.attachController(controller))
+  }
+
+  private async attachController<TClient>(
     controller: BrowserController<TClient, TConnection>,
   ): Promise<BrowserControl<TClient>> {
     this.assertState("attach a controller to", "released")
     if (this.attaching || this.closing) throw browserSessionStateError("attach a controller to", "controlled")
     if (this.claimed && !controller.features.attachExistingSession) {
-      throw browserLiveHandoffUnsupportedError(this.owner.driver.name, controller.name)
+      throw unsupportedOperation("BROWSER", this.owner.capabilities, "liveHandoff", `The ${controller.name} controller cannot attach to a claimed session.`)
     }
 
     this.attaching = true
@@ -266,15 +280,20 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
     }
   }
 
-  async handoff(options: BrowserHandoffOptions): Promise<BrowserSessionRef> {
+  handoff(options: BrowserHandoffOptions): BrowserSessionResult<BrowserSessionRef> {
+    return settleBrowserSession("hand off the session", () => this.createRef(options))
+  }
+
+  private async createRef(options: BrowserHandoffOptions): Promise<BrowserSessionRef> {
     this.assertState("handoff", "released")
     if (this.attaching || this.closing) throw browserSessionStateError("handoff", "controlled")
     if (options?.mode !== "live") {
       throw browserErrorDiagnostics.BROWSER_R0002({ message: '[vitehub:browser] handoff({ mode }) currently requires "live".' })
     }
     assertAudience(options.audience)
-    if (!this.features.liveHandoff || !this.lastControllerSupportsHandoff) {
-      throw browserLiveHandoffUnsupportedError(this.owner.driver.name, this.controller)
+    if (!this.features.liveHandoff) throw unsupportedOperation("BROWSER", this.owner.capabilities, "liveHandoff")
+    if (!this.lastControllerSupportsHandoff) {
+      throw unsupportedOperation("BROWSER", this.owner.capabilities, "liveHandoff", `The ${this.controller ?? "last"} controller does not keep the session open after it releases it.`)
     }
 
     const ref = this.owner.createHandoff({
@@ -288,7 +307,7 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
     try {
       await this.owner.emit("browser.session.handoff", this, {
         "browser.handoff.audience_bound": true,
-        expiresAt: ref.expiresAt,
+        expiresAt: ref.expiresAt.toISOString(),
       })
     }
     catch (error) {
@@ -346,7 +365,6 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
 
   private assertCapabilities(idleTimeoutMs: number | undefined, require: BrowserDriverOpenOptions["require"] = []) {
     const capabilities = this.driver.capabilities
-    if (!capabilities) return
     if (idleTimeoutMs !== undefined && !capabilities.idleTimeout) throw unsupportedOperation("BROWSER", capabilities, "idleTimeout")
     const missing = require.find(requirement => !capabilities[requirement])
     if (missing) throw unsupportedOperation("BROWSER", capabilities, missing)
@@ -364,30 +382,48 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     }))
   }
 
-  async open(options: BrowserOpenOptions = {}): Promise<BrowserSession<TConnection>> {
+  open(options: BrowserOpenOptions = {}): BrowserSessionResult<BrowserSession<TConnection>> {
+    return settleBrowserSession("open a session", () => this.openSession(options))
+  }
+
+  async run<TInput, TResult>(
+    this: BrowserClient<CDPBrowserConnection>,
+    definition: BrowserDefinition<TInput, TResult>,
+    ...[input]: BrowserDefinitionInputArgs<BrowserDefinition<TInput, TResult>>
+  ): Promise<Result<Awaited<TResult>, "BROWSER_RUN_FAILED">> {
+    const actions = createBrowserActions({ capabilities: this.capabilities, connect: async () => ({ client: this, kind: "page" }) })
+    try {
+      // SAFETY: the rest type makes `input` optional only when the input type of the Definition accepts `undefined`.
+      return [undefined, await runDefinition(definition, input as TInput, {
+        client: async () => this,
+        content: (target, options) => options?.format === "markdown" ? actions.markdown(target) : actions.content(target),
+      })]
+    }
+    catch (cause) {
+      return [browserRunErrors.BROWSER_RUN_FAILED({ cause }), undefined]
+    }
+  }
+
+  private async openSession(options: BrowserOpenOptions): Promise<BrowserSession<TConnection>> {
     const idleTimeout = options.idleTimeout ?? this.options.policy?.idleTimeout
     const idleTimeoutMs = idleTimeout === undefined ? undefined : parseDuration(idleTimeout, "idleTimeout")
     this.assertCapabilities(idleTimeoutMs, options.require)
     const { extensions, require, viewport } = options
     if (extensions !== undefined) assertBrowserExtensions(extensions)
     const loadExtensions = extensions !== undefined && extensions.paths.length > 0
-    if (loadExtensions && !this.driver.features.extensions && extensions.required !== false) {
-      throw browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
-        reason: `The "${this.driver.name}" Browser driver cannot load Chromium extensions.`,
-      })
+    if (loadExtensions && !this.capabilities.extensions && extensions.required !== false) {
+      throw unsupportedOperation("BROWSER", this.capabilities, "extensions", `The "${this.driver.name}" Browser driver cannot load Chromium extensions. Pass \`extensions: { required: false }\` to open without them.`)
     }
     const providerSession = await this.driver.open({
       ...(require ? { require } : {}),
       ...(viewport ? { viewport } : {}),
-      ...(loadExtensions && this.driver.features.extensions ? { extensions } : {}),
+      ...(loadExtensions && this.capabilities.extensions ? { extensions } : {}),
       idleTimeoutMs,
     })
     const features = mergedFeatures(this.driver.features, providerSession.features)
-    features.extensions = loadExtensions && this.driver.features.extensions === true && providerSession.features?.extensions === true
+    features.extensions = loadExtensions && this.capabilities.extensions && providerSession.features?.extensions === true
     if (loadExtensions && extensions.required !== false && !features.extensions) {
-      const error = browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
-        reason: `The "${this.driver.name}" Browser driver did not confirm that all requested extensions loaded.`,
-      })
+      const error = unsupportedOperation("BROWSER", this.capabilities, "extensions", `The "${this.driver.name}" Browser driver did not confirm that all requested extensions loaded.`)
       try {
         await releaseResource({ providerSession })
       }
@@ -420,7 +456,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     this.handoffs.set(id, record)
     return Object.freeze({
       audience: input.audience,
-      expiresAt: new Date(expiresAt).toISOString(),
+      expiresAt: new Date(expiresAt),
       id,
     })
   }
@@ -433,7 +469,11 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     return true
   }
 
-  async claim(ref: BrowserSessionRef, options: BrowserClaimOptions): Promise<BrowserSession<TConnection>> {
+  claim(ref: BrowserSessionRef, options: BrowserClaimOptions): BrowserSessionResult<BrowserSession<TConnection>> {
+    return settleBrowserSession("claim the session", () => this.claimSession(ref, options))
+  }
+
+  private async claimSession(ref: BrowserSessionRef, options: BrowserClaimOptions): Promise<BrowserSession<TConnection>> {
     assertAudience(options?.audience)
     const record = this.handoffs.get(ref?.id)
     if (!record) throw browserSessionRefError("unknown")

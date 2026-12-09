@@ -1,5 +1,6 @@
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import { describe, expect, it, vi } from "vitest"
+import { ok } from "./result.ts"
 
 import { cdpBrowserCapabilities, cloudflareBrowserCapabilities, localBrowserCapabilities } from "../src/capabilities.ts"
 import { createBrowser } from "../src/client.ts"
@@ -50,16 +51,16 @@ describe("Browser capabilities", () => {
     const driver: BrowserDriver = { ...cdpBrowser({ url: "ws://127.0.0.1:9222/devtools/browser/id" }), open }
     const browser = createBrowser({ driver })
 
-    await expect(browser.open({ require: ["liveHandoff"] })).rejects.toMatchObject({
+    await expect(ok(browser.open({ require: ["liveHandoff"] }))).rejects.toMatchObject({
       code: "BROWSER_OPERATION_UNSUPPORTED",
       data: { driver: "cdp", operation: "liveHandoff", reason: expect.stringContaining("Browser Context") },
       status: 501,
     })
-    await expect(browser.open({ idleTimeout: "1m" })).rejects.toMatchObject({
+    await expect(ok(browser.open({ idleTimeout: "1m" }))).rejects.toMatchObject({
       code: "BROWSER_OPERATION_UNSUPPORTED",
       data: { driver: "cdp", operation: "idleTimeout" },
     })
-    await expect(createBrowser({ driver, policy: { idleTimeout: "1m" } }).open()).rejects.toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED" })
+    await expect(ok(createBrowser({ driver, policy: { idleTimeout: "1m" } }).open())).rejects.toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED" })
     expect(open).not.toHaveBeenCalled()
   })
 })

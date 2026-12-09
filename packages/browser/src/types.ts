@@ -5,6 +5,9 @@ import type {
   TraceEvent,
 } from "@vite-hub/runtime"
 import type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
+import type { BrowserRunErrorCode } from "./run-errors.ts"
+import type { CDPBrowserConnection } from "./internal/connections.ts"
+import type { BrowserDefinitionInputArgs } from "./registry-types.ts"
 
 export type BrowserEngine = "chromium" | "kitesurf"
 
@@ -69,8 +72,8 @@ export type BrowserActionResult<TAction extends BrowserAction> = Promise<Result<
 
 /** What `useBrowser()` returns. Each action loads the page at `input` (a URL, or `{ url, ...options }`) and returns `[error, data]`. */
 export interface BrowserHandle {
-  /** What the driver of this build can do, or `undefined` when the build has no Browser driver. */
-  readonly capabilities: BrowserCapabilities | undefined
+  /** What the driver of this build can do. A build without a Browser driver has every flag `false`, with the reason. */
+  readonly capabilities: BrowserCapabilities
   /** The accessibility tree of the page. */
   accessibilityTree(input: BrowserActionInput): BrowserActionResult<"accessibilityTree">
   /** The HTML of the page, with the changes that its scripts made. */
@@ -89,6 +92,18 @@ export interface BrowserHandle {
   screenshot(input: BrowserActionInput): BrowserActionResult<"screenshot">
   /** The HTML and a screenshot of the page. */
   snapshot(input: BrowserActionInput): BrowserActionResult<"snapshot">
+}
+
+/** What `useBrowser(name)` returns: the actions of `useBrowser()`, and `run()` of the Browser Definition named `name`. */
+export interface BrowserDefinitionHandle<TArgs extends unknown[] = [input?: unknown], TResult = unknown> extends BrowserHandle {
+  /** The name of the Browser Definition. */
+  readonly name: string
+  /**
+   * Runs the Definition with `input`. `data` is the value that `run` returned, such as a string or a `Response`. An
+   * unknown name returns `BROWSER_DEFINITION_NOT_FOUND`, a build or host without a Browser driver returns
+   * `BROWSER_UNAVAILABLE`, and an import, `run`, or driver failure returns `BROWSER_RUN_FAILED`.
+   */
+  run(...args: TArgs): Promise<Result<TResult, BrowserRunErrorCode>>
 }
 
 export interface BrowserContentOptions {
@@ -110,7 +125,7 @@ export interface BrowserExtensions {
   /** Folders that hold the `manifest.json` of an unpacked extension, absolute or relative to the working directory. */
   paths: string[]
   /**
-   * With `true`, the default, `open()` fails with `BROWSER_EXTENSIONS_UNSUPPORTED` when the driver cannot load
+   * With `true`, the default, `open()` returns `BROWSER_OPERATION_UNSUPPORTED` when the driver cannot load
    * extensions. With `false`, the session opens without them, and `inspect().features.extensions` is `false`.
    */
   required?: boolean
@@ -120,7 +135,7 @@ export type BrowserIsolation = "process" | "provider" | "trusted-host"
 
 export interface BrowserDriverInfo {
   /** What the driver can do, from `defineDriverCapabilities()`. `open({ require })` reads it. */
-  capabilities?: BrowserCapabilities
+  capabilities: BrowserCapabilities
   features: BrowserFeatures
   isolation: BrowserIsolation
   name: string
@@ -132,7 +147,7 @@ export interface BrowserDriverOpenOptions {
   idleTimeoutMs?: number
   /**
    * The capabilities that the session needs, such as `["liveHandoff"]`. The driver picks a browser that has them, and
-   * `open()` throws `BROWSER_OPERATION_UNSUPPORTED` when the driver cannot.
+   * `open()` returns `BROWSER_OPERATION_UNSUPPORTED` when the driver cannot.
    */
   require?: readonly BrowserRequirement[]
   /** The page size that the session needs. A Browser Definition passes its `viewport`. */
@@ -186,16 +201,18 @@ export interface BrowserController<TClient, TConnection = unknown> {
 export type BrowserSessionState = "closed" | "controlled" | "handed-off" | "released"
 
 export interface BrowserSessionInfo {
-  expiresAt?: string
+  /** When the driver ends the session. */
+  expiresAt?: Date
   features: Required<BrowserFeatures>
   id: string
-  provider: string
+  /** The name of the Browser driver, such as `"local"`. */
+  driver: string
   state: BrowserSessionState
 }
 
 export interface BrowserSessionRef {
   readonly audience: string
-  readonly expiresAt: string
+  readonly expiresAt: Date
   readonly id: string
 }
 
@@ -210,19 +227,40 @@ export interface BrowserClaimOptions {
   audience: string
 }
 
+/**
+ * Why a Browser Session operation returned an error. `BROWSER_OPERATION_UNSUPPORTED` means the driver lacks the
+ * capability. `BROWSER_SESSION_FAILED` has the driver or input error in `error.cause`.
+ */
+export type BrowserSessionErrorCode = "BROWSER_OPERATION_UNSUPPORTED" | "BROWSER_SESSION_FAILED" | "BROWSER_SESSION_REF_INVALID" | "BROWSER_SESSION_STATE"
+
+/** One Browser Session operation: `[error, data]`, never a throw. */
+export type BrowserSessionResult<TData> = Promise<Result<TData, BrowserSessionErrorCode>>
+
 export interface BrowserSession<TConnection = unknown> {
   readonly id: string
-  attach<TClient>(controller: BrowserController<TClient, TConnection>): Promise<BrowserControl<TClient>>
+  attach<TClient>(controller: BrowserController<TClient, TConnection>): BrowserSessionResult<BrowserControl<TClient>>
   close(): Promise<void>
-  handoff(options: BrowserHandoffOptions): Promise<BrowserSessionRef>
+  handoff(options: BrowserHandoffOptions): BrowserSessionResult<BrowserSessionRef>
   inspect(): BrowserSessionInfo
 }
 
 export interface BrowserClient<TConnection = unknown> {
-  /** What the driver can do, or `undefined` for a driver without capabilities. */
-  readonly capabilities: BrowserCapabilities | undefined
-  claim(ref: BrowserSessionRef, options: BrowserClaimOptions): Promise<BrowserSession<TConnection>>
-  open(options?: BrowserOpenOptions): Promise<BrowserSession<TConnection>>
+  /** What the driver can do. */
+  readonly capabilities: BrowserCapabilities
+  claim(ref: BrowserSessionRef, options: BrowserClaimOptions): BrowserSessionResult<BrowserSession<TConnection>>
+  open(options?: BrowserOpenOptions): BrowserSessionResult<BrowserSession<TConnection>>
+  /**
+   * Runs a Browser Definition on this driver, outside a build, such as in a test or a script:
+   * `createBrowser({ driver: localBrowser() }).run(capture, { url })`. `browser.open()` and `browser.content()` in the
+   * Definition use this driver. `data` is the value that `run` returned. A throw in `run` or a driver failure returns
+   * `BROWSER_RUN_FAILED` with the error in `error.cause`. Only drivers that connect over CDP, such as `localBrowser()`
+   * and `cdpBrowser()`, can run a Definition.
+   */
+  run<TInput, TResult>(
+    this: BrowserClient<CDPBrowserConnection>,
+    definition: BrowserDefinition<TInput, TResult>,
+    ...args: BrowserDefinitionInputArgs<BrowserDefinition<TInput, TResult>>
+  ): Promise<Result<Awaited<TResult>, "BROWSER_RUN_FAILED">>
 }
 
 export interface BrowserPolicy {
@@ -332,16 +370,17 @@ export interface BrowserPageSession {
   inspect(): BrowserSessionInfo
 }
 
+/** The `browser` of a Browser Definition. Each method returns `[error, data]`. Pages and locators throw, as Playwright does. */
 export interface BrowserDefinitionBrowser {
-  content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string>
-  open(options?: BrowserOpenOptions): Promise<BrowserPageSession>
+  content(input: BrowserActionInput, options?: BrowserContentOptions): BrowserActionResult<"content">
+  open(options?: BrowserOpenOptions): BrowserSessionResult<BrowserPageSession>
 }
 
 export interface BrowserDefinitionContext {
   browser: BrowserDefinitionBrowser
 }
 
-export type BrowserDefinitionHandler<TInput = unknown, TResult = unknown> = (
+export type BrowserDefinitionRun<TInput = unknown, TResult = unknown> = (
   input: TInput,
   context: BrowserDefinitionContext,
 ) => MaybePromise<TResult>
@@ -361,11 +400,11 @@ export interface BrowserPageOptions {
   userAgent?: string
 }
 
-/** A Browser Definition: `defineBrowser({ handler, viewport, userAgent, extensions })`. */
+/** A Browser Definition: `defineBrowser({ run, viewport, userAgent, extensions })`. */
 export interface BrowserDefinition<TInput = unknown, TResult = unknown> extends BrowserPageOptions {
   /** Unpacked Chromium extensions for each session that `browser.open()` opens. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
-  handler: BrowserDefinitionHandler<TInput, TResult>
+  run: BrowserDefinitionRun<TInput, TResult>
 }
 
 export type BrowserDefinitionRegistry = Record<

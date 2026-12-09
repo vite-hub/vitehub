@@ -8,7 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Choose the driver
 
-`vitehub({ sandbox: { driver } })` sets the driver of every `useSandbox()` call that passes no `driver`. Without it, ViteHub uses the Sandbox of the host, if one exists: Vercel when the `VERCEL` environment variable is set, and the `SANDBOX` Durable Object on Cloudflare when that binding exists. A call with no driver and no such Sandbox throws `SANDBOX_DRIVER_MISSING`. Choosing a driver does not install or provision it. Vercel needs `@vercel/sandbox` and credentials. Cloudflare needs the binding that `sandboxTask: { driver: 'cloudflare' }` generates. [Hosts](/docs/sandbox/hosts) lists each setup.
+`vitehub({ sandbox: { driver } })` sets the driver of every `useSandbox()` call that passes no `driver`. Without it, ViteHub uses the Sandbox of the host, if one exists: Vercel when the `VERCEL` environment variable is set, and the `SANDBOX` Durable Object on Cloudflare when that binding exists. A call with no driver and no such Sandbox throws `SANDBOX_DRIVER_MISSING`. Choosing a driver does not install or provision it. Vercel needs `@vercel/sandbox` and credentials. Cloudflare needs the binding that `sandbox: { tasks: { driver: 'cloudflare' } }` generates. [Hosts](/docs/sandbox/hosts) lists each setup.
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}

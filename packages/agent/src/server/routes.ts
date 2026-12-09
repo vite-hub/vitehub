@@ -36,7 +36,7 @@ import { getAgentChannelStatusDefinition } from "../internal/channel-status.ts"
 import type { AgentChannelStatus } from "../internal/channel-status.ts"
 import { hasResolvedAgentInvokerInput, resolveInputAgentInvoker, resolveAgentInvoker, withResolvedAgentInvokerInput } from "../invoker.ts"
 import { bindAgentChannelTriggerState, isResolvedAgentTriggerHandledInvocation, prepareAgentTriggerInvocation, resolveAgentTriggerInvocation as resolveAgentTriggerInvocationWithResolvedContext, resolveAgentTriggers, resolveAgentTriggerInvocationResult, taskAgentIdentity, verifyAgentWebhookRequest, webhookSecretHeader } from "../trigger-runtime.ts"
-import { serverVariable } from "../internal/server-variable.ts"
+import { resolveInboundWebhookSecrets } from "@vite-hub/webhooks/verify"
 import { admitAgentChannelStateCommit, createAgentChannelStateCommit, releaseAgentChannelStateCommit, settleAgentChannelStateCommit } from "../internal/channel-state.ts"
 import { toHttpErrorResponse } from "../http-error.ts"
 import { isWorkflowRun } from "../http-response.ts"
@@ -111,7 +111,7 @@ import {
 
 import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
 import type { UIMessageLike } from "../chat-message-input.ts"
-import type { AgentChatStateResolver, AgentChannelDefinition, AgentChannelStateBinding, AgentChannelDeliveryInspection, AgentChatOptions, AgentChatWrapUpOptions, AgentDefinition, AgentInput, AgentInvocationReference, AgentInvoker, AgentMessageDeliveryKind, AgentRunInput, AgentRunMetadata, AgentToolStepItem, AgentRuntimeContext, AgentWaitUntil, AgentWebhookRegistrationDefinition, MaybePromise, ResolvedAgentTriggerDefinition } from "../types.ts"
+import type { AgentCallbackContext, AgentChatStateResolver, AgentChannelDefinition, AgentChannelStateBinding, AgentChannelDeliveryInspection, AgentChatOptions, AgentChatWrapUpOptions, AgentDefinition, AgentInput, AgentInvocationReference, AgentInvoker, AgentMessageDeliveryKind, AgentRunInput, AgentRunMetadata, AgentToolStepItem, AgentRuntimeContext, AgentWaitUntil, AgentWebhookRegistrationDefinition, MaybePromise, ResolvedAgentTriggerDefinition } from "../types.ts"
 import { resolveMaybe, parseWebhookPayload, requestHeaders, randomToken } from "./route-support.ts"
 import { channelDeliveryError, recordChannelDeliveryEvidence, settleChannelDeliveryInvocation, handledResponseReason, withDeliveryInvocationIds } from "./channel-delivery-evidence.ts"
 import { getAgentCapabilities, getAgentChatOptions, getChannelChatOptions, webhookRegistrationPathMatches, findAgentWebhookRegistration, resolveChatAdapterName, chatRegistrationOrigin, stateResolverOwnsScope, resolveChatState } from "./chat-state.ts"
@@ -198,21 +198,6 @@ export interface AgentTelegramPollingRouteOptions extends AgentRouteRuntimeOptio
   state?: AgentChatStateResolver<ViteAgentRouteRuntimeConfig>
 }
 
-async function resolveWebhookSecret(
-  value: unknown,
-  context: AgentRuntimeContext,
-): Promise<unknown> {
-  if (value === undefined) return undefined
-  if (typeof value === "string") return serverVariable(value)
-  if (typeof value === "function") {
-    return await value(context)
-  }
-  if (isRuntimeRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
-    return await value.resolve(context)
-  }
-  return value
-}
-
 function hasExplicitNonStreamingMessages(agent: unknown, channelId?: string): boolean {
   if (!isRuntimeRecord(agent)) return false
   if (isRuntimeRecord(agent.messages) && agent.messages.stream === false) return true
@@ -231,7 +216,7 @@ async function matchedWebhookRegistrationRequiresVerification(
   context: ViteAgentRouteRuntimeContext,
   requireConfiguredSecret: boolean,
 ): Promise<boolean> {
-  const secret = registration.secret === undefined ? undefined : await resolveWebhookSecret(registration.secret, context)
+  const secret = registration.secret === undefined ? undefined : await resolveInboundWebhookSecrets<AgentCallbackContext>(registration.secret, context)
   if (registration.signature && typeof registration.signature === "object" && "verify" in registration.signature) return true
   if (registration.secret !== undefined) return secret !== false
   if (registration.signature === "bearer") return true
@@ -3527,7 +3512,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         })
       }
       if (request.headers.get(agentChannelHistoryHeader) === "1") {
-        const secret = await resolveWebhookSecret(registration.secret, context)
+        const secret = await resolveInboundWebhookSecrets<AgentCallbackContext>(registration.secret, context)
         const secretHeader = webhookSecretHeader(registration)
         if (!secretHeader || secret === false || (!secret && registration.signature !== "bearer")) {
           return createJsonErrorResponse(403, "Channel history export requires a configured webhook secret.")
