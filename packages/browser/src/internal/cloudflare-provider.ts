@@ -1,4 +1,5 @@
 import { runtimeBinding } from "./runtime-binding.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
@@ -50,6 +51,7 @@ export function createCloudflareBrowser(
     isolation: "provider",
     name: "cloudflare",
     async open(openOptions = {}) {
+      if (openOptions.network === "public") throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", "Use a Browser Definition to install request checks on Cloudflare Browser Run.")
       const binding = typeof bindingOption === "string"
         ? await options.resolveBinding?.(bindingOption) ?? await runtimeBinding(bindingOption)
         : bindingOption
