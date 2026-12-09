@@ -7,7 +7,7 @@ seo.title: "QUEUE_DEDUPE_NEEDS_KEY"
 
 ## Why it happens
 
-`dedupeFor` sets how long an `idempotencyKey` holds. The send has no key, so there is nothing to hold.
+`dedupeFor` sets how long an `idempotencyKey` holds. The key is missing or empty, so there is nothing to hold.
 
 ## Fix it
 

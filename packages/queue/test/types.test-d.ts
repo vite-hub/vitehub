@@ -90,6 +90,8 @@ it("types the codes of each method", () => {
   expectTypeOf<QueueHandle["capabilities"]>().toEqualTypeOf<QueueCapabilities>()
   expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
   expectTypeOf<CloudflareQueueClient["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<Parameters<CloudflareQueueClient["sendBatch"]>[0][number]["dedupeFor"]>().toEqualTypeOf<undefined>()
+  expectTypeOf<NonNullable<Parameters<CloudflareQueueClient["sendBatch"]>[1]>["dedupeFor"]>().toEqualTypeOf<undefined>()
   expectTypeOf<VercelQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
   expectTypeOf<QueueHandle["defer"]>().returns.toEqualTypeOf<void>()
 })

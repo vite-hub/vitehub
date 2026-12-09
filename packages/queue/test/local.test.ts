@@ -417,6 +417,19 @@ describe("local queue client", () => {
   })
 
   describe("dedupeFor", () => {
+    it("holds the accepted ID when a live job gains a dedupe window", async () => {
+      const engine = engineFor({ welcome: { run: () => {} } })
+      const client = createLocalQueueClient(engine, "welcome")
+      const key = { idempotencyKey: "existing" }
+      const [error, first] = await client.send({}, { ...key, delay: "1h" })
+      expect(error).toBeUndefined()
+      expect(first?.messageId).toBeDefined()
+      expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+      await engine.clear({ state: "pending" })
+      expect(await client.send({}, key)).toEqual([undefined, first])
+      expect(await engine.jobs()).toEqual([])
+    })
+
     afterEach(() => vi.useRealTimers())
 
     it("keeps a key taken after the job has run, until the window ends", async () => {

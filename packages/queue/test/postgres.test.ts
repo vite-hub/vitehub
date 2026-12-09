@@ -133,7 +133,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   if (!sql) return
-  for (const name of tables) await sql`drop table if exists ${sql(name)}`
+  for (const name of tables) await sql`drop table if exists ${sql(name)}, ${sql(`${name}_dedupe`)}`
   await sql.end()
 })
 
@@ -166,6 +166,39 @@ describe("postgres Queue connection", () => {
 })
 
 describe.skipIf(!url)("postgres Queue provider", () => {
+  it("starts with preprovisioned tables and a DML-only role", async () => {
+    const admin = sql!
+    const name = table()
+    const schema = admin(`${name}_schema`)
+    const roleName = `${name}_runtime`
+    const role = admin(roleName)
+    const connection = new URL(url!)
+    connection.searchParams.set("search_path", `${name}_schema`)
+    await admin`create schema ${schema}`
+    let runtime: PostgresQueueEngine | undefined
+    try {
+      await admin`create role ${role}`
+      await engine({ connection: { url: connection.href }, table: name }).status()
+      await admin`grant usage on schema ${schema} to ${role}`
+      await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
+      connection.searchParams.set("role", roleName)
+      runtime = engine({ connection: { url: connection.href }, table: name })
+      await runtime.start()
+      await runtime.status()
+      const client = createPostgresQueueClient(runtime, "jobs")
+      const options = { dedupeFor: "1h", idempotencyKey: "key" } as const
+      const [error, receipt] = await client.send({}, options)
+      expect(error).toBeUndefined()
+      expect(receipt?.messageId).toBeDefined()
+      expect(await client.send({}, options)).toEqual([undefined, receipt])
+    }
+    finally {
+      await runtime?.close()
+      await admin`drop schema ${schema} cascade`
+      await admin`drop role if exists ${role}`
+    }
+  })
+
   it.each(["URL", "borrowed client"])("claims and retries jobs without postgres.js type discovery (%s)", async (source) => {
     const name = table()
     const connectionUrl = new URL(url!)
@@ -472,6 +505,21 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(next?.messageId).not.toBe(first?.messageId)
     expect(await producer.jobs()).toHaveLength(2)
     expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
+  })
+
+  it("holds the accepted ID when a live job gains a dedupe window", async () => {
+    const producer = engine({ table: table() })
+    const client = createPostgresQueueClient(producer, "jobs")
+    const key = { idempotencyKey: "existing" }
+    const [error, first] = await client.send({}, { ...key, delay: "1h" })
+    expect(error).toBeUndefined()
+    expect(first?.messageId).toBeDefined()
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    const [job] = await producer.jobs()
+    await sql!`delete from ${sql!(tables.at(-1)!)} where message_id = ${job!.id}`
+    expect(await client.send({}, key)).toEqual([undefined, first])
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    expect(await producer.jobs()).toEqual([])
   })
 
   it("pages jobs with a cursor, keeps jobs created at the same time once, and ends without a cursor", async () => {

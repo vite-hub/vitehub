@@ -200,20 +200,29 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let pumpAgain = false
   let closed = false
 
+  async function existingTables(query: PostgresQueueQuery) {
+    const { rows: [row] } = await run(sql`select
+      to_regclass(${`"${table}"`}) is not null as jobs,
+      to_regclass(${dedupeName}) is not null as dedupe`, query)
+    return row
+  }
+
   function ensureTable(): Promise<void> {
     ready ??= (async () => {
       const control = await ownConnection()
-      const exists = await run(sql`select 1 from ${t} limit 0`, control.query).then(() => true, () => false)
+      const existing = await existingTables(control.query)
+      if (existing?.jobs && existing.dedupe) return
       await control.begin(async (tx) => {
         await run(sql`select pg_advisory_xact_lock(hashtext(${`vitehub:queue:${table}`}))`, tx)
-        await run(sql`create table if not exists ${d} (
+        const existing = await existingTables(tx)
+        if (!existing?.dedupe) await run(sql`create table if not exists ${d} (
           queue text not null,
           idempotency_key text not null,
           message_id text not null,
           until timestamptz not null,
           primary key (queue, idempotency_key)
         )`, tx)
-        if (exists) return
+        if (existing?.jobs) return
         await run(sql`create table if not exists ${t} (
           id uuid primary key,
           message_id text not null,
@@ -457,22 +466,23 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function insertJobs(queue: string, prepared: readonly PreparedJob[], query: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>) {
     const accepted: string[] = []
     for (const { delaySeconds, entry, text } of prepared) {
-      if (entry.idempotencyKey !== undefined) {
-        const [held] = await query(entry.dedupeSeconds === undefined
+      const key = entry.idempotencyKey
+      const window = entry.dedupeSeconds
+      if (key !== undefined) {
+        const [held] = await query(window === undefined
           ? `select message_id from ${dedupeName} where queue = $1::text and idempotency_key = $2::text and until > statement_timestamp()`
-          : `with claim as (
-            insert into ${dedupeName} (queue, idempotency_key, message_id, until)
+          : `insert into ${dedupeName} as held (queue, idempotency_key, message_id, until)
             values ($1::text, $2::text, $3::text, statement_timestamp() + make_interval(secs => $4::double precision))
-            on conflict (queue, idempotency_key) do update set message_id = excluded.message_id, until = excluded.until
-              where ${dedupeName}.until <= statement_timestamp()
-            returning message_id
-          ) select message_id from ${dedupeName} where queue = $1::text and idempotency_key = $2::text and not exists (select 1 from claim)`,
-        entry.dedupeSeconds === undefined ? [queue, entry.idempotencyKey] : [queue, entry.idempotencyKey, entry.id, entry.dedupeSeconds])
-        if (held) {
+            on conflict (queue, idempotency_key) do update set
+              message_id = case when held.until <= statement_timestamp() then excluded.message_id else held.message_id end,
+              until = case when held.until <= statement_timestamp() then excluded.until else held.until end
+            returning message_id`,
+        window === undefined ? [queue, key] : [queue, key, entry.id, window])
+        if (held && (window === undefined || held.message_id !== entry.id)) {
           accepted.push(String(held.message_id))
           continue
         }
-        if (entry.dedupeSeconds !== undefined && Date.now() - sweptAt > 60_000) {
+        if (window !== undefined && Date.now() - sweptAt > 60_000) {
           sweptAt = Date.now()
           await query(`delete from ${dedupeName} where until <= statement_timestamp()`, [])
         }
@@ -485,7 +495,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         returning message_id
       ) select message_id, pg_notify($7::text, $3::text) from inserted`,
       [randomUUID(), entry.id, queue, text ?? null, delaySeconds, entry.idempotencyKey ?? null, channel])
-      accepted.push(String(row?.message_id))
+      const messageId = String(row?.message_id)
+      if (window !== undefined && key !== undefined && messageId !== entry.id) {
+        await query(`update ${dedupeName} set message_id = $3::text where queue = $1::text and idempotency_key = $2::text`, [queue, key, messageId])
+      }
+      accepted.push(messageId)
     }
     return accepted
   }

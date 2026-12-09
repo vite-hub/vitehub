@@ -550,16 +550,21 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         })
         checkBatch(entries, prepared.reduce((total, item) => total + item.bytes, 0), rules)
         for (const { availableAt, entry, expiresAt, stored } of prepared) {
+          const key = entry.idempotencyKey === undefined ? undefined : idempotencyIndexKey(queue, entry.idempotencyKey)
+          const held = key === undefined ? undefined : claims.get(key)
+          if (held && held.until > now) {
+            ids.push(held.id)
+            continue
+          }
           const duplicate = entry.idempotencyKey === undefined
             ? undefined
             : [...jobs.byIdempotency.get(idempotencyIndexKey(queue, entry.idempotencyKey)) ?? [], ...created].find(job => job.queue === queue && job.idempotencyKey === entry.idempotencyKey
               && (job.state === "pending" || (job.state === "dead" && attemptInFlight(job))))
-          const held = entry.idempotencyKey === undefined ? undefined : claims.get(idempotencyIndexKey(queue, entry.idempotencyKey))
-          if (duplicate || (held && held.until > now)) {
-            ids.push(duplicate?.id ?? held!.id)
+          if (key !== undefined && entry.dedupeSeconds !== undefined) claimed.push([key, { id: duplicate?.id ?? entry.id, until: now + entry.dedupeSeconds * 1000 }])
+          if (duplicate) {
+            ids.push(duplicate.id)
             continue
           }
-          if (entry.idempotencyKey !== undefined && entry.dedupeSeconds !== undefined) claimed.push([idempotencyIndexKey(queue, entry.idempotencyKey), { id: entry.id, until: now + entry.dedupeSeconds * 1000 }])
           const job: StoredJobFile = {
             attempts: 0,
             availableAt,

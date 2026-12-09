@@ -321,14 +321,14 @@ export async function enqueueCapture(host: string) {
 }
 ```
 
-A repeat send in the window returns the message ID of the first send and adds no job. After the window, the next send adds a job. Without `idempotencyKey`, `dedupeFor` returns [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key). Netlify rejects it with `QUEUE_OPERATION_UNSUPPORTED`.
+A repeat send in the window adds no job. Local and Postgres return the accepted job's message ID. Cloudflare returns `status: 'queued'` without a message ID on a repeat. After the window, the driver uses its usual rules for `idempotencyKey`. If `idempotencyKey` is missing or empty, `dedupeFor` returns [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key). Netlify rejects it with `QUEUE_OPERATION_UNSUPPORTED`.
 
 | Driver | How the window works |
 | --- | --- |
 | Local | ViteHub saves the key in `.vitehub/data/queue` for the window. It holds after the job has run, and after a restart. Without `dedupeFor`, the key holds only while the job is pending or running. |
 | Postgres | ViteHub saves the key in the `vitehub_queue_jobs_dedupe` table for the window. It holds after the job has run, and across servers. Without `dedupeFor`, the key holds only while the job is pending or running. |
 | Cloudflare | ViteHub saves the key in the Default Database for the window. The default is 24 hours. A key from a failed send is free. |
-| Vercel | Vercel holds the key, so the window is the provider's: the `retention` of the job, up to 24 hours. A `dedupeFor` longer than that returns [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long). A shorter one is accepted, but Vercel still holds the key until the retention ends. |
+| Vercel | Vercel holds the key for the `retention` of the job, up to 24 hours. When you set `dedupeFor` and omit `retention`, ViteHub requests 24 hours. A `dedupeFor` longer than the provider's window returns [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long). A shorter one does not shorten the provider's window. |
 
 Use the `postgres` driver, or Cloudflare with a Default Database, for a window longer than 24 hours on a production host.
 

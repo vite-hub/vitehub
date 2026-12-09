@@ -27,6 +27,7 @@ interface CloudflareQueueSendBatchMessage<T = unknown> extends CloudflareQueueSe
 /** One job in `sendBatch()` of a Cloudflare QueueClient. */
 export interface CloudflareQueueSendBatchItem<T = unknown> {
   payload: T
+  dedupeFor?: never
   transaction?: never
   contentType?: CloudflareQueueContentType
   /** Time before delivery, such as `"1m"`, or the `Date` to deliver at. */
@@ -487,7 +488,7 @@ export interface CloudflareQueueClient<TPayload = unknown> extends QueueClientBa
   readonly binding: CloudflareQueueBinding
   createBatchHandler: <TMessage = unknown>(options: CloudflareQueueBatchHandlerOptions<TMessage>) => (batch: CloudflareQueueMessageBatch<TMessage>) => Promise<void>
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, CloudflareQueueErrorCode>>
-  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<CloudflareQueueErrorCode, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
+  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "dedupeFor" | "transaction"> & { dedupeFor?: never, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<CloudflareQueueErrorCode, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
 }
 
 /**

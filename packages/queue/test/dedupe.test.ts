@@ -15,13 +15,14 @@ describe("dedupeFor", () => {
     const { client, send } = await vercel()
 
     expect((await client.send({}, { dedupeFor: "12h", idempotencyKey: "k" }))[0]).toBeUndefined()
-    expect(send).toHaveBeenLastCalledWith("audit", {}, expect.objectContaining({ idempotencyKey: "k" }))
+    expect(send).toHaveBeenLastCalledWith("audit", {}, expect.objectContaining({ idempotencyKey: "k", retentionSeconds: 86400 }))
     expect((await client.send({}, { dedupeFor: "24h", idempotencyKey: "k", retention: "48h" }))[0]).toBeUndefined()
     send.mockClear()
 
     expect((await client.send({}, { dedupeFor: "25h", idempotencyKey: "k", retention: "48h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_WINDOW_TOO_LONG" })
     expect((await client.send({}, { dedupeFor: "2h", idempotencyKey: "k", retention: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_WINDOW_TOO_LONG" })
     expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
+    expect((await client.send({}, { dedupeFor: "1h", idempotencyKey: "" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
     expect(send).not.toHaveBeenCalled()
   })
 

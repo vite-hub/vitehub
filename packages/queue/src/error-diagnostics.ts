@@ -13,7 +13,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Keep the event loop free and the jobs database reachable, so the worker renews the claim in time. Pass `job.signal` to `fetch()` and other calls, so they stop when the claim is lost. Delivery is at least once, so make side effects safe to repeat.",
     },
     QUEUE_DEDUPE_NEEDS_KEY: {
-      why: "A send has `dedupeFor` but no `idempotencyKey`. The window belongs to a key, so there is nothing to hold. ViteHub sent nothing.",
+      why: "A send has `dedupeFor` but its `idempotencyKey` is missing or empty. The window belongs to a key, so there is nothing to hold. ViteHub sent nothing.",
       fix: "Add an `idempotencyKey` to the send, such as `capture:example.com`, or remove `dedupeFor`.",
     },
     QUEUE_DEDUPE_WINDOW_TOO_LONG: {

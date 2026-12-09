@@ -33,11 +33,14 @@ export function unsupportedQueueOperation(capabilities: QueueCapabilities, opera
   return unsupportedOperation("QUEUE", capabilities, operation, reason)
 }
 
-type BatchOptions = { idempotencyKey?: unknown, region?: unknown, transaction?: unknown }
+type BatchOptions = { dedupeFor?: unknown, idempotencyKey?: unknown, region?: unknown, transaction?: unknown }
 
 export function queueBatchEntryOptionsError(provider: QueueDriver, capabilities: QueueCapabilities, options: BatchOptions | undefined, scope: "call" | "item"): ResultError<"QUEUE_OPERATION_UNSUPPORTED"> | undefined {
   const removed = queueRemovedOptionsError(capabilities, options)
   if (removed) return removed
+  if (options?.dedupeFor !== undefined) {
+    return unsupportedQueueOperation(capabilities, "idempotency", "`sendBatch()` takes no `dedupeFor`. Call `send()` for each job that needs a dedupe window.")
+  }
   if (options?.transaction !== undefined) {
     return unsupportedQueueOperation(capabilities, "transaction", "`sendBatch()` takes no transaction. Call `send()` for each job inside the transaction.")
   }
@@ -66,6 +69,8 @@ interface QueueDedupeTimes {
   retentionSeconds?: number
 }
 
+export const vercelQueueDedupeMaxSeconds = 24 * 60 * 60
+
 /**
  * The errors of `dedupeFor` before any provider call: it needs a key, and Vercel holds a key for at most 24 hours and no
  * longer than `retention`.
@@ -74,8 +79,8 @@ export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedup
 export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: QueueDriver): ResultError<"QUEUE_DEDUPE_NEEDS_KEY"> | undefined
 export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: QueueDriver): ResultError<"QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG"> | undefined {
   if (times.dedupeSeconds === undefined) return
-  if (options.idempotencyKey === undefined) return queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY()
-  if (rules === "vercel" && (times.dedupeSeconds > 24 * 60 * 60 || times.dedupeSeconds > (times.retentionSeconds ?? Number.POSITIVE_INFINITY))) {
+  if (!options.idempotencyKey) return queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY()
+  if (rules === "vercel" && times.dedupeSeconds > Math.min(vercelQueueDedupeMaxSeconds, times.retentionSeconds ?? vercelQueueDedupeMaxSeconds)) {
     return queueErrorDiagnostics.QUEUE_DEDUPE_WINDOW_TOO_LONG({ driver: "vercel", max: "24 hours or the `retention` of the job" })
   }
 }

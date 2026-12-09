@@ -4,7 +4,7 @@ import { readVercelOidcTokenFile } from "@vite-hub/internal/runtime/vercel-oidc"
 import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { queueBatchOptionsError, queueDedupeError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueBatchOptionsError, queueDedupeError, queueProviderResult, queueUnsupportedOptionsError, vercelQueueDedupeMaxSeconds } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 
@@ -147,7 +147,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
         delaySeconds: times.delaySeconds,
         idempotencyKey: normalized.options.idempotencyKey || normalized.id,
         region: normalized.options.region ?? provider.region,
-        retentionSeconds: times.retentionSeconds,
+        retentionSeconds: times.retentionSeconds ?? (times.dedupeSeconds === undefined ? undefined : vercelQueueDedupeMaxSeconds),
       }))
       if (error) return [error, undefined]
       const [responseError, messageId] = parseVercelMessageId(response)
