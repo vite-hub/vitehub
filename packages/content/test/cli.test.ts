@@ -599,6 +599,23 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await cli(content).run("delete", "posts", "hello", "--yes")).stderr).toContain("exists on neither draft")
   })
 
+  it("renames a document on the draft, and status and publish --dry-run print one rename", async () => {
+    const { content, posts } = await setup()
+    const saved = await posts.save("old-id", hello)
+    await content.publish({ expect: [{ collection: "posts", id: "old-id", digest: saved.digest }] })
+    const { run } = cli(content)
+
+    expect(await run("rename", "posts", "old-id", "new-id")).toEqual({ code: 0, stderr: "", stdout: "Renamed posts/old-id to posts/new-id on the draft. The site keeps the old URL until you publish.\n" })
+    expect(await posts.get("new-id", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
+    expect(await posts.get("old-id", { ref: "published" })).toMatchObject({ data: { title: "Hello" } })
+    expect((await run("status", "posts")).stdout).toBe("rename  posts/old-id to posts/new-id\n")
+    expect((await run("publish", "--collection", "posts", "--dry-run")).stdout).toBe(`Would publish 2 documents:\n  rename  posts/old-id to posts/new-id  ${saved.digest.slice(0, 12)}\n`)
+    expect((await run("publish", "--collection", "posts", "--id", "new-id", "--dry-run")).stdout).toBe(`Would publish 1 document:\n  add     posts/new-id  ${saved.digest.slice(0, 12)}\n`)
+    const taken = await run("rename", "posts", "new-id", "new-id", "--json")
+    expect(JSON.parse(taken.stdout)).toMatchObject({ error: { code: "CONTENT_RENAME_TARGET_EXISTS" } })
+    expect((await run("revisions", "posts", "new-id")).stdout).toContain("rename  Rename posts/old-id to posts/new-id\n")
+  })
+
   it("restores a document from an earlier revision as a draft", async () => {
     const { content, posts } = await setup()
     await posts.save("hello", hello)
@@ -835,10 +852,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
   })
 })
 

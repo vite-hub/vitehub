@@ -1,12 +1,12 @@
 ---
 title: Content CLI
-description: List, read, edit, delete, restore, publish, and schedule Content documents from the terminal, with field issues, edit leases, and pinned digests.
+description: List, read, edit, rename, delete, restore, publish, and schedule Content documents from the terminal, with field issues, edit leases, and pinned digests.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square
 ---
 
-`vitehub content` reads, edits, deletes, restores, publishes, and schedules the [collections and singletons](/docs/content/configure#document-collections) of a running app. Start the app's dev server, then run the commands in another terminal. Each command runs a `content.*` [operation](/docs/console/operations) with the app's `server/content.ts`, so it uses the same storage as the app.
+`vitehub content` reads, edits, renames, deletes, restores, publishes, and schedules the [collections and singletons](/docs/content/configure#document-collections) of a running app. Start the app's dev server, then run the commands in another terminal. Each command runs a `content.*` [operation](/docs/console/operations) with the app's `server/content.ts`, so it uses the same storage as the app.
 
 ```bash [Terminal]
 pnpm vitehub content collections
@@ -35,6 +35,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content revisions <collection> [id]` | List the revisions that saved, removed, restored, or published one document, newest first. |
 | `vitehub content edit <collection> [id]` | Edit the draft of one document in your editor, or save it from a file. |
 | `vitehub content delete <collection> [id]` | Delete one document from the draft. The next publish removes it from the site. |
+| `vitehub content rename <collection> <id> <to>` | Move one document and its translations to a new id on the draft. The site keeps the old URL until you publish. |
 | `vitehub content restore <collection> [id] --revision <id>` | Save one document's version from an earlier revision as its draft. |
 | `vitehub content publish` | Publish the listed drafts, exactly as listed, in one revision. |
 | `vitehub content schedule --at <time>` | Publish the listed drafts, exactly as listed, later. |
@@ -146,6 +147,21 @@ pnpm vitehub content restore posts hello --revision 01JB8Z7Q4M3T5V2X9K6N8P1R0S
 
 `restore` saves the `--revision` version as the draft and publishes nothing. It also brings back a deleted draft. Like `edit`, it fails if the draft changed after the read. Get revision ids from `vitehub content revisions`, with `--ref published` for a published version.
 
+## Rename
+
+```bash [Terminal]
+pnpm vitehub content rename posts old-id new-id
+pnpm vitehub content status posts
+```
+
+`rename` reads the draft and moves the document to the new id in one draft revision, pinned to the digest it read. In a collection with [locales](/docs/content/configure#locales), it moves every locale. The site keeps the old URL until you publish. `status` shows the move, and `publish` shows a rename for each locale when you select both ids:
+
+```txt [Output]
+rename  posts/old-id to posts/new-id
+```
+
+It fails with [`CONTENT_RENAME_TARGET_EXISTS`](/docs/content/diagnostics/content_rename_target_exists) when the draft has the new id, and with [`CONTENT_RENAME_SCHEDULED`](/docs/content/diagnostics/content_rename_scheduled) while a schedule for the old id is pending: run `vitehub content unschedule` first. `revisions` of the new id also lists the revisions of the old id.
+
 ## Status
 
 ```txt [Output]
@@ -207,6 +223,8 @@ Published 2 documents in revision 3f1c…:
 ```
 
 Without `--collection`, `publish` publishes every collection and singleton. `--id` picks documents of `--collection` and is repeatable. The command lists each change with the first 12 characters of its draft digest (`deleted` for a deletion), asks you to confirm, then calls [`content.publish({ expect })`](/docs/content/server-api#publish-what-was-reviewed) with those digests. Without an interactive terminal, it fails with `CONTENT_PUBLISH_UNCONFIRMED` unless you pass `--yes`. `--dry-run` only lists changes. `--json` prints `{ "dryRun", "revision", "documents" }`. In a dry run, each document has its full draft `digest` and `issues` count.
+
+`publish` includes translations of the selected ids. To publish a rename with `--id`, pass both the old and new ids. If you select only one, the plan shows an add or a deletion. `schedule` still includes only the source locale.
 
 `publish` publishes exactly the drafts it listed, also with `--yes`. If a draft changes in between, nothing is published and the command exits with status 1:
 

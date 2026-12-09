@@ -382,6 +382,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,
     },
+    CONTENT_RENAME_SCHEDULED: {
+      fix: "Cancel the schedule with `content.unschedule(id)` or `vitehub content unschedule <schedule>`, rename the document, then schedule the new id again.",
+      why: ({ collection, id, schedule }: { collection: string, id: string, schedule: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} cannot be renamed, because schedule ${JSON.stringify(schedule)} publishes it.`,
+    },
+    CONTENT_RENAME_TARGET_EXISTS: {
+      fix: "Pick another id, or delete the document that has this id from the draft first. `vitehub content status` lists the ids on the draft.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} already exists on the draft, so nothing was renamed to it.`,
+    },
     CONTENT_RENDER_NODES_MISSING: {
       fix: "Pass a document from `get()`: `renderContentHtml(await content.get(path))` or `renderContentHtml(await content.collection(name).get(id))`. `list()` items and JSON or YAML documents have no Markdown to render.",
       why: "[vitehub] renderContentHtml() got a document without `nodes`.",

@@ -28,6 +28,7 @@ import type {
   ContentDevPreviewsResult,
   ContentDevPublishResult,
   ContentDevRemoveResult,
+  ContentDevRenameResult,
   ContentDevRevisionsResult,
   ContentDevSaveResult,
   ContentDevSchemaResult,
@@ -58,7 +59,7 @@ type ContentCliOption =
   | "status" | "title-template" | "xml" | "yes"
 
 type ContentCliCommandName =
-  | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "restore"
+  | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
   | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
   | "check"
 
@@ -101,6 +102,7 @@ interface ParsedContentArgs {
   status?: ContentScheduleStatus
   timeout?: number
   titleTemplate?: string
+  to?: string
   url: string
   xml: boolean
   yes: boolean
@@ -132,9 +134,10 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "List the revisions that saved, removed, restored, or published one document, newest first.", name: "revisions", options: ["ref", "limit", "cursor"], positionals: ["collection", "id?"] },
   { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
+  { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
   { description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Publish the listed draft documents in one revision, pinned to the digests shown. Asks for confirmation unless --yes. A draft saved after the list fails the publish.", name: "publish", options: ["collection", "id", "message", "dry-run", "yes"], positionals: [] },
-  { description: "Publish the listed draft documents at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
+  { description: "Publish the listed source-locale drafts at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
   { description: "List pending, overdue, and failed schedules, earliest first.", name: "scheduled", options: ["status"], positionals: ["collection?", "id?"] },
   { description: "Cancel a pending schedule, or dismiss a failed one.", name: "unschedule", options: [], positionals: ["schedule"] },
   { description: "Print the sitemap URLs of published documents of collections, and documents of Sources, with a url.", name: "sitemap", options: ["site", "xml"], positionals: [] },
@@ -348,6 +351,7 @@ function parseArgs(command: ContentCliCommand, args: readonly string[], env: Nod
     else if (name.startsWith("source")) parsed.source = value
     else if (name === "sha") parsed.sha = value
     else if (name === "action") parsed.action = value
+    else if (name === "to") parsed.to = value
     else parsed.id = value
   })
   if (parsed.ids && parsed.collection === undefined) throw usageError("--id requires --collection.")
@@ -460,15 +464,27 @@ function statusNotes(status: Pick<ContentDocumentStatus, "issues" | "schedule" |
   return notes.join("; ")
 }
 
+function renameKey(document: { collection: string, id: string, locale?: string | undefined }): string {
+  return JSON.stringify([document.collection, document.locale ?? null, document.id])
+}
+
+function renamedOldIds<TDocument extends { collection: string, locale?: string | undefined, renamedFrom?: string | undefined }>(documents: readonly TDocument[]): Set<string> {
+  return new Set(documents.flatMap(document => document.renamedFrom === undefined ? [] : [renameKey({ ...document, id: document.renamedFrom })]))
+}
+
 function writeStatus(result: ContentDevStatusResult, context: ContentCliContext): void {
   if (!result.documents.length) {
     context.stderr.write("No documents.\n")
     return
   }
-  const width = Math.max(...result.documents.map(document => document.state.length))
-  context.stdout.write(`${result.documents.map((document) => {
+  const moved = renamedOldIds(result.documents)
+  const documents = result.documents.filter(document => !moved.has(renameKey(document)))
+  const stateOf = (document: ContentDocumentStatus) => document.renamedFrom === undefined ? document.state : "rename"
+  const width = Math.max(...documents.map(document => stateOf(document).length))
+  context.stdout.write(`${documents.map((document) => {
     const notes = statusNotes(document)
-    return `${document.state.padEnd(width)}  ${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
+    const from = document.renamedFrom === undefined ? "" : `${document.collection}/${document.renamedFrom} to `
+    return `${stateOf(document).padEnd(width)}  ${from}${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
   }).join("\n")}\n`)
 }
 
@@ -652,10 +668,14 @@ function shortDigest(digest: string | null | undefined): string {
 }
 
 function changeLines(documents: ContentDevPublishResult["documents"]): string {
-  return documents.map((document) => {
-    const line = `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
-    if (document.digest === undefined) return line
-    return `${line}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}`
+  const moved = renamedOldIds(documents)
+  return documents.filter(document => !moved.has(renameKey(document))).map((document) => {
+    const locale = document.locale === undefined ? "" : ` (${document.locale})`
+    const line = document.renamedFrom === undefined
+      ? `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
+      : `  rename  ${document.collection}/${document.renamedFrom} to ${document.collection}/${document.id}`
+    if (document.digest === undefined) return line + locale
+    return `${line}${locale}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}`
   }).join("\n")
 }
 
@@ -755,6 +775,7 @@ interface ContentDevResults {
   previews: ContentDevPreviewsResult
   publish: ContentDevPublishResult
   remove: ContentDevRemoveResult
+  rename: ContentDevRenameResult
   restore: ContentDevSaveResult
   revisions: ContentDevRevisionsResult
   save: ContentDevSaveResult
@@ -793,7 +814,7 @@ async function runPublish(
   options: ContentCliOptions,
 ): Promise<number> {
   const scheduling = command.name === "schedule"
-  const plan = await call("publish", { ...requestBody(parsed), dryRun: true })
+  const plan = await call("publish", { ...requestBody(parsed), dryRun: true, ...(scheduling ? { sourceOnly: true } : {}) })
   if (plan.failure) return writeFailure(parsed, context, plan.failure)
   const pending = plan.result
   const verb = scheduling ? "schedule" : "publish"
@@ -811,7 +832,7 @@ async function runPublish(
     const declined = await confirmWrite(parsed, context, options, scheduling ? "Schedule" : "Publish")
     if (declined !== undefined) return declined
   }
-  const expect = pending.documents.map(({ collection, id, digest }) => ({ collection, id, digest: digest ?? null }))
+  const expect = pending.documents.map(({ collection, id, digest, locale }) => ({ collection, id, digest: digest ?? null, ...(locale === undefined || scheduling ? {} : { locale }) }))
   const message = parsed.message === undefined ? {} : { message: parsed.message }
   if (scheduling) {
     const scheduled = await call("schedule", { at: parsed.at, expect, ...message })
@@ -957,6 +978,24 @@ async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, 
   return 0
 }
 
+async function runRename(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
+  const shown = await call("show", { collection: parsed.collection, id: parsed.id })
+  if (shown.failure) return writeFailure(parsed, context, shown.failure)
+  const from = `${shown.result.collection}/${shown.result.id}`
+  const renamed = await call("rename", {
+    collection: shown.result.collection,
+    id: shown.result.id,
+    ifDigest: shown.result.digest,
+    to: parsed.to,
+    ...(parsed.message === undefined ? {} : { message: parsed.message }),
+    ...(parsed.overrideLease ? { lease: "override" } : {}),
+  })
+  if (renamed.failure) return writeSaveFailure(parsed, context, renamed.failure, from, undefined, "Run the command again.")
+  if (parsed.json) context.stdout.write(`${JSON.stringify(renamed.result, null, 2)}\n`)
+  else context.stdout.write(`Renamed ${from} to ${renamed.result.collection}/${renamed.result.id} on the draft. The site keeps the old URL until you publish.\n`)
+  return 0
+}
+
 async function runRestore(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
   const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
   const shown = await call("show", { ...target, create: true })
@@ -1073,6 +1112,8 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       return await runEdit(parsed, context, call, options)
     case "delete":
       return await runRemove(parsed, context, call, options)
+    case "rename":
+      return await runRename(parsed, context, call)
     case "restore":
       return await runRestore(parsed, context, call)
     case "advance":

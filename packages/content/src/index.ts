@@ -214,6 +214,7 @@ export type {
   ContentRawDocument,
   ContentReadOptions,
   ContentRef,
+  ContentRenameOptions,
   ContentRevisionsOptions,
   ContentRevision,
   ContentRevisionsResult,

@@ -145,6 +145,7 @@ export default defineEventHandler(async (event) => {
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
 | `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. |
+| `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
 | `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
@@ -267,6 +268,17 @@ await posts.remove('old-post')
 | `lease` | `'override'` writes even while another session holds the edit lease. Without it, the write fails with `CONTENT_LEASE_HELD`. |
 
 Saving content equal to the draft keeps the draft revision, unless you pass `ifPublishedDigest` to record a reviewed base. A first save on an empty draft starts it from `published`, so no published file is lost.
+
+### Rename
+
+```ts fragment
+const draft = await posts.get('old-id', { ref: 'draft' })
+const moved = await posts.rename('old-id', 'new-id', { ifDigest: draft?.digest })
+```
+
+`rename()` commits one `draft` revision that adds the new path and deletes the old one, and returns the document at its new id. In a collection with [locales](/docs/content/configure#locales), it moves every locale, and a translation's `derivedFrom` points at the moved source file. It takes `ifDigest`, `message`, `metadata`, `session`, and `lease` like `save()`; `ifDigest` is the source locale draft digest. It throws `CONTENT_RENAME_TARGET_EXISTS` when the draft has `to` in any locale, `CONTENT_RENAME_SCHEDULED` while a schedule for `id` is pending or overdue, and `CONTENT_NOT_FOUND` when the draft has no `id`.
+
+The revision metadata lists the new id with `renamedFrom`. Until the next publish, `status()` gives the new id `renamedFrom` and the old id `renamedTo`. When `publish()` includes both changes in one locale, it returns the new id with `renamedFrom`. `content.revisions(collection, to)` follows the rename and also lists the revisions of the old id. Use the new id to read or restore an earlier version. The read returns the document as it was stored then. The restore saves it to the new draft path.
 
 ### Conflicts
 
