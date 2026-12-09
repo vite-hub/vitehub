@@ -154,7 +154,7 @@ pnpm vitehub content rename posts old-id new-id
 pnpm vitehub content status posts
 ```
 
-`rename` reads the draft and moves the document to the new id in one draft revision, pinned to the digest it read. In a collection with [locales](/docs/content/configure#locales), it moves every locale. The site keeps the old URL until you publish. `status` and `publish` show the move as one line:
+`rename` reads the draft and moves the document to the new id in one draft revision, pinned to the digest it read. In a collection with [locales](/docs/content/configure#locales), it moves every locale. The site keeps the old URL until you publish. `status` shows the move, and `publish` shows a rename for each locale when you select both ids:
 
 ```txt [Output]
 rename  posts/old-id to posts/new-id
@@ -223,6 +223,8 @@ Published 2 documents in revision 3f1c…:
 ```
 
 Without `--collection`, `publish` publishes every collection and singleton. `--id` picks documents of `--collection` and is repeatable. The command lists each change with the first 12 characters of its draft digest (`deleted` for a deletion), asks you to confirm, then calls [`content.publish({ expect })`](/docs/content/server-api#publish-what-was-reviewed) with those digests. Without an interactive terminal, it fails with `CONTENT_PUBLISH_UNCONFIRMED` unless you pass `--yes`. `--dry-run` only lists changes. `--json` prints `{ "dryRun", "revision", "documents" }`. In a dry run, each document has its full draft `digest` and `issues` count.
+
+`publish` includes translations of the selected ids. To publish a rename with `--id`, pass both the old and new ids. If you select only one, the plan shows an add or a deletion. `schedule` still includes only the source locale.
 
 `publish` publishes exactly the drafts it listed, also with `--yes`. If a draft changes in between, nothing is published and the command exits with status 1:
 

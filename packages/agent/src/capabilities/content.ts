@@ -85,6 +85,8 @@ interface ContentStatusRecord {
   issues?: number
   locale?: string
   published: string | null
+  renamedFrom?: string
+  renamedTo?: string
   schedule?: Record<string, unknown>
   state: string
   translations?: Record<string, string>
@@ -148,7 +150,7 @@ interface ContentPrimitive {
   can: (context: { action: ContentAction, actor?: AgentInvoker, collection: string, id?: string, user: ContentCapabilityUser | null }) => Promise<boolean>
   collections: () => ContentCollectionHandle[]
   publish: (options: { expect: ScheduledDocument[], metadata?: Record<string, unknown> }) => Promise<{
-    documents: Array<{ change: string, collection: string, id: string }>
+    documents: Array<{ change: string, collection: string, id: string, renamedFrom?: string }>
     revision: { id: string } | null
   }>
   schedule: (options: { at: string, expect: ScheduledDocument[], message?: string, metadata?: Record<string, unknown> }) => Promise<ContentScheduleRecord>
@@ -701,7 +703,12 @@ function contentTools(
         await authorize("read-draft", target.name, id)
         const statuses = await statusesOf(target, id, locale.locale)
         const readable = await readableIds(target.name, statuses.map(status => status.id))
-        return { collection: target.name, documents: statuses.filter(status => readable.has(status.id)) }
+        const documents = await Promise.all(statuses.filter(status => readable.has(status.id)).map(async ({ renamedFrom, renamedTo, ...status }) => ({
+          ...status,
+          ...(renamedFrom !== undefined && await can("read-draft", target.name, renamedFrom) ? { renamedFrom } : {}),
+          ...(renamedTo !== undefined && await can("read-draft", target.name, renamedTo) ? { renamedTo } : {}),
+        })))
+        return { collection: target.name, documents }
       },
       icon: "i-lucide-git-compare",
       inputSchema: {
@@ -864,7 +871,8 @@ function contentTools(
         for (const document of expected) await authorize("publish", document.collection, document.id)
         try {
           const result = await runtime.publish({ expect: expected, metadata: await authorMetadata() })
-          return { documents: result.documents, ok: true as const, revision: result.revision?.id ?? null }
+          const documents = await Promise.all(result.documents.map(async ({ renamedFrom, ...document }) => renamedFrom !== undefined && await can("read-draft", document.collection, renamedFrom) ? { ...document, renamedFrom } : document))
+          return { documents, ok: true as const, revision: result.revision?.id ?? null }
         }
         catch (error) {
           return recoverable(error, "publish")

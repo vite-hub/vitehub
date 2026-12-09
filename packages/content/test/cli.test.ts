@@ -610,6 +610,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(await posts.get("old-id", { ref: "published" })).toMatchObject({ data: { title: "Hello" } })
     expect((await run("status", "posts")).stdout).toBe("rename  posts/old-id to posts/new-id\n")
     expect((await run("publish", "--collection", "posts", "--dry-run")).stdout).toBe(`Would publish 2 documents:\n  rename  posts/old-id to posts/new-id  ${saved.digest.slice(0, 12)}\n`)
+    expect((await run("publish", "--collection", "posts", "--id", "new-id", "--dry-run")).stdout).toBe(`Would publish 1 document:\n  add     posts/new-id  ${saved.digest.slice(0, 12)}\n`)
     const taken = await run("rename", "posts", "new-id", "new-id", "--json")
     expect(JSON.parse(taken.stdout)).toMatchObject({ error: { code: "CONTENT_RENAME_TARGET_EXISTS" } })
     expect((await run("revisions", "posts", "new-id")).stdout).toContain("rename  Rename posts/old-id to posts/new-id\n")
