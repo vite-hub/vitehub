@@ -5,7 +5,8 @@ import type { Plugin } from "vite"
 import { useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult } from "../src/index.ts"
+import type { BatchItem } from "drizzle-orm/batch"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob } from "../src/index.ts"
 import type { CloudflareQueueClient, CloudflareQueueErrorCode } from "../src/cloudflare.ts"
 import type { VercelQueueClient, VercelQueueErrorCode } from "../src/vercel.ts"
 import type { LocalQueueDriverOptions, ResolvedLocalQueueOptions } from "../src/types.ts"
@@ -71,6 +72,7 @@ it("types Queue error codes", () => {
     | "QUEUE_DELAY_TOO_LONG"
     | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE"
     | "QUEUE_NETLIFY_SEND_REFUSED"
+    | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED"
     | "QUEUE_OPERATION_UNSUPPORTED"
     | "QUEUE_PAYLOAD_INVALID"
     | "QUEUE_PROVIDER_FAILED"
@@ -81,7 +83,7 @@ it("types Queue error codes", () => {
     | "RUNTIME_DURATION_INVALID"
   >()
   expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">()
-  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
+  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
 })
 
 it("types the codes of each method", () => {
@@ -166,4 +168,9 @@ it("checks dispatch against the selected Queue Definition", async () => {
   const name: string = "external-name"
   // @ts-expect-error A name from outside input must be checked against the registry first.
   useQueue(name)
+})
+
+it("types a staged job as a Drizzle batch item", () => {
+  expectTypeOf<QueueStagedJob["statement"]>().toExtend<BatchItem<"sqlite">>()
+  expectTypeOf<QueueStagedJob["statement"]>().toExtend<BatchItem<"pg">>()
 })
