@@ -1077,6 +1077,95 @@ describe("Workspace Source Resolution", () => {
     expect(getItem).toHaveBeenCalledTimes(provider === "local" ? 2 : 1)
   })
 
+  describe("expired startup Source snapshots", () => {
+    const snapshotKey = "workspace:support:source:docs:snapshot"
+
+    function expiringDocs() {
+      const getKeys = vi.fn(async () => ["guide.md"])
+      const definition: WorkspaceDefinition = {
+        name: "support",
+        sources: {
+          docs: custom({
+            cache: { maxAge: 3600 },
+            materialize: "startup",
+            getKeys,
+            async getItem(key) { return { key, content: "guide\n" } },
+          }),
+          invocationDocs: custom({
+            materialize: "startup",
+            mount: "invocation",
+            async resolve() {
+              return custom({
+                cache: { maxAge: 3600 },
+                materialize: "startup",
+                mount: "invocation",
+                async getKeys() { return ["notes.md"] },
+                async getItem(key) { return { key, content: "invocation only\n" } },
+              })
+            },
+            async getKeys() { return [] },
+            async getItem(key) { throw new Error(`unresolved source read: ${key}`) },
+          }),
+        },
+        store: { driver: "memory" },
+      }
+      return { definition, getKeys }
+    }
+
+    async function materializedAt(base: ReturnType<typeof createWorkspace>) {
+      const snapshot = await base.getMeta?.(snapshotKey) as { materializedAt?: string } | undefined
+      return snapshot?.materializedAt
+    }
+
+    async function overlay(base: ReturnType<typeof createWorkspace>, definition: WorkspaceDefinition) {
+      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, { invocation, overlay: true })
+      return workspace
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("persists an overlay refresh to the base Workspace", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+      const { definition, getKeys } = expiringDocs()
+      const base = createWorkspace(definition)
+      await base.materializeSources?.({ sources: ["docs"] })
+      vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+
+      const first = await (await overlay(base, definition)).fs.materializeSources?.({ path: "" })
+      const second = await (await overlay(base, definition)).fs.materializeSources?.({ path: "" })
+
+      expect(first?.sources.find(source => source.source === "docs")?.cacheStatus).toBe("miss")
+      expect(second?.sources.find(source => source.source === "docs")?.cacheStatus).toBe("hit")
+      expect(getKeys).toHaveBeenCalledTimes(2)
+      await expect(materializedAt(base)).resolves.toBe("2026-12-08T14:00:00.000Z")
+      await expect(base.exists("invocation/notes.md")).resolves.toBe(false)
+    })
+
+    it("shares one refresh across concurrent overlays", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-08T12:00:00Z"))
+      const { definition, getKeys } = expiringDocs()
+      const base = createWorkspace(definition)
+      await base.materializeSources?.({ sources: ["docs"] })
+      vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
+      getKeys.mockClear()
+
+      const overlays = await Promise.all([1, 2, 3, 4].map(async () => await overlay(base, definition)))
+      await Promise.all(overlays.map(async workspace => await workspace.fs.materializeSources?.({ path: "" })))
+
+      expect(getKeys).toHaveBeenCalledOnce()
+      await expect(materializedAt(base)).resolves.toBe("2026-12-08T14:00:00.000Z")
+      for (const workspace of overlays) {
+        await expect(workspace.fs.readFile("docs/guide.md")).resolves.toBe("guide\n")
+        await expect(workspace.fs.readFile("invocation/notes.md")).resolves.toBe("invocation only\n")
+      }
+      expect(getKeys).toHaveBeenCalledOnce()
+    })
+  })
+
   it("masks removed startup snapshot files after an overlay refresh", async () => {
     let keys = ["kept.md", "removed.md"]
     const definition: WorkspaceDefinition = {

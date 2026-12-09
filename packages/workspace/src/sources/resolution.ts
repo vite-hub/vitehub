@@ -20,6 +20,7 @@ import { markLiveWorkspaceSource } from "./live.ts"
 import { attachWorkspaceSourceRequestExecution, createWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "./request-execution.ts"
 import { resolveWorkspacePath } from "./resolver.ts"
 import { createWorkspaceSourceView, type WorkspaceSourceWriteGrant } from "./view.ts"
+import { createOverlaySourceMaterializer } from "./shared-startup.ts"
 import { isWorkspaceSourceSyncMetaKey } from "./sync-state.ts"
 import { isRecord as isPlainRecord } from "@vite-hub/internal/object"
 
@@ -436,7 +437,13 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     return workspace.history
   }
   const history = createWorkspaceHistoryReader(workspace.history, !selectedWorkspaceScope || selectedWorkspaceScope.all)
-  const materializeSources = async (options = {}) => await sourceView.materializeSources(options)
+  const materializeSources = createOverlaySourceMaterializer({
+    base: workspace.fs,
+    definition,
+    materializeOverlay: async options => await sourceView.materializeSources(options),
+    overlayStore,
+    resolvedDefinition,
+  })
   const canUseBase = (path: string) => !overlayStore.isTombstoned(normalizeWorkspacePath(path))
   let readWorkspace!: Workspace
   const fs = attachWorkspaceSourceRequestExecution({
