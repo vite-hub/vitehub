@@ -54,7 +54,7 @@ const roles: ContentAuthorize = ({ user, action }) => {
   return user?.role === "reader" && action === "read-draft"
 }
 
-async function setup(workspace?: string, title: z.ZodType = z.string().min(1)) {
+async function setup(workspace?: string, title: z.ZodType = z.string().min(1), authorize = roles) {
   const content = defineContent({
     workspace: workspace ?? await historyWorkspace(),
     collections: {
@@ -65,7 +65,7 @@ async function setup(workspace?: string, title: z.ZodType = z.string().min(1)) {
       }),
       notes: documents({ path: "notes/*.md", fields: { body: z.string().optional() } }),
     },
-    authorize: roles,
+    authorize,
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -225,6 +225,60 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(restored).toMatchObject({ data: { title: "Hello" }, state: "published" })
   })
 
+  it("renames a document, names the old id in its history, and refuses a taken id", async () => {
+    const { actions } = await setup()
+    const first = await actions.save(hello, editor)
+    await actions.save({ ...hello, id: "taken" }, editor)
+    const rename = { collection: "posts", id: "hello", to: "hi", ifDigest: first.digest }
+    await expect(failure(actions.rename({ ...rename, to: "taken" }, editor))).resolves.toMatchObject({ status: 409, code: "CONTENT_RENAME_TARGET_EXISTS" })
+    await expect(failure(actions.rename(rename, reader))).resolves.toMatchObject({ status: 403 })
+    await expect(failure(actions.rename({ ...rename, ifDigest: "stale" }, editor))).resolves.toMatchObject({ status: 409, code: "WORKSPACE_CONFLICT" })
+    await expect(actions.rename(rename, editor)).resolves.toMatchObject({ id: "hi", path: "posts/hi.md", data: { title: "Hello" }, state: "draft" })
+    await expect(actions.get({ collection: "posts", id: "hello" }, reader)).resolves.toBeNull()
+    const history = await actions.revisions({ collection: "posts", id: "hi" }, reader)
+    expect(history.revisions.map(revision => [revision.action, revision.renamedFrom])).toEqual([["rename", "hello"], ["save", undefined]])
+  })
+
+  it("opens and restores pre-rename history at the new id without bypassing read permissions", async () => {
+    const { actions } = await setup(undefined, undefined, (input) => roles(input)
+      && !(input.user?.id === "restricted" && input.action === "read-draft" && input.id === "hello"))
+    const first = await actions.save(hello, editor)
+    const changed = await actions.save({ ...hello, body: "Changed", ifDigest: first.digest }, editor)
+    const renamed = await actions.rename({ collection: "posts", id: "hello", to: "hi", ifDigest: changed.digest }, editor)
+    const history = await actions.revisions({ collection: "posts", id: "hi" }, reader)
+    expect(history.revisions).toContainEqual(expect.objectContaining({ id: first.revision }))
+
+    const earlier = { collection: "posts", id: "hi", revision: first.revision }
+    const restricted = { user: { ...editor.user, id: "restricted" } }
+    await expect(actions.raw(earlier, restricted)).resolves.toBeNull()
+    await expect(failure(actions.restore({ ...earlier, ifDigest: renamed.digest }, restricted))).resolves.toMatchObject({ status: 404 })
+    await expect(actions.raw(earlier, reader)).resolves.toMatchObject({ id: "hello", path: "posts/hello.md", digest: first.digest })
+    await expect(actions.restore({ ...earlier, ifDigest: renamed.digest }, editor)).resolves.toMatchObject({ id: "hi", body: hello.body })
+    await expect(actions.get({ collection: "posts", id: "hello" }, reader)).resolves.toBeNull()
+  })
+
+  it("publishes a rename only when both sides were reviewed and authorized", async () => {
+    const { actions } = await setup(undefined, undefined, (input) => roles(input)
+      && !(input.user?.id === "restricted" && input.action === "publish" && input.id === "hello"))
+    const first = await actions.save(hello, editor)
+    await publishAll(actions, editor)
+    const renamed = await actions.rename({ collection: "posts", id: "hello", to: "hi", ifDigest: first.digest }, editor)
+    const addition = { id: "hi", digest: renamed.digest }
+    const deletion = { id: "hello", digest: null }
+    const publish = { collection: "posts", expect: [addition, deletion] }
+
+    await expect(failure(actions.publish({ ...publish, expect: [addition] }, editor))).resolves.toMatchObject({ status: 409, code: "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED" })
+    await expect(failure(actions.publish({ ...publish, expect: [deletion] }, editor))).resolves.toMatchObject({ status: 409, code: "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED" })
+    await expect(failure(actions.publish(publish, { user: { ...editor.user, id: "restricted" } }))).resolves.toMatchObject({ status: 403 })
+    await expect(failure(actions.publish({ ...publish, expect: [{ ...addition, digest: "stale" }, deletion] }, editor))).resolves.toMatchObject({ status: 409, code: "WORKSPACE_CONFLICT" })
+    await expect(actions.get({ collection: "posts", id: "hello", ref: "published" }, reader)).resolves.not.toBeNull()
+    await expect(actions.get({ collection: "posts", id: "hi", ref: "published" }, reader)).resolves.toBeNull()
+
+    await expect(actions.publish(publish, editor)).resolves.toMatchObject({ documents: [{ id: "hi", change: "add", renamedFrom: "hello" }, { id: "hello", change: "delete" }] })
+    await expect(actions.get({ collection: "posts", id: "hello", ref: "published" }, reader)).resolves.toBeNull()
+    await expect(actions.get({ collection: "posts", id: "hi", ref: "published" }, reader)).resolves.not.toBeNull()
+  })
+
   it("publishes only the reviewed drafts and names the documents that moved", async () => {
     const { actions } = await setup()
     const first = await actions.save(hello, editor)
@@ -255,6 +309,22 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     })
   })
 
+  it("lists the three documents changed last in each collection, newest first", async () => {
+    const workspace = await historyWorkspace()
+    const { actions } = await setup(workspace)
+    for (const id of ["one", "two", "three", "four"]) {
+      await actions.save({ ...hello, id, data: { title: id.toUpperCase(), date: "2026-10-01" } }, editor)
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const one = await actions.get({ collection: "posts", id: "one" }, editor)
+    await actions.save({ ...hello, id: "one", data: { title: "ONE v2", date: "2026-10-01" }, ifDigest: one!.digest }, editor)
+
+    const posts = (await actions.overview({}, editor)).collections.find(entry => entry.name === "posts")!
+    expect(posts.recent.map(entry => [entry.id, entry.title])).toEqual([["one", "ONE v2"], ["four", "FOUR"], ["three", "THREE"]])
+    expect(posts.recent[0]!.updatedAt >= posts.recent[1]!.updatedAt).toBe(true)
+    expect((await actions.overview({ activity: 0 }, editor)).collections.find(entry => entry.name === "posts")!.recent).toEqual([])
+  })
+
   it("summarizes the collections a user may read for the dashboard", async () => {
     const workspace = await historyWorkspace()
     const { actions } = await setup(workspace)
@@ -277,12 +347,14 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
           { id: "hello", state: "deleted", digest: null, title: "Hello", updatedAt: null },
         ],
         scheduled: [],
+        recent: [{ id: "launch", title: "Launch v2", updatedAt: expect.any(String) }],
       },
       {
         name: "notes",
         states: { draft: 1, published: 0, changed: 0, deleted: 0 },
         changes: [{ id: "todo", state: "draft", digest: expect.any(String), title: "todo", updatedAt: expect.any(String) }],
         scheduled: [],
+        recent: [{ id: "todo", title: "todo", updatedAt: expect.any(String) }],
       },
     ])
     expect(overview.activity[0]).toMatchObject({ action: "remove", ref: "draft", author: "Ada", documents: [{ collection: "posts", id: "hello", title: "Hello" }] })
@@ -415,7 +487,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(listed.states).toEqual({ draft: 0, published: 1, changed: 0, deleted: 0 })
 
     const overview = await actions.overview({}, reader)
-    expect(overview.collections).toEqual([{ name: "posts", states: { draft: 0, published: 1, changed: 0, deleted: 0 }, changes: [], scheduled: [] }])
+    expect(overview.collections).toEqual([{ name: "posts", states: { draft: 0, published: 1, changed: 0, deleted: 0 }, changes: [], scheduled: [], recent: [{ id: "hello", title: "Hello", updatedAt: expect.any(String) }] }])
     const named = overview.activity.flatMap(entry => entry.documents)
     expect(named.length).toBeGreaterThan(0)
     expect(named.map(document => document.id)).toEqual(named.map(() => "hello"))

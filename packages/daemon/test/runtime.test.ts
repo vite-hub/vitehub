@@ -6,7 +6,7 @@ import { createMemoryLeaseStore } from "@vite-hub/runtime"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDaemon } from "../src/index.ts"
-import { createFileDaemonStore, getDaemon, listDaemons, restartDaemon, startDaemonHost, startDaemons, startVercelDaemons } from "../src/runtime.ts"
+import { createFileDaemonStore, getDaemon, installDaemonHost, listDaemons, restartDaemon, startDaemonHost, startDaemons, startVercelDaemons } from "../src/runtime.ts"
 import { applyDaemonPatch } from "../src/store.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
@@ -296,6 +296,33 @@ describe("state", () => {
   })
 })
 
+describe("disabled", () => {
+  it("keeps a Daemon off when its reason is an empty string", async () => {
+    const disabled = vi.fn(() => "")
+    const run = vi.fn()
+    const started = host("a", defineDaemon({ disabled, run }))
+    await vi.waitFor(() => expect(disabled).toHaveBeenCalledOnce())
+    expect(started.role()).toBe("off")
+    expect(run).not.toHaveBeenCalled()
+    installDaemonHost(started)
+    expect(await getDaemon("reader")).toMatchObject({ disabled: "", server: { role: "off" } })
+  })
+
+  it("does not run a Daemon that is off, logs why once, and shows it in inspection", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    const run = vi.fn()
+    const started = host("a", defineDaemon({ disabled: async () => "Set READER_TOKEN to turn it on.", run }))
+    await vi.waitFor(() => expect(info).toHaveBeenCalledWith("[vitehub:daemon] reader is off. Set READER_TOKEN to turn it on."))
+    await sleep(200)
+    expect(run).not.toHaveBeenCalled()
+    expect(info).toHaveBeenCalledTimes(1)
+    expect(started.role()).toBe("off")
+    installDaemonHost(started)
+    expect(await getDaemon("reader")).toMatchObject({ disabled: "Set READER_TOKEN to turn it on.", server: { role: "off" } })
+    info.mockRestore()
+  })
+})
+
 describe("operations", () => {
   it("lists, gets, and restarts the Daemons of the server", async () => {
     const closes: (() => unknown)[] = []
@@ -333,6 +360,13 @@ describe("startVercelDaemons", () => {
     await sleep(150)
     expect(run).not.toHaveBeenCalled()
     expect(await getDaemon("reader")).toMatchObject({ server: { role: "off" } })
+  })
+
+  it("shows in the server Function why a Daemon is off", async () => {
+    vi.stubEnv("VITEHUB_DAEMON", "")
+    hosts.push(...startVercelDaemons(app(), { daemons: { reader: defineDaemon({ disabled: () => "Set READER_TOKEN to turn it on.", run: vi.fn() }) }, database: () => ({ store, leases }), timing }))
+    expect(await getDaemon("reader")).toMatchObject({ disabled: "Set READER_TOKEN to turn it on.", server: { role: "off" } })
+    expect(await listDaemons()).toEqual([expect.objectContaining({ name: "reader", disabled: "Set READER_TOKEN to turn it on." })])
   })
 
   it("runs only the named Daemon in its container and stops it on SIGTERM", async () => {

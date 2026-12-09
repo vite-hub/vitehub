@@ -163,8 +163,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0357",
   "AGENT_R0358",
   "AGENT_R0371",
-  "AGENT_R0373",
-  "AGENT_R0374",
   "AGENT_R0375",
   "AGENT_R0378",
   "AGENT_R0379",
@@ -222,7 +220,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0495",
   "AGENT_R0496",
   "AGENT_R0932",
-  "AGENT_R0937",
   "AGENT_R0933",
   "AGENT_R0939",
   "AGENT_R0942",
@@ -270,11 +267,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0570",
   "AGENT_R0571",
   "AGENT_R0582",
-  "AGENT_R0586",
-  "AGENT_R0587",
-  "AGENT_R0588",
-  "AGENT_R0589",
-  "AGENT_R0590",
   "AGENT_R0591",
   "AGENT_R0595",
   "AGENT_R0596",
@@ -426,12 +418,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_CONFIGURED_OPTIONS_INVALID",
   "AGENT_CONFIGURE_RESULT_INVALID",
   "AGENT_CONFIG_KEY_INVALID",
-  "AGENT_CONNECTOR_ADAPTER_UNSUPPORTED",
-  "AGENT_CONNECTOR_RECIPIENT_INVALID",
-  "AGENT_CONNECTOR_RECIPIENT_MISSING",
-  "AGENT_CONNECTOR_THREAD_KEY_MISSING",
-  "AGENT_CONNECTOR_THREAD_RECIPIENT_INVALID",
-  "AGENT_CONNECTOR_THREAD_UNSUPPORTED",
   "AGENT_CUSTOM_INSTRUCTIONS_NOT_STRING",
   "AGENT_CUSTOM_INSTRUCTIONS_REFERENCE_INVALID",
   "AGENT_CUSTOM_INSTRUCTIONS_SLOT_MISSING",
@@ -480,7 +466,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_SKILL_DELIVERY_UNSUPPORTED",
   "AGENT_SKILL_FILE_PATH_INVALID",
   "AGENT_SKILL_NAME_INVALID",
-  "AGENT_SLACK_CONNECTOR_ADAPTER_MISSING",
   "AGENT_TASK_AGENT_NAME_MISSING",
   "AGENT_TIMER_DURATION_INVALID",
   "AGENT_TRIGGER_PREPARE_INVALID",
@@ -500,8 +485,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_GMAIL_AGENT_AMBIGUOUS",
   "AGENT_GMAIL_AGENT_MISSING",
   "AGENT_GMAIL_CHANNEL_EXPECTED",
-  "AGENT_GMAIL_LABEL_MISSING",
-  "AGENT_GMAIL_OPTIONS_INVALID",
   "AGENT_GMAIL_POLL_HOST_MISSING",
   "AGENT_INVOCATIONS_DURATION_INVALID",
   "AGENT_INVOCATIONS_PRUNE_CUTOFF_INVALID",
@@ -1799,14 +1782,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Call message.reply() instead of message.update() in the inputCommands() hook when a pull request event starts the Invocation, because no triggering comment exists.",
     },
-    AGENT_R0365: {
-      ...dynamicError,
-      fix: "Run pnpm add with the package that the message names. For @vite-hub/kv, also set kv in vitehub().",
-    },
-    AGENT_R0366: {
-      ...dynamicError,
-      fix: "Check that the Discord bot token can manage threads in the channel. The message shows the Discord status and error. A retry helps only for 429 or 5xx.",
-    },
     AGENT_R0367: {
       ...dynamicError,
       fix: "Check that the GitHub App or token can write issue comments in the repository. Read error.cause for the GitHub error.",
@@ -1826,14 +1801,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0371: {
       ...dynamicError,
       fix: "Pass channelAdapter() a non-empty Channel kind string, such as \"slack\".",
-    },
-    AGENT_R0373: {
-      ...dynamicError,
-      fix: "Pass telegram() either webhookSecret or webhooks, not both.",
-    },
-    AGENT_R0374: {
-      ...dynamicError,
-      fix: "Pass telegram({ botToken }), or set VITEHUB_TELEGRAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN.",
     },
     AGENT_R0375: {
       ...dynamicError,
@@ -2558,34 +2525,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0583: {
       ...dynamicError,
       fix: "Use an Agent State adapter with queuePeek() and queueReplaceHead(), or remove messages.durable or concurrency: \"steer\" from the Channel.",
-    },
-    AGENT_R0584: {
-      ...dynamicError,
-      fix: "Check that the host can reach api.telegram.org, then run the sync again. Read error.cause for the network error.",
-    },
-    AGENT_R0585: {
-      ...dynamicError,
-      fix: "Check the Telegram bot token and the webhook URL. The message shows the Telegram status and description. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0586: {
-      ...dynamicError,
-      fix: "Set telegram({ webhookSecret }) to 1 to 256 letters, numbers, underscores, or hyphens.",
-    },
-    AGENT_R0587: {
-      ...dynamicError,
-      fix: "Pass vitehub channels sync --url <https-origin>, or set vitehub({ publicUrl }), so that the Telegram webhook gets a URL.",
-    },
-    AGENT_R0588: {
-      ...dynamicError,
-      fix: "Pass vitehub channels sync --url <https-origin>, or set vitehub({ publicUrl }), so that the Telegram webhook gets a URL.",
-    },
-    AGENT_R0589: {
-      ...dynamicError,
-      fix: "Use an HTTPS origin for the Telegram webhook, such as --url https://app.example.com.",
-    },
-    AGENT_R0590: {
-      ...dynamicError,
-      fix: "Serve the Telegram webhook on port 443, 80, 88, or 8443.",
     },
     AGENT_R0591: {
       ...dynamicError,
@@ -3577,10 +3516,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Pass the cursor from the last replay result, and make the history of the Channel adapter return a new cursor for each page.",
     },
-    AGENT_R0937: {
-      ...dynamicError,
-      fix: "Set the Google OAuth env variables that the message names in Server Env, or pass gmail({ client }).",
-    },
     AGENT_R0970: {
       ...dynamicError,
       fix: "Give defineAgent({ driver: { requirements } }) a list of command names, and a launch resolver when driver.launch is set. A message about a cancellation request means that someone cancelled the Invocation, so start a new one if you need it.",
@@ -3780,34 +3715,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0945: {
       ...dynamicError,
       fix: "Call the Forge tool that the message names with input that matches its schema.",
-    },
-    AGENT_R0991: {
-      ...dynamicError,
-      fix: "Give the Forge Channel sync.repositories a non-empty list of owner/name paths, such as [\"acme/app\"].",
-    },
-    AGENT_R0992: {
-      ...dynamicError,
-      fix: "Pass token to the Forge webhook sync, or set the VITEHUB_<FORGE>_TOKEN variable that the message names.",
-    },
-    AGENT_R0993: {
-      ...dynamicError,
-      fix: "Pass webhookSecret to the Forge webhook sync, or set the VITEHUB_<FORGE>_WEBHOOK_SECRET variable that the message names.",
-    },
-    AGENT_R0994: {
-      ...dynamicError,
-      fix: "Give the Forge token permission to manage repository webhooks, such as admin:repo_hook on GitHub.",
-    },
-    AGENT_R0995: {
-      ...dynamicError,
-      fix: "Remove the duplicate webhooks of the repository that the message names in the forge settings, then run the sync again.",
-    },
-    AGENT_R0996: {
-      ...dynamicError,
-      fix: "Check that the Forge token can manage webhooks of the repository. The message shows the HTTP status. A retry helps only for network errors and 5xx.",
-    },
-    AGENT_R0997: {
-      ...dynamicError,
-      fix: "Set the Forge baseUrl to the instance URL without credentials, query, or fragment, and pass the public app URL to the sync.",
     },
     AGENT_R0998: {
       ...dynamicError,
@@ -4221,10 +4128,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ agent, channel }: { agent: string, channel: string }) => `[vitehub] Agent ${agent} lists the Channel "${channel}", whose static imports lead back to that Agent. Use a lazy task target, agent: () => import('...'), or leave the Channel unlisted. Named Channels cannot statically import their owning Agent.`,
       fix: "In the Channel file, load the Agent with a lazy task target, such as `tasks: { triage: { agent: () => import('../../agents/triage') } }`, or remove the Channel from `defineAgent({ channels })`.",
     },
-    AGENT_CHANNEL_MESSAGE_ID_MISSING: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} did not return a root message ID, so replies cannot go under it.`,
-      fix: "Make the `postChannelMessage()` method of the Chat adapter return the `id` of the message that the provider created.",
-    },
     AGENT_CHANNEL_PULL_CURSOR_INVALID: {
       why: ({ key, cursor, next, kind }: { key: string, cursor: string | number, next: string | number | undefined, kind: "back" | "gap" | "repeated" | "stuck" }) => kind === "gap"
         ? `[vitehub] context.pull("${key}") has a gap: expected cursor ${cursor}, received ${next}.`
@@ -4314,30 +4217,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CONFIG_KEY_INVALID: {
       why: "[vitehub] Agent configKey must be a non-reserved configuration key.",
       fix: "Set `configKey` in `defineAgent({ options, configure, configKey })` to a camelCase name that is not an Agent option, such as `\"babysitter\"`.",
-    },
-    AGENT_CONNECTOR_ADAPTER_UNSUPPORTED: {
-      why: ({ label, action }: { label: string, action: "open direct messages" | "post channel messages" }) => `[vitehub] The ${label} adapter cannot ${action}.`,
-      fix: "Pass a Chat adapter that has the method that the message names, or send without a `user:` recipient or `thread`.",
-    },
-    AGENT_CONNECTOR_RECIPIENT_INVALID: {
-      why: ({ label }: { label: "Slack" | "Teams" }) => `[vitehub] The ${label} recipient is not a ${label} thread ID.`,
-      fix: "Pass a thread ID that the Chat adapter encodes as `recipient`, such as the `threadId` of a message that the Channel received.",
-    },
-    AGENT_CONNECTOR_RECIPIENT_MISSING: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} send requires a recipient.`,
-      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
-    },
-    AGENT_CONNECTOR_THREAD_KEY_MISSING: {
-      why: ({ label }: { label: string }) => `[vitehub] ${label} thread requires a non-empty key.`,
-      fix: "Pass `thread: { key }` with a non-empty key to `send()`, or omit `thread`.",
-    },
-    AGENT_CONNECTOR_THREAD_RECIPIENT_INVALID: {
-      why: ({ label }: { label: string }) => `[vitehub] A ${label} thread requires a channel recipient without a message ID.`,
-      fix: "Pass the channel, not a message thread, as `recipient` when you send with `thread`.",
-    },
-    AGENT_CONNECTOR_THREAD_UNSUPPORTED: {
-      why: ({ name }: { name: string }) => `[vitehub] The ${name}() Channel does not support thread in send().`,
-      fix: "Remove `thread` from `send()` for this Channel. Only the `slack()` and `teams()` Channels support `thread`.",
     },
     AGENT_CONSOLE_DELIVERY_INCOMPLETE: {
       why: "Console delivery requires both url and token.",
@@ -4482,14 +4361,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "GitHub activity session links require an Agent identity.",
       fix: "Run the GitHub Channel from an Agent Definition so the activity has an Agent identity, or remove `activity.publicUrl` from the GitHub Channel options.",
     },
-    AGENT_GMAIL_CERTIFICATES_FAILED: {
-      why: ({ status }: { status: number }) => `Google OAuth certificates request failed with HTTP ${status}.`,
-      fix: "Check that the server can reach https://www.googleapis.com/oauth2/v3/certs. A retry helps when Google was only unavailable.",
-    },
-    AGENT_GMAIL_CONNECTION_FAILED: {
-      why: ({ connection, detail, request }: { connection: string, detail: string, request: string }) => `${request} through Connection "${connection}" failed: ${detail}`,
-      fix: "Follow the fix of the Connection error in `error.cause`. Connect the Connection again when it is not connected or needs a reconnect. When it denies the call, give the Agent's actor `agent:<name>` the rule `{ read: true, write: [\"fetch\"], approve: false }` in the `access` of the Connection Definition. Agent writes ask for approval by default, and a Channel cannot wait for one.",
-    },
     AGENT_GMAIL_DISPATCH_FAILED: {
       why: ({ count }: { count: number }) => `Gmail message dispatch failed for ${count} message(s); saved for retry.`,
       fix: "Read the failed Invocations of the Gmail Channel for the cause. The messages are saved, and the next poll retries them.",
@@ -4501,14 +4372,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_GMAIL_MAILBOX_MISMATCH: {
       why: "Gmail notification belongs to another mailbox.",
       fix: "Point the Pub/Sub push subscription of this Gmail Channel only at the mailbox of its refresh token.",
-    },
-    AGENT_GMAIL_OAUTH_REFRESH_FAILED: {
-      why: ({ detail, status }: { detail?: string, status: number }) => status ? `Google OAuth token refresh failed with HTTP ${status}${detail ? `: ${detail}` : ""}.` : `Google OAuth token refresh failed: ${detail}`,
-      fix: "Check the Gmail OAuth client ID, client secret, and refresh token in Server Env `gmail`, and that Google has not revoked the refresh token. Without an HTTP status, read `error.cause` for the network failure and try again.",
-    },
-    AGENT_GMAIL_REQUEST_FAILED: {
-      why: ({ reason, request, status }: { reason?: string, request: string, status: number }) => `${request} failed with HTTP ${status}${reason ? `: ${reason}` : ""}.`,
-      fix: "Read the HTTP status and the Google error in the message. For 401 or 403, check the Gmail OAuth client, refresh token, and scopes in Server Env `gmail`, or the scopes of the Connection grant. For 429 or a 5xx status, try again later.",
     },
     AGENT_GMAIL_SYNC_BUSY: {
       why: "Gmail mailbox synchronization is already running; retry polling after it completes.",
@@ -4834,10 +4697,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ name }: { name: string }) => `[vitehub] Invalid Skill name "${name}". Use letters, digits, ".", "_", or "-".`,
       fix: "Name each Skill in `agentWithSkills(agent, skills)` with letters, digits, `.`, `_`, or `-`.",
     },
-    AGENT_SLACK_CONNECTOR_ADAPTER_MISSING: {
-      why: "[vitehub] Sending with slack() requires an adapter, such as createSlackAdapter() from @chat-adapter/slack.",
-      fix: "Pass the Slack adapter of the app to `slack({ adapter })`, such as `slack({ adapter: createSlackAdapter() })`.",
-    },
     AGENT_STATE_ATOMIC_LOCK_MISSING: {
       why: "[vitehub] This operation requires State with atomic lease-fenced cache mutations (mutateWithLock).",
       fix: "Use an Agent State provider that has `mutateWithLock()`, such as SQLite, libSQL, or the Cloudflare State.",
@@ -5148,14 +5007,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_GMAIL_CONNECTION_HOST_MISSING: {
       why: ({ connection }: { connection: string }) => `[vitehub] gmail({ connection: ${JSON.stringify(connection)} }) needs the Agent routes of the app in the same process, because the app's Connections runtime holds the Google grant in its Database. \`vitehub channels sync\` and other code outside the app has none.`,
       fix: "Run the call in the app, such as `syncGmailChannel(channel, { apply: true })` from a server route, an Operation, or a Schedule.",
-    },
-    AGENT_GMAIL_LABEL_MISSING: {
-      why: ({ name }: { name: string }) => `[vitehub] Gmail label "${name}" does not exist. Declare it in gmail({ labels }) or create it in Gmail.`,
-      fix: "Declare the label in `gmail({ labels })`, or create it in Gmail.",
-    },
-    AGENT_GMAIL_OPTIONS_INVALID: {
-      why: ({ detail }: { detail: string }) => `[vitehub] gmail() ${detail}`,
-      fix: "Change the `gmail()` option that the message names to the value that the message asks for.",
     },
     AGENT_GMAIL_POLL_HOST_MISSING: {
       why: "[vitehub] pollGmailChannel() needs the Agent webhook routes of this app in the same process, with durable Agent State: libSQL with VITEHUB_AGENT_STATE_URL or Cloudflare Durable Objects.",

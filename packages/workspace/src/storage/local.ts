@@ -1589,7 +1589,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const temp = `${this.#metaPath}.${randomUUID()}.tmp`
     await mkdir(dirname(this.#metaPath), { recursive: true })
     try {
-      await writeFile(temp, JSON.stringify(Object.fromEntries(metadata), null, 2))
+      await writeFile(temp, JSON.stringify(Object.fromEntries([...metadata].filter(([key, value]) => value !== null || !key.startsWith("workspace-file-owner:"))), null, 2))
       await rename(temp, this.#metaPath)
     }
     catch (error) {

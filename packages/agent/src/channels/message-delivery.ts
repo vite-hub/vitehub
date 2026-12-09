@@ -46,7 +46,8 @@ import type {
   MaybeResolvable,
   PublishedAgentDeliveryArtifact,
 } from "../types.ts"
-import { maybeString, resolveEffectOption } from "./values.ts"
+import { resolveEffectOption } from "./values.ts"
+import { maybeString } from "@vite-hub/channels/server/internal"
 
 export const customTitleEffectChannels: WeakSet<object> = new WeakSet<object>()
 

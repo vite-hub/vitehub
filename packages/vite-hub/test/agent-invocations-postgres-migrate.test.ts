@@ -15,12 +15,24 @@ const files = {
 }
 
 describe("Agent tables in a Postgres default Database without a Definition", { timeout: 300_000 }, () => {
+  it("does not generate duplicate Agent tables from SQL-only history", async () => {
+    const root = await createProject({ ...files, [handWritten]: `${files[handWritten]}CREATE TABLE "public"."vitehub_agent_chat_stream_chunks" (stream bigint, position integer, data text);\n` })
+    const plugins = vitehub({ agent: true, database: { dialect: "postgresql", driver: "pglite" }, host: "node" })
+    const migrate = await runCli(root, plugins, ["database", "migrate"])
+    expect(migrate.exitCode, migrate.stderr).toBe(0)
+    const generate = await runCli(root, plugins, ["database", "generate"])
+    expect(generate.exitCode, generate.stderr).toBe(1)
+    expect(generate.stderr).toContain("SQL-only migrations create contributed tables not recorded in the schema snapshot: vitehub_agent_chat_stream_chunks")
+    expect(generate.stderr).toContain("vitehub database generate --custom --schema-snapshot --name baseline")
+    expect(await readdir(join(root, "server/databases/default/migrations"))).toEqual(["20260101000000_notes"])
+  })
+
   it("generates and migrates the Agent journal tables after hand-written migrations", async () => {
     const root = await createProject(files)
     const plugins = vitehub({ agent: true, database: { dialect: "postgresql", driver: "pglite" }, host: "node" })
     const generate = await runCli(root, plugins, ["database", "generate"])
     expect(generate.exitCode, generate.stderr).toBe(0)
-    expect(await readdir(join(root, "server/databases/default/migrations"))).toEqual(["20260101000000_notes", expect.stringMatching(/^\d{14}_/)])
+    expect((await readdir(join(root, "server/databases/default/migrations"))).sort()).toEqual(["20260101000000_notes", expect.stringMatching(/^\d{14}_/)])
     const migrate = await runCli(root, plugins, ["database", "migrate"])
     expect(migrate.exitCode, migrate.stderr).toBe(0)
     const { PGlite } = await import("@electric-sql/pglite")

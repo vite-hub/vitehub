@@ -32,6 +32,7 @@ import { transcriptRecorders } from "./chat-transcripts.ts"
 import { chatErrorHookArgs } from "./chat-delivery.ts"
 import type { Adapter, Message as ChatSdkMessage, StateAdapter, Thread } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { reportAgentRecoveryFailure } from "./recovery-sweep.ts"
 
 export interface InlineChatInvocation {
   interrupted: boolean
@@ -295,7 +296,7 @@ export async function isInterruptedChatRecord(
     return await agentInvocationClaimState(invocations, await agentInvocationId(record.runId, agentName)) !== "held"
   }
   catch (error) {
-    console.error("[vitehub] Interrupted chat invocation claim check failed. The start time decides.", error)
+    reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation claim check failed. The start time decides.", error)
     return true
   }
 }

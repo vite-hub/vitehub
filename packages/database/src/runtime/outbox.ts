@@ -1,0 +1,258 @@
+/**
+ * The transactional outbox of one Database, in the table `vitehub_outbox`. A message saved in a transaction or in a
+ * `db.batch()` exists only when that commits, and the commit runs its `onCommit` hook. The rows are the source of
+ * truth: a claim holds a message for five minutes, so a process that dies after the commit leaves it for the next
+ * claim. Unique `(topic, idempotency_key)` makes a second stage with the same key a no-op. This module does not send
+ * messages: the caller, such as Queue, sends them and records the result with `settle()`.
+ *
+ * `stage()` creates the table inside the transaction, so it does not wait for a second connection that waits for the
+ * transaction, as on PGlite or a local SQLite file. On Postgres, an advisory lock lets one creator run at once.
+ */
+import { sql } from "drizzle-orm"
+
+import { afterBatchCommit, afterCommit, openTransactionRoot, transactionDatabase } from "./after-commit.ts"
+import { queryRows } from "./idempotency.ts"
+import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+
+import type { SQL } from "drizzle-orm"
+import type { IdempotencyDatabase } from "./idempotency.ts"
+
+/** A message to send after a commit. */
+export interface OutboxMessage {
+  /** What receives the message, such as the name of a Queue Definition. */
+  topic: string
+  /** JSON value. */
+  payload: unknown
+  /**
+   * Two messages of one topic with the same key are one message: the second stage returns the first one's id. The
+   * sender passes the key on, so the receiver can drop a message sent twice. Default: the id of the message.
+   */
+  idempotencyKey?: string
+  /** JSON options for the sender. */
+  options?: Record<string, unknown>
+}
+
+/** One stored outbox message. Times are milliseconds since the epoch. */
+export interface OutboxEntry {
+  id: string
+  topic: string
+  idempotencyKey: string
+  payload: unknown
+  options?: Record<string, unknown>
+  /** `pending` waits for a send, `sent` is done, and `failed` used all its attempts. */
+  state: "failed" | "pending" | "sent"
+  /** Send attempts so far. */
+  attempts: number
+  /** End of the current claim. Only that claim can settle the message. */
+  claimedUntil?: number
+  /** When a pending message may be sent again. */
+  nextAttemptAt: number
+  createdAt: number
+  sentAt?: number
+  lastError?: string
+}
+
+export interface OutboxClaimOptions {
+  /** Takes this message only. */
+  id?: string
+  /** Default 50. */
+  limit?: number
+  now?: number
+}
+
+export interface OutboxListFilter {
+  /** Default 100. */
+  limit?: number
+  state?: OutboxEntry["state"]
+  topic?: string
+}
+
+export interface OutboxSettleOptions {
+  /** The error of a failed send. Without it, the message is `sent`. */
+  error?: string
+  /** After this many attempts, a failed message becomes `failed`. Default 10. */
+  maxAttempts?: number
+  now?: number
+}
+
+/**
+ * The outbox of one Database: messages saved in a transaction and sent after it commits. The Queue sends with
+ * `send(payload, { transaction: tx })` use it on every driver that cannot join the transaction itself.
+ */
+export interface Outbox {
+  /**
+   * Saves `message` in the transaction of `tx` and runs `onCommit(id)` after it commits. When the topic already has a
+   * message with the key, it saves nothing, runs nothing, and returns that message's id with `duplicate: true`.
+   */
+  stage: (tx: unknown, message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
+  /** Builds a batch statement and a provisional ID. A duplicate key keeps the existing row and discards this ID. */
+  statement: (message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
+  /**
+   * Takes pending messages that are due for one sender and counts an attempt. A taken message stays with the sender for
+   * five minutes: when its process dies, the next claim after that takes it again. With `id`, it takes that message only.
+   */
+  claim: (options?: OutboxClaimOptions) => Promise<OutboxEntry[]>
+  /** Records the send if the claim still matches. Returns `undefined` if the claim was superseded. */
+  settle: (entry: OutboxEntry, options?: OutboxSettleOptions) => Promise<OutboxEntry["state"] | undefined>
+  /** Messages, newest first. */
+  list: (filter?: OutboxListFilter) => Promise<OutboxEntry[]>
+  /** Makes a `failed` message pending again with new attempts. Returns `false` when no failed message has the id. */
+  retry: (id: string) => Promise<boolean>
+  /** Deletes `sent` messages sent before `before`. Returns how many. */
+  prune: (before: number) => Promise<number>
+}
+
+export const outboxTable = "vitehub_outbox"
+const table = sql.raw(outboxTable)
+const claimLeaseMs = 300_000
+const retryBaseMs = 30_000
+const retryMaxMs = 3_600_000
+export const defaultOutboxMaxAttempts = 10
+
+const ready = new WeakSet<object>()
+
+function isPostgres(db: IdempotencyDatabase): boolean {
+  return typeof db.execute === "function"
+}
+
+function createStatements(db: IdempotencyDatabase): SQL[] {
+  const time = isPostgres(db) ? sql.raw("BIGINT") : sql.raw("INTEGER")
+  return [
+    sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, payload TEXT NOT NULL, options TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at ${time} NOT NULL, claimed_until ${time}, last_error TEXT, created_at ${time} NOT NULL, sent_at ${time})`,
+    sql`CREATE UNIQUE INDEX IF NOT EXISTS vitehub_outbox_topic_key ON ${table} (topic, idempotency_key)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_due ON ${table} (state, next_attempt_at)`,
+  ]
+}
+
+async function createTable(db: IdempotencyDatabase): Promise<void> {
+  if (ready.has(db)) return
+  for (const statement of createStatements(db)) await queryRows(db, statement)
+  ready.add(db)
+}
+
+async function createTableInTransaction(tx: IdempotencyDatabase, root: object): Promise<void> {
+  if (ready.has(root)) return
+  if (isPostgres(tx)) await queryRows(tx, sql`SELECT pg_advisory_xact_lock(hashtext(${outboxTable}))`)
+  for (const statement of createStatements(tx)) await queryRows(tx, statement)
+  afterCommit(tx, () => ready.add(root))
+}
+
+function toNumber(value: unknown): number {
+  return typeof value === "number" ? value : Number(value)
+}
+
+function toEntry(row: Record<string, unknown>): OutboxEntry {
+  // SAFETY: `insertStatement()` writes `options` as the JSON of a `Record<string, unknown>`.
+  const options = typeof row.options === "string" ? JSON.parse(row.options) as Record<string, unknown> : undefined
+  return {
+    attempts: toNumber(row.attempts),
+    ...(row.claimed_until == null ? {} : { claimedUntil: toNumber(row.claimed_until) }),
+    createdAt: toNumber(row.created_at),
+    id: String(row.id),
+    idempotencyKey: String(row.idempotency_key),
+    ...(typeof row.last_error === "string" ? { lastError: row.last_error } : {}),
+    nextAttemptAt: toNumber(row.next_attempt_at),
+    ...(options ? { options } : {}),
+    payload: JSON.parse(String(row.payload)),
+    ...(row.sent_at === null || row.sent_at === undefined ? {} : { sentAt: toNumber(row.sent_at) }),
+    // SAFETY: only this module writes `state`, with one of these three values.
+    state: row.state as OutboxEntry["state"],
+    topic: String(row.topic),
+  }
+}
+
+function insertStatement(id: string, message: OutboxMessage, now: number): SQL {
+  const options = message.options === undefined ? null : JSON.stringify(message.options)
+  return sql`INSERT INTO ${table} (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
+    VALUES (${id}, ${message.topic}, ${message.idempotencyKey ?? id}, ${JSON.stringify(message.payload ?? null)}, ${options}, 'pending', 0, ${now}, ${now})
+    ON CONFLICT (topic, idempotency_key) DO NOTHING`
+}
+
+function backoff(attempts: number): number {
+  return Math.min(retryBaseMs * 2 ** Math.max(0, attempts - 1), retryMaxMs)
+}
+
+function asDatabase(tx: unknown): IdempotencyDatabase {
+  if (tx === null || typeof tx !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
+  const execute: unknown = Reflect.get(tx, "execute")
+  const all: unknown = Reflect.get(tx, "all")
+  if (typeof execute !== "function" && typeof all !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
+  // SAFETY: a Drizzle Postgres transaction has `execute()`, a Drizzle SQLite one has `all()`, as `queryRows()` reads them.
+  return tx as IdempotencyDatabase
+}
+
+/** The outbox in the table `vitehub_outbox` of the Drizzle database `db`, which the first call creates. */
+export function createOutbox(db: IdempotencyDatabase): Outbox {
+  async function query(statement: SQL): Promise<Record<string, unknown>[]> {
+    try {
+      return await queryRows(db, statement)
+    }
+    catch (error) {
+      if (ready.has(db)) throw error
+      await createTable(db).catch(() => { throw error })
+      return await queryRows(db, statement)
+    }
+  }
+
+  return {
+    async stage(tx, message, onCommit) {
+      const root = openTransactionRoot(tx)
+      if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
+      const executor = asDatabase(tx)
+      await createTableInTransaction(executor, root)
+      const id = crypto.randomUUID()
+      const inserted = await queryRows(executor, sql`${insertStatement(id, message, Date.now())} RETURNING id`)
+      if (inserted.length === 0) {
+        const [existing] = await queryRows(executor, sql`SELECT id FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
+        return { duplicate: true, id: String(existing?.id) }
+      }
+      afterCommit(tx, () => onCommit(id))
+      return { duplicate: false, id }
+    },
+    async statement(message, onCommit) {
+      await createTable(db)
+      const id = crypto.randomUUID()
+      const run: unknown = Reflect.get(db, isPostgres(db) ? "execute" : "run")
+      if (typeof run !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
+      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, Date.now())])
+      if (statement === null || typeof statement !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
+      return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
+    },
+    async claim({ id, limit = 50, now = Date.now() }: OutboxClaimOptions = {}) {
+      const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now})`
+      const pick = id === undefined
+        ? sql`SELECT id FROM ${table} WHERE ${free} AND next_attempt_at <= ${now} ORDER BY created_at, id LIMIT ${limit}`
+        : sql`SELECT id FROM ${table} WHERE ${free} AND id = ${id}`
+      const rows = await query(sql`UPDATE ${table} SET claimed_until = ${now + claimLeaseMs}, attempts = attempts + 1
+        WHERE id IN (${pick}) AND ${free} RETURNING *`)
+      return rows.map(toEntry).sort((first, second) => first.createdAt - second.createdAt)
+    },
+    async settle(entry, { error, maxAttempts = defaultOutboxMaxAttempts, now = Date.now() }: OutboxSettleOptions = {}) {
+      if (entry.claimedUntil === undefined) return
+      const claim = sql`id = ${entry.id} AND claimed_until = ${entry.claimedUntil} AND attempts = ${entry.attempts} AND state = 'pending'`
+      if (error === undefined) {
+        const rows = await query(sql`UPDATE ${table} SET state = 'sent', sent_at = ${now}, claimed_until = NULL, last_error = NULL WHERE ${claim} RETURNING id`)
+        return rows.length ? "sent" : undefined
+      }
+      const state = entry.attempts >= maxAttempts ? "failed" : "pending"
+      const rows = await query(sql`UPDATE ${table} SET state = ${state}, last_error = ${error}, claimed_until = NULL, next_attempt_at = ${now + backoff(entry.attempts)} WHERE ${claim} RETURNING id`)
+      return rows.length ? state : undefined
+    },
+    async list({ limit = 100, state, topic }: OutboxListFilter = {}) {
+      const filters = [
+        ...(state ? [sql`state = ${state}`] : []),
+        ...(topic ? [sql`topic = ${topic}`] : []),
+      ]
+      const where = filters.length ? sql` WHERE ${sql.join(filters, sql` AND `)}` : sql``
+      return (await query(sql`SELECT * FROM ${table}${where} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
+    },
+    async retry(id) {
+      const rows = await query(sql`UPDATE ${table} SET state = 'pending', attempts = 0, next_attempt_at = ${Date.now()}, claimed_until = NULL, last_error = NULL
+        WHERE id = ${id} AND state = 'failed' RETURNING id`)
+      return rows.length > 0
+    },
+    async prune(before) {
+      return (await query(sql`DELETE FROM ${table} WHERE state = 'sent' AND sent_at < ${before} RETURNING id`)).length
+    },
+  }
+}

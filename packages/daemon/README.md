@@ -35,6 +35,7 @@ export default defineDaemon<number>({
 - `state.get()` and `state.set(value)` hold one JSON value of at most 64 KB. It survives restarts and deploys. `state.set()` fails with `DAEMON_STATE_CLOSED` after the stop ends, so an old server cannot overwrite the state of the next one.
 - `memory` is a string literal such as `"1GB"`. The build reads it for hosts that size a Daemon process.
 - `instances` is the literal `1` (default) or `0`. Other values fail with `DAEMON_DEFINITION_INVALID`. With `0`, no server runs the Daemon. Where you can query it, `vitehub daemon list` shows `stopped` and `vitehub daemon get <name>` shows the server role `off`. On Vercel, `vitehub prepare` writes the declared count to `vercel.json`, but CLI and dashboard scaling overrides take precedence across deployments. Run `vercel daemons scale <name> --reset` to clear them. On Cloudflare, a disabled Daemon skips startup and does not reschedule alarms. Netlify and Deno still fail the build for any Daemon.
+- `disabled()` returns why the Daemon stays off on this deployment, such as a missing variable, or `undefined` to run it. ViteHub calls it once at start and logs the reason once. `vitehub daemon list` shows `off`, and `vitehub daemon get <name>` shows the reason in `disabled`. On Cloudflare, the Worker and an old alarm do not start the Daemon object. On Vercel, the server Function calls `disabled()` to answer inspection.
 
 ## Hosts
 

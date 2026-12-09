@@ -55,6 +55,7 @@ async function importRuntimeDriver(config: ResolvedBlobStoreConfig) {
       delete: async pathnames => (await activeDriver()).delete(pathnames),
       get: async pathname => (await activeDriver()).get(pathname),
       getArrayBuffer: async pathname => (await activeDriver()).getArrayBuffer(pathname),
+      getBounded: async (pathname, maxBytes) => (await activeDriver()).getBounded!(pathname, maxBytes),
       getStream: async (pathname, options) => (await activeDriver()).getStream!(pathname, options),
       head: async pathname => (await activeDriver()).head(pathname),
       list: async options => (await activeDriver()).list(options),
@@ -215,9 +216,9 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       return error ? [error, undefined] : [undefined, withServedMultipartUrl(name, upload)]
     },
     delete: deleteObjects,
-    async get(pathname) {
+    async get(pathname, options) {
       const [error, storage] = await resolveStorageResult("get", name)
-      return error ? [error, undefined] : storage.get(pathname)
+      return error ? [error, undefined] : storage.get(pathname, options)
     },
     async head(pathname) {
       const [resolutionError, storage] = await resolveStorageResult("head", name)
