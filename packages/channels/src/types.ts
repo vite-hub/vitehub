@@ -237,12 +237,15 @@ export interface WebhookAdapterBaseOptions<TData = unknown> {
   id?: (payload: TData, request: ChannelWebhookRequest) => string | undefined
   /**
    * The State and queue scope of the webhook. Set it to an old scope to keep queued deliveries, cursors, and Channel
-   * State when a Channel moves.
+   * State when a Channel moves. Needs `@vite-hub/agent`.
    */
   stateScope?: string
-  /** Rejects requests with 503 unless the Agent State is durable. */
+  /** Rejects requests with 503 unless the Agent State is durable. Needs `@vite-hub/agent`, or the build fails. */
   durableState?: boolean
-  /** How long the route can take to answer, such as `"10s"`. Defaults to `"5s"`. `false` waits for admission. */
+  /**
+   * How long the route can take to answer, such as `"10s"`. Defaults to `"5s"`. `false` waits for admission. Needs
+   * `@vite-hub/agent`, or the build fails.
+   */
   ackTimeout?: Duration | false
 }
 

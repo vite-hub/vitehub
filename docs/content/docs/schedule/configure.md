@@ -55,17 +55,17 @@ export default defineConfig({
 | `cron` | `Record<string, string>` | Each Schedule's own cron | Cron per Schedule name for this build's host. See [Run a Schedule on another cron on one host](#run-a-schedule-on-another-cron-on-one-host). |
 | `providerOutput` | `ScheduleOptions['providerOutput']` | `auto` | Controls generated provider cron output for the build's host. Values: `auto`, `standalone`, `nitro`, `false`. |
 | `projectRoot` | `string` | ViteHub project root | Resolves discovered schedule files and generated registry output from a custom project root. |
-| `retention` | `Duration` | `"30 days"` | How long the Process Runtime keeps a run in KV after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUpMs`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
-| `runtime` | `ScheduleProcessRuntimeOptions` | `{ driver: 'process' }` on the `node` host when `providerOutput` is `auto`. None on other hosts. | Installs the generated Nitro Process Runtime. Set it on Node to change its options. Accepts `driver: 'process'`, plus optional `prefix` (default `vitehub:schedule`), `intervalMs` (default `60_000`), `concurrency` (default `1`), `catchUpMs` (default one hour), and `leaseTtlMs` (default `60_000`). |
+| `retention` | `Duration` | `"30 days"` | How long the Process Runtime keeps a run in KV after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUp`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
+| `runtime` | `ScheduleProcessRuntimeOptions` | `{ driver: 'process' }` on the `node` host when `providerOutput` is `auto`. None on other hosts. | Installs the generated Nitro Process Runtime. Set it on Node to change its options. Accepts `driver: 'process'`, plus optional `prefix` (default `vitehub:schedule`), `interval` (default `"1m"`), `concurrency` (default `1`), `catchUp` (default `"1h"`), and `leaseTtl` (default `"1m"`). The three durations are strings, such as `"30s"`. A bare number fails with `RUNTIME_DURATION_INVALID`. |
 
 Use `createScheduleNitroConfig()` when your Nitro integration merges config and needs Schedule's provider output in Nitro form.
 
 The Process Runtime loads the discovered registry and runs each Static Schedule Definition on its cron inside the Node.js process.
 
 - It records Schedule Runs in memory when KV is off, or under the prefix in the default KV store when KV is on. In-memory history is lost on restart. The runtime reports errors through Nitro and stops on Nitro shutdown.
-- By default it checks once per minute, with one run at a time. `intervalMs` cannot be more than one minute.
-- Each check covers the minutes since the last one that are still inside `catchUpMs`, plus the current minute.
-- After a restart, it runs due minutes that no process checked, such as during a deploy, for each schedule that already has a run. It looks back at most one hour (`installProcessScheduleRuntime({ catchUpMs })`, `0` turns it off).
+- By default it checks once per minute, with one run at a time. `interval` cannot be more than `"1m"`.
+- Each check covers the minutes since the last one that are still inside `catchUp`, plus the current minute.
+- After a restart, it runs due minutes that no process checked, such as during a deploy, for each schedule that already has a run. It looks back at most one hour (`installProcessScheduleRuntime({ catchUp })`, `"0s"` turns it off).
 - Run ids are fixed per minute, so a minute never runs twice.
 - `runtime` and `providerOutput` are separate. Setting one does not set the other.
 
@@ -105,7 +105,7 @@ export default defineConfig({
 :::
 ::
 
-`retention` defaults to 30 days or `runtime.catchUpMs`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUpMs`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
+`retention` defaults to 30 days or `runtime.catchUp`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUp`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
 
 When upgrading an existing shared KV store to retention, stop all old Schedule processes and writers first. Back up the KV store, start one new process and let it open the run history before starting other replicas. The first history access rebuilds the indexes and removes the old layout. Do not mix versions against the same KV prefix.
 
@@ -119,17 +119,17 @@ Every server checks every Schedule. While the holder keeps its lease, one server
 
 | Case | What happens |
 | --- | --- |
-| The run works for a long time | The server renews its lease every third of `leaseTtlMs`, from the time it gets the lease until the run ends. |
-| The run ends | The server writes a done marker, `<prefix>/schedule/<run id>/done`, and frees the lease. The marker lasts for `catchUpMs` plus `leaseTtlMs` plus two minutes, so catch-up on another server does not run the occurrence again. |
+| The run works for a long time | The server renews its lease every third of `leaseTtl`, from the time it gets the lease until the run ends. |
+| The run ends | The server writes a done marker, `<prefix>/schedule/<run id>/done`, and frees the lease. The marker lasts for `catchUp` plus `leaseTtl` plus two minutes, so catch-up on another server does not run the occurrence again. |
 | The done marker write fails | The server reports the error and tries to extend its claim for the same time as the marker, without releasing it. If that also fails, another server can run the occurrence after the claim expires. |
-| A server reads the done marker late | At or after `catchUpMs` plus `leaseTtlMs` plus two minutes after the scheduled minute, the marker can have expired. The server does not run the occurrence. |
-| The server loses the Database, or its event loop pauses, for two thirds of `leaseTtlMs` or longer | Its lease can expire while its `run` still runs. A renewal starts a third of `leaseTtlMs` after the previous one, so a renewal that waits for the rest of the TTL comes too late. Another server can then run the same occurrence at the same time. The runtime reports renewal failures, but cannot stop `run` or undo its effects. Choose a TTL longer than one and a half times the longest expected pause, and make external effects idempotent. |
-| The lease store fails before the run starts | The server reports the error and retries at its next scan, while the occurrence is inside `catchUpMs`. |
+| A server reads the done marker late | At or after `catchUp` plus `leaseTtl` plus two minutes after the scheduled minute, the marker can have expired. The server does not run the occurrence. |
+| The server loses the Database, or its event loop pauses, for two thirds of `leaseTtl` or longer | Its lease can expire while its `run` still runs. A renewal starts a third of `leaseTtl` after the previous one, so a renewal that waits for the rest of the TTL comes too late. Another server can then run the same occurrence at the same time. The runtime reports renewal failures, but cannot stop `run` or undo its effects. Choose a TTL longer than one and a half times the longest expected pause, and make external effects idempotent. |
+| The lease store fails before the run starts | The server reports the error and retries at its next scan, while the occurrence is inside `catchUp`. |
 | The run store fails before `run` starts | No done marker is written. The occurrence can retry after the store recovers. A one-time started Schedule stays until its `run` can start. |
-| A Static occurrence waits for a free worker | It can start while its scheduled minute is inside `catchUpMs` of the current minute. Older queued occurrences are dropped. With `catchUpMs: 0`, queued work can start only in its scheduled minute. |
+| A Static occurrence waits for a free worker | It can start while its scheduled minute is inside `catchUp` of the current minute. Older queued occurrences are dropped. With `catchUp: "0s"`, queued work can start only in its scheduled minute. |
 | `run` fails | The run follows its `retries`, as on one server. Without `retries`, the run is final and no server retries it. |
-| The server stops during the run | Its lease ends after `leaseTtlMs`. Then another server runs the occurrence, unless a done marker exists. A server that found the lease held tries again until `catchUpMs` plus `leaseTtlMs` plus one minute after the scheduled minute, also with `catchUpMs: 0`. The run gets a new attempt, and the stopped attempt is marked as failed. A `run` that started before the stop runs again, so an occurrence runs at least once, not exactly once. Make external effects idempotent. |
-| Every server restarts after a crash | At start, each server reads the Static Schedule runs inside `catchUpMs` that are still pending or running. It tries them like a held occurrence: one server runs each of them when the lease of the stopped server ends. |
+| The server stops during the run | Its lease ends after `leaseTtl`. Then another server runs the occurrence, unless a done marker exists. A server that found the lease held tries again until `catchUp` plus `leaseTtl` plus one minute after the scheduled minute, also with `catchUp: "0s"`. The run gets a new attempt, and the stopped attempt is marked as failed. A `run` that started before the stop runs again, so an occurrence runs at least once, not exactly once. Make external effects idempotent. |
+| Every server restarts after a crash | At start, each server reads the Static Schedule runs inside `catchUp` that are still pending or running. It tries them like a held occurrence: one server runs each of them when the lease of the stopped server ends. |
 | A started Schedule is due | Each occurrence takes the same lease, so one server runs it. |
 | A manual run | The server that gets the request runs it once. Each manual run has its own run id. |
 

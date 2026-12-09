@@ -61,7 +61,7 @@ function normalizeSandboxTaskOptions(options: SandboxTaskOptions): SandboxTaskCo
   if (options === false)
     return false
   if (!isPlainObject(options))
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0042({ message: '[vitehub] `sandboxTask` must be a plain object.' })
+    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0042({ message: '[vitehub] `sandbox.tasks` must be a plain object.' })
   if (options.driver === undefined && Object.hasOwn(options, 'provider')) {
     // SAFETY: An app config without types still passes the former `provider` key.
     const provider = (options as { provider?: unknown }).provider
@@ -104,7 +104,7 @@ async function resolveSandboxTaskViteContext(
   env: ConfigEnv,
   hasDefinitions: boolean,
 ): Promise<SandboxTaskViteContext> {
-  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(userConfig, 'sandboxTask')
+  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(userConfig, 'sandbox')
   const options = normalizeSandboxTaskOptions(
     typeof configOptions === 'undefined' ? integrationOptions ?? {} : configOptions,
   )
@@ -449,7 +449,7 @@ export async function prepareSandboxTaskRuntime(options: {
   const rootDir = typeof configuredProjectRoot === 'string'
     ? resolve(configuredProjectRoot)
     : resolvedRoot
-  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(options.userConfig, 'sandboxTask')
+  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(options.userConfig, 'sandbox')
   const disabled = typeof configOptions === 'undefined'
     ? options.integrationOptions === false
     : configOptions === false

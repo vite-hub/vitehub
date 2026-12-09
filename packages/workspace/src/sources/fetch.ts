@@ -162,7 +162,7 @@ function createFetchSource<TResponse = unknown, TOutput = TResponse>(options: Fe
         url: requestBaseUrl(options.url),
       }, {
         responseType,
-        signal: ctx.abortSignal,
+        signal: ctx.signal,
       })
       const transformed = options.transform
         ? await Reflect.apply(options.transform, callbackReceiver, [result.data as TResponse])
@@ -425,7 +425,7 @@ async function executeFetchSourceRequest(
     url: requestBaseUrl(options.url),
   }, {
     responseType,
-    signal: ctx.abortSignal,
+    signal: ctx.signal,
   })
   const transformed = options.transform
     ? await Reflect.apply(options.transform, callbackReceiver, [result.data])

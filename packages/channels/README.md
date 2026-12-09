@@ -123,7 +123,7 @@ The integration writes Channel registry types to `.vitehub/types/channels.d.ts` 
 
 ## Receive webhooks
 
-`webhook()` and `stripe()` are adapters for HTTP senders. They are plain data: `@vite-hub/agent` serves their webhooks on its Agent webhook route, which checks the signature, stores the delivery, drops repeats by delivery ID, and retries the target. The Vite plugin fails the build when a Channel imports `webhook()` or `stripe()` and the Agent Vite plugin is off.
+`webhook()` and `stripe()` are adapters for HTTP senders. Channels serves their webhooks at `/_vitehub/channels/<name>` and at the adapter `path`: `handleChannelWebhook(name, request)` from `@vite-hub/channels/server` checks the signature through `@vite-hub/webhooks/verify`, and `receive()` drops repeats by delivery ID and retries the target on the Queue. When the Agent Vite plugin is on, the Agent webhook route serves them instead.
 
 ```ts
 // server/channels/stripe.ts
@@ -141,6 +141,8 @@ export default defineChannel({
 `webhook()` needs `signature` and `secret`, such as `webhook({ signature: "bearer", secret: "HOOK_SECRET" })`. A string `secret` is the name of the server variable that holds the secret; a function returns the secret. The signature names follow Webhooks: `"github"`, `"stripe"`, `{ type: "hmac-sha256" }`, and `{ type: "stripe", tolerance: "5m" }`. `defineChannel()` throws `CHANNELS_C0011` when one of them is missing. Use `webhook({ secret: false })` only for a route that anyone can call.
 
 `on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `vite-hub/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `vite-hub/channels/adapters` because they need the Chat SDK. On a chat adapter, the `mention` handler answers each message that mentions the bot, or each direct message to it, without an Agent. `event.data` has the `thread` to reply to and the `text`. On `discord()`, a `mention` handler also adds the Daemon `discord-gateway/<name>`, which keeps the Discord Gateway open with `DISCORD_BOT_TOKEN`, resumes the session after a drop, and sends each mention to `useChannel(name).receive()`. With a Queue, a handler that throws runs again as a Queue retry.
+
+The webhook inbox now reports an invalid acknowledgement timeout as `CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID` instead of `AGENT_R0776`. Agent still reports `AGENT_R0776` for invalid webhook delivery options such as `debounce` or `concurrencyTtlMs`; keep existing error checks for those options.
 
 ## Receive events from server code
 

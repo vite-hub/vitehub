@@ -3,7 +3,7 @@ import { type MotionRenderProps, RollNumber } from "../components/motion.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import { createMotionList, type MotionList } from "../motion/list.ts";
 import { travel } from "../motion/helpers/travel.ts";
-import { ImagePreview } from "./image-preview.ts";
+import { useImageZoom } from "./image-gallery.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
 
 /** A picture in a comment box: the key that `remove` gives back, its file name, and its preview URL. */
@@ -21,7 +21,8 @@ const closeDelay = 250;
  *
  * A new picture comes out of `origin`, such as the text for a paste or the attach button for a pick, and the others
  * move to make room (docs/design/motion.md, "Items are added, removed, or reordered"). The fan travels each card from
- * its place in the stack to its place in the fan and back ("Something moves to a new place").
+ * its place in the stack to its place in the fan and back ("Something moves to a new place"). A click on a card opens
+ * its picture full size from the card with `useImageZoom`, and the fan stays open until the picture is back.
  */
 export const CommentImageStack = defineComponent({
   name: "CommentImageStack",
@@ -44,6 +45,9 @@ export const CommentImageStack = defineComponent({
     let focused = false;
     let refocus = false;
     let fanFrom: Map<HTMLElement, DOMRect> | undefined;
+    const thumbnails: HTMLElement[] = [];
+    const pictures = computed(() => props.images.map(({ key, name, url }) => ({ key, name, src: url })));
+    const zoom = useImageZoom(() => pictures.value, (index) => thumbnails[index]);
 
     const cardElements = () => [...(cards.value?.children ?? [])].filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute("data-key") && !child.hasAttribute("data-motion-ghost"));
     function measureBounds() {
@@ -74,7 +78,7 @@ export const CommentImageStack = defineComponent({
     const closeSoon = () => {
       clearTimeout(closer);
       closer = setTimeout(() => {
-        if (!focused && !hovered) setFanned(false);
+        if (!focused && !hovered && zoom.current.value === null) setFanned(false);
       }, closeDelay);
     };
 
@@ -109,6 +113,7 @@ export const CommentImageStack = defineComponent({
 
     return () => {
       const count = props.images.length;
+      thumbnails.length = 0;
       return h(
         "div",
         {
@@ -159,7 +164,7 @@ export const CommentImageStack = defineComponent({
           h(
             "div",
             { "data-slot": "comment-image-stack-cards", "data-scrollable": fanned.value && bounds.value.scrollable ? "true" : undefined, "data-below": bounds.value.below ? "" : undefined, ref: cards },
-            props.images.map((image, index) =>
+            pictures.value.map((image, index) =>
               h(
                 "div",
                 {
@@ -170,7 +175,22 @@ export const CommentImageStack = defineComponent({
                   style: { "--vh-stack-depth": count - 1 - index },
                 },
                 [
-                  h(ImagePreview, { alt: image.name, compact: true, src: image.url }),
+                  h(
+                    "button",
+                    {
+                      "aria-label": `Preview ${image.name}`,
+                      class: "vh-image-preview vh-image-preview--compact",
+                      onClick: () => zoom.open(index),
+                      ref: (element: unknown) => {
+                        if (element instanceof HTMLElement) thumbnails[index] = element;
+                      },
+                      title: image.name,
+                      type: "button",
+                    },
+                    zoom.isFailed(image)
+                      ? h("span", { class: "vh-image-unavailable" }, "Image unavailable")
+                      : h("img", { alt: image.name, loading: "lazy", onError: () => zoom.markFailed(image), src: image.src }),
+                  ),
                   h(ViteHubButton, {
                     "aria-label": `Remove ${image.name}`,
                     color: "neutral",
@@ -189,6 +209,7 @@ export const CommentImageStack = defineComponent({
           count > 1
             ? h(RollNumber, { value: count }, { render: ({ props: number, children }: MotionRenderProps) => h("span", { ...number, "aria-hidden": "true", "data-slot": "comment-image-stack-count" }, [children]) })
             : null,
+          zoom.dialog(),
         ],
       );
     };

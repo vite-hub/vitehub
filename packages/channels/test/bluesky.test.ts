@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { bluesky as blueskyProvider } from "../../connections/src/bluesky.ts"
 import { defineConnection } from "../../connections/src/definition.ts"
 import { createDatabaseConnectionStore } from "../../connections/src/store.ts"
-import { getConnectionsRuntime, setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { getConnectionsRuntime, setConnectionsRuntimeConfig } from "../../connections/src/runtime/state.ts"
 import { bluesky } from "../src/adapters.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
 
@@ -19,13 +19,13 @@ let pds: ReturnType<typeof fakePds>
 beforeEach(async () => {
   pds = fakePds()
   const store = createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: createClient({ url: ":memory:" }) }), encryptionKeys: [new Uint8Array(32).fill(3)] })
-  setConnectionsRuntime({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
+  setConnectionsRuntimeConfig({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
   await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
   pds.hits.length = 0
 })
 
 afterEach(() => {
-  setConnectionsRuntime(undefined)
+  setConnectionsRuntimeConfig(undefined)
 })
 
 function created(): Array<{ collection: string, record: unknown, repo: string }> {

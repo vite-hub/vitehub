@@ -1136,6 +1136,9 @@ importers:
       '@vite-hub/web-container':
         specifier: workspace:*
         version: link:../web-container
+      '@vite-hub/webhooks':
+        specifier: workspace:*
+        version: link:../webhooks
       '@vite-hub/workspace':
         specifier: workspace:*
         version: link:../workspace
@@ -1653,6 +1656,9 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@vite-hub/webhooks':
+        specifier: workspace:*
+        version: link:../webhooks
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -2305,6 +2311,9 @@ importers:
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+      postgres:
+        specifier: catalog:database
+        version: 3.4.9
       publint:
         specifier: catalog:tooling
         version: 0.3.25
@@ -2880,6 +2889,9 @@ importers:
       nitro:
         specifier: catalog:unjs
         version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
+      postgres:
+        specifier: catalog:database
+        version: 3.4.9
       publint:
         specifier: catalog:tooling
         version: 0.3.25
@@ -3869,6 +3881,9 @@ importers:
       standard-context:
         specifier: catalog:runtime
         version: 0.0.4
+      undici:
+        specifier: 8.13.1
+        version: 8.13.1
       valibot:
         specifier: catalog:runtime
         version: 1.5.0(typescript@6.0.3)

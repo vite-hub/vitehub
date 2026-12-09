@@ -213,8 +213,8 @@ const codes = {
     fix: ({ missing }: { missing: string }): string => {
       if (missing === "key") return "Add `VITEHUB_CONNECTIONS_KEY=<key>` to `.env` (create the key with `openssl rand -base64 32`) and restart the server. On a host, set it as a secret."
       if (missing === "invalid-key") return "Correct the invalid entry in the configured variable. Each key must encode 32 bytes as base64 or hex. Keep the keys that decrypt stored tokens, then restart the server."
-      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntime({ definitions, store })` with a custom store."
-      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntime({ definitions, store })` with a store that supports the operation."
+      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntimeConfig({ definitions, store })` with a custom store."
+      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntimeConfig({ definitions, store })` with a store that supports the operation."
     },
   },
   CONNECTIONS_NOT_FOUND: {
@@ -314,6 +314,10 @@ const codes = {
   CONNECTIONS_CLI_CREDENTIAL_FILE_INVALID: {
     why: ({ problem }: { problem: string }): string => problem,
     fix: "Pass `--file` a ChatGPT credential file that `vitehub connections export` wrote, of at most 60 KiB, that only your user can read (`chmod 600`).",
+  },
+  CONNECTIONS_CLI_MANAGEMENT_OFF: {
+    why: ({ origin }: { origin: string }): string => `${origin} does not serve the Connections management route. A production build mounts it only when the ViteHub config sets \`connections.management\`.`,
+    fix: "Set `connections: { management: { actor: './server/connections-actor.ts' } }` in the ViteHub config, then build and deploy again. Use a session-based actor such as the signed-in admin example at https://vitehub.dev/docs/connections/server-api#management-routes. Pass an authorized manager's session cookie with `--cookie` or `VITEHUB_CONNECTIONS_COOKIE`.",
   },
   CONNECTIONS_CLI_REQUEST_FAILED: {
     why: ({ problem }: { problem: string }): string => problem,
