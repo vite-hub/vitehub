@@ -469,6 +469,7 @@ function updateChild(name: string, value: unknown): void {
       :id="inputId"
       v-model="enumValue"
       class="w-full max-w-64"
+      content-class="console-schema-enum-options"
       variant="ghost"
       :items="enumItems"
       :invalid="Boolean(error)"

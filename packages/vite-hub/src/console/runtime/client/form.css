@@ -235,6 +235,10 @@
     @apply truncate;
   }
 
+  .console-schema-enum-options [data-console="select-item-label"] {
+    @apply whitespace-normal wrap-anywhere;
+  }
+
   [data-console="select-item-description"] {
     @apply truncate text-muted;
   }

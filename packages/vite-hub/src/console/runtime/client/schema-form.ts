@@ -51,6 +51,8 @@ export interface ConsoleSchemaField {
   name: string
   required: boolean
   schema: Record<string, unknown>
+  /** A field with a narrow one-line control, such as a date, a number, a short string or an enum select, that can share a row with the next short field. A segmented enum needs the full row. */
+  short?: boolean
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -148,6 +150,8 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   return "json"
 }
 
+const shortKinds = new Set<ConsoleSchemaFieldKind>(["boolean", "color", "date", "date-time", "enum", "integer", "number", "string"])
+
 function describeField(name: string, value: unknown, required: boolean, label?: string): ConsoleSchemaField {
   const property = nonNullSchema(record(value) ?? {})
   const kind = fieldKind(property)
@@ -173,6 +177,7 @@ function describeField(name: string, value: unknown, required: boolean, label?: 
     if (src && text("alt")) field.image = { alt: "alt", src: src.name }
   }
   if (kind === "list") field.item = describeField(name, property.items, true, "Item")
+  if (shortKinds.has(kind) && (kind !== "enum" || consoleEnumControl(field) === "select")) field.short = true
   return field
 }
 
@@ -181,6 +186,17 @@ export function describeConsoleSchemaFields(schema: Record<string, unknown>): Co
   const properties = record(schema.properties) ?? {}
   const required = new Set(Array.isArray(schema.required) ? schema.required.filter(name => String(name) === name) : [])
   return Object.entries(properties).map(([name, value]) => describeField(name, value, required.has(name)))
+}
+
+/** The names of the fields that share a row: each two short fields that follow each other, in field order. Other fields take the full row. */
+export function consolePairedFields(fields: readonly ConsoleSchemaField[]): Set<string> {
+  const paired = new Set<string>()
+  for (let index = 0; index < fields.length - 1; index++) {
+    if (!fields[index]!.short || !fields[index + 1]!.short) continue
+    paired.add(fields[index]!.name).add(fields[index + 1]!.name)
+    index++
+  }
+  return paired
 }
 
 /** The value of a new list item: the defaults of an object, or an empty value of the item's kind. */
