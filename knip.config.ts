@@ -118,6 +118,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreDependencies: ["unstorage"],
   },
   auth: { ignoreDependencies: ["@types/node"] },
+  browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [
       "test/real-world/run.mjs",
