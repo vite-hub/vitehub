@@ -44,8 +44,8 @@ function fakeClient(engine?: CDPClient["engine"], navigate: Navigate = async () 
   }
   return {
     client,
-    emit(method: string, params: unknown, sessionId = "page-session") {
-      for (const listener of listeners.get(method) ?? []) listener(params, sessionId)
+    emit(method: string, params: unknown, sessionId: string | null = "page-session") {
+      for (const listener of listeners.get(method) ?? []) listener(params, sessionId ?? undefined)
     },
     sent(method: string) {
       return send.mock.calls.filter(([name]) => name === method).map(([, params, sessionId]) => ({ params, sessionId }))
@@ -78,7 +78,10 @@ describe("network: \"public\" on a CDP page", () => {
     const fake = fakeClient()
     await attachCDPPage(fake.client, { network: "public" })
     expect(fake.sent("Fetch.enable")).toEqual([{ params: { patterns: [{ urlPattern: "*" }] }, sessionId: "page-session" }])
-    expect(fake.sent("Target.setAutoAttach")).toEqual([{ params: { autoAttach: true, flatten: true, waitForDebuggerOnStart: true }, sessionId: "page-session" }])
+    expect(fake.sent("Target.setAutoAttach")).toEqual([
+      { params: { autoAttach: true, flatten: true, waitForDebuggerOnStart: true }, sessionId: "page-session" },
+      { params: { autoAttach: true, filter: [{ type: "page" }], flatten: true, waitForDebuggerOnStart: true }, sessionId: undefined },
+    ])
 
     fake.emit("Target.attachedToTarget", { sessionId: "frame-session" })
     await vi.waitFor(() => expect(fake.sent("Runtime.runIfWaitingForDebugger")).toEqual([{ params: {}, sessionId: "frame-session" }]))
@@ -90,6 +93,29 @@ describe("network: \"public\" on a CDP page", () => {
       expect(fake.sent("Fetch.failRequest")).toEqual([{ params: { errorReason: "BlockedByClient", requestId: "private" }, sessionId: "frame-session" }])
       expect(fake.sent("Fetch.continueRequest")).toEqual([{ params: { requestId: "public" }, sessionId: "page-session" }])
     })
+  })
+
+  it("checks a window that the page opens before it runs, and leaves other pages alone", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { network: "public" })
+    fake.emit("Target.attachedToTarget", { sessionId: "popup-session", targetInfo: { openerId: "page", targetId: "popup", type: "page" } }, null)
+    fake.emit("Target.attachedToTarget", { sessionId: "other-session", targetInfo: { targetId: "other", type: "page" } }, null)
+    await vi.waitFor(() => expect(fake.sent("Runtime.runIfWaitingForDebugger")).toEqual([{ params: {}, sessionId: "popup-session" }]))
+    expect(fake.sent("Fetch.enable").map(call => call.sessionId)).toEqual(["page-session", "popup-session"])
+    expect(fake.sent("Target.detachFromTarget")).toEqual([{ params: { sessionId: "other-session" }, sessionId: undefined }])
+
+    fake.emit("Fetch.requestPaused", { requestId: "popup", request: { url: "http://10.0.0.5/" } }, "popup-session")
+    await vi.waitFor(() => expect(fake.sent("Fetch.failRequest")).toEqual([{ params: { errorReason: "BlockedByClient", requestId: "popup" }, sessionId: "popup-session" }]))
+  })
+
+  it("never resumes a service worker and fails each of its requests", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { network: "public" })
+    fake.emit("Target.attachedToTarget", { sessionId: "worker-session", targetInfo: { type: "service_worker" } })
+    await vi.waitFor(() => expect(fake.sent("Fetch.enable").map(call => call.sessionId)).toEqual(["page-session", "worker-session"]))
+    fake.emit("Fetch.requestPaused", { requestId: "script", request: { url: "https://1.1.1.1/worker.js" } }, "worker-session")
+    await vi.waitFor(() => expect(fake.sent("Fetch.failRequest")).toEqual([{ params: { errorReason: "BlockedByClient", requestId: "script" }, sessionId: "worker-session" }]))
+    expect(fake.sent("Runtime.runIfWaitingForDebugger")).toEqual([])
   })
 
   it("ignores requests of sessions that it does not guard", async () => {
