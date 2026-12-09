@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
-import { github } from "../src/channels.ts"
+import { github } from "./support/forge-channels.ts"
 import { forgeConnection, forgeGitEnvironment, readForgeAccess } from "../src/internal/forge-access.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"

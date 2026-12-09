@@ -223,6 +223,7 @@ If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTE
 | Option | Type | Description |
 | --- | --- | --- |
 | `delay` | `Duration \| Date` | Time before delivery, such as `'30s'`, `'5m'`, or `'1 day'`, or the `Date` to deliver at. A `Date` in the past sends at once. A number fails with `RUNTIME_DURATION_INVALID`. Cloudflare and Vercel round up to whole seconds. `capabilities.delay.max` is the longest delay of the driver. |
+| `dedupeFor` | `Duration` | How long the `idempotencyKey` of this send holds, such as `'24h'`. It needs `idempotencyKey`, or the send returns `QUEUE_DEDUPE_NEEDS_KEY`. See [Hold a key for a window](#hold-a-key-for-a-window). Not in `sendBatch()`.
 
 ### Cloudflare options
 
@@ -258,7 +259,7 @@ export async function enqueueWelcome(email: string) {
 
 The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `useQueue(name).send()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
 
-Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'queued'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
+Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'queued'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance, or for `dedupeFor`. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
 
 ### Postgres options
 
@@ -292,6 +293,44 @@ If the transaction rolls back, the job is gone too. After the commit, a worker r
 Await the send inside `db.transaction()` on a ViteHub Postgres Database. Both postgres.js and node-postgres work. The transaction must reach the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. An ended transaction or a transaction that does not reach the jobs table returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. The delay starts at the send, not at the start of the transaction.
 
 Cloudflare, Vercel, the local driver (including `vite dev`), and the Queue test client return `QUEUE_OPERATION_UNSUPPORTED`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every provider. `useQueue(name).defer()` sends after the response, when the transaction has ended.
+
+## Hold a key for a window
+
+`idempotencyKey` on its own holds the key only for as long as the driver does by default. Add `dedupeFor` to choose the window, so one job runs for a key even after it has finished:
+
+```ts [server/queues/capture.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ host: string }>({
+  run: async ({ payload }) => {
+    console.log(`Capturing ${payload.host}`)
+  },
+})
+```
+
+```ts [server/utils/capture.ts]
+import { useQueue } from 'vite-hub/queue'
+
+export async function enqueueCapture(host: string) {
+  const [error, result] = await useQueue('capture').send({ host }, {
+    idempotencyKey: `capture:${host}`,
+    dedupeFor: '24h',
+  })
+  if (error) throw error
+  return result
+}
+```
+
+A repeat send in the window adds no job. Local and Postgres return the accepted job's message ID. Cloudflare returns `status: 'queued'` without a message ID on a repeat. After the window, the driver uses its usual rules for `idempotencyKey`. If `idempotencyKey` is missing or empty, `dedupeFor` returns [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key). Netlify rejects it with `QUEUE_OPERATION_UNSUPPORTED`.
+
+| Driver | How the window works |
+| --- | --- |
+| Local | ViteHub saves the key in `.vitehub/data/queue` for the window. It holds after the job has run, and after a restart. Without `dedupeFor`, the key holds only while the job is pending or running. |
+| Postgres | ViteHub saves the key in the `vitehub_queue_jobs_dedupe` table for the window. It holds after the job has run, and across servers. Without `dedupeFor`, the key holds only while the job is pending or running. |
+| Cloudflare | ViteHub saves the key in the Default Database for the window. The default is 24 hours. A key from a failed send is free. |
+| Vercel | Vercel holds the key for the `retention` of the job, up to 24 hours. When you set `dedupeFor` and omit `retention`, ViteHub requests 24 hours. A `dedupeFor` longer than the provider's window returns [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long). A shorter one does not shorten the provider's window. |
+
+Use the `postgres` driver, or Cloudflare with a Default Database, for a window longer than 24 hours on a production host.
 
 ## Runtime helpers
 
@@ -399,7 +438,7 @@ The [hosts page](/docs/queue/hosts#capabilities) lists every flag for every driv
 | --- | --- | --- | --- | --- | --- |
 | `contentType` | `contentType` | Yes | No | No | No |
 | `delay.max` | `delay` | `'24h'` | `'7d'` | `false`, no limit | `false`, no limit |
-| `idempotency` | `idempotencyKey` | No | Yes | Yes | Yes |
+| `idempotency` | `idempotencyKey`, `dedupeFor` | Yes, with a Default Database | Yes | Yes | Yes |
 | `region` | `region` | No | Yes | No | No |
 | `retention` | `retention` | No | Yes | No | No |
 | `transaction` | `transaction` | No | No | Yes | No |

@@ -48,12 +48,14 @@ class ManagedBrowserPageSession<TConnection> implements BrowserPageSession {
     private readonly providerSession: BrowserSession<TConnection>,
     private readonly control: BrowserControl<CDPClient>,
     page: BrowserPage,
+    private readonly checksRequests: boolean,
   ) {
     this.id = providerSession.id
     this.page = page
   }
 
   inspect() {
+    if (this.checksRequests) return { ...this.providerSession.inspect(), networkEnforcement: "requests" as const }
     return this.providerSession.inspect()
   }
 
@@ -119,10 +121,17 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
+    const { network: requestedNetwork, ...sessionOptions } = options ?? {}
     const viewport = options?.viewport ?? this.pageOptions.viewport
-    const require = this.pageOptions.network === "public" ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
-    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options, ...(require ? { require } : {}) }
-    const [openError, providerSession] = await (await this.options.client()).open(openOptions)
+    const network = this.pageOptions.network === "public" || requestedNetwork === "public" ? "public" : undefined
+    const require = network ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
+    const client = await this.options.client()
+    const checksConnections = network === "public" && client.capabilities.publicNetwork.includes("connections")
+    const checksRequests = network === "public" && !checksConnections && client.capabilities.publicNetwork.includes("requests")
+    if (network && !checksConnections && !checksRequests) throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork")
+    const driverNetwork = checksConnections ? network : network ? undefined : requestedNetwork
+    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...sessionOptions, ...(driverNetwork ? { network: driverNetwork } : {}), ...(require ? { require } : {}) }
+    const [openError, providerSession] = await client.open(openOptions)
     if (openError) throw openError
     let control: BrowserControl<CDPClient> | undefined
     try {
@@ -134,9 +143,9 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
       )
       if (attachError) throw attachError
       control = attached
-      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(viewport ? { viewport } : {}) })
+      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(network ? { network } : {}), ...(viewport ? { viewport } : {}) })
       this.throwIfEnded()
-      const session = new ManagedBrowserPageSession(providerSession, control, page)
+      const session = new ManagedBrowserPageSession(providerSession, control, page, checksRequests)
       this.sessions.push(session)
       return session
     }
