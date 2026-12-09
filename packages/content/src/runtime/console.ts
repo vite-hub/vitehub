@@ -44,7 +44,7 @@ import { contentErrorDiagnostics } from "../error-diagnostics.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
-import { revisionRenames } from "../renames.ts"
+import { revisionDocuments } from "../renames.ts"
 
 type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
@@ -760,8 +760,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
             if (revision.message) entry.message = revision.message
             const by = revisionAuthor(revision.metadata)
             if (by) entry.author = by
-            const [renamedFrom] = revisionRenames(revision, collection.name).values()
-            if (renamedFrom !== undefined) entry.renamedFrom = renamedFrom
+            const renamedFrom = revisionDocuments(revision).find(document => document.collection === collection.name && typeof document.renamedFrom === "string")?.renamedFrom
+            if (typeof renamedFrom === "string") entry.renamedFrom = renamedFrom
             return entry
           })
           .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
