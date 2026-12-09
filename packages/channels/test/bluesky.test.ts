@@ -12,7 +12,7 @@ import { createChannel, defineChannel } from "../src/index.ts"
 
 import { CREATED_AT, DID, HANDLE, OWNER, PASSWORD, STRANGER, fakePds, postCid } from "./conformance/fake-pds.ts"
 
-import type { ChannelHandler } from "../src/index.ts"
+import type { ChannelHandler, ChannelStore } from "../src/index.ts"
 
 let pds: ReturnType<typeof fakePds>
 
@@ -32,8 +32,8 @@ function created(): Array<{ collection: string, record: unknown, repo: string }>
   return pds.hits.filter(hit => hit.path === "com.atproto.repo.createRecord").map(hit => JSON.parse(hit.body.toString()))
 }
 
-function channel(options: { maxReplay?: "30m", replyTo?: { dids: string[] } } = {}, on: Record<string, ChannelHandler> = {}) {
-  return createChannel("bluesky", defineChannel({ adapter: bluesky({ connection: "bluesky", ...options }), on }))
+function channel(options: { maxReplay?: "30m", replyTo?: { dids: string[] } } = {}, on: Record<string, ChannelHandler> = {}, store?: ChannelStore) {
+  return createChannel("bluesky", defineChannel({ adapter: bluesky({ connection: "bluesky", ...options }), on }), store ? { store } : undefined)
 }
 
 const png = (size: number, fill = 7) => new Blob([new Uint8Array(size).fill(fill)], { type: "image/png" })
@@ -284,17 +284,42 @@ describe("pull()", () => {
 
     const [error, first] = await mentions.pull()
     expect(error).toBeUndefined()
-    expect(first).toEqual({ channel: "bluesky", cursor: "2026-12-06T10:10:00.000Z", results: [] })
+    expect(first).toEqual({ channel: "bluesky", cursor: expect.any(String), results: [] })
     expect(listed()).toHaveLength(0)
 
     vi.setSystemTime(new Date("2026-12-06T10:12:00.000Z"))
     pds.state.notifications.unshift(item("3knew", "2026-12-06T10:11:00.000Z"))
-    const [, second] = await mentions.pull()
+    const [secondError, second] = await mentions.pull()
+    expect(secondError).toBeUndefined()
     expect(seen).toEqual(["3knew"])
-    expect(second?.cursor).toBe("2026-12-06T10:11:00.000Z")
+    expect(second?.cursor).not.toBe(first?.cursor)
 
     const [, third] = await mentions.pull()
     expect(third?.results.map(result => result.status)).toEqual(["duplicate"])
+  })
+
+  it("keeps the startup floor across restarts without missing late mentions after startup", async () => {
+    const values = new Map<string, string>()
+    const store: ChannelStore = {
+      withIdempotency: async (_key, fn) => [undefined, await fn()],
+      cursors: { get: async key => values.get(key), set: async (key, value) => void values.set(key, value) },
+    }
+    const seen: string[] = []
+    const restart = () => channel({}, { mention: event => void seen.push(event.id.split("/").at(-1) ?? "") }, store)
+    pds.state.notifications = [item("3kbefore", "2026-12-06T10:09:00.000Z")]
+    expect((await restart().pull())[0]).toBeUndefined()
+    expect(listed()).toHaveLength(0)
+
+    vi.setSystemTime(new Date("2026-12-06T10:12:00.000Z"))
+    pds.state.notifications.unshift(item("3knew", "2026-12-06T10:11:00.000Z"))
+    expect((await restart().pull())[0]).toBeUndefined()
+    expect(seen).toEqual(["3knew"])
+
+    vi.setSystemTime(new Date("2026-12-06T10:13:00.000Z"))
+    pds.state.notifications.splice(1, 0, item("3klate", "2026-12-06T10:10:30.000Z"))
+    seen.length = 0
+    expect((await restart().pull())[0]).toBeUndefined()
+    expect(seen).toEqual(["3klate", "3knew"])
   })
 
   it("reads at most maxReplay back after a long stop", async () => {

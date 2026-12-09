@@ -210,7 +210,7 @@ function mentionsDid(record: unknown, did: string): boolean {
  * `send()` takes text or `{ text, card, images, labels, reply }`. `receive()` reads a Jetstream or Firehose post event,
  * or an item of `listNotifications`, into a `mention` event with the post URI as its ID. `pull()` reads the mention
  * notifications with a five-minute overlap at the cursor, for a Schedule. The Channel keeps the cursor. The first pull
- * starts at now, and no pull reads further back than `maxReplay`.
+ * starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay`.
  *
  * @example
  * export default defineChannel({
@@ -328,10 +328,14 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
 
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
       const now = Date.now()
-      if (cursor === undefined) return { events: [], cursor: new Date(now).toISOString() }
-      const checkpoint = Date.parse(cursor)
-      if (Number.isNaN(checkpoint)) throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
-      const since = Math.max(checkpoint - pullOverlapMs, now - maxReplayMs)
+      if (cursor === undefined) return { events: [], cursor: `bluesky:${now}:${now}` }
+      const managed = /^bluesky:(-?\d+):(-?\d+)$/.exec(cursor)
+      const startedAt = managed ? Number(managed[1]) : undefined
+      const checkpoint = managed ? Number(managed[2]) : Date.parse(cursor)
+      if (!Number.isSafeInteger(checkpoint) || (startedAt !== undefined && (!Number.isSafeInteger(startedAt) || startedAt > checkpoint))) {
+        throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
+      }
+      const since = Math.max(checkpoint - pullOverlapMs, now - maxReplayMs, startedAt ?? -Infinity)
       const { bsky } = await client()
       const events: BlueskyNotificationInput[] = []
       let newest = checkpoint
@@ -346,7 +350,7 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
           events.push(item)
           if (time > newest) {
             newest = time
-            nextCursor = item.indexedAt
+            nextCursor = startedAt === undefined ? item.indexedAt : `bluesky:${startedAt}:${time}`
           }
         }
         page = listed.cursor
