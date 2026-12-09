@@ -20,6 +20,7 @@ export async function readBody(response: Response, { maxBytes, as = "text", trun
   if (!Number.isFinite(maxBytes) || maxBytes < 0) {
     throw runtimeErrorDiagnostics.RUNTIME_BODY_LIMIT_INVALID({ limit: String(maxBytes) })
   }
+  const byteLimit = truncate ? Math.floor(maxBytes) : maxBytes
   const tooLarge = () => runtimeErrorDiagnostics.RUNTIME_BODY_TOO_LARGE({ limit: String(maxBytes) })
   const { body, headers } = response
   if (!body) return as === "bytes" ? new Uint8Array(0) : ""
@@ -34,7 +35,7 @@ export async function readBody(response: Response, { maxBytes, as = "text", trun
   const reader = body.getReader()
   try {
     for (;;) {
-      if (truncate && size === maxBytes) {
+      if (truncate && size === byteLimit) {
         cut = true
         void reader.cancel().catch(() => undefined)
         break
@@ -42,12 +43,12 @@ export async function readBody(response: Response, { maxBytes, as = "text", trun
       const chunk = await reader.read()
       if (chunk.done) break
       let value = chunk.value
-      if (size + value.byteLength > maxBytes) {
+      if (size + value.byteLength > byteLimit) {
         if (!truncate) {
           void reader.cancel().catch(() => undefined)
           throw tooLarge()
         }
-        value = value.subarray(0, maxBytes - size)
+        value = value.subarray(0, byteLimit - size)
       }
       chunks.push(value)
       size += value.byteLength

@@ -169,7 +169,7 @@ const head = await readBody(await fetch('https://example.com/'), { maxBytes: 16 
 - `maxBytes` must be a finite, non-negative number. An invalid limit throws `RUNTIME_BODY_LIMIT_INVALID`.
 - For a response with an unencoded body, it checks `Content-Length` first. It also counts the bytes from the stream and stops at the first chunk over the limit. For an encoded response, it uses only the stream size, because `Content-Length` can describe the encoded size instead.
 - A body over `maxBytes` throws [`RUNTIME_BODY_TOO_LARGE`](/docs/runtime/diagnostics/runtime_body_too_large).
-- `truncate: true` returns the first `maxBytes` bytes instead of throwing, and cancels the rest of the stream. It ignores `Content-Length`. As text, it drops a UTF-8 character that the limit cuts, so the text can be up to 3 bytes shorter than `maxBytes`. As bytes, it returns exactly the first `maxBytes` bytes.
+- `truncate: true` keeps up to `Math.floor(maxBytes)` bytes instead of throwing, then cancels the rest of the stream. It ignores `Content-Length`. In text mode, it drops any incomplete UTF-8 character at the cutoff (up to 3 bytes). In bytes mode, it returns the prefix unchanged.
 
 ## Node process lifecycle
 

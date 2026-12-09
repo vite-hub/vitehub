@@ -132,6 +132,20 @@ describe("readBody", () => {
       expect(pulled).toBe(2)
     })
 
+    it.each([0.5, 1.5])("stops at the whole-byte budget for maxBytes %s", async (maxBytes) => {
+      let pulled = 0
+      let cancelled = false
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (++pulled > Math.floor(maxBytes)) throw new Error("Unexpected pull past the whole-byte budget")
+          controller.enqueue(bytes(2))
+        },
+        cancel() { cancelled = true },
+      }, { highWaterMark: 0 })
+      expect(await readBody(new Response(body), { maxBytes, as: "bytes", truncate: true })).toEqual(bytes(Math.floor(maxBytes)))
+      expect(cancelled).toBe(true)
+    })
+
     it("returns a body under the limit unchanged", async () => {
       expect(await readBody(new Response("héllo"), { maxBytes: 100, truncate: true })).toBe("héllo")
       expect(await readBody(new Response(null), { maxBytes: 0, truncate: true })).toBe("")
@@ -144,10 +158,10 @@ describe("readBody", () => {
       expect(read).toBe(false)
     })
 
-    it.each([1, 2, 3])("does not split a UTF-8 character cut after %s bytes", async (cutAt) => {
+    it.each([3, 3.5, 4, 5])("does not split a UTF-8 character with maxBytes %s", async (maxBytes) => {
       const text = "ab€"
       const response = new Response(text)
-      expect(await readBody(response, { maxBytes: 2 + cutAt, truncate: true })).toBe(cutAt === 3 ? text : "ab")
+      expect(await readBody(response, { maxBytes, truncate: true })).toBe(maxBytes === 5 ? text : "ab")
     })
 
     it("keeps raw bytes when a limit cuts a UTF-8 character", async () => {
