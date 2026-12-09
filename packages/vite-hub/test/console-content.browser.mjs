@@ -671,3 +671,31 @@ test("The rename hint and the delete dialog name the documents that link here", 
     await browser.close();
   }
 });
+
+async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280 }) {
+  const schema = collections[0].schema;
+  const restore = { properties: schema.properties, required: schema.required };
+  schema.properties = { ...schema.properties, ...properties };
+  schema.required = [...schema.required, ...required];
+  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  const controls = await fixture(page);
+  Object.assign(controls.documents[0].data, data);
+  await page.goto(`${origin}/_vitehub/content/en/weather`);
+  await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+  Object.assign(schema, restore);
+  return { controls, page };
+}
+
+test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { page } = await openSchemaFields(browser, {
+      properties: { seoTitle: { type: "string" }, ogImage: { type: "string" }, canonicalUrl: { type: "string", title: "Canonical address" } },
+      data: { seoTitle: "July in Thailand", ogImage: "/og/weather.png", canonicalUrl: "https://example.com/weather" },
+    });
+    const labels = await page.locator("label[for^='field-']").allInnerTexts();
+    for (const label of ["SEO title", "OG image", "Canonical address"]) assert.ok(labels.includes(label), `${label} in ${labels.join(", ")}`);
+  } finally {
+    await browser.close();
+  }
+});

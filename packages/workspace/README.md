@@ -396,7 +396,7 @@ import { defineWorkspace } from "@vite-hub/workspace"
 
 const docs = glob({ cwd: "docs", include: "**/*.md" })
 const reader = useSource(docs)
-await reader.read("intro.md")
+const [error, intro] = await reader.read("intro.md")
 
 export default defineWorkspace({
   sources: {

@@ -107,6 +107,7 @@ export async function runImport(options: ContentImportOptions, context: ContentC
       const rendered = renderDocumentFile(orderFrontmatter(normalized.data, fieldOrder), parsed.body, format)
       if (shown.result.text === text || shown.result.text === rendered) {
         entry.outcome = "unchanged"
+        if (shown.result.issues?.length) entry.issues = shown.result.issues
         continue
       }
       entry.outcome = "changed"
