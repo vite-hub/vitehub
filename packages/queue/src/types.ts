@@ -630,10 +630,13 @@ type QueuePayloadMap = {
 }
 
 /**
- * The payload of a Queue. A union of names gives the union of their payloads, and a generic `TName` stays an indexed
- * type, so `useQueue(topic).send(messages[topic])` needs no cast.
+ * Looks up the payload of a Queue, including for a generic name. A union of names gives the union of their payloads.
  */
 export type QueuePayload<TName extends QueueName> = QueuePayloadMap[TName]
+
+export type NamedQueueHandle<TName extends QueueName> = TName extends QueueName
+  ? QueueHandle<QueuePayload<TName>> & { readonly name: TName }
+  : never
 
 export interface QueueDefinitionRegistry {
   [name: string]: () => Promise<{ default?: QueueDefinition } | QueueDefinition>

@@ -5,7 +5,7 @@ import type { Plugin } from "vite"
 import { useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult } from "../src/index.ts"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueuePayload, QueueSendBatchResult, QueueSendResult } from "../src/index.ts"
 import type { CloudflareQueueClient, CloudflareQueueErrorCode } from "../src/cloudflare.ts"
 import type { VercelQueueClient, VercelQueueErrorCode } from "../src/vercel.ts"
 import type { LocalQueueDriverOptions, ResolvedLocalQueueOptions } from "../src/types.ts"
@@ -122,11 +122,18 @@ interface TopicMessages {
   audit: { payload: string, region: string, id: string }
 }
 
-it("types useQueue() of a generic topic without a cast", async () => {
-  async function publish<TTopic extends keyof TopicMessages>(topic: TTopic, message: TopicMessages[TTopic]) {
-    return await useQueue(topic).send(message)
+it("looks up generic and union payloads without widening dispatch", () => {
+  function getPayload<TTopic extends keyof TopicMessages>(topic: TTopic, messages: TopicMessages): QueuePayload<TTopic> {
+    return messages[topic]
   }
-  await publish("welcome", { email: "ada@example.test" })
+  expectTypeOf(getPayload<"welcome">).returns.toEqualTypeOf<TopicMessages["welcome"]>()
+  expectTypeOf<QueuePayload<keyof TopicMessages>>().toEqualTypeOf<TopicMessages[keyof TopicMessages]>()
+
+  function publish<TTopic extends keyof TopicMessages>(topic: TTopic, payload: QueuePayload<TTopic>) {
+    // @ts-expect-error A generic topic could be a union and the payload could fit only one member.
+    return useQueue(topic).send(payload)
+  }
+  expectTypeOf(publish<"welcome">).parameter(1).toEqualTypeOf<TopicMessages["welcome"]>()
 })
 
 it("checks dispatch against the selected Queue Definition", async () => {
@@ -166,13 +173,39 @@ it("checks dispatch against the selected Queue Definition", async () => {
     // @ts-expect-error Batch payloads also belong to the named definition.
     await client.sendBatch([{ body: { count: 1 } }])
   }
-  const selected: "welcome" | "audit" = Math.random() > 0.5 ? "welcome" : "audit"
-  expectTypeOf(useQueue(selected).send).parameter(0).toEqualTypeOf<{ email: string } | { payload: string, region: string, id: string }>()
-  // @ts-expect-error A payload that fits no queue of the union is refused.
-  await useQueue(selected).send({ count: 1 })
   // @ts-expect-error Missing definition name.
   useQueue("missing")
   const name: string = "external-name"
   // @ts-expect-error A name from outside input must be checked against the registry first.
   useQueue(name)
+})
+
+it("checks dispatch against all possible queues until the handle name is narrowed", async () => {
+  const selected: "welcome" | "audit" = Math.random() > 0.5 ? "welcome" : "audit"
+  const queue = useQueue(selected)
+  const welcomePayload = { email: "ada@example.test" }
+  const auditPayload = { payload: "event", region: "business", id: "row-1" }
+  // @ts-expect-error A union name cannot accept input for only one queue.
+  await queue.send(welcomePayload)
+  // @ts-expect-error Deferred sends must fit every possible queue too.
+  queue.defer(auditPayload)
+  // @ts-expect-error A batch goes to one queue, not both.
+  await queue.sendBatch([{ payload: welcomePayload }, { payload: auditPayload }])
+
+  const commonPayload = { ...welcomePayload, ...auditPayload }
+  await queue.send(commonPayload)
+  queue.defer(commonPayload)
+  await queue.sendBatch([{ payload: commonPayload }])
+
+  if (queue.name === "welcome") {
+    await queue.send(welcomePayload)
+    queue.defer(welcomePayload)
+    await queue.sendBatch([{ payload: welcomePayload }])
+    // @ts-expect-error A narrowed handle still rejects the other queue's payload.
+    await queue.send(auditPayload)
+  } else {
+    await queue.send(auditPayload)
+    queue.defer(auditPayload)
+    await queue.sendBatch([{ payload: auditPayload }])
+  }
 })
