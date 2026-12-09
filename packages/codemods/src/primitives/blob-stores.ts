@@ -6,7 +6,7 @@ import { durationText, renames } from "@vite-hub/internal/renames"
 import type { NumberDuration, RenamedOption } from "@vite-hub/internal/renames"
 import MagicString from "magic-string"
 
-import { findOption, importedFunction, propertyKey } from "./syntax.ts"
+import { findOption, importedFunction, importedNamedFunction, propertyKey } from "./syntax.ts"
 import type { Planned } from "./syntax.ts"
 
 function wildcardRows(): { renamed: RenamedOption[], durations: NumberDuration[] } {
@@ -16,11 +16,11 @@ function wildcardRows(): { renamed: RenamedOption[], durations: NumberDuration[]
   }
 }
 
-function propertiesAt(node: Node | undefined, path: string): Node[] {
+function propertiesAt(node: Node | undefined, path: string): { property: Node, owner: Node }[] {
   const [head = "", ...rest] = path.split(".")
   if (node?.type !== "ObjectExpression") return []
   const matches = node.properties.filter(entry => entry.type === "ObjectProperty" && (head === "*" || propertyKey(entry) === head))
-  if (!rest.length) return matches
+  if (!rest.length) return matches.map(property => ({ property, owner: node }))
   return matches.flatMap(entry => entry.type === "ObjectProperty" ? propertiesAt(entry.value, rest.join(".")) : [])
 }
 
@@ -32,7 +32,8 @@ function blobOptionObjects(path: NodePath, node: Node): Node[] {
     const blob = findOption(argument, "blob")
     return blob?.type === "ObjectProperty" ? [blob.value] : []
   }
-  if (node.callee.type === "Identifier" && node.callee.name === "defineNuxtConfig" && !path.scope.getBinding("defineNuxtConfig")) {
+  const nuxtGlobal = node.callee.type === "Identifier" && node.callee.name === "defineNuxtConfig" && !path.scope.getBinding("defineNuxtConfig")
+  if (nuxtGlobal || importedNamedFunction(path, node.callee, ["nuxt/config"], "defineNuxtConfig")) {
     const blob = findOption(argument, "vitehub.blob")
     return blob?.type === "ObjectProperty" ? [blob.value] : []
   }
@@ -50,12 +51,21 @@ export function planBlobStores(file: string, code: string): Planned | undefined 
 
   function plan(path: NodePath, node: Node) {
     for (const options of blobOptionObjects(path, node)) {
+      const conflicts = new Set<Node>()
       for (const row of rows.renamed) {
-        for (const property of propertiesAt(options, row.from)) {
+        const replacement = row.to.split(".").at(-1) ?? row.to
+        for (const { property, owner } of propertiesAt(options, row.from)) {
           if (property.type !== "ObjectProperty" || property.shorthand || property.computed) continue
+          const existing = findOption(owner, replacement)
+          if (existing) {
+            conflicts.add(property)
+            conflicts.add(existing)
+            followUps.push({ line: line(property), message: `This store already has \`${replacement}\`. Reconcile it with \`${propertyKey(property)}\` by hand.` })
+            continue
+          }
           const { value } = property
           if (value.type === "NumericLiteral" || value.type === "StringLiteral") {
-            output.overwrite(start(property.key), end(property.key), row.to.split(".").at(-1) ?? row.to)
+            output.overwrite(start(property.key), end(property.key), replacement)
             changed = true
           }
           else followUps.push({ line: line(property), message: `\`${row.from}\` is now \`${row.to}\`, and a duration is a string such as \`"30s"\`. This value is not a literal, so change the name and the unit (it was milliseconds) by hand.` })
@@ -63,8 +73,8 @@ export function planBlobStores(file: string, code: string): Planned | undefined 
       }
       for (const row of rows.durations) {
         const paths = [row.option ?? "", ...rows.renamed.filter(entry => entry.to === row.option).map(entry => entry.from)]
-        for (const property of paths.flatMap(option => propertiesAt(options, option))) {
-          if (property.type !== "ObjectProperty" || property.value.type !== "NumericLiteral") continue
+        for (const { property } of paths.flatMap(option => propertiesAt(options, option))) {
+          if (conflicts.has(property) || property.type !== "ObjectProperty" || property.value.type !== "NumericLiteral") continue
           output.overwrite(start(property.value), end(property.value), quoteString(durationText(property.value.value, row.unit), style))
           changed = true
         }

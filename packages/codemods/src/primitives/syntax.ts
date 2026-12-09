@@ -29,11 +29,15 @@ export function importedFunction(path: NodePath, callee: Node, module: string, n
     return callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.property.name === member
       && importedFunction(path, callee.object, module, exported!)
   }
+  return importedNamedFunction(path, callee, module ? [`vite-hub/${module}`, `@vite-hub/${module}`] : ["vite-hub"], name)
+}
+
+export function importedNamedFunction(path: NodePath, callee: Node, sources: string[], name: string): boolean {
   if (callee.type !== "Identifier") return false
   const binding = path.scope.getBinding(callee.name)?.path
   if (!binding?.isImportSpecifier() || binding.node.importKind === "type") return false
   const { imported } = binding.node
   const declaration = binding.parentPath
   return imported.type === "Identifier" && imported.name === name && declaration.isImportDeclaration()
-    && declaration.node.importKind !== "type" && (module ? [`vite-hub/${module}`, `@vite-hub/${module}`] : ["vite-hub"]).includes(declaration.node.source.value)
+    && declaration.node.importKind !== "type" && sources.includes(declaration.node.source.value)
 }

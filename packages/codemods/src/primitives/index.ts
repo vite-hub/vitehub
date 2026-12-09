@@ -377,7 +377,8 @@ export const primitives: Codemod = {
     if (!(await hasViteHub(cwd))) return undefined
     for (const file of await listSources(cwd)) {
       try {
-        if (planPrimitives(file, await readFile(join(cwd, file), "utf8"))?.after !== undefined) return { reason: `${file} uses a renamed option, a renamed error code, or a number duration` }
+        const result = planPrimitives(file, await readFile(join(cwd, file), "utf8"))
+        if (result?.after !== undefined || result?.followUps.length) return { reason: `${file} uses a primitive API that needs migration` }
       }
       catch {
         continue

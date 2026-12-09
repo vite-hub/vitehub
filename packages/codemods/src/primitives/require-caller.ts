@@ -1,6 +1,6 @@
 import traverse from "@babel/traverse"
 import type { NodePath } from "@babel/traverse"
-import { end, line, parseProgram, start } from "@vite-hub/internal/ast"
+import { end, line, listItemRemoval, parseProgram, start } from "@vite-hub/internal/ast"
 import type { Node } from "@vite-hub/internal/ast"
 import { requireCallerRewrite } from "@vite-hub/internal/renames"
 import MagicString from "magic-string"
@@ -8,6 +8,12 @@ import MagicString from "magic-string"
 import type { Planned } from "./syntax.ts"
 
 const authModules = [`vite-hub/${requireCallerRewrite.module}`, `@vite-hub/${requireCallerRewrite.module}`]
+
+function valueImports(declaration: Node, name: string) {
+  if (declaration.type !== "ImportDeclaration" || declaration.importKind === "type" || !authModules.includes(declaration.source.value)) return []
+  return declaration.specifiers.filter(specifier => specifier.type === "ImportSpecifier" && specifier.importKind !== "type"
+    && specifier.imported.type === "Identifier" && specifier.imported.name === name)
+}
 
 function isTupleRead(path: NodePath): boolean {
   const awaited = path.parentPath?.parentPath
@@ -23,32 +29,44 @@ export function planRequireCaller(file: string, code: string): Planned | undefin
   const output = new MagicString(code)
   const followUps: Planned["followUps"] = []
   let changed = false
-
-  function plan(declaration: NodePath, specifier: Node) {
-    if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") return
-    const local = declaration.scope.getBinding(specifier.local.name)
-    if (!local) return
-    const tuples = local.referencePaths.filter(isTupleRead)
-    if (!tuples.length) return
-    const imported = program.program.body.flatMap(statement => statement.type === "ImportDeclaration" && authModules.includes(statement.source.value) ? statement.specifiers : [])
-      .find(entry => entry.type === "ImportSpecifier" && entry.imported.type === "Identifier" && entry.imported.name === requireCallerRewrite.to)
-    const target = imported?.local.name ?? requireCallerRewrite.to
-    if (!imported && declaration.scope.getBinding(target)) {
-      for (const reference of tuples) followUps.push({ line: line(reference.node), message: `\`${requireCallerRewrite.from}()\` returns the caller and throws. Use \`${requireCallerRewrite.to}()\` for the \`[error, caller]\` tuple. This file already has another \`${target}\`, so change it by hand.` })
-      return
-    }
-    for (const reference of tuples) output.overwrite(start(reference.node), end(reference.node), target)
-    changed = true
-    if (imported) return
-    if (tuples.length === local.referencePaths.length) output.overwrite(start(specifier), end(specifier), requireCallerRewrite.to)
-    else output.appendRight(end(specifier), `, ${requireCallerRewrite.to}`)
-  }
+  let addedImport = false
+  const { from, to } = requireCallerRewrite
+  const existingImports = program.program.body.flatMap(declaration => valueImports(declaration, to))
 
   traverse(program, {
     ImportDeclaration(path) {
-      if (!authModules.includes(path.node.source.value) || path.node.importKind === "type") return
-      for (const specifier of path.node.specifiers) {
-        if (specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" && specifier.imported.name === requireCallerRewrite.from) plan(path, specifier)
+      const removable = []
+      for (const specifier of valueImports(path.node, from)) {
+        const binding = path.scope.getBinding(specifier.local.name)
+        if (!binding) continue
+        let rewritten = 0
+        let needsImport = false
+        for (const reference of binding.referencePaths.filter(isTupleRead)) {
+          const existing = existingImports.find(candidate => reference.scope.getBinding(candidate.local.name)?.path.node === candidate)
+          if (!existing && (reference.scope.getBinding(to) || path.scope.hasGlobal(to))) {
+            followUps.push({ line: line(reference.node), message: `\`${from}()\` returns the caller and throws. Use \`${to}()\` for the \`[error, caller]\` tuple. No Auth \`${to}\` binding is available here without a name collision, so change it by hand.` })
+            continue
+          }
+          output.overwrite(start(reference.node), end(reference.node), existing?.local.name ?? to)
+          needsImport ||= !existing
+          rewritten++
+          changed = true
+        }
+        if (!rewritten) continue
+        const usedOnlyForTuples = rewritten === binding.referencePaths.length && binding.constant
+        if (needsImport && !addedImport) {
+          if (usedOnlyForTuples) output.overwrite(start(specifier), end(specifier), to)
+          else output.appendRight(end(specifier), `, ${to}`)
+          addedImport = true
+        }
+        else if (usedOnlyForTuples) removable.push(specifier)
+      }
+      if (removable.length && removable.length === path.node.specifiers.length) {
+        const newline = /^(?:\r?\n)/.exec(code.slice(end(path.node)))?.[0].length ?? 0
+        output.remove(start(path.node), end(path.node) + newline)
+      }
+      else {
+        for (const specifier of removable) output.remove(...listItemRemoval(code, specifier))
       }
     },
   })

@@ -58,11 +58,22 @@ describe("primitives: blob", () => {
     expect(planPrimitives("vite.config.ts", code)?.after).toBe(code.replace("downloadTimeoutMs: 90000", "downloadTimeout: \"90s\"").replace("downloadTimeout: 1500", "downloadTimeout: \"1500ms\""))
   })
 
-  it("renames it in hubBlob and in a Nuxt config", () => {
+  it("renames it in hubBlob", () => {
     const vite = "import { hubBlob } from \"vite-hub/blob/vite\"\nexport default [hubBlob({ stores: { default: { driver: \"vercel\", downloadTimeoutMs: 5000 } } })]\n"
     expect(planPrimitives("vite.config.ts", vite)?.after).toBe(vite.replace("downloadTimeoutMs: 5000", "downloadTimeout: \"5s\""))
-    const nuxt = "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"], vitehub: { blob: { stores: { default: { driver: \"vercel\", downloadTimeoutMs: 5000 } } } } })\n"
-    expect(planPrimitives("nuxt.config.ts", nuxt)?.after).toBe(nuxt.replace("downloadTimeoutMs: 5000", "downloadTimeout: \"5s\""))
+  })
+
+  it.each(["", 'import { defineNuxtConfig } from "nuxt/config"\n'])("renames it in a Nuxt config with import %j", (imports) => {
+    const code = `${imports}export default defineNuxtConfig({ vitehub: { blob: { stores: { default: { downloadTimeoutMs: 5000 } } } } })\n`
+    expect(planPrimitives("nuxt.config.ts", code)?.after).toBe(code.replace("downloadTimeoutMs: 5000", 'downloadTimeout: "5s"'))
+  })
+
+  it("leaves both timeout keys in a conflicting store and migrates other stores", () => {
+    const code = 'import { hubBlob } from "vite-hub/blob/vite"\nexport default [hubBlob({ stores: { default: { downloadTimeout: 30000, downloadTimeoutMs: 5000 }, reports: { downloadTimeoutMs: 60000 } } })]\n'
+    expect(planPrimitives("vite.config.ts", code)).toEqual({
+      after: code.replace("downloadTimeoutMs: 60000", 'downloadTimeout: "1m"'),
+      followUps: [{ line: 2, message: expect.stringContaining("already has") }],
+    })
   })
 
   it("leaves a variable-backed nested downloadTimeoutMs alone and lists it", () => {
