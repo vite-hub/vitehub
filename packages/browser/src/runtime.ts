@@ -79,11 +79,17 @@ export function defineBrowser<TInput = unknown, TResult = unknown>(definition: B
   if (userAgent !== undefined && (typeof userAgent !== "string" || !userAgent.trim())) {
     throw invalidDefinition("`userAgent` must be a non-empty string.")
   }
-  if (network !== undefined && network !== "any" && network !== "public") {
-    throw invalidDefinition("`network` must be `\"public\"` or `\"any\"`.")
+  if (network !== undefined && network !== "any" && network !== "public" && !isPublicNetwork(network)) {
+    throw invalidDefinition("`network` must be `\"public\"`, `\"any\"`, or `{ access: \"public\", enforce: \"connections\" | \"requests\" }`.")
   }
   if (extensions !== undefined) assertBrowserExtensions(extensions)
   return definition
+}
+
+function isPublicNetwork(value: unknown): boolean {
+  if (!isRecord(value) || value.access !== "public") return false
+  if (Object.keys(value).some(key => key !== "access" && key !== "enforce")) return false
+  return value.enforce === undefined || value.enforce === "connections" || value.enforce === "requests"
 }
 
 interface BrowserDefinitionRuntimeOptions {

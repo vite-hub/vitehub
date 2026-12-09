@@ -244,6 +244,42 @@ describe("network: \"public\" per driver", () => {
     expect(opened).toEqual([{ idleTimeoutMs: undefined, require: ["fullChromium"] }])
   })
 
+  it.each([cdpRequestCheckBrowserCapabilities, cloudflareBrowserCapabilities])("fails a Definition that needs per-connection checks on a driver that checks requests only", async (capabilities) => {
+    const { driver, opened } = fakeDriver(capabilities)
+    const definition = defineBrowser({
+      network: { access: "public", enforce: "connections" },
+      async run(_input: undefined, { browser }) {
+        const [error] = await browser.open()
+        return error
+      },
+    })
+    const [runError, error] = await createBrowser({ driver }).run(definition)
+    expect(runError).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { operation: "publicNetwork", reason: expect.stringContaining("enforce: \"connections\"") } })
+    expect(opened).toEqual([])
+  })
+
+  it("runs a Definition that needs per-connection checks on local Chromium", async () => {
+    const { driver, opened } = fakeDriver(localBrowserCapabilities, "connections")
+    const definition = defineBrowser({
+      network: { access: "public", enforce: "connections" },
+      async run(_input: undefined, { browser }) {
+        const [error, session] = await browser.open()
+        if (error) throw error
+        return session.inspect().networkEnforcement
+      },
+    })
+    expect(await createBrowser({ driver }).run(definition)).toEqual([undefined, "connections"])
+    expect(opened).toEqual([expect.objectContaining({ network: "public" })])
+  })
+
+  it("rejects an unknown network shape", () => {
+    // @ts-expect-error enforce accepts "connections" or "requests"
+    expect(() => defineBrowser({ network: { access: "public", enforce: "dns" }, run() {} })).toThrow(/network/)
+    // @ts-expect-error access accepts only "public"
+    expect(() => defineBrowser({ network: { access: "any" }, run() {} })).toThrow(/network/)
+  })
+
   it("enforces every connection on local Chromium, and checks requests only on remote CDP after an explicit opt-in", () => {
     expect(localBrowser().capabilities.publicNetwork).toEqual(["connections"])
     expect(cdpBrowser({ url }).capabilities.publicNetwork).toEqual([])

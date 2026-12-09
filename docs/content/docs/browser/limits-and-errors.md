@@ -43,6 +43,19 @@ What the driver can check is different. `capabilities.publicNetwork` tells you: 
 
 `createBrowser().open({ network: 'public' })` requires `connections`. To use `requests`, open a page from a Browser Definition with `network: 'public'`. The managed session reports `requests` in `inspect()` after it installs the checks.
 
+`network: 'public'` accepts the weaker `requests` check. When the Definition must not run with request checks only, ask for `connections`:
+
+```ts [server/browsers/scan.ts]
+export default defineBrowser({
+  network: { access: 'public', enforce: 'connections' },
+  async run(url: string, { browser }) {
+    // ...
+  },
+})
+```
+
+On a driver without `connections`, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED`. A build for Cloudflare, Vercel, Deno, or Netlify fails with `BROWSER_NETWORK_ENFORCE_UNAVAILABLE`, because their driver checks request URLs at most.
+
 | Driver | `publicNetwork` | What the policy checks | What it does not check |
 | --- | --- | --- | --- |
 | Local Chromium (Node, Docker, dev) | `connections` | Every connection of the browser. ViteHub starts Chromium behind an egress proxy on `127.0.0.1`. For each HTTP request, HTTPS tunnel, and WebSocket, the proxy resolves the host, checks each address, and connects to the checked address. Chromium resolves no names itself, and WebRTC over UDP and QUIC are off. This covers DNS rebinding, redirects, frames, workers, service workers, and new windows. | Nothing that Chromium sends. A `localBrowser({ args })` switch that changes the proxy, such as `--proxy-server`, fails with `BROWSER_NETWORK_UNSUPPORTED`. |

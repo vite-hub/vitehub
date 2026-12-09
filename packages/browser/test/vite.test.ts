@@ -87,6 +87,25 @@ describe("hubBrowser", () => {
     if (warns) expect(warn.mock.calls[0]![0]).toContain('Browser Definition "capture" (server/browsers/capture.ts) sets `extensions`')
   })
 
+  it.each([
+    ["cloudflare-module", true],
+    ["vercel", true],
+    ["node-server", false],
+  ])("fails a %s build when a Browser Definition needs per-connection checks that the driver lacks", async (preset, fails) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-enforce-"))
+    roots.push(root)
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, "server", "browsers"), { recursive: true })
+    await writeFile(join(root, "server", "browsers", "scan.ts"), "export default defineBrowser({ network: { access: 'public', enforce: 'connections' }, run: async () => undefined })\n")
+    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ network: { access: 'public', enforce: 'requests' }, run: async () => undefined })\n")
+    const plugin = hubBrowser({})
+    const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn: vi.fn() }, mode: "production", nitro: { preset }, root }
+    await runHook(plugin.config, config, { command: "build" })
+    const build = runBrowserProviderOutput(plugin, config)
+    if (fails) await expect(build).rejects.toMatchObject({ code: "BROWSER_NETWORK_ENFORCE_UNAVAILABLE", message: expect.stringContaining('Browser Definition "scan" (server/browsers/scan.ts)') })
+    else await expect(build).resolves.toBeUndefined()
+  })
+
   it("serializes shared Provider Output finalization", () => {
     expect(hubBrowser().closeBundle).toMatchObject({ order: "post", sequential: true })
   })

@@ -17,6 +17,7 @@ import type {
   BrowserDefinition,
   BrowserDefinitionBrowser,
   BrowserExtensions,
+  BrowserNetworkEnforcement,
   BrowserOpenOptions,
   BrowserPage,
   BrowserPageOptions,
@@ -103,8 +104,9 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   constructor(
     private readonly options: DefinitionRunTarget,
-    private readonly pageOptions: BrowserPageOptions,
+    private readonly pageOptions: BrowserPageOptions & { network?: "any" | "public" },
     private readonly extensions?: BrowserExtensions,
+    private readonly enforce: BrowserNetworkEnforcement = "requests",
   ) {}
 
   content(input: BrowserActionInput, options?: BrowserContentOptions) {
@@ -129,6 +131,9 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     const checksConnections = network === "public" && client.capabilities.publicNetwork.includes("connections")
     const checksRequests = network === "public" && !checksConnections && client.capabilities.publicNetwork.includes("requests")
     if (network && !checksConnections && !checksRequests) throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork")
+    if (network && this.enforce === "connections" && !checksConnections) {
+      throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork", "The Definition sets `network: { access: \"public\", enforce: \"connections\" }`, and this driver checks request URLs only. Use `localBrowser()` on a Node or Docker host, or accept request checks with `network: \"public\"`.")
+    }
     const driverNetwork = checksConnections ? network : network ? undefined : requestedNetwork
     const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...sessionOptions, ...(driverNetwork ? { network: driverNetwork } : {}), ...(require ? { require } : {}) }
     const [openError, providerSession] = await client.open(openOptions)
@@ -196,10 +201,12 @@ export async function runDefinition<TInput, TResult>(
   input: TInput,
   options: DefinitionRunTarget,
 ): Promise<TResult> {
+  const { network } = definition
   const browser = new BrowserDefinitionBrowserImpl(
     options,
-    { network: definition.network, userAgent: definition.userAgent, viewport: definition.viewport },
+    { network: typeof network === "object" ? network.access : network, userAgent: definition.userAgent, viewport: definition.viewport },
     definition.extensions,
+    typeof network === "object" ? network.enforce : undefined,
   )
   let result: TResult
   try {

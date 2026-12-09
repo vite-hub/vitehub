@@ -49,6 +49,7 @@ export type {
   BrowserHandoffOptions,
   BrowserIsolation,
   BrowserNetworkEnforcement,
+  BrowserPublicNetwork,
   BrowserPolicy,
   BrowserDriver,
   BrowserDriverInfo,

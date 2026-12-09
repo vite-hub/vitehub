@@ -429,8 +429,20 @@ export interface BrowserPageOptions {
    * Which servers the page may reach. `"public"` fails navigation and every request of the page, its frames, and its
    * workers to a scheme other than `http:` and `https:`, a local name, or a private, loopback, link-local, or other
    * non-public address. Use it when the page URL comes from a user. Default `"any"`.
+   * `{ access: "public", enforce: "connections" }` also requires a driver that checks each connection.
    */
-  network?: "any" | "public"
+  network?: "any" | "public" | BrowserPublicNetwork
+}
+
+/**
+ * `network: "public"` with the weakest check that the Definition accepts. `"public"` is `{ access: "public" }`.
+ * With `enforce: "connections"`, `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` on a driver that checks
+ * request URLs only, such as Cloudflare Browser Run, and a build for such a host fails.
+ */
+export interface BrowserPublicNetwork {
+  access: "public"
+  /** The weakest check that the Definition accepts. Default `"requests"`: a driver may check request URLs only. */
+  enforce?: BrowserNetworkEnforcement
 }
 
 /** A Browser Definition: `defineBrowser({ run, viewport, userAgent, network, extensions })`. */
