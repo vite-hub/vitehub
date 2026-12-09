@@ -200,10 +200,10 @@ export default defineChannel({
 
 A post without a mention facet is skipped before the adapter reads the Connection, so a Daemon can give it every firehose post. While the Connection has no account, firehose mentions are `ignored` too, and the adapter warns once with the fix: `vitehub connections set-key <name>`. After you set the key, the adapter can still ignore firehose mentions for up to 30 seconds. It does not replay the events it ignored.
 
-`pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
+`pull()` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. The Channel keeps the cursor in the app Database with the built-in Database integration, and moves it only after every event went through `receive()`. The first pull starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay` (default `"1h"`). `pull({ cursor })` overrides the kept cursor for one call. If 10 pages do not cover the overlap, the pull fails without advancing the cursor.
 
 ```ts fragment
-const [error, pulled] = await useChannel("bluesky").pull({ cursor });
+const [error, pulled] = await useChannel("bluesky").pull();
 ```
 
 Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.

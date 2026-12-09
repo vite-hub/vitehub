@@ -54,7 +54,7 @@ export type ChannelReceiveOutcome = Result<ChannelReceiveResult, ChannelReceiveE
 
 /** The options of `pull()`. */
 export interface ChannelPullOptions {
-  /** The `cursor` that the last `pull()` returned. Without it, the adapter reads its newest page. */
+  /** The `cursor` that the last `pull()` returned. Without it, the Channel reads the cursor that it kept, and keeps the next one. */
   cursor?: string
   /** The most events that the adapter reads in one page. */
   limit?: number
@@ -110,7 +110,7 @@ export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_OP
 export type ChannelSendOutcome<TReceipt extends ChannelSendReceipt = ChannelSendReceipt> = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult & TReceipt]
 
 /**
- * Where Channels keeps send keys, received event IDs, and interval leases. With a Database, servers share them.
+ * Where Channels keeps send keys, received event IDs, pull cursors, and interval leases. With a Database, servers share them.
  * Otherwise, they live in memory.
  */
 export interface ChannelStore {
@@ -122,6 +122,8 @@ export interface ChannelStore {
   withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: Duration }) => Promise<Result<T>>
   /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
   useLeases?: () => LeaseStore
+  /** Keeps the cursor of each `pull()`, such as `useScheduleStorage()` from `vite-hub/database`. Defaults to memory. */
+  cursors?: { get: (key: string) => Promise<unknown>, set: (key: string, value: string) => Promise<void> }
 }
 
 /**

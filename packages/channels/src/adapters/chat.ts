@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { defineDriverCapabilities, inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import type { Adapter, AdapterPostableMessage, FileUpload } from "chat"
 import { createHash } from "node:crypto"
@@ -174,7 +175,7 @@ export function isChatAdapter(value: unknown): value is ChatPlatformAdapter {
 
 export function chatPackageMissing(call: string, name: string): (cause: unknown) => never {
   return (cause) => {
-    throw channelErrors.CHANNEL_CHAT_PACKAGE_MISSING({ call, cause, name })
+    throw Object.assign(channelErrors.CHANNEL_CHAT_PACKAGE_MISSING({ call, cause, name }), { isRetryable: false as const })
   }
 }
 
@@ -188,6 +189,7 @@ export async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions
   if (applicationId) adapterConfig.applicationId = applicationId
   if (botToken) adapterConfig.botToken = botToken
   if (publicKey) adapterConfig.publicKey = publicKey
+  else adapterConfig.webhookVerifier = () => false
   const adapter: Adapter = createDiscordAdapter(adapterConfig)
   addDiscordThreadTitleSupport(adapter, adapterOptions, botToken)
   if (longContent?.mode === "split") {
@@ -248,10 +250,18 @@ async function connectorKV(name: string): Promise<ConnectorKV> {
   return kv
 }
 
-async function connectorKVGet(kv: ConnectorKV, key: string): Promise<Record<string, unknown> | undefined> {
-  const [error, value] = await kv.get(key)
-  if (error) throw error
-  return isRecord(value) ? value : undefined
+async function connectorKVGet(kv: ConnectorKV, key: string, name: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const [error, value] = await kv.get(key)
+    if (error) throw error
+    return isRecord(value) ? value : undefined
+  }
+  catch (error) {
+    if (isRuntimeDiagnostic(error) && (error.code === "KV_DISABLED" || error.code === "KV_STORE_NOT_FOUND")) {
+      chatPackageMissing(`Sending with ${name}()`, "@vite-hub/kv")(error)
+    }
+    throw error
+  }
 }
 
 async function connectorKVSet(kv: ConnectorKV, key: string, value: ConnectorReceipt | { threadId: string }): Promise<void> {
@@ -328,7 +338,7 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
         const kv = await connectorKV(name)
         const receiptKey = `${name}:messages:${connectorHash(`${recipient}\0${idempotencyKey}`)}`
         const receipt = await withConnectorLock(receiptKey, async () => {
-          const stored = storedReceipt(await connectorKVGet(kv, receiptKey))
+          const stored = storedReceipt(await connectorKVGet(kv, receiptKey, name))
           if (stored) return stored
           const receipt = await post()
           await connectorKVSet(kv, receiptKey, receipt)
@@ -347,8 +357,8 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
       const key = `${name}:threads:${connectorHash(`${recipient}\0${thread.key}`)}`
       const receiptKey = idempotencyKey ? `${key}:messages:${connectorHash(idempotencyKey)}` : undefined
       return await withConnectorLock(key, async () => {
-        const stored = receiptKey ? storedReceipt(await connectorKVGet(kv, receiptKey)) : undefined
-        const savedRoot = await connectorKVGet(kv, `${key}:root`)
+        const stored = receiptKey ? storedReceipt(await connectorKVGet(kv, receiptKey, name)) : undefined
+        const savedRoot = await connectorKVGet(kv, `${key}:root`, name)
         let threadId = typeof savedRoot?.threadId === "string" ? savedRoot.threadId : undefined
         if (stored) return sendResult(stored, threadId ?? recipient)
         await beforePost?.()

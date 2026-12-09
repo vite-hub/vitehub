@@ -122,7 +122,7 @@ describe("built-in Channel discovery", () => {
         },
       })
     `)).toEqual([
-      { kind: "discord", keys: ["adapter"] },
+      { kind: "discord", keys: [] },
     ])
   })
 
