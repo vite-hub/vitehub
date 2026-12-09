@@ -3,6 +3,9 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createChannel } from "@vite-hub/channels"
+import { kvErrorDiagnostics } from "../../kv/src/error-diagnostics.ts"
+import { isNonRetryableQueueError } from "../../queue/src/internal/delivery-error.ts"
 
 import { discoverAgentChannelEnv } from "../src/channel-env-discovery.ts"
 import { warnChatSendPrerequisites } from "../src/vite.ts"
@@ -32,13 +35,31 @@ afterEach(async () => {
 })
 
 describe("Discord Channel send prerequisites", () => {
-  it("requires the bot token and application ID in Server Env, and the public key only when the app uses interactions", async () => {
+  it("requires the bot token and application ID in Server Env but leaves the public key optional", async () => {
     const root = await app({ "server/channels/discord.ts": gatewayChannel })
     const { discord } = discoverAgentChannelEnv({ rootDir: root })
     expect(discord).toMatchObject({
       applicationId: { required: true },
       botToken: { required: true },
       publicKey: { required: false },
+    })
+  })
+
+  it.each([
+    ["true", true, true],
+    ["(true)", true, true],
+    ["createDiscordAdapter(credentials)", false, false],
+    ["customAdapter", false, false],
+    ['{ userName: "Bot" }', true, true],
+    ['{ applicationId: "app-id" }', false, true],
+    ['{ botToken: "bot-token" }', true, false],
+    ["{ postMessage: sendMessage }", false, false],
+  ])("discovers the Env requirements for adapter: %s", async (adapter, applicationId, botToken) => {
+    const root = await app({ "server/channels/discord.ts": gatewayChannel.replace("discord()", `discord({ adapter: ${adapter} })`) })
+
+    expect(discoverAgentChannelEnv({ rootDir: root }).discord).toMatchObject({
+      applicationId: { required: applicationId },
+      botToken: { required: botToken },
     })
   })
 
@@ -67,13 +88,22 @@ describe("Discord Channel send prerequisites", () => {
     vi.doMock("@chat-adapter/discord", () => { throw new Error("Cannot find package") })
     const { discord } = await import("../src/channels.ts")
 
-    await expect(discord({ adapter: true }).send("Hello", { recipient: "discord:channel" })).rejects.toMatchObject({
-      code: "AGENT_R0365",
-      isRetryable: false,
-    })
+    const channel = createChannel("discord", { adapter: discord({ adapter: true }) })
+    const [error] = await channel.send("Hello", { recipient: "discord:channel" })
+    expect(error).toMatchObject({ code: "CHANNEL_SEND_FAILED", cause: { code: "AGENT_R0365", isRetryable: false } })
+    expect(isNonRetryableQueueError(error)).toBe(true)
   })
 
-  it("fails a send for a missing KV store without a retry", async () => {
+  it("keeps transient Channel send failures retryable", async () => {
+    const { discord } = await import("../src/channels.ts")
+    const postMessage = vi.fn(async () => { throw new Error("Temporary provider failure") })
+    const channel = createChannel("discord", { adapter: discord({ adapter: { postMessage } as never }) })
+    const [error] = await channel.send("Hello", { recipient: "discord:channel" })
+    expect(error).toMatchObject({ code: "CHANNEL_SEND_FAILED" })
+    expect(isNonRetryableQueueError(error)).toBe(false)
+  })
+
+  it("fails a send for a missing KV package without a retry", async () => {
     vi.resetModules()
     vi.doMock("@vite-hub/kv", () => { throw new Error("KV is not configured") })
     const { discord } = await import("../src/channels.ts")
@@ -81,6 +111,20 @@ describe("Discord Channel send prerequisites", () => {
     const send = discord({ adapter: { postMessage } as never }).send("Hello", { idempotencyKey: "event-1", recipient: "discord:channel" })
 
     await expect(send).rejects.toMatchObject({ code: "AGENT_R0365", isRetryable: false })
+    expect(postMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    kvErrorDiagnostics.KV_DISABLED(),
+    kvErrorDiagnostics.KV_STORE_NOT_FOUND({ store: "default" }),
+  ])("fails without retry when KV reads throw $code", async (cause) => {
+    vi.doMock("@vite-hub/kv", () => ({ kv: { get: async () => { throw cause } } }))
+    const { discord } = await import("../src/channels.ts")
+    const postMessage = vi.fn(async () => ({ id: "sent" }))
+    const channel = createChannel("discord", { adapter: discord({ adapter: { postMessage } as never }) })
+    const [error] = await channel.send("Hello", { idempotencyKey: "event-1", recipient: "discord:channel" })
+    expect(error).toMatchObject({ cause: { code: "AGENT_R0365", cause: { code: cause.code } } })
+    expect(isNonRetryableQueueError(error)).toBe(true)
     expect(postMessage).not.toHaveBeenCalled()
   })
 
@@ -104,5 +148,17 @@ describe("Discord Channel send prerequisites", () => {
     warnChatSendPrerequisites({ command: "build", logger: { warn }, root }, undefined, false)
 
     expect(warn).not.toHaveBeenCalled()
+  })
+
+  it("does not warn about the default adapter package for a custom adapter", async () => {
+    const root = await app({ "package.json": "{}", "server/channels/discord.ts": gatewayChannel.replace("discord()", "discord({ adapter: customAdapter })") })
+    const warn = vi.fn()
+
+    warnChatSendPrerequisites({ command: "build", logger: { warn }, root }, undefined, false)
+
+    expect(warn).toHaveBeenCalledOnce()
+    const message = String(warn.mock.calls[0]?.[0])
+    expect(message).not.toContain("@chat-adapter/discord")
+    expect(message).toContain("threaded or idempotent sends")
   })
 })

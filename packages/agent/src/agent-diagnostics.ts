@@ -4178,10 +4178,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ thread }: { thread: string }) => `The Channel has no Invocation and no transcript for the thread ${thread}.`,
       fix: "Run `vitehub channels threads <agent> <channel>` to see the threads of the Channel.",
     },
-    AGENT_CHANNEL_SEND_PREREQUISITES_MISSING: {
-      why: ({ channel, missing }: { channel: string, missing: readonly string[] }) => `The ${channel}() Channel of this app fails each send until ${missing.join(" and ")}. A failed send is not retried.`,
-      fix: "Install the Chat adapter package that the message names with `pnpm add`. For @vite-hub/kv, install it and set `kv` in `vitehub()`. Run `vitehub env check` to list missing Env values, such as DISCORD_BOT_TOKEN and DISCORD_APPLICATION_ID.",
-    },
     AGENT_CHANNEL_ACTIVITY_UNSUPPORTED: {
       why: ({ channelId }: { channelId: string }) => `Agent channel ${channelId} does not support activity.`,
       fix: "Pass the id of a Channel that has an `activity` adapter to `publishAgentActivity({ channelId })`.",
@@ -4263,6 +4259,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CHANNEL_PULL_STATE_MISSING: {
       why: ({ triggerId }: { triggerId: string }) => `[vitehub] Channel trigger "${triggerId}" can pull only with the Channel's State. Run it through the Channel's webhook route.`,
       fix: "Call `context.pull()` only in a trigger that runs from the Channel webhook route, where the Channel State is bound.",
+    },
+    AGENT_CHANNEL_SEND_PREREQUISITES_MISSING: {
+      why: ({ channel, missing }: { channel: string, missing: readonly string[] }) => `The ${channel}() Channel has send features that need more setup: Make sure ${missing.join(" and ")}.`,
+      fix: "Install the packages that the message names with `pnpm add`. Run `vitehub env check` to list missing Env values.",
     },
     AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] ${name} requires a non-empty reason.`,

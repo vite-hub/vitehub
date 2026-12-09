@@ -391,7 +391,9 @@ export function createChannel(
           await pacing?.release()
           const cause = toError(thrown)
           logDelivery("outbound.failed", deliveryId, name, adapter.kind, () => ({ error: channelSendErrorMessage(cause) }))
-          return [channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+          const error = channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind })
+          if ("isRetryable" in cause && cause.isRetryable === false) Object.assign(error, { isRetryable: false })
+          return [error, undefined]
         }
       }
       if (idempotencyKey === undefined || adapter.handlesIdempotencyKey) return await deliver()

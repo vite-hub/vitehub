@@ -54,7 +54,7 @@ import {
   defaultCloudflareAgentStateClassName,
   installCloudflareAgentStateEntrypoint,
 } from "./cloudflare.ts"
-import { discoverAgentChannelEnv } from "./channel-env-discovery.ts"
+import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
 import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
@@ -802,15 +802,20 @@ function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join
 
 const chatSendPackages = { discord: "@chat-adapter/discord", teams: "@chat-adapter/teams" } as const
 
-/** Warns once per build when a Discord or Teams Channel cannot send because a package or the KV store is missing. */
+/** Warns once per Channel kind when the default adapter or a send feature needs more setup. */
 export function warnChatSendPrerequisites(config: ViteHubHintsConfig, serverDirs: string[] | undefined, kvConfigured: boolean): void {
-  const used = discoverAgentChannelEnv({ rootDir: config.root, serverDirs })
+  const kinds = Object.keys(chatSendPackages)
+  const uses = [...discoverAgentChannelHandlers({ rootDir: config.root, serverDirs })].flatMap(handler =>
+    discoverBuiltInChannelUses(readSourceText(handler), kinds, { typescript: /\.(?:c|m)?ts$/i.test(handler) }),
+  )
   const importer = join(config.root, "package.json")
   for (const [channel, packageName] of Object.entries(chatSendPackages)) {
-    if (!used[channel]) continue
+    const channelUses = uses.filter(use => use.kind === channel)
+    if (!channelUses.length) continue
+    const needsPackage = channelUses.some(use => use.optionKeys && !use.optionKeys.has("adapter"))
     const missing = [
-      ...canImportFrom(importer, packageName, [], ["node", "import"]) ? [] : [`${packageName} is installed`],
-      ...kvConfigured ? [] : ["@vite-hub/kv is installed and set as `kv` in vitehub()"],
+      ...needsPackage && !canImportFrom(importer, packageName, [], ["node", "import"]) ? [`${packageName} is installed for the default adapter`] : [],
+      ...kvConfigured ? [] : ["@vite-hub/kv is installed and set as `kv` in vitehub() for threaded or idempotent sends"],
     ]
     if (missing.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNEL_SEND_PREREQUISITES_MISSING({ channel, missing }))
   }

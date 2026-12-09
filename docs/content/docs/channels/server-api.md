@@ -603,7 +603,7 @@ Another `receive()` of the same event ID is still running. Receive the event aga
 
 ### CHANNEL_SEND_FAILED
 
-The adapter threw, or it returned a value that is not an object. `error.cause` keeps the adapter error. The message can still have reached the recipient, so check before you send it again.
+The adapter threw, or it returned a value that is not an object. `error.cause` keeps the adapter error. If the adapter marks the error with `isRetryable: false`, the Channel keeps that flag for Queue drivers that honor it. Otherwise, the message can still have reached the recipient, so check before you send it again.
 
 ### CHANNEL_SEND_IN_PROGRESS
 
