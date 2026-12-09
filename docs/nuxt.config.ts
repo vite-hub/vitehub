@@ -240,7 +240,7 @@ export default defineNuxtConfig({
           },
         ],
         assets: {
-          run_worker_first: ["/*", "!/_nuxt/*", "!/robots.txt"],
+          run_worker_first: ["/*", "!/_nuxt/*", "!/robots.txt", "!/api/_docs/*", "!/images/*", "!/og/*", "!/examples/*"],
         },
         observability: {
           enabled: true,
