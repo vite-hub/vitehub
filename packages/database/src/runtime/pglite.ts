@@ -27,7 +27,8 @@ export interface PgliteOptions {
 const queryMethods = new Set<PropertyKey>(["exec", "query", "sql", "transaction"])
 
 const int8Oid = 20
-const driverParsers = { [int8Oid]: (value: string) => value }
+const int8AsString = { [int8Oid]: (value: string) => value }
+const int8AsBigint = { [int8Oid]: (value: string) => BigInt(value) }
 
 const folderClientsKey = Symbol.for("vitehub.database.pglite")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
@@ -59,6 +60,7 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   const always = definition.driver === "pglite"
 
   const { relations } = definition
+  const parsers = definition.driver === "drizzle-postgres" ? int8AsBigint : int8AsString
 
   function open(drizzle: typeof import("drizzle-orm/pglite").drizzle, client: PgliteClient): PostgresDrizzle<TRelations> {
     const db = drizzle({ client: trackPgliteClient(client), relations })
@@ -68,7 +70,7 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   }
 
   function openTestDatabase({ drizzle, PGlite }: Exclude<PgliteModules, { error: unknown }>) {
-    const client = new PGlite("memory://", { parsers: driverParsers })
+    const client = new PGlite("memory://", { parsers })
     const ready = existsSync(options.migrationsDir)
       ? Promise.resolve().then(() => migratePostgres(
           [{ client: toPgliteMigrationClient(client), createSchema: true, database: { migrations: readStartMigrations(options.migrationsDir, "postgresql", definition.name), migrationsSchema: definition.migrationsSchema, name: definition.name } }],
@@ -103,7 +105,7 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
         let client = folderClients.get(options.dataDir)
         if (!client || client.closed) {
           mkdirSync(dirname(options.dataDir), { recursive: true })
-          client = new modules.PGlite(options.dataDir, { parsers: driverParsers })
+          client = new modules.PGlite(options.dataDir, { parsers })
           folderClients.set(options.dataDir, client)
           const replicas = definition.connection?.replicas?.length ? " It ignores `connection.replicas`, so `db.$replica` queries PGlite too." : ""
           console.info(`[vitehub] Database "${definition.name}" runs on PGlite in ${options.dataDir}${always ? "" : ", because it has no `connection.url` or PG* variables"}.${replicas}`)
