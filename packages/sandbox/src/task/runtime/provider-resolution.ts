@@ -94,7 +94,7 @@ export function resolveRuntimeProvider(options?: SandboxTaskDefinitionDriverOpti
   if (detected.type === 'cloudflare' || detected.type === 'vercel')
     return detected.type
 
-  throw sandboxTaskError('Sandbox provider could not be inferred. Configure `sandboxTask.driver` as `cloudflare` or `vercel`.', {
+  throw sandboxTaskError('Sandbox provider could not be inferred. Configure `sandbox.tasks.driver` as `cloudflare` or `vercel`.', {
     code: 'SANDBOX_TASK_PROVIDER_REQUIRED',
   })
 }

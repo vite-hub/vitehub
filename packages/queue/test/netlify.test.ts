@@ -9,7 +9,7 @@ import { normalizeQueueOptions } from "../src/config.ts"
 import { getNetlifyQueueEventName } from "../src/integrations/netlify.ts"
 import { createNetlifyQueueWorkloads, renderNetlifyQueueWorkload } from "../src/internal/vite-build.ts"
 import { setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createNetlifyQueueClient } from "../src/providers/netlify.ts"
+import { createNetlifyQueueClient } from "../src/drivers/netlify.ts"
 import { handleHostedNetlifyQueueRequest, isNetlifyQueueDeliveryAuthorized } from "../src/runtime/hosted-netlify.ts"
 import { hubQueue } from "../src/vite.ts"
 

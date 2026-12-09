@@ -1776,7 +1776,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const existingModule = { name: "existing-module", setup: vi.fn() }
     const nitroConfig: Record<string, unknown> = { modules: existingModule }
 
-    await viteHubNuxtModule({ host: "cloudflare", sandboxTask: true }, nuxt)
+    await viteHubNuxtModule({ host: "cloudflare", sandbox: { tasks: true } }, nuxt)
     await runNitroConfigHook(nitroConfig)
 
     expect(nitroConfig.modules).toEqual([existingModule, nitroModule])
@@ -1879,7 +1879,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       },
     }
 
-    await viteHubNuxtModule({ host: "cloudflare", sandboxTask: true }, nuxt)
+    await viteHubNuxtModule({ host: "cloudflare", sandbox: { tasks: true } }, nuxt)
     await runNitroConfigHook(nitroConfig)
 
     expect(configResolved).toHaveBeenCalledOnce()
@@ -3431,7 +3431,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     try {
       const development = createNuxt(true)
 
-      await viteHubNuxtModule({ comments: false, console: productionConsole, host: "cloudflare", sandboxTask: true }, development.nuxt)
+      await viteHubNuxtModule({ comments: false, console: productionConsole, host: "cloudflare", sandbox: { tasks: true } }, development.nuxt)
       await development.runNitroConfigHook(nitroOptions(development.nuxt))
       const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
@@ -4307,10 +4307,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("removes Sandbox Console metadata when Nuxt replay disables Sandbox", async () => {
     const development = createNuxt(true, [{
       name: "vite-hub/sandbox-replay",
-      config: () => resolvedFeatures({ sandboxTask: false }),
+      config: () => resolvedFeatures({ sandbox: false }),
     }])
 
-    await viteHubNuxtModule({ console: { auth: false }, host: "cloudflare", sandboxTask: true }, development.nuxt)
+    await viteHubNuxtModule({ console: { auth: false }, host: "cloudflare", sandbox: { tasks: true } }, development.nuxt)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
 
@@ -4322,7 +4322,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("keeps Sandbox Console metadata disabled when replay runs on an unsupported preset", async () => {
     const development = createNuxt(true)
 
-    await viteHubNuxtModule({ console: { auth: false }, host: "netlify", sandboxTask: true }, development.nuxt)
+    await viteHubNuxtModule({ console: { auth: false }, host: "netlify", sandbox: { tasks: true } }, development.nuxt)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
 
@@ -4334,7 +4334,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("turns Sandbox Tasks on for an explicit Vercel provider on the Node host", async () => {
     const development = createNuxt(true)
 
-    await viteHubNuxtModule({ console: { auth: false }, host: "node", sandboxTask: { driver: "vercel", runtime: "node22" } }, development.nuxt)
+    await viteHubNuxtModule({ console: { auth: false }, host: "node", sandbox: { tasks: { driver: "vercel", runtime: "node22" } } }, development.nuxt)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
 

@@ -8,11 +8,11 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/browsers/page-html.ts",
-      "code": "import { defineBrowser } from 'vite-hub/browser'\n\n// Returns the HTML of a page after it renders\nexport default defineBrowser({\n  handler: async (input: { url: string }, { browser }) => {\n    return await browser.content(input.url)\n  },\n})"
+      "code": "import { defineBrowser } from 'vite-hub/browser'\n\n// Returns the HTML of a page after it renders\nexport default defineBrowser({\n  run: async (input: { url: string }, { browser }) => {\n    const [error, html] = await browser.content(input.url)\n    if (error) throw error\n    return html\n  },\n})"
     },
     {
       "path": "server/api/page-html.post.ts",
-      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { runBrowser } from 'vite-hub/browser'\nimport { toResponse } from 'vite-hub/runtime'\n\n// Run the page-html file by its name\nexport default defineEventHandler(async (event) => {\n  const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.string() }), body))\n  const [error, html] = await runBrowser('page-html', input)\n  if (error) return toResponse(error)\n  return html\n})"
+      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useBrowser } from 'vite-hub/browser'\nimport { toResponse } from 'vite-hub/runtime'\n\n// Run the page-html file by its name\nexport default defineEventHandler(async (event) => {\n  const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.string() }), body))\n  const [error, html] = await useBrowser('page-html').run(input)\n  if (error) return toResponse(error)\n  return html\n})"
     }
   ],
   "config": {
@@ -23,13 +23,13 @@ const spec: CodeResultSpec = {
     {
       "path": "server/browsers/page-html.ts",
       "lines": [
-        "return await browser.content(input.url)"
+        "const [error, html] = await browser.content(input.url)"
       ]
     },
     {
       "path": "server/api/page-html.post.ts",
       "lines": [
-        "const [error, html] = await runBrowser('page-html', input)",
+        "const [error, html] = await useBrowser('page-html').run(input)",
         "if (error) return toResponse(error)",
         "return html"
       ]

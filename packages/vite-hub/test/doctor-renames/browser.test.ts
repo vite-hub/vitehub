@@ -36,6 +36,24 @@ describe("vitehub/no-removed-apis: browser", () => {
         "  },",
         "})",
       ),
+      "server/browsers/renamed.ts": lines(
+        "import { defineBrowser } from \"vite-hub/browser\"",
+        "export default defineBrowser({",
+        "  run: async (input, { browser }) => browser.run(\"pdf\", input),",
+        "})",
+      ),
+      "server/api/run.ts": lines(
+        "import { createBrowser, runBrowser } from \"vite-hub/browser\"",
+        "import { localBrowser } from \"vite-hub/browser/drivers/local\"",
+        "export const a = () => runBrowser(\"page\", {})",
+        "export const b = async () => {",
+        "  const browser = createBrowser({ driver: localBrowser() })",
+        "  const opened = await browser.open()",
+        "  const [, session] = await browser.open()",
+        "  if (await session.handoff({ audience: \"worker\" })) return null",
+        "  return [opened, session]",
+        "}",
+      ),
       "server/api/driver.ts": lines(
         "import { cloudflareBrowser } from \"vite-hub/browser/drivers/cloudflare\"",
         "export const driver = cloudflareBrowser({ engine: \"chromium\" })",
@@ -68,6 +86,10 @@ describe("vitehub/no-removed-apis: browser", () => {
     expect(text).toContain("Write `\\\"1m\\\"` instead of `60000`")
     const removedRun = result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).filter(message => message.includes("`browser.run()` no longer exists"))
     expect(removedRun.some(message => message.includes("other.ts") || message.includes("unrelated.ts"))).toBe(false)
-    expect(["page.ts", "alias.ts", "context.ts"].every(file => removedRun.some(message => message.includes(file)))).toBe(true)
+    expect(text).toContain("`runBrowser()` no longer exists in `vite-hub/browser`")
+    expect(text).toContain("useBrowser(name).run(input)")
+    expect(text).toContain("`browser.open()` of `vite-hub/browser` returns `[error, data]`")
+    expect(text).toContain("`session.handoff()` of `vite-hub/browser` returns `[error, data]`")
+    expect(["page.ts", "alias.ts", "context.ts", "renamed.ts"].every(file => removedRun.some(message => message.includes(file)))).toBe(true)
   })
 })

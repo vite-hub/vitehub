@@ -120,7 +120,7 @@ Queue caps each retry delay at one hour. For a longer interval, set the Queue re
 
 ## Receive webhooks
 
-A Channel with `webhook()` or `stripe()` receives webhooks at `/_vitehub/channels/<name>`, and at `path` when you set it. ViteHub checks the signature, stores the delivery, drops a delivery whose ID it already has, and runs the target of the event. Inbound Channels run on the Agent webhook route. Such a Channel file turns it on, so install `@vite-hub/agent` and add no option. With `agent: false`, the build fails with [`CHANNELS_WEBHOOK_HOST_OFF`](/docs/channels/diagnostics/channels_webhook_host_off).
+A Channel with `webhook()` or `stripe()` receives webhooks at `/_vitehub/channels/<name>`, and at `path` when you set it. ViteHub checks the signature, stores the delivery, drops a delivery whose ID it already has, and runs the target of the event. Without `@vite-hub/agent`, Channels serves the route: it checks the signature through Webhooks and gives the event to `useChannel(name).receive()`, which keeps the delivery ID in the Database and retries a handler that throws on the `vitehub-channels` Queue. A bad signature answers 401 with [`CHANNEL_WEBHOOK_UNVERIFIED`](/docs/channels/diagnostics/channel_webhook_unverified), and a delivery that the provider should send again answers 503. With `@vite-hub/agent`, the Agent webhook route serves the Channel and adds triggers and Agent State. Custom routes call `handleChannelWebhook(name, request)` from `vite-hub/channels/server`.
 
 ```ts [server/queues/fulfil.ts]
 import type { StripeEvent } from 'vite-hub/channels/adapters'
@@ -159,9 +159,9 @@ An event without a target answers 200 with `{ accepted: false, reason }`, so the
 | `id` | `(payload, request) => id`. The delivery ID that drops repeats. Defaults to the SHA-256 of the body. |
 | `path`, `aliases` | More routes. String literals, because ViteHub reads them without running the module. |
 | `kind` | The provider name in logs and the Console. Defaults to `'webhook'`. |
-| `stateScope`, `durableState`, `ackTimeout` | Delivery State options. `ackTimeout` is a duration, such as `"10s"`, or `false`. See [Triggers](/docs/agents/triggers). |
+| `stateScope`, `durableState`, `ackTimeout` | Delivery State options. `ackTimeout` is a duration, such as `"10s"`, or `false`. They need `@vite-hub/agent`. Without it, the build rejects options it can read from source with `CHANNELS_WEBHOOK_NEEDS_AGENT`. If the options are only available at runtime, the standalone host answers 500 with the same code. See [Triggers](/docs/agents/triggers). |
 
-`stripe({ secret, path, tolerance })` is `webhook()` with the `stripe` signature, the event type as the event name, and the event ID as the delivery ID. `secret` defaults to `'STRIPE_WEBHOOK_SECRET'`, and `tolerance`, the maximum age of the signed timestamp, to `'5m'`.
+`stripe({ secret, path, tolerance, stateScope })` is `webhook()` with the `stripe` signature, the event type as the event name, and the event ID as the delivery ID. `secret` defaults to `'STRIPE_WEBHOOK_SECRET'`, and `tolerance`, the maximum age of the signed timestamp, to `'5m'`. `stateScope` needs `@vite-hub/agent`.
 
 ### Choose the delivery rules with a trigger
 
@@ -312,7 +312,7 @@ const [error] = await useChannel('bluesky').send({
 
 Anyone can mention a public account. Set `replyTo: { dids }` and the adapter refuses a reply whose parent post is from another DID. `send()` then returns `CHANNEL_SEND_FAILED` with `error.cause.code` set to `BLUESKY_REPLY_NOT_ALLOWED`, before it calls the PDS. `dids` is a list or a function that reads it. An empty list refuses every reply. Without `replyTo`, replies go to anyone.
 
-`receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`.
+`receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`. `event.data.links` has the URIs of the link facets, then the `http://` and `https://` links in the text that no link facet covers, each once.
 
 ```ts [server/daemons/firehose.ts] fragment
 await useChannel('bluesky').receive(event)

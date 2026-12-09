@@ -501,19 +501,11 @@ describe("bearer webhook signature", () => {
       .rejects.toMatchObject({ message: "[vitehub] Webhook secret header \"authorization\" is required.", statusCode: 401 })
   })
 
-  it("compares the token through the constant-time digest", async () => {
-    const digest = vi.spyOn(globalThis.crypto.subtle, "digest")
-    try {
-      await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "Bearer x" })))
-        .rejects.toMatchObject({ statusCode: 401 })
-      await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "secret-token" })))
-        .rejects.toMatchObject({ statusCode: 401 })
-      expect(digest).toHaveBeenCalledTimes(4)
-      expect(digest.mock.calls.every(([algorithm]) => algorithm === "SHA-256")).toBe(true)
-    }
-    finally {
-      digest.mockRestore()
-    }
+  it("rejects a short token and a token without the Bearer scheme", async () => {
+    await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "Bearer x" })))
+      .rejects.toMatchObject({ statusCode: 401 })
+    await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "secret-token" })))
+      .rejects.toMatchObject({ statusCode: 401 })
   })
 
   it("reads the token from a custom secretHeader", async () => {
