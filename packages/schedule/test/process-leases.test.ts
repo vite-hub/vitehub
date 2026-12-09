@@ -30,7 +30,7 @@ function storagePlugin(name: string, apply?: Plugin["apply"]): Plugin {
 
 async function generatedPlugin(plugins: PluginOption[], internal: { requireKVPluginForProcessStores?: boolean } = {}): Promise<string | undefined> {
   const root = await projectRoot()
-  const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process", leaseTtlMs: 30_000, prefix: "app:schedule" }, ...internal } as Parameters<typeof hubSchedule>[0])
+  const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process", leaseTtl: "30s", prefix: "app:schedule" }, ...internal } as Parameters<typeof hubSchedule>[0])
   let generated: string | undefined
   const probe: Plugin = { name: "probe", async config() { generated = await readFile(join(root, ".vitehub/nitro/schedule/plugin.ts"), "utf8") } }
   await resolveConfig({ configFile: false, logLevel: "silent", plugins: [plugins, plugin, probe], root }, "build")
@@ -44,7 +44,7 @@ describe("Process Runtime leases in the generated Nitro plugin", () => {
     expect(generated).toContain("import { useLeases } from \"@vite-hub/database\"")
     expect(generated).toContain("leases = useLeases()")
     expect(generated).toContain("...(leases ? { leases } : {}),")
-    expect(generated).toContain("\"leaseTtlMs\": 30000")
+    expect(generated).toContain("\"leaseTtl\": \"30s\"")
     expect(generated).toMatch(/const processRuntimeOptions = \{[^}]*"prefix": "app:schedule"/s)
   })
 

@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm"
 import { useDatabase } from "vite-hub/database"
-import { useRealtime } from "vite-hub/realtime/server"
+import { useRealtime } from "vite-hub/realtime"
 import { useWorkflow } from "vite-hub/workflow"
 
 import { stepNames, type Repository, type Run, type RunNotice, type RunStep, type StepName } from "#shared/jobs"
