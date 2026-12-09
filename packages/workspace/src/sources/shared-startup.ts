@@ -1,58 +1,85 @@
 /**
- * Materializes the Sources of an invocation overlay, and refreshes shared startup Sources in the base Workspace.
+ * Materializes the Sources of an invocation overlay. Startup Sources that the base Workspace holds refresh in the base.
  *
- * A startup Source that invocation resolution left as the declared input is the same Source in every
- * invocation. Its refresh runs through the base Workspace, so the snapshot and its `materializedAt`
- * persist, and concurrent overlays wait on the base's serialized refresh instead of each downloading
- * the Source again. The overlay uses a base result only when the base snapshot matches the overlay's
- * Source configuration. Resolved Sources, other Sources, and Sources that the base cannot refresh
- * materialize in the overlay store, so invocation-specific files never reach the base.
+ * A startup Source is shared when the base snapshot was made from the same Source configuration as the overlay's
+ * Source. Its refresh runs in the base Workspace, so the snapshot and its `materializedAt` persist, and concurrent
+ * overlays wait on the base's serialized refresh. The refresh does not take the invocation's signal: an aborted
+ * invocation stops waiting, and the refresh still finishes for the next one. Other Sources, and shared Sources that
+ * the base could not refresh, materialize in the overlay store, so invocation-specific files never reach the base.
  */
-import { normalizeWorkspaceSources } from "./config.ts"
-import { readCurrentSourceSnapshot } from "./materialization.ts"
+import { abortable } from "@vite-hub/internal/abort"
+
+import { normalizeWorkspacePath } from "../core/path.ts"
+import { resolveWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
+import { forwardWorkspaceStoreTarget } from "../storage/target.ts"
+import { normalizeWorkspaceSources, type ResolvedWorkspaceSource } from "./config.ts"
+import { readCurrentSourceSnapshot, reconcileRemovedStartupSources } from "./materialization.ts"
 
 import type {
-  WorkspaceAssets,
   WorkspaceDefinition,
   WorkspaceMaterializeSourcesOptions,
+  WorkspaceMaterializeSourcesProgressEvent,
   WorkspaceMaterializeSourcesResult,
   WorkspaceSourceMaterializationStatus,
   WorkspaceStore,
 } from "../core/types.ts"
+import type { ReadonlyWorkspaceFacade } from "../core/use.ts"
 
 type Materialize = (options?: WorkspaceMaterializeSourcesOptions) => Promise<WorkspaceMaterializeSourcesResult>
 
 export function createOverlaySourceMaterializer(input: {
-  base: Pick<WorkspaceAssets, "materializeSources">
+  base: ReadonlyWorkspaceFacade
   definition: WorkspaceDefinition
-  resolvedDefinition: WorkspaceDefinition
   overlayStore: WorkspaceStore
   materializeOverlay: Materialize
 }): Materialize {
-  const sources = normalizeWorkspaceSources(input.resolvedDefinition.sources)
-  const sharedSources = sources.filter(source => source.materialize === "startup"
-    && input.resolvedDefinition.sources?.[source.key] === input.definition.sources?.[source.key])
+  const workspace = input.definition.name
+  const sources = normalizeWorkspaceSources(input.definition.sources)
+  const startupSources = sources.filter(source => source.materialize === "startup")
+  const baseMetadata: Pick<WorkspaceStore, "getMeta"> = {
+    async getMeta(key) {
+      return await (await resolveWorkspaceMetadataTarget(input.base))?.getMeta?.(key) ?? await input.base.getMeta?.(key)
+    },
+  }
+  forwardWorkspaceStoreTarget(input.base, baseMetadata)
+  const baseSnapshot = async (source: ResolvedWorkspaceSource) => await readCurrentSourceSnapshot(baseMetadata, workspace, source)
 
   return async (options = {}) => {
-    const shared = sharedSources.filter(source => options.sources === undefined || options.sources.includes(source.key))
-    if (!shared.length || !input.base.materializeSources) return await input.materializeOverlay(options)
+    const materializeBase = input.base.fs.materializeSources
+    const shared: ResolvedWorkspaceSource[] = []
+    for (const source of startupSources) {
+      if ((options.sources === undefined || options.sources.includes(source.key)) && await baseSnapshot(source)) shared.push(source)
+    }
+    if (!shared.length || !materializeBase) return await input.materializeOverlay(options)
     const started = Date.now()
-    const base = await input.base.materializeSources({ ...options, sources: shared.map(source => source.key) })
+    if (options.sources === undefined && !normalizeWorkspacePath(options.path ?? "")) {
+      await reconcileRemovedStartupSources(workspace, input.overlayStore, startupSources)
+    }
+    const { onProgress, signal, ...baseOptions } = options
+    const completed = new Map<string, WorkspaceMaterializeSourcesProgressEvent>()
+    const base = await abortable(signal, "[vitehub] Workspace source materialization was aborted.", async () => await materializeBase({
+      ...baseOptions,
+      sources: shared.map(source => source.key),
+      async onProgress(event) {
+        if (event.status === "completed") completed.set(event.source, event)
+        if (!signal?.aborted) await onProgress?.(event)
+      },
+    }))
     const reused: WorkspaceSourceMaterializationStatus[] = []
     for (const status of base.sources) {
       const source = shared.find(item => item.key === status.source)
-      if (status.status !== "ready" || !source) continue
-      const snapshot = await readCurrentSourceSnapshot(input.overlayStore, input.resolvedDefinition.name, source)
-      if (snapshot?.status === "ready") reused.push(status)
+      if (status.status === "ready" && source && (await baseSnapshot(source))?.status === "ready") reused.push(status)
     }
     const remaining = (options.sources ?? sources.map(source => source.key))
       .filter(key => !reused.some(status => status.source === key))
     const overlay = remaining.length ? await input.materializeOverlay({ ...options, sources: remaining }) : undefined
+    const reusedTotal = (field: "bytes" | "directories" | "files") =>
+      reused.reduce((total, status) => total + (completed.get(status.source)?.[field] ?? 0), 0)
     return {
-      bytes: base.bytes + (overlay?.bytes ?? 0),
-      directories: base.directories + (overlay?.directories ?? 0),
+      bytes: reusedTotal("bytes") + (overlay?.bytes ?? 0),
+      directories: reusedTotal("directories") + (overlay?.directories ?? 0),
       durationMs: Date.now() - started,
-      files: base.files + (overlay?.files ?? 0),
+      files: reusedTotal("files") + (overlay?.files ?? 0),
       path: overlay?.path ?? base.path,
       sources: [...reused, ...overlay?.sources ?? []],
     }

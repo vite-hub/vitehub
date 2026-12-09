@@ -438,11 +438,10 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
   }
   const history = createWorkspaceHistoryReader(workspace.history, !selectedWorkspaceScope || selectedWorkspaceScope.all)
   const materializeSources = createOverlaySourceMaterializer({
-    base: workspace.fs,
-    definition,
+    base: workspace,
+    definition: resolvedDefinition,
     materializeOverlay: async options => await sourceView.materializeSources(options),
     overlayStore,
-    resolvedDefinition,
   })
   const canUseBase = (path: string) => !overlayStore.isTombstoned(normalizeWorkspacePath(path))
   let readWorkspace!: Workspace
