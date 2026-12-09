@@ -44,3 +44,5 @@ packages/*/*.tgz
 **/.netlify
 .env*.local
 .bench
+
+packages/vite-hub/test/.auth-*
