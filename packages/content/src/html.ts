@@ -1,4 +1,5 @@
 import { renderHtmlFromDocument } from "@comark/html"
+import { parseMarkdown } from "comark"
 import security from "comark/plugins/security"
 import comarkUi from "comark-ui/html"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
@@ -12,7 +13,7 @@ import type { PresetOptions } from "comark-ui/html"
  */
 export const contentMarkdownPreset: PresetOptions = { annotate: false, diff: false, quiz: false, properties: { top: false }, chips: { download: false }, badge: { download: false } }
 
-let presetComponents: RendererOptions["components"] | undefined
+let preset: ReturnType<typeof comarkUi> | undefined
 
 /** Options of `renderContentHtml()`: the Comark renderer options, and `sanitize`. */
 export interface ContentHtmlOptions extends RendererOptions {
@@ -39,15 +40,17 @@ function hasNodes(document: { nodes?: MarkdownDocument["nodes"] }): document is 
 }
 
 /**
- * Render a parsed Content document, such as one from `content.get(path)` or `content.collection(name).get(id)`, to HTML
- * without a framework. It draws the Comark UI components that Content parses, such as math formulas. `components` adds
- * or replaces renderers by tag. A document without `nodes`, such as a `list()` item, throws `CONTENT_RENDER_NODES_MISSING`.
- * The output is sanitized unless `sanitize: false`, so it is safe for `v-html` with Markdown from untrusted authors.
+ * Render a parsed Content document, such as one from `content.get(path)` or `content.collection(name).get(id)`, or the
+ * Markdown text of a `markdown()` field, to HTML without a framework. It draws the Comark UI components that Content
+ * parses, such as math formulas. `components` adds or replaces renderers by tag. A document without `nodes`, such as a
+ * `list()` item, throws `CONTENT_RENDER_NODES_MISSING`. The output is sanitized unless `sanitize: false`, so it is safe
+ * for `v-html` with Markdown from untrusted authors.
  */
-export async function renderContentHtml(document: { nodes?: MarkdownDocument["nodes"] }, options: ContentHtmlOptions = {}): Promise<string> {
-  if (!hasNodes(document)) throw contentErrorDiagnostics.CONTENT_RENDER_NODES_MISSING()
-  presetComponents ??= comarkUi(contentMarkdownPreset).components
+export async function renderContentHtml(document: string | { nodes?: MarkdownDocument["nodes"] }, options: ContentHtmlOptions = {}): Promise<string> {
+  preset ??= comarkUi(contentMarkdownPreset)
+  const parsed = typeof document === "string" ? await parseMarkdown(document, { plugins: preset.plugins }) : document
+  if (!hasNodes(parsed)) throw contentErrorDiagnostics.CONTENT_RENDER_NODES_MISSING()
   const { sanitize = true, ...rendererOptions } = options
-  const nodes = sanitize ? await sanitizeNodes(document.nodes) : document.nodes
-  return await renderHtmlFromDocument({ ...document, nodes }, { ...rendererOptions, components: { ...presetComponents, ...rendererOptions.components } })
+  const nodes = sanitize ? await sanitizeNodes(parsed.nodes) : parsed.nodes
+  return await renderHtmlFromDocument({ ...parsed, nodes }, { ...rendererOptions, components: { ...preset.components, ...rendererOptions.components } })
 }

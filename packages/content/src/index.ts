@@ -143,6 +143,10 @@ export type {
   ContentSessionUser,
 } from "./sessions.ts"
 export { optional } from "./documents.ts"
+export { color } from "./color.ts"
+export type { ContentColorField } from "./color.ts"
+export { markdown } from "./markdown-field.ts"
+export type { ContentMarkdownField } from "./markdown-field.ts"
 export { contentSeoLengths, seo } from "./seo.ts"
 export { reference } from "./reference.ts"
 export type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferenceField, ContentReferenceHint, ContentReferenceOptions, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
