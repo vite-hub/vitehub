@@ -101,6 +101,15 @@
       "import": "./dist/internal/egress.js",
       "default": "./dist/internal/egress.js"
     },
+    "./internal/egress-resolve": {
+      "types": "./dist/internal/egress-resolve.d.ts",
+      "workerd": "./dist/internal/egress-resolve.js",
+      "worker": "./dist/internal/egress-resolve.js",
+      "browser": "./dist/internal/egress-resolve.js",
+      "edge-light": "./dist/internal/egress-resolve.js",
+      "node": "./dist/internal/egress-resolve.node.js",
+      "default": "./dist/internal/egress-resolve.js"
+    },
     "./internal/error-diagnostics": {
       "types": "./dist/internal/error-diagnostics.d.ts",
       "import": "./dist/internal/error-diagnostics.js",
