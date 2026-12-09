@@ -3908,6 +3908,9 @@ importers:
       standard-context:
         specifier: catalog:runtime
         version: 0.0.4
+      undici:
+        specifier: 8.13.1
+        version: 8.13.1
       valibot:
         specifier: catalog:runtime
         version: 1.5.0(typescript@6.0.3)
