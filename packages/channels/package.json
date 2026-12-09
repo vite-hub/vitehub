@@ -53,6 +53,11 @@
       "import": "./dist/server.js",
       "default": "./dist/server.js"
     },
+    "./server/internal": {
+      "types": "./dist/server/internal.d.ts",
+      "import": "./dist/server/internal.js",
+      "default": "./dist/server/internal.js"
+    },
     "./simulator": {
       "types": "./dist/simulator.d.ts",
       "import": "./dist/simulator.js",
