@@ -292,7 +292,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         const member = memberCall(node)
         if (!member ? !importedFunction(path, node.callee, row.module, row.call) : !matchesMemberCall(path, row, member)) continue
         const argument = node.arguments[row.argument]
-        const paths = [row.option, ...present.flatMap(entry => entry.kind === "renamed-option"
+        const paths = [row.option, ...present.flatMap(entry => entry.kind === "renamed-option" && entry.from.includes(".")
           && entry.module === row.module && entry.call === row.call && (entry.argument ?? 0) === row.argument && entry.to === row.option ? [entry.from] : [])]
         const values = row.option
           ? paths.flatMap((path) => {
