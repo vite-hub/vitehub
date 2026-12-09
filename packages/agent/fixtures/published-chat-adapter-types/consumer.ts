@@ -1,18 +1,14 @@
-import { createTelegramAdapter } from "@chat-adapter/telegram"
-import { telegram } from "@vite-hub/agent/channels"
+import { discord, slack, teams, telegram } from "@vite-hub/channels/adapters"
 import { createAgentChatData } from "@vite-hub/agent/messages"
 import type { AgentChatPlatformAdapter } from "@vite-hub/agent"
 
-const adapter = createTelegramAdapter({
-  allowedUserIds: ["123"],
-  botToken: "typecheck-only",
-})
+declare const adapter: AgentChatPlatformAdapter
+const resolveAdapter = (): AgentChatPlatformAdapter => adapter
 
-adapter satisfies AgentChatPlatformAdapter
-
-telegram({
-  adapter: () => adapter,
-})
+discord({ adapter: resolveAdapter })
+slack({ adapter: resolveAdapter })
+teams({ adapter: resolveAdapter })
+telegram({ adapter: resolveAdapter })
 
 createAgentChatData([
   { data: { title: "Inventory" }, type: "data-title" },
