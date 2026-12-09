@@ -576,6 +576,7 @@ describe("local queue inspection", () => {
     const result = await engine.retryDead("welcome")
     expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: 2, skipped: ["held", "old"] })
     await vi.waitFor(() => expect(ran.toSorted()).toEqual(["new", "plain"]))
+    await vi.waitFor(async () => expect(await readdir(base)).toHaveLength(4))
     expect((await engine.jobs()).map(job => [job.id, job.state]).toSorted()).toEqual([["held", "dead"], ["live", "pending"], ["old", "dead"], ["other", "dead"]])
     await expect(engine.retryDead("welcome")).resolves.toEqual({ retried: 1, skipped: ["held"] })
     await vi.waitFor(() => expect(ran).toContain("old"))
