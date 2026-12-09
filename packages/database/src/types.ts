@@ -92,8 +92,13 @@ export interface DatabaseIntegrationOptions {
    * loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
-    /** Apply migrations that drop tables or columns or delete rows. */
-    allowDataLoss?: boolean
+    /**
+     * Apply migrations that drop tables or columns or delete rows. `true` allows every pending migration. A list of
+     * migration folder names, such as `["20261204100915_drop_admin_plugin_columns"]`, allows only those migrations, and
+     * any other migration that loses data still stops the start. `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds names to the
+     * list, or `1` allows every migration.
+     */
+    allowDataLoss?: boolean | string[]
     /**
      * Copies each local SQLite file with `VACUUM INTO` before the server applies its pending migrations. A start with no
      * pending migration, or an empty database, makes no copy. A failed copy stops the start before any migration.

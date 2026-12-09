@@ -10,7 +10,7 @@ import { afterEach, expect, it } from "vitest"
 
 import { readMigrations, readPendingMigration } from "../src/internal/migration-journal.ts"
 import { readMigrationPlan } from "../src/internal/migration-plan.ts"
-import { migrateOnStart } from "../src/runtime/migrate-on-start.ts"
+import { migrateOnStart, resolveDataLossApproval } from "../src/runtime/migrate-on-start.ts"
 
 import type { StartMigrationDatabase } from "../src/runtime/migrate-on-start.ts"
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
@@ -70,6 +70,35 @@ it.each([false, true])("checks the execution order for shared-file migrations of
     first.close()
     second.close()
   }
+})
+
+it("applies only the migrations that allowDataLoss names", async () => {
+  const { database, url } = await project()
+  await folder(database.migrationsDir, "20251201000000_init", "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT); CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT);")
+  const client = createClient({ url })
+  try {
+    const run = (allowDataLoss: string[]) => migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite", migrations: startupMigrations(database.migrationsDir), name: "default" }], { allowDataLoss, log: () => {} })
+    await run([])
+    await folder(database.migrationsDir, "20251202000000_drop_notes", "DROP TABLE notes;")
+    await folder(database.migrationsDir, "20251203000000_drop_tags", "DROP TABLE tags;")
+
+    await expect(run(["20251202000000_drop_notes"])).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS", why: expect.stringContaining("20251203000000_drop_tags") })
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE name IN ('notes', 'tags') ORDER BY name")).rows.map(row => row[0])).toEqual(["notes", "tags"])
+
+    await run(["20251202000000_drop_notes", "20251203000000_drop_tags"])
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE name IN ('notes', 'tags')")).rows).toEqual([])
+  }
+  finally {
+    client.close()
+  }
+})
+
+it("merges the build's data loss approval with VITEHUB_DATABASE_ALLOW_DATA_LOSS", () => {
+  expect(resolveDataLossApproval(false, undefined)).toBe(false)
+  expect(resolveDataLossApproval(false, "1")).toBe(true)
+  expect(resolveDataLossApproval(true, "a")).toBe(true)
+  expect(resolveDataLossApproval(["a"], "b, c,")).toEqual(["a", "b", "c"])
+  expect(resolveDataLossApproval(false, "b")).toEqual(["b"])
 })
 
 it.each([[false, false], [true, false], [true, true]])("backfills distinct NULL-ID legacy rows and remains compatible with Kit (pending: %s, hash fallback: %s)", async (pending, hashFallback) => {

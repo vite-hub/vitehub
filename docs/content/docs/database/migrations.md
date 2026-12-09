@@ -178,10 +178,16 @@ export default defineConfig({
 
 The build bundles the migrations, and a Nitro plugin applies them before the server listens. Prerendering skips them. SQLite and Postgres use `__drizzle_migrations`. SQLite uses one transaction per database. Postgres does too unless a pending [migration marked `-- vitehub:no-transaction`](#run-a-postgres-migration-outside-a-transaction) splits the run into separate transactions. D1 over HTTP uses `d1_migrations` and `d1-migrations.json`, so commit it. A row with no folder fails with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`.
 
-A failure stops the server before it listens. On SQLite, or Postgres with no pending marked file, a failed transaction rolls back all pending migrations for that database. On Postgres with a pending marked file, previously committed batches and statements stay applied. On D1 over HTTP, use one migration owner per ledger. If a request fails, earlier requests and their rows stay applied. Data loss stops startup with `DATABASE_MIGRATION_DATA_LOSS`. Back up, then set `migrateOnStart: { allowDataLoss: true }`, or allow one start:
+A failure stops the server before it listens. On SQLite, or Postgres with no pending marked file, a failed transaction rolls back all pending migrations for that database. On Postgres with a pending marked file, previously committed batches and statements stay applied. On D1 over HTTP, use one migration owner per ledger. If a request fails, earlier requests and their rows stay applied. Data loss stops startup with `DATABASE_MIGRATION_DATA_LOSS`. Back up, then name the migrations that you reviewed, so any other migration that loses data still stops the server:
+
+```ts
+database({ migrateOnStart: { allowDataLoss: ["20261204100915_drop_admin_plugin_columns"] } })
+```
+
+`allowDataLoss: true` allows every pending migration. At run time, `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds to the list. It takes a comma-separated list of migration folder names, or `1` to allow every migration for that start:
 
 ```bash
-docker run -e VITEHUB_DATABASE_ALLOW_DATA_LOSS=1 my-app
+docker run -e VITEHUB_DATABASE_ALLOW_DATA_LOSS=20261204100915_drop_admin_plugin_columns my-app
 ```
 
 Remove the variable after that start, so a later data loss stops the server again.
