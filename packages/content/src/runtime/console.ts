@@ -492,6 +492,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         if (collection.kind === "documents" && collection.singularLabel) entry.singularLabel = collection.singularLabel
         if (collection.kind === "documents" && collection.locales) entry.locales = [...collection.locales]
         if (collection.titleField) entry.titleField = collection.titleField
+        if (collection.kind === "documents" && collection.sort) entry.sort = { ...collection.sort }
         const components = Object.entries(collection.kind === "documents" ? collection.components : {}).map(([name, component]) => {
           const described: ViteHubConsoleDocumentComponent = { name, kind: component.kind ?? "block", label: component.label ?? label(name), props: json(component.props ?? {}) }
           if (component.description) described.description = component.description

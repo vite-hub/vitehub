@@ -501,6 +501,8 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
   readonly kind: "documents"
   /** Name of one document, such as `Person`, when the definition sets `label: { singular, plural }`. */
   readonly singularLabel?: string
+  /** The order of `list()` when a call gives no `sort`, from `sort` of the definition. */
+  readonly sort?: { readonly field: string, readonly direction: "asc" | "desc" }
   /** The collection glob, such as `posts/**\/*.md`. A collection with several globs lists them, separated by a comma. */
   readonly path: string
   /** Every glob of the collection, in definition order. A collection with `locales` lists the globs of each locale, source locale first. */
@@ -1616,7 +1618,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const target = framed(options)
       const draftItem = target && await frameDraft(target)
       const query = queryOf(options)
-      const allDates = options.sort?.field === "updatedAt" || Object.hasOwn(query, "updatedAt") || options.facets?.includes("updatedAt") === true
+      const sort = options.sort ?? (definition.kind === "documents" ? definition.sort : undefined)
+      const allDates = sort?.field === "updatedAt" || Object.hasOwn(query, "updatedAt") || options.facets?.includes("updatedAt") === true
       if (allDates && opened) stored = await withUpdatedAt(opened, stored)
       const items = target
         ? [...stored.filter(item => item.id !== target.id), ...draftItem ? [draftItem] : []].sort((left, right) => left.id.localeCompare(right.id))
@@ -1628,7 +1631,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           facets: options.facets?.map(fieldPath),
           maxLimit: listMaxLimit,
           search: searchFields,
-          sort: options.sort ? { direction: options.sort.direction, field: fieldPath(options.sort.field) } : undefined,
+          sort: sort ? { direction: sort.direction, field: fieldPath(sort.field) } : undefined,
         }),
         route: false,
         transform: ({ body: _body, ...summary }: IndexedDocument): ContentDocumentSummary => summary,
@@ -2104,7 +2107,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     else {
       const components = (definition.kind === "documents" ? definition.components : undefined) ?? {}
       const singularLabel = definition.kind === "documents" ? definition.singularLabel : undefined
-      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, restore, status }
+      const defaultSort = definition.kind === "documents" ? definition.sort : undefined
+      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(defaultSort ? { sort: defaultSort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, restore, status }
     }
 
     let warnedUrl = false

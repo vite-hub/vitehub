@@ -549,6 +549,7 @@ function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext)
     `  Path: ${result.paths.join(", ")}`,
     ...(result.url ? [`  URL: ${result.url}`] : []),
     ...(result.titleField ? [`  Title field: ${result.titleField}`] : []),
+    ...(result.sort ? [`  Sorted by: ${result.sort.field} ${result.sort.direction}`] : []),
     ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
   )
   context.stdout.write(`${lines.join("\n")}\n`)

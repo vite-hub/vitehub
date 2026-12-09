@@ -9,7 +9,7 @@ import ConsolePopover from "./console-popover.vue";
 import type { ConsoleSchemaField, ConsoleSchemaFieldKind } from "../client/schema-form";
 import type { ConsoleDocumentCollection } from "../definitions";
 
-const props = defineProps<{ collection: Pick<ConsoleDocumentCollection, "format" | "label" | "path" | "schema" | "titleField"> }>();
+const props = defineProps<{ collection: Pick<ConsoleDocumentCollection, "format" | "label" | "path" | "schema" | "sort" | "titleField"> }>();
 
 const icons: Record<ConsoleSchemaFieldKind, string> = {
   blob: "i-lucide-image",
@@ -78,6 +78,10 @@ const rows = computed(() => describeConsoleSchemaFields(props.collection.schema)
         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-default pt-3 text-xs">
           <dt class="text-dimmed">Title field</dt>
           <dd class="truncate font-mono text-highlighted">{{ collection.titleField ?? "None, the id names a document" }}</dd>
+          <template v-if="collection.sort">
+            <dt class="text-dimmed">Sorted by</dt>
+            <dd class="truncate font-mono text-highlighted">{{ collection.sort.field }} {{ collection.sort.direction }}</dd>
+          </template>
           <dt class="text-dimmed">Path</dt>
           <dd class="truncate font-mono text-highlighted">{{ collection.path }}</dd>
           <dt class="text-dimmed">Format</dt>
