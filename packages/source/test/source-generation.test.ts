@@ -55,7 +55,8 @@ it("registers each server/sources file by its name and loads it on the first rea
   expect(handlers).toContainEqual({ handler: registry, plugin: true, position: "start" })
 
   const types = await readFile(join(projectRoot, ".vitehub/types/source/sources.d.ts"), "utf8")
-  expect(types).toContain(`"custom": typeof import(${JSON.stringify(join(projectRoot, "server/sources/custom.mjs"))})["default"]`)
+  expect(types).toContain(`"custom": typeof import("../../../server/sources/custom.mjs")["default"]`)
+  expect(types).not.toContain(projectRoot)
   expect(types).toContain(`"team/handbook": typeof import(`)
   expect(await readFile(registry, "utf8")).toContain(`["team/handbook"]: () => import(${JSON.stringify(pathToFileURL(join(projectRoot, "server/sources/team/handbook.mjs")).href)}),`)
 
