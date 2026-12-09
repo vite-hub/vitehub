@@ -1223,7 +1223,7 @@ function deploymentPlugins(
             const database = resolvedDatabase ?? (options.database === true ? {} : options.database)
             const databaseRoot = resolve(root, database.projectRoot ?? ".")
             const externalBindings = explicitWranglerD1Bindings(Reflect.get(config, "nitro"), readProjectWranglerConfig(root))
-            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, name, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs), externalBindings))
+            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, name, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs, database), externalBindings))
           }
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
