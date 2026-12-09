@@ -108,6 +108,15 @@ describe("network: \"public\" on a CDP page", () => {
     await vi.waitFor(() => expect(fake.sent("Fetch.failRequest")).toEqual([{ params: { errorReason: "BlockedByClient", requestId: "popup" }, sessionId: "popup-session" }]))
   })
 
+  it("checks a window that a guarded frame opens", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { network: "public" })
+    fake.emit("Target.attachedToTarget", { sessionId: "frame-session", targetInfo: { targetId: "fenced", type: "iframe" } })
+    fake.emit("Target.attachedToTarget", { sessionId: "popup-session", targetInfo: { openerId: "fenced", targetId: "popup", type: "page" } }, null)
+    await vi.waitFor(() => expect(fake.sent("Runtime.runIfWaitingForDebugger").map(call => call.sessionId)).toEqual(["frame-session", "popup-session"]))
+    expect(fake.sent("Target.detachFromTarget")).toEqual([])
+  })
+
   it("never resumes a service worker and fails each of its requests", async () => {
     const fake = fakeClient()
     await attachCDPPage(fake.client, { network: "public" })

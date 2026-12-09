@@ -37,7 +37,8 @@ const serviceWorkerBlocked = "service workers cannot run under `network: \"publi
 
 /**
  * Pause every request of a page, its frames, its workers, and the windows that it opens, and fail the ones that
- * `blockedBrowserUrl()` refuses. A child target, such as a cross-site iframe or a worker, and a new window start paused
+ * `blockedBrowserUrl()` refuses. A window counts as opened by the page when its opener is the page or a guarded child,
+ * such as a fenced frame. A child target, such as a cross-site iframe or a worker, and a new window start paused
  * and run only after their requests are intercepted too. If setup fails, leave the target paused and report the
  * failure to the page. A service worker stays paused and every request of it fails, so it cannot register. CDP cannot
  * pause a WebSocket handshake, so WebSockets are not checked. `onBlocked` receives each refused URL and the reason.
@@ -50,10 +51,11 @@ export async function guardPublicNetwork(
 ): Promise<void> {
   const { sessionId } = page
   const guarded = new Set([sessionId])
-  const pages = new Set([page.targetId])
+  const targets = new Set([page.targetId])
   const serviceWorkers = new Set<string>()
-  const start = (session: string, type: string) => {
+  const start = (session: string, type: string, targetId?: string) => {
     guarded.add(session)
+    if (targetId) targets.add(targetId)
     if (type === "service_worker") {
       serviceWorkers.add(session)
       void client.send("Fetch.enable", interceptAll, session).catch(() => {})
@@ -87,12 +89,11 @@ export async function guardPublicNetwork(
     const type = targetInfo?.type ?? "unknown"
     if (eventSessionId) {
       if (!guarded.has(eventSessionId)) return
-      return start(child, type)
+      return start(child, type, targetInfo?.targetId)
     }
     const targetId = targetInfo?.targetId
-    if (type === "page" && targetId && !pages.has(targetId) && targetInfo?.openerId && pages.has(targetInfo.openerId)) {
-      pages.add(targetId)
-      return start(child, type)
+    if (type === "page" && targetId && !targets.has(targetId) && targetInfo?.openerId && targets.has(targetInfo.openerId)) {
+      return start(child, type, targetId)
     }
     void client.send("Target.detachFromTarget", { sessionId: child }).catch(() => {})
   })
