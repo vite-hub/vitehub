@@ -47,7 +47,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content advance [source]` | Move the head to the latest commit of the branch when every document parses and `check` finds no error. |
 | `vitehub content pin <sha> [source]` | Serve one commit until `unpin`, for example to roll back. |
 | `vitehub content unpin [source]` | Remove the pin and move to the latest valid commit. |
-| `vitehub content check [source]` | Check frontmatter, links, titles, and descriptions. With `--dir`, check a folder without an app. |
+| `vitehub content check [source]` | Check frontmatter, links, titles, and descriptions, and each collection document against its fields. With `--dir`, check a folder without an app. |
 | `vitehub content infer <pattern>` | Read existing files and print the `documents()` call that describes their fields. It needs no app and writes no file. |
 | `vitehub content import <collection> <dir>` | Save every file of a folder as a draft. It skips files that the draft already holds. |
 
@@ -392,17 +392,28 @@ Saved 3 drafts of posts, 0 unchanged, 0 failed.
 ```bash [Terminal]
 pnpm vitehub content check
 pnpm vitehub content check docs --sha 9d1c4e2a7b3f5c8d0e6a1b4f7c2d9e3a5b8f0c1d
+pnpm vitehub content check --ref draft
 pnpm vitehub content check --dir content --site https://acme.dev --ignore "/learn" --title-template "%s · Acme"
 ```
 
 ```txt [Output]
 docs/kv/configure.md:41  error  CONTENT_R0062  /docs/kv/configure links to /docs/kv/drivers, which is no page of Source "docs". Fix the link, or add the path to `check.ignoreLinks` when another route serves it.
 docs/kv/index.md:2  warning  CONTENT_R0065  /docs/kv has a title of 2 characters, "KV". Keep it between 10 and 60, with `seo.title` when the heading must stay.
+posts/launch.md:3  error  CONTENT_DOCUMENT_FIELDS_INVALID  date: Invalid input: expected date, received string
+posts/hello.md:4  warning  CONTENT_REFERENCE_MISSING  author: no authors document has the id "ghost". Create it, or change the reference.
 
-357 pages in docs: 1 error, 1 warning.
+357 pages in docs, 24 documents in posts on published, 3 documents in authors on published: 2 errors, 2 warnings.
 ```
 
 `check` reads the parsed documents, not built HTML, and makes no network calls. A `github()` Source is checked at `--sha`, or at the latest commit of its branch. The head does not move. `advance` runs the same error rules before it moves a head.
+
+Without a Source name, `check` also reads each collection of `defineContent({ collections })` on `published` and validates every document against the `fields` of its collection. `--ref draft` checks the drafts instead. A document that does not validate is an error, so a change of `fields` that breaks published documents fails the check. A `reference()` value whose target does not exist is a warning: the document stays valid. The path of a collection finding is the Workspace path of the file.
+
+On the [GitHub store](/docs/cms/configure#github-store), when the app has no `github()` Source, `--sha` checks the collections at one commit. A CI step can then fail on a content pull request before it merges:
+
+```bash [Terminal]
+pnpm vitehub content check --sha "$GITHUB_SHA" --url https://acme.dev
+```
 
 Links can target pages and headings in any configured Source. A check of one Source and a head change use the published heads of the other Sources, or their branch commits when no head exists. A check of all Sources uses their checked commits. Pages removed from a checked commit cannot resolve against its previous head.
 
@@ -417,6 +428,8 @@ Links can target pages and headings in any configured Source. A check of one Sou
 | [`CONTENT_R0066`](/docs/content/diagnostics/content_r0066) | warning | No description, or one outside 70 to 160 characters. |
 | [`CONTENT_R0067`](/docs/content/diagnostics/content_r0067) | warning | Pages with the same title or description. |
 | [`CONTENT_R0068`](/docs/content/diagnostics/content_r0068) | warning | A heading that skips a level. |
+| [`CONTENT_DOCUMENT_FIELDS_INVALID`](/docs/content/diagnostics/content_document_fields_invalid) | error | A collection document that does not match the `fields` of its collection. |
+| [`CONTENT_REFERENCE_MISSING`](/docs/content/diagnostics/content_reference_missing) | warning | A `reference()` value whose target document does not exist. |
 
 Warnings do not hold a head back. Errors do, and `check` exits with status 1 on them. Against the app, the options come from [`defineContent({ check })`](https://github.com/vite-hub/vitehub/tree/main/packages/content#check-documents). With `--dir`, `check` needs no app, so a CI step can run it on a content pull request. It parses the folder as one Source with the default Content Markdown, and these options replace the app config:
 
@@ -428,7 +441,7 @@ Warnings do not hold a head back. Errors do, and `check` exits with status 1 on 
 | `--ignore <path>` | A link target that another route serves: a path or a glob such as `/docs/*/diagnostics/**`. Repeatable. |
 | `--title-template <pattern>` | The `<title>` pattern, such as `%s · Acme`, for the title length rule. |
 
-`--json` prints `{ ok, errors, warnings, sources, findings }`. Each finding has `source`, `path`, `url`, `line`, `rule`, `code`, `severity`, and `message`. `check` against the app needs `content:read`.
+`--json` prints `{ ok, errors, warnings, sources, collections, findings }`. Each finding has `source`, `path`, `url`, `line`, `rule`, `code`, `severity`, and `message`. A finding of a collection document also has `collection`, and its `source` is the collection name. `check` against the app needs `content:read`.
 
 ## How it reaches storage
 

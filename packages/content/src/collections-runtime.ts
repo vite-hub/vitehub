@@ -717,6 +717,8 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   onPublish(listener: (collections: string[]) => Promise<void> | void): void
   /** The revision a Comark Source of `ref` reads: its head, or the `published` head for an empty draft. Null before any. */
   head(ref: ContentRef): Promise<string | null>
+  /** Every document of one collection on a revision, with its text and its field issues, for `content.check()`. */
+  checkDocuments(name: string, revision: string, canRead?: (id: string) => Promise<boolean>): Promise<Array<{ id: string, path: string, locale?: string, text: string, issues?: ContentFieldIssue[] }>>
   /** Presence and edit leases of documents, in the Database of the Workspace history. */
   readonly sessions: ContentSessions
   /** Remove the Workspace validation plugin. */
@@ -2672,6 +2674,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     head: async (ref) => {
       const retained = await history()
       return (await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null))?.id ?? null
+    },
+    async checkDocuments(name, revision, canRead) {
+      const collection = requireCollection(name)
+      const opened = await openRevision(revision)
+      const found = (collection.locales ?? [undefined]).flatMap(locale => [...collection.entries(opened.files, locale)].map(([id, entry]) => ({ id, entry, locale })))
+      const allowed = canRead ? await mapLimit(found, 8, ({ id }) => canRead(id)) : undefined
+      const readable = allowed ? found.filter((_document, index) => allowed[index]) : found
+      await preload(opened, readable.map(({ entry }) => entry.path))
+      return await mapLimit(readable, 8, async ({ id, entry, locale }) => {
+        const { issues } = await collection.parseEntry(opened, entry)
+        return { id, path: entry.path, ...(locale === undefined ? {} : { locale }), text: await readText(opened, entry.path), ...(issues ? { issues } : {}) }
+      })
     },
     sessions: {
       report: sessions.report,
