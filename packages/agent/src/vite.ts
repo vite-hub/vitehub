@@ -1933,7 +1933,7 @@ async function generateAgentDeploymentCatalog(
             "",
             `function missingChatRouteMessage(name${typescript ? ": string" : ""})${typescript ? ": string" : ""} {`,
             "  if (!agents[name]) return unknownAgentMessage(name)",
-            "  return `The Agent \"${name}\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/channels/adapters.`",
+            "  return `The Agent \"${name}\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/agent/channels.`",
             "}",
           ]
         : []),

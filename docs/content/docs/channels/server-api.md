@@ -194,6 +194,15 @@ export default defineChannel({
 })
 ```
 
+```ts [server/agents/prefect.ts]
+import { defineAgent } from 'vite-hub/agent'
+
+export default defineAgent({
+  channels: ['prefect'],
+  driver: { model: 'openai/gpt-5.1-mini' },
+})
+```
+
 Next to `on` handlers, a trigger must set `webhooks: []`, because the handlers receive the webhook. It then runs through `context.dispatch()` and `context.pull()`.
 
 ## Start a trigger from code

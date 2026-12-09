@@ -12,10 +12,10 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { channelEnvValue } from "@vite-hub/channels/server"
 import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
 import { cleanSecret, createForgeChannelSyncProvider, getForgeChannelConfig, maybeString, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
-import { loadForge } from "../internal/forge-module.ts"
 import { forgeAccessKey, sameGitHubHost, type ForgeAccess } from "../internal/forge-access.ts"
 import { forgeChannelFetch, forgeDeliveryEffects, type ForgeTarget } from "../internal/forge-channel.ts"
 import { forgeIngest, forgeWebhookInput } from "../internal/forge-events.ts"
+import { loadForge } from "../internal/forge-module.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
   AgentCallbackContext,
