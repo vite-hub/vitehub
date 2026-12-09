@@ -780,9 +780,10 @@ export function normalizeFrontmatter(data: unknown): { data: Record<string, unkn
 
 /** Put declared fields first, in collection order, and keep the remaining fields in input order. */
 export function orderFrontmatter(values: Record<string, unknown>, fields: Iterable<string>): Record<string, unknown> {
+  const own = new Map(Object.entries(values))
   const ordered: Record<string, unknown> = {}
   for (const field of fields) {
-    if (Object.hasOwn(values, field)) ordered[field] = values[field]
+    if (own.has(field)) ordered[field] = own.get(field)
   }
   return Object.assign(ordered, values)
 }
