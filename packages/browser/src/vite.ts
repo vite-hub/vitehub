@@ -122,11 +122,16 @@ function hasDirectKey(property: ObjectProperties[number], name: string) {
     && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === name
 }
 
-function knownProperty(properties: ObjectProperties, name: string) {
+function knownProperty(properties: ObjectProperties, name: string): ReturnType<typeof unwrapExpression> | "absent" | undefined {
   for (const property of properties.toReversed()) {
     if (property.type !== "Property" || property.computed) return
     if (hasDirectKey(property, name)) return unwrapExpression(property.value)
   }
+  return "absent"
+}
+
+function isLiteral(value: ReturnType<typeof knownProperty>, literal: string) {
+  return typeof value === "object" && value.type === "Literal" && value.value === literal
 }
 
 function definitionOptions(node: Parameters<Parameters<typeof walk>[1]>[0]) {
@@ -153,10 +158,10 @@ async function checkDefinitionsForDriver(
     })
     const exported = program.body.find(statement => statement.type === "ExportDefaultDeclaration")
     const options = exported && exported.declaration.type === "CallExpression" ? definitionOptions(exported.declaration) : undefined
-    const network = options && knownProperty(options.properties, "network")
-    const enforce = network?.type === "ObjectExpression" ? knownProperty(network.properties, "enforce") : undefined
+    const network = options ? knownProperty(options.properties, "network") : undefined
+    const enforce = typeof network === "object" && network.type === "ObjectExpression" ? knownProperty(network.properties, "enforce") : undefined
     const file = relative(config.root, definition.handler)
-    if (enforce?.type === "Literal" && enforce.value === "connections") throw browserErrorDiagnostics.BROWSER_NETWORK_ENFORCE_UNAVAILABLE({ definition: definition.name, driver, file })
+    if (isLiteral(network, "public") || enforce === "absent" || isLiteral(enforce, "connections")) throw browserErrorDiagnostics.BROWSER_NETWORK_ENFORCE_UNAVAILABLE({ definition: definition.name, driver, file })
     if (!hasExtensions) continue
     config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${file}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` returns BROWSER_OPERATION_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
   }

@@ -88,15 +88,18 @@ describe("hubBrowser", () => {
   })
 
   it.each([
-    ["cloudflare-module", true],
-    ["vercel", true],
-    ["node-server", false],
-  ])("fails a %s build when a Browser Definition needs per-connection checks that the driver lacks", async (preset, fails) => {
+    ["cloudflare-module", "'public'", true],
+    ["cloudflare-module", "{ access: 'public' }", true],
+    ["cloudflare-module", "{ access: 'public', enforce: 'connections' }", true],
+    ["vercel", "'public'", true],
+    ["vercel", "{ access: 'public', enforce: 'connections' }", true],
+    ["node-server", "'public'", false],
+  ])("fails a %s build when a Browser Definition with network %s needs per-connection checks that the driver lacks", async (preset, network, fails) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-enforce-"))
     roots.push(root)
     await writeFile(join(root, "package.json"), '{"type":"module"}')
     await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(join(root, "server", "browsers", "scan.ts"), "export default defineBrowser({ network: { access: 'public', enforce: 'connections' }, run: async () => undefined })\n")
+    await writeFile(join(root, "server", "browsers", "scan.ts"), `export default defineBrowser({ network: ${network}, run: async () => undefined })\n`)
     await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ network: { access: 'public', enforce: 'requests' }, run: async () => undefined })\n")
     const plugin = hubBrowser({})
     const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn: vi.fn() }, mode: "production", nitro: { preset }, root }
@@ -108,7 +111,8 @@ describe("hubBrowser", () => {
 
   it.each([
     ["a later spread can replace the policy", "export default defineBrowser({ network: { access: 'public', enforce: 'connections' }, ...overrides, run: async () => undefined })\n"],
-    ["a strict helper is not the exported definition", "const strict = defineBrowser({ network: { access: 'public', enforce: 'connections' }, run: async () => undefined })\nexport default defineBrowser({ network: 'public', run: async () => undefined })\n"],
+    ["a strict helper is not the exported definition", "const strict = defineBrowser({ network: 'public', run: async () => undefined })\nexport default defineBrowser({ network: { access: 'public', enforce: 'requests' }, run: async () => undefined })\n"],
+    ["the policy is a variable", "const network = 'public'\nexport default defineBrowser({ network, run: async () => undefined })\n"],
   ])("leaves the check to run time when %s", async (_case, source) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-enforce-"))
     roots.push(root)
