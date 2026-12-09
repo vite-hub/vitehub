@@ -9,6 +9,7 @@ import { durationText, renames } from "@vite-hub/internal/renames"
 import type { RenameRow } from "@vite-hub/internal/renames"
 import MagicString from "magic-string"
 
+import { planBlobStores } from "./blob-stores.ts"
 import { planRequireCaller } from "./require-caller.ts"
 import { findOption, importedFunction, propertyKey } from "./syntax.ts"
 import type { Planned } from "./syntax.ts"
@@ -324,7 +325,7 @@ export function planPrimitives(file: string, code: string): Planned | undefined 
   let current = code
   let after: string | undefined
   const followUps: Planned["followUps"] = []
-  for (const step of [(text: string) => planRenames(file, text, renames), (text: string) => planRequireCaller(file, text)]) {
+  for (const step of [(text: string) => planRenames(file, text, renames), (text: string) => planRequireCaller(file, text), (text: string) => planBlobStores(file, text)]) {
     const planned = step(current)
     if (!planned) continue
     if (planned.after !== undefined) after = current = planned.after
