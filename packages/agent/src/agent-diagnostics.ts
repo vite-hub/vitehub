@@ -276,7 +276,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R0589",
   "AGENT_R0590",
   "AGENT_R0591",
-  "AGENT_R0593",
   "AGENT_R0595",
   "AGENT_R0596",
   "AGENT_R0597",
@@ -2591,14 +2590,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0591: {
       ...dynamicError,
       fix: "Write each model price as a non-negative decimal string, such as \"0.15\".",
-    },
-    AGENT_R0593: {
-      ...dynamicError,
-      fix: "Delete the invalid delivery from the Agent webhook queue State. A different ViteHub version or another process wrote it.",
-    },
-    AGENT_R0594: {
-      ...dynamicError,
-      fix: "No change is needed when the app stops: the queue runs the delivery again. Set VITEHUB_SHUTDOWN_DRAIN_MS to let running deliveries finish first.",
     },
     AGENT_R0595: {
       ...dynamicError,

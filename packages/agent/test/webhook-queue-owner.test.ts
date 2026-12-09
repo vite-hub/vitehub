@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { createAgentWebhookQueue, webhookQueueShutdown } from "../src/internal/webhook-queue.ts"
+import { webhookQueueShutdown } from "@vite-hub/channels/server"
+import { createWebhookQueue } from "@vite-hub/channels/server/internal"
 
-import type { AgentWebhookQueueLease, AgentWebhookQueueStateAdapter } from "../src/internal/webhook-queue.ts"
+import type { WebhookQueueLease, WebhookQueueStateAdapter } from "@vite-hub/channels/server/internal"
 
-function delivery(id: string, attempts = 0): AgentWebhookQueueLease {
+function delivery(id: string, attempts = 0): WebhookQueueLease {
   return {
     attempts,
     concurrencyGroup: "agent:default",
@@ -20,7 +21,7 @@ function delivery(id: string, attempts = 0): AgentWebhookQueueLease {
   }
 }
 
-function queueState(claims: AgentWebhookQueueLease[] = []) {
+function queueState(claims: WebhookQueueLease[] = []) {
   const queued = [...claims]
   const state = {
     claimWebhookDelivery: vi.fn(async () => queued.shift() ?? null),
@@ -32,7 +33,7 @@ function queueState(claims: AgentWebhookQueueLease[] = []) {
     queuedWebhookDeliveries: vi.fn(async () => []),
     webhookDeliveries: vi.fn(async () => []),
     webhookDeliveryScopes: vi.fn(async () => ["scope"]),
-  } as unknown as AgentWebhookQueueStateAdapter
+  } as unknown as WebhookQueueStateAdapter
   return { queued, state }
 }
 
@@ -41,7 +42,7 @@ describe("Agent webhook queue owner", () => {
     const lease = delivery("one")
     const { state } = queueState([lease])
     const execute = vi.fn(async () => undefined)
-    const queue = createAgentWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
+    const queue = createWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
     const registration = { backendId: "backend", options: {}, scope: "scope", state }
 
     await expect(queue.admit(registration, lease)).resolves.toBe(true)
@@ -64,7 +65,7 @@ describe("Agent webhook queue owner", () => {
       }, { once: true }))
       return Date.now()
     })
-    const queue = createAgentWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
+    const queue = createWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
 
     await Promise.all([
       queue.register({ backendId: "first", options: {}, scope: "scope", state: first.state }),
@@ -87,7 +88,7 @@ describe("Agent webhook queue owner", () => {
       finished()
       return Date.now()
     })
-    const queue = createAgentWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
+    const queue = createWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
     try {
       await queue.register({ backendId: "backend", options: {}, scope: "scope", state: queueState([delivery("one")]).state })
       await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
@@ -116,7 +117,7 @@ describe("Agent webhook queue owner", () => {
       }, { once: true }))
       return Date.now()
     })
-    const queue = createAgentWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
+    const queue = createWebhookQueue({ execute, resolveWaitUntil: async () => undefined })
     try {
       await queue.register({ backendId: "backend", options: {}, scope: "scope", state: queueState([delivery("one")]).state })
       await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
@@ -137,7 +138,7 @@ describe("Agent webhook queue owner", () => {
     state.webhookDeliveryScopes = vi.fn(async () => ["scope:declared", "scope:persisted"])
     state.claimWebhookDelivery = vi.fn(async (scope: string) => scope === "scope:persisted" ? fixture.queued.shift() ?? null : null)
     const execute = vi.fn(async () => undefined)
-    const queue = createAgentWebhookQueue({
+    const queue = createWebhookQueue({
       execute,
       resolveBackendId: async () => "backend",
       resolveWaitUntil: async () => undefined,
@@ -158,14 +159,14 @@ describe("Agent webhook queue owner", () => {
     const { state } = fixture
     state.webhookDeliveryScopes = vi.fn(async () => [scope])
     const prefixExecute = vi.fn(async () => undefined)
-    const prefixQueue = createAgentWebhookQueue({
+    const prefixQueue = createWebhookQueue({
       execute: prefixExecute,
       resolveBackendId: async () => "backend",
       resolveWaitUntil: async () => undefined,
       retryMs: 100,
     })
     const ownerExecute = vi.fn(async () => undefined)
-    const ownerQueue = createAgentWebhookQueue({ execute: ownerExecute, resolveWaitUntil: async () => undefined, retryMs: 100 })
+    const ownerQueue = createWebhookQueue({ execute: ownerExecute, resolveWaitUntil: async () => undefined, retryMs: 100 })
 
     const stopPrefix = prefixQueue.resume(async registrar => registrar.track(state, {}, "webhook:bot:"))
     await vi.waitFor(() => expect(state.webhookDeliveryScopes).toHaveBeenCalled(), { interval: 1 })
@@ -197,14 +198,14 @@ describe("Agent webhook queue owner", () => {
       return fixture.queued.shift() ?? null
     })
     const prefixExecute = vi.fn(async () => undefined)
-    const prefixQueue = createAgentWebhookQueue({
+    const prefixQueue = createWebhookQueue({
       execute: prefixExecute,
       resolveBackendId: async () => "backend",
       resolveWaitUntil: async () => undefined,
       retryMs: 5,
     })
     const ownerExecute = vi.fn(async () => undefined)
-    const ownerQueue = createAgentWebhookQueue({ execute: ownerExecute, resolveWaitUntil: async () => undefined, retryMs: 50 })
+    const ownerQueue = createWebhookQueue({ execute: ownerExecute, resolveWaitUntil: async () => undefined, retryMs: 50 })
 
     const stopPrefix = prefixQueue.resume(async registrar => registrar.track(state, {}, "webhook:bot:"))
     await vi.waitFor(() => expect(state.claimWebhookDelivery).toHaveBeenCalledOnce(), { interval: 1 })
@@ -226,7 +227,7 @@ describe("Agent webhook queue owner", () => {
     const discoveryBlocked = new Promise<void>((resolve) => {
       finishDiscovery = resolve
     })
-    const queue = createAgentWebhookQueue({
+    const queue = createWebhookQueue({
       execute: async () => undefined,
       resolveWaitUntil: async () => undefined,
     })

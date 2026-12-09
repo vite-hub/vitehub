@@ -15,7 +15,7 @@ export type BrowserUnavailableData = {
 type BrowserRunErrorCodes = {
   BROWSER_CONTENT_FAILED: { fix: string, status: number, why: (data: { action?: string, status?: number }) => string }
   BROWSER_DEFINITION_NOT_FOUND: { fix: string, status: number, why: (data: { name: string }) => string }
-  BROWSER_RUN_FAILED: { fix: string, why: (data: { name: string }) => string }
+  BROWSER_RUN_FAILED: { fix: string, why: (data: { name?: string }) => string }
   BROWSER_SESSION_FAILED: { fix: string, status: number, why: (data: { operation: string }) => string }
   BROWSER_SESSION_REF_INVALID: { data: (data: { reason: BrowserSessionRefReason }) => { reason: BrowserSessionRefReason }, fix: string, status: number, why: (data: { reason: BrowserSessionRefReason }) => string }
   BROWSER_SESSION_STATE: { data: (data: { action: string, state: string }) => { action: string, state: string }, fix: string, status: number, why: (data: { action: string, state: string }) => string }
@@ -37,7 +37,7 @@ export const browserRunErrors: ErrorCatalog<BrowserRunErrorCodes> = /*#__PURE__*
       status: 404,
     },
     BROWSER_RUN_FAILED: {
-      why: ({ name }: { name: string }) => `Browser Definition ${JSON.stringify(name)} failed.`,
+      why: ({ name }: { name?: string }) => name === undefined ? "The Browser Definition failed." : `Browser Definition ${JSON.stringify(name)} failed.`,
       fix: "Read `error.cause` for the handler or Browser Run error. A provider error or page step timeout has the code `BROWSER_PROVIDER_ERROR`. If the browser controller exceeds its attachment deadline, the code is `BROWSER_ATTACH_TIMEOUT`. A missing binding has the code `BROWSER_BINDING_MISSING`.",
     },
     BROWSER_SESSION_FAILED: {

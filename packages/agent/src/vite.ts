@@ -1854,7 +1854,7 @@ async function generateAgentDeploymentCatalog(
     "workspaceAgentOwnsWorkspaceDefinition",
     "workspaceDefinitionFromOptions",
     options.inspection ? "resolveAgentInspectionMetadata" : undefined,
-    channelHandlers || options.inspection ? "createAgentWebhookRequest" : undefined,
+    channelHandlers || options.inspection ? "createWebhookRequest" : undefined,
     ...(channelHandlers ? ["createChannelChatRouteHandler", "createChannelWebhookRouteHandler", "hasChannelChatRoute", "resolvePublicUrl", "namedChannelHosts"] : []),
     ...(workspaceEntries ? ["markDiscoveredWorkspaceAgentDefinitionRegistered"] : []),
     ...(definitions.some(checksDeclaredWorkspace) ? ["withDeclaredAgentWorkspace"] : []),
@@ -2020,7 +2020,7 @@ async function generateAgentWebhookRouteHandler(
     ...deploymentCatalog.setup,
     "function toWebhookRequest(request: Request): Request {",
     "  const { headers, method, signal, url } = request",
-    "  return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })",
+    "  return createWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })",
     "}",
     "",
     ...generatedRuntimeHelpers(),
@@ -2127,7 +2127,7 @@ async function generateAgentWebhookRouteHandler(
       ? [
           "    if (inspectionMatch) {",
           "      const { headers, method, signal, url } = request",
-          "      const inspectionRequest = createAgentWebhookRequest({ headers, method, signal, url })",
+          "      const inspectionRequest = createWebhookRequest({ headers, method, signal, url })",
           `      return await agentInspectionResponse(agent, inspectionRequest, { ${routeCapabilities.requestOption}cloudflare, event: request${runtimeRouteOption || ", runtime: runtimeFromContext(request)"}, waitUntil })`,
           "    }",
         ]
