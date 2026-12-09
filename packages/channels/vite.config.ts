@@ -7,7 +7,7 @@ export default defineConfig({
     ...packDefaults,
     deps: {
       alwaysBundle: [/^@vite-hub\/internal/],
-      neverBundle: ["#vitehub/channels/registry", "vite"],
+      neverBundle: ["#vitehub/channels/registry", "#vitehub/env/server", "vite"],
       onlyBundle: false,
     },
     entry: [

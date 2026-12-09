@@ -32,6 +32,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./body": {
+      "types": "./dist/body.d.ts",
+      "import": "./dist/body.js",
+      "default": "./dist/body.js"
+    },
     "./capabilities": {
       "types": "./dist/capabilities.d.ts",
       "import": "./dist/capabilities.js",

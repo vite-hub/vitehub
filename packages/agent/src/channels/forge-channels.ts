@@ -1,31 +1,26 @@
 /*
- * The `github()`, `gitlab()`, and `forgejo()` Channel factories.
- * Owns: the overloads of each factory, in their public order, and the shared forge Channel that GitLab and Forgejo use.
- * Invariants: the overload order is the public contract, because TypeScript picks the first overload that matches. Each
- * factory returns a Channel from `channelAdapter()` with the triggers, effects, activity, and capabilities of its forge.
+ * Maps the `github()`, `gitlab()`, and `forgejo()` Channels from `@vite-hub/channels/adapters` to Agent Channels.
+ * Owns: the GitHub Channel builder and the shared forge Channel that GitLab and Forgejo use.
+ * Invariants: each Channels value maps to one Agent Channel from `channelAdapter()` with the triggers, effects, activity,
+ * and capabilities of its forge.
  * Does not: hold the logic of a trigger, effect, or comment. It composes the other forge modules.
  */
 import { invariant } from "@vite-hub/internal/invariant"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { randomUUID } from "node:crypto"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { channelEnvValue } from "../channel-env.ts"
+import { channelEnvValue } from "@vite-hub/channels/server"
 import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
-import { withAgentChannelSyncDefinition } from "../internal/channel-sync.ts"
+import { cleanSecret, createForgeChannelSyncProvider, getForgeChannelConfig, maybeString, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
+import { loadForge } from "../internal/forge-module.ts"
 import { forgeAccessKey, sameGitHubHost, type ForgeAccess } from "../internal/forge-access.ts"
-import { createForgeChannelSyncProvider } from "../internal/forge-channel-sync.ts"
 import { forgeChannelFetch, forgeDeliveryEffects, type ForgeTarget } from "../internal/forge-channel.ts"
 import { forgeIngest, forgeWebhookInput } from "../internal/forge-events.ts"
-import { loadForge } from "../internal/forge-module.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
   AgentCallbackContext,
-  AgentCapabilityDefinition,
   AgentChannelDefinition,
-  AgentChannelDefinitionOf,
   AgentChannelDeliveryEffects,
-  AgentChannelMessageDefinition,
-  AgentChannelMessageMethods,
   AgentChannelWebhookRegistrationDefinition,
   AgentRuntimeConfig,
   AgentTriggerRunInvokeResult,
@@ -48,10 +43,9 @@ import { forgeCommandForTrigger, githubCommandFromUnknown, githubPullRequestWork
 import {
   githubPullRequestRunContextFromUnknown,
   githubPullRequestTriggerOptionsOf,
-  type ForgeChannelOptions,
+  type ForgeAgentChannelOptions,
   type ForgeChannelServices,
-  type ForgejoChannelOptions,
-  type GitHubChannelOptions,
+  type GitHubAgentChannelOptions,
   type GitHubPullRequestCommentEventOptions,
   type GitHubPullRequestRunContext,
   type GitHubPullRequestTriggerOptions,
@@ -60,17 +54,12 @@ import {
 } from "./github-options.ts"
 import { githubPullRequestTaskPrompt } from "./github-pull-request.ts"
 import { githubEventTriggers, githubPullRequestServerTrigger } from "./github-triggers.ts"
-import { cleanSecret, maybeString } from "./values.ts"
 
-export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: GitHubChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods>, pullRequest: true | (GitHubPullRequestCommentEventOptions<TRuntimeConfig> & { workspace?: true | { mount?: string } }) }): AgentChannelDefinitionOf<TRuntimeConfig, "github", TData, TMethods> & { capabilities: readonly [AgentCapabilityDefinition<TRuntimeConfig> & { workspace: NonNullable<AgentCapabilityDefinition<TRuntimeConfig>["workspace"]> }, ...AgentCapabilityDefinition<TRuntimeConfig>[]] }
-export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: GitHubChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { pullRequest: true | (GitHubPullRequestCommentEventOptions<TRuntimeConfig> & { workspace?: true | { mount?: string } }) }): AgentChannelDefinitionOf<TRuntimeConfig, "github", TData, TMethods> & { capabilities: readonly [AgentCapabilityDefinition<TRuntimeConfig> & { workspace: NonNullable<AgentCapabilityDefinition<TRuntimeConfig>["workspace"]> }, ...AgentCapabilityDefinition<TRuntimeConfig>[]] }
-export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: GitHubChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): AgentChannelDefinitionOf<TRuntimeConfig, "github", TData, TMethods>
-export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options?: GitHubChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem>): AgentChannelDefinitionOf<TRuntimeConfig, "github", TData, TMethods>
-export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options: GitHubChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> = {}): AgentChannelDefinitionOf<TRuntimeConfig, "github", TData, TMethods> {
+function agentGitHubChannel(options: GitHubAgentChannelOptions): AgentChannelDefinition {
   const { activity, app: appOptions, pullRequest, ...channelOptions } = options
-  const pullRequestTriggers: Record<string, GitHubPullRequestTriggerOptions<TRuntimeConfig>> = {}
+  const pullRequestTriggers: Record<string, GitHubPullRequestTriggerOptions<AgentRuntimeConfig>> = {}
   for (const [name, trigger] of Object.entries(options.triggers || {})) {
-    const triggerOptions = githubPullRequestTriggerOptionsOf<TRuntimeConfig>(trigger)
+    const triggerOptions = githubPullRequestTriggerOptionsOf<AgentRuntimeConfig>(trigger)
     if (triggerOptions) pullRequestTriggers[name] = triggerOptions
   }
   if (Object.keys(pullRequestTriggers).length && !pullRequest) {
@@ -82,9 +71,9 @@ export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeC
   const pullRequestOptions = pullRequest === true ? {} : pullRequest || {}
   const workspace = pullRequest ? githubPullRequestWorkspacePolicy(pullRequestOptions) : undefined
   const workspaceCapability = githubPullRequestWorkspaceCapability(workspace, appOptions)
-  const skillCapability = githubPullRequestSkillCapability<TRuntimeConfig>(workspace)
-  const appEffects: AgentChannelDeliveryEffects<TRuntimeConfig> | undefined = appOptions
-    ? githubPullRequestEffects<TRuntimeConfig>({
+  const skillCapability = githubPullRequestSkillCapability<AgentRuntimeConfig>(workspace)
+  const appEffects: AgentChannelDeliveryEffects<AgentRuntimeConfig> | undefined = appOptions
+    ? githubPullRequestEffects<AgentRuntimeConfig>({
         apiBaseUrl: app?.apiBaseUrl,
         artifacts: app?.artifacts,
         fetch: app?.fetch,
@@ -117,9 +106,9 @@ export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeC
     const access: ForgeAccess = async (context, scope) => {
       if (Object.hasOwn(scope, "baseUrl") && !sameGitHubHost(scope.baseUrl, app?.apiBaseUrl)) return undefined
       // SAFETY: the Agent passes the callback context of its own runtime configuration.
-      const access = await githubPullRequestAccess(appOptions, context as AgentCallbackContext<TRuntimeConfig>, undefined, scope.repository, scope.signal, scope.minLifetime)
+      const access = await githubPullRequestAccess(appOptions, context as AgentCallbackContext<AgentRuntimeConfig>, undefined, scope.repository, scope.signal, scope.minLifetime)
       if (!access) return undefined
-      const identity = "identity" in access ? access.identity : await resolveGithubAppOption(app?.identity, context as AgentCallbackContext<TRuntimeConfig>)
+      const identity = "identity" in access ? access.identity : await resolveGithubAppOption(app?.identity, context as AgentCallbackContext<AgentRuntimeConfig>)
       return {
         token: access.token,
         baseUrl: app?.apiBaseUrl,
@@ -149,24 +138,21 @@ function forgePullRequestOptions(options: PullRequestOptions): GitHubPullRequest
 
 function forgeChannelSetting<TRuntimeConfig extends AgentRuntimeConfig>(
   kind: "gitlab" | "forgejo",
-  options: Pick<ForgeChannelOptions<TRuntimeConfig>, "baseUrl" | "token" | "webhookSecret">,
+  options: Pick<ForgeAgentChannelOptions<TRuntimeConfig>, "baseUrl" | "token" | "webhookSecret">,
 ) {
   const settingsKey = `vitehub:forge:${kind}:${randomUUID()}`
   return async (field: "baseUrl" | "token" | "webhookSecret", context: AgentCallbackContext<TRuntimeConfig>) =>
     await context.memo(`${settingsKey}:${field}`, async () => cleanSecret(options[field] === undefined ? await channelEnvValue(kind, field, context) : await resolveRuntimeValue(options[field], context)))
 }
 
-function forgeChannel<TRuntimeConfig extends AgentRuntimeConfig, TData, TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem, TKind extends "gitlab" | "forgejo">(
-  kind: TKind,
-  options: ForgeChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem>,
-): AgentChannelDefinitionOf<TRuntimeConfig, TKind, TData, TMethods> {
+function forgeChannel(kind: "gitlab" | "forgejo", options: ForgeAgentChannelOptions): AgentChannelDefinition {
   const { activity, baseUrl: _baseUrl, token: _token, webhookSecret: _secret, statusContext, sync, pullRequest: pullRequestInput, ...channelOptions } = options
   const setting = forgeChannelSetting(kind, options)
-  const services: ForgeChannelServices<TRuntimeConfig> = {
+  const services: ForgeChannelServices<AgentRuntimeConfig> = {
     kind,
     provider: async (context, fetcher) => await (await loadForge()).forgeProvider({ forge: kind, baseUrl: await setting("baseUrl", context), token: await setting("token", context), fetch: forgeChannelFetch(fetcher || globalThis.fetch) }),
   }
-  const secret = async (context: AgentCallbackContext<TRuntimeConfig>) => {
+  const secret = async (context: AgentCallbackContext<AgentRuntimeConfig>) => {
     const value = await setting("webhookSecret", context)
     if (!value) throw agentDiagnostics.AGENT_FORGE_WEBHOOK_SECRET_MISSING({ kind })
     return value
@@ -176,7 +162,7 @@ function forgeChannel<TRuntimeConfig extends AgentRuntimeConfig, TData, TMethods
   const pullOptions = forgePullRequestOptions(pullRequestInput === true || !pullRequestInput ? {} : pullRequestInput)
   const sharedTriggers = githubEventTriggers(pullRequestInput ? pullOptions : false, undefined, openedActivity,
     activity && activity !== true ? activity : undefined, services)
-  const triggers: NonNullable<AgentChannelDefinition<TRuntimeConfig>["triggers"]> = {}
+  const triggers: NonNullable<AgentChannelDefinition<AgentRuntimeConfig>["triggers"]> = {}
   for (const [name, trigger] of Object.entries(sharedTriggers || {})) {
     triggers[name] = {
       ...trigger,
@@ -254,7 +240,7 @@ function forgeChannel<TRuntimeConfig extends AgentRuntimeConfig, TData, TMethods
     }),
   })
   if (channelOptions.webhooks === false) return channel
-  return withAgentChannelSyncDefinition<TRuntimeConfig, typeof channel>(channel, {
+  return withChannelSyncDefinition<typeof channel, AgentCallbackContext<AgentRuntimeConfig>>(channel, {
     provider: kind,
     async resolve(context) {
       const [baseUrl, token, webhookSecret] = sync ? await Promise.all([
@@ -278,14 +264,18 @@ function forgeWebhookRegistrations<TRuntimeConfig extends AgentRuntimeConfig>(
   return Array.isArray(webhooks) ? webhooks.map(apply) : apply(webhooks)
 }
 
-export function gitlab<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: ForgeChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): AgentChannelDefinitionOf<TRuntimeConfig, "gitlab", TData, TMethods>
-export function gitlab<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options?: ForgeChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem>): AgentChannelDefinitionOf<TRuntimeConfig, "gitlab", TData, TMethods>
-export function gitlab<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options: ForgeChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> = {}): AgentChannelDefinitionOf<TRuntimeConfig, "gitlab", TData, TMethods> {
-  return forgeChannel("gitlab", options)
-}
+const agentForgeChannels = new WeakMap<object, AgentChannelDefinition>()
 
-export function forgejo<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: ForgejoChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods> }): AgentChannelDefinitionOf<TRuntimeConfig, "forgejo", TData, TMethods>
-export function forgejo<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options?: ForgejoChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem>): AgentChannelDefinitionOf<TRuntimeConfig, "forgejo", TData, TMethods>
-export function forgejo<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = Record<never, never>, THistoryItem = unknown>(options: ForgejoChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> = {}): AgentChannelDefinitionOf<TRuntimeConfig, "forgejo", TData, TMethods> {
-  return forgeChannel("forgejo", options)
+/**
+ * Turns a Channel from `github()`, `gitlab()` or `forgejo()` in `vite-hub/channels/adapters` into an Agent Channel,
+ * once per value. Other values return `undefined`.
+ */
+export function agentForgeChannel(value: unknown): AgentChannelDefinition | undefined {
+  const config = getForgeChannelConfig(value)
+  if (!config || typeof value !== "object" || value === null) return undefined
+  const known = agentForgeChannels.get(value)
+  if (known) return known
+  const channel = config.kind === "github" ? agentGitHubChannel(config.options) : forgeChannel(config.kind, config.options)
+  agentForgeChannels.set(value, channel)
+  return channel
 }

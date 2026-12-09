@@ -37,6 +37,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Edit fields | Property rows under the title, from the collection's [JSON Schema](/docs/content/configure#fields). Empty optional fields fold behind **Show N more**. JSON and YAML documents have no body, so their rows fill the page and show every field. |
 | Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/content/configure#define-collections). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
 | Edit SEO | A [`seo()` field](/docs/content/seo#seo-fields) adds an **SEO** group with counters, fallbacks, previews, and **Hide from search**. See [SEO](/docs/content/seo#console). |
+| See the fields | **Fields** in the header of a collection, and on each row of **Settings**, opens a read-only list of the fields with their type, the title field, the path, and the format. Change the `fields` of the collection in code to change the form. |
 | Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
 | See the file | **Source** (<kbd>⌘</kbd> <kbd>/</kbd>) shows the stored file, with read-only frontmatter and an editable body. |
 | Save | Drafts save one second after typing stops. <kbd>⌘</kbd> <kbd>S</kbd> saves at once. A new document saves on **Create**, because its id names the file. |
@@ -55,14 +56,15 @@ Each field is a row built from its JSON Schema. The row label is the field name 
 | `string` with `format: 'date'` | Date field with a calendar, stored as `YYYY-MM-DD`. |
 | `string` with `format: 'date-time'` | Date and time fields in UTC, stored as an ISO string. Zod date fields such as `z.coerce.date()` use this. |
 | `string` with `format: 'uri'`, `'url'`, or `'email'` | URL or email input in property rows, even with a `maxLength` over 200. The input uses the keyboard and autofill of its format. The Console checks the value when the field loses focus. |
-| `enum` | Select. |
+| `enum` | Select. A required `enum`, or one with a default, that has 3 short options or fewer shows all options as a segmented control. Click an option or use the arrow keys. A required field with no value shows no option as chosen. |
 | `number`, `integer` | Number input with `minimum` and `maximum`. |
 | `boolean` | Switch. |
 | `array` of strings | Tag input. |
+| `array` of `enum` values with `uniqueItems: true` | A checkbox for each option, for 5 options or fewer. More options show one select with search and a chip for each chosen value. The editor saves choices in schema order and lets you remove values that are no longer in the schema. Arrays that permit repeats use the row editor. |
 | `array` of any other shape, such as objects or dates | A list with one row per item. An object item shows its `label`, `title`, or `name` and opens to its fields. Rows move up, move down, or are removed. **Add item** adds one. |
 | `object` with `properties` | A one-line summary of the filled fields, such as **Label** Book a demo **To** /demo, that expands to the nested fields. |
 | `object` with `src` and `alt` strings | An image. The summary shows a thumbnail and alt text, and the expanded fields a preview. The Console loads `src` from its own origin, so images on another origin show an icon. |
-| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name with **Replace** and **Remove**, which open the [media picker](#pick-media-for-documents). An image also shows its alt text, which edits the alt text stored with the file. Without Blob, the pathname shows read-only. |
+| A Blob reference (`x-vitehub-blob`), such as `image()` or `file()` | A thumbnail and file name. **Replace** opens the [media picker](#pick-media-for-documents). **Remove** clears the field. An image also shows its alt text, which edits the alt text stored with the file. Drop a file on the field, or focus the Choose or **Replace** button and paste a file. The file uploads to the last folder you opened in the library. The field refuses files outside its accepted types. Without Blob, the pathname shows read-only. |
 | Anything else | A JSON text area. |
 
 A field without a Standard JSON Schema, such as a Valibot validator, has the schema `{}` and gets the JSON text area. So does a list of objects without `properties`. Empty optional fields are removed before the save, also in list items, so an empty input never saves `""` over a missing value.
@@ -121,7 +123,7 @@ The editing menu in the header switches between **Collaborative** and **Local on
 
 ## The body round-trips
 
-The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
+The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. A save keeps comments, quotes, and key order on unchanged frontmatter lines when it can edit the YAML safely. For files with CRLF line endings or frontmatter that cannot be edited safely, a save rewrites the frontmatter. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
 
 If a body uses Markdown the rich editor would drop, such as a footnote definition the base parser drops, Rich mode is read-only for it and says so. Edit it in Source. Components round-trip through the shared Comark UI schema without a collection declaration.
 

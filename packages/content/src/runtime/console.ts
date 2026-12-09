@@ -358,6 +358,10 @@ function sessionsUnavailable(error: unknown): string | undefined {
 export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = (module) => {
   const content = contentRuntime(module.default)
 
+  function canReadDocument(context: ViteHubConsoleDocumentActionContext) {
+    return (collection: string, id: string) => content.can({ user: context.user, collection, action: "read-draft", id })
+  }
+
   function open(name: unknown): AnyContentCollection {
     const collectionName = text(name, "collection")
     if (!content.collections().some(collection => collection.name === collectionName)) {
@@ -697,7 +701,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         })
         return {
           revision: result.revision?.id ?? null,
-          documents: result.documents.map(document => ({ ...document })),
+          documents: await Promise.all(result.documents.map(async ({ renamedFrom, ...document }) => renamedFrom !== undefined && await canReadDocument(context)(document.collection, renamedFrom) ? { ...document, renamedFrom } : document)),
           ...(result.pullRequest ? { pullRequest: { ...result.pullRequest } } : {}),
           ...(result.previews ? { previews: result.previews.map(preview => ({ ...preview, expiresAt: preview.expiresAt.toISOString() })) } : {}),
         }
@@ -750,9 +754,10 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const cursor = optionalText(input.cursor, "cursor")
       return await attempt(async () => {
         const locale = localeInput(input)
+        const access = { canReadDocument: canReadDocument(context) }
         const [draft, published] = await Promise.all([
-          content.revisions(collection.name, id, cursor ? { ref: "draft", cursor, ...locale } : { ref: "draft", ...locale }),
-          cursor ? undefined : content.revisions(collection.name, id, { ref: "published", ...locale }),
+          content.revisions(collection.name, id, { ref: "draft", ...(cursor === undefined ? {} : { cursor }), ...locale, ...access }),
+          cursor ? undefined : content.revisions(collection.name, id, { ref: "published", ...locale, ...access }),
         ])
         const revisions: ViteHubConsoleDocumentRevision[] = [...draft.revisions, ...published?.revisions ?? []]
           .map((revision) => {
@@ -775,7 +780,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const revision = text(input.revision, "revision")
       const ifDigest = digest(input.ifDigest)
       const locale = localeInput(input)
-      return await attempt(async () => await view(collection, await collection.restore(id, revision, { ifDigest, metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...locale }), locale.locale))
+      return await attempt(async () => await view(collection, await collection.restore(id, revision, { ifDigest, canReadDocument: canReadDocument(context), metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...locale }), locale.locale))
     },
 
     async session(input, context): Promise<ViteHubConsoleDocumentPresence> {
@@ -863,7 +868,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           do {
             const remaining = maximumActivityScanPerRef - scanned
             if (remaining <= 0) break
-            const page = await content.revisions({ ref, limit: Math.min(maximumActivity, remaining), scanLimit: remaining, ...(cursor ? { cursor } : {}) })
+            const page = await content.revisions({ ref, limit: Math.min(maximumActivity, remaining), scanLimit: remaining, canReadDocument: canReadDocument(context), ...(cursor ? { cursor } : {}) })
             revisions.push(...page.revisions)
             scanned += page.scanned
             cursor = page.cursor

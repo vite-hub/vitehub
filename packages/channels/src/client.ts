@@ -253,6 +253,9 @@ export function createChannel(
   const adapter: ChannelAdapter<never, never, never> = channel.adapter
   const capabilities = adapterCapabilities(adapter)
   const store = options.store ?? memoryStore
+  const memoryCursors = new Map<string, string>()
+  const cursors = store.cursors ?? { get: async (key: string) => memoryCursors.get(key), set: async (key: string, value: string) => void memoryCursors.set(key, value) }
+  const cursorKey = `channel-cursor:${JSON.stringify([name])}`
   const enqueue = options.enqueue
 
   const client = {
@@ -320,9 +323,19 @@ export function createChannel(
       const { pull } = adapter
       if (!capabilities.pull) return [unsupportedOperation("CHANNEL", capabilities, "pull"), undefined]
       if (typeof pull !== "function") return [unsupportedOperation("CHANNEL", capabilities, "pull", `The "${adapter.kind}" adapter has no \`pull()\`.`), undefined]
+      let kept: unknown
+      if (options.cursor === undefined) {
+        try {
+          kept = await cursors.get(cursorKey)
+        }
+        catch (cause) {
+          return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+        }
+      }
+      const since = typeof kept === "string" ? kept : options.cursor
       let page: ChannelPullPage
       try {
-        page = await pull.call(adapter, options)
+        page = await pull.call(adapter, since === undefined ? options : { ...options, cursor: since })
       }
       catch (cause) {
         return [channelErrors.CHANNEL_PULL_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
@@ -332,6 +345,14 @@ export function createChannel(
         const [error, result] = await client.receive(raw)
         if (error) return [error, undefined]
         results.push(result)
+      }
+      if (options.cursor === undefined && page.cursor !== undefined && page.cursor !== kept) {
+        try {
+          await cursors.set(cursorKey, page.cursor)
+        }
+        catch (cause) {
+          return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+        }
       }
       return [undefined, { channel: name, ...(page.cursor === undefined ? {} : { cursor: page.cursor }), results }]
     },
@@ -391,7 +412,9 @@ export function createChannel(
           await pacing?.release()
           const cause = toError(thrown)
           logDelivery("outbound.failed", deliveryId, name, adapter.kind, () => ({ error: channelSendErrorMessage(cause) }))
-          return [channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+          const error = channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind })
+          if ("isRetryable" in cause && cause.isRetryable === false) Object.assign(error, { isRetryable: false })
+          return [error, undefined]
         }
       }
       if (idempotencyKey === undefined || adapter.handlesIdempotencyKey) return await deliver()
