@@ -118,8 +118,9 @@ export interface SandboxHandle {
   /** What the driver prepares for this Sandbox: the runtime, the workspace path, the Home state and the toolchain. */
   plan: () => SandboxResult<SandboxPlan>
   /**
-   * Opens the Sandbox now and returns the session of the driver, for code that drives it directly, such as a
-   * Workspace Session host. The `fs` of this session returns the bytes and throws, and does not return `[error, data]`. `signal` stops the open. The handle shares this session and closes it in `close()`.
+   * Opens the Sandbox and returns the driver session in a tuple for hosts such as Workspace Sessions.
+   * The session's `fs` methods do not return tuples: `readFile()` returns bytes or `null` if the file is absent,
+   * and errors reject the promise. `signal` stops the open. The handle shares the session and closes it in `close()`.
    */
   open: (options?: { signal?: AbortSignal | undefined }) => SandboxResult<SandboxSession>
   /**

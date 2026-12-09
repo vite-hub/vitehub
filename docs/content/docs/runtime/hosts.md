@@ -38,4 +38,4 @@ Auth, CMS, Comments, Daemon, Logs, and Webhooks have a `hosts` page for their ho
 
 ## Unsupported calls
 
-A call that the driver cannot run returns `<PRIMITIVE>_OPERATION_UNSUPPORTED` with the reason. Realtime does not return it: its flags describe facts of the room. See [The unsupported error](/docs/runtime/grammar#the-unsupported-error).
+Methods that reject unsupported operations return `<PRIMITIVE>_OPERATION_UNSUPPORTED` with the reason. Not every `false` flag means a method returns that error. Realtime flags describe facts of the room. On a read-only Workspace mount, Shell can run commands, but commands that try to write can report a nonzero exit code. See [The unsupported error](/docs/runtime/grammar#the-unsupported-error).

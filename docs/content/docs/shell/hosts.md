@@ -8,13 +8,15 @@ icon: i-lucide-cloud-cog
 
 ## Capabilities
 
-This table lists what each driver supports. `shell.capabilities` reports the driver of the running Shell, with a reason for each `false` flag. `inspectCapabilities(shell.capabilities)` prints them. A call that needs a missing capability returns `SHELL_OPERATION_UNSUPPORTED`. A test checks the table against the drivers.
+This table lists what each driver supports. `shell.capabilities` reports the driver of the running Shell, with a reason for each `false` flag. `inspectCapabilities(shell.capabilities)` prints them. A test checks the table against the drivers.
 
 | Capability | `just-bash` | `sandbox` |
 | --- | --- | --- |
 | `processes` | No | No |
 | `streaming` | No | No |
 | `write` | Yes, with `mode: "write"` | Yes |
+
+When `processes` is `false`, `shell.startProcess()` returns `SHELL_OPERATION_UNSUPPORTED` in the tuple. A read-only Workspace mount still lets `shell.exec()` run commands. If a command fails when it tries to write, check the `exitCode` in the observation, not just the error in the tuple.
 
 ## Where each driver runs
 
