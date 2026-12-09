@@ -44,6 +44,7 @@ function assertMigrateOnDeploySupported(config: ResolvedDBViteConfig | undefined
 }
 
 function isDeployBuild(env: NodeJS.ProcessEnv): boolean {
+  if (env.VITEHUB_MIGRATE_ON_DEPLOY === "0") return false
   return env.VITEHUB_MIGRATE_ON_DEPLOY === "1" || (env.VERCEL === "1" && env.VERCEL_ENV === "production")
 }
 

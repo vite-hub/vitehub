@@ -197,10 +197,6 @@ When a pending file starts with `-- vitehub:no-transaction`, the run commits the
 
 `migrateOnDeploy` puts `wrangler d1 migrations apply` before `wrangler deploy` for D1 bindings, and applies Postgres migrations after a deploy build on Cloudflare and Vercel. The build fails for another host, a Database on D1 over HTTP or PGlite, a SQLite Database on Vercel, a Nitro deploy command that is not a shell command, or a Nuxt build that learns its Cloudflare preset after the Database module configures Nitro. Build with the Cloudflare or Vercel host, or remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
-### DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING
-
-A deploy build with `migrateOnDeploy` has a Postgres Database, and the build environment has no migration URL for it: `connection.url` is empty and no PG* variable is set. The build stops before any migration. Set the variable that `connection.url` reads, such as `DATABASE_URL`, or PG* variables, in the Vercel build or the shell of `vitehub deploy`. Use a direct Postgres URL, not the Hyperdrive binding. See [Postgres on Cloudflare and Vercel](/docs/database/migrations#postgres-on-cloudflare-and-vercel).
-
 ## Export errors
 
 ### DATABASE_EXPORT_FAILED

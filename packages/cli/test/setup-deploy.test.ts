@@ -597,12 +597,21 @@ describe("vitehub deploy --host", () => {
     expect(JSON.parse(await readFile(join(root, ".vitehub/link.json"), "utf8"))).toEqual(JSON.parse(twoTargets({ default: "cloudflare" })))
   })
 
-  it("marks the build of a production deploy so that migrateOnDeploy applies Postgres migrations", async () => {
+  it("marks production builds to migrate and overrides inherited migration signals for previews", async () => {
     const root = await builtProject("cloudflare", { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
     const builds = recordBuilds()
     expect((await deploy(["--host", "vercel", "--yes"], root, (await fakeHosts({ ...cloudflareEnv, ...vercelEnv })).env, { spawn: builds.spawn })).exitCode).toBe(0)
-    expect((await deploy(["--host", "vercel", "--yes", "--preview"], root, (await fakeHosts({ ...cloudflareEnv, ...vercelEnv })).env, { spawn: builds.spawn })).exitCode).toBe(0)
-    expect(builds.migrate).toEqual(["1", undefined])
+    const preview = await fakeHosts({ ...cloudflareEnv, ...vercelEnv, VERCEL: "1", VERCEL_ENV: "production", VITEHUB_MIGRATE_ON_DEPLOY: "1" })
+    expect((await deploy(["--host", "vercel", "--yes", "--preview"], root, preview.env, { spawn: builds.spawn })).exitCode).toBe(0)
+    expect(builds.migrate).toEqual(["1", "0"])
+  })
+
+  it("overrides an inherited migration marker for a temporary build", async () => {
+    const root = await builtProject("cloudflare")
+    const builds = recordBuilds()
+    const hosts = await fakeHosts({ VITEHUB_MIGRATE_ON_DEPLOY: "1" })
+    expect((await deploy(["--yes", "--temporary"], root, hosts.env, { spawn: builds.spawn })).exitCode).toBe(0)
+    expect(builds.migrate).toEqual(["0"])
   })
 
   it("uses the default target without --host", async () => {

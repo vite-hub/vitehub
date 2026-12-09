@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -11,6 +12,13 @@ import type { DatabaseBuildOptions } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const roots: string[] = []
+
+async function createDatabase(admin: postgres.Sql, name: string) {
+  await admin`create database ${admin(name)}`
+  const target = new URL(url!)
+  target.pathname = `/${name}`
+  return target.href
+}
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -53,6 +61,7 @@ describe("migrateOnDeploy for Postgres", () => {
     const config = await postgresProject()
     await expect(migratePostgresOnDeploy(config, {})).resolves.toBeUndefined()
     await expect(migratePostgresOnDeploy(config, { VERCEL: "1", VERCEL_ENV: "preview" })).resolves.toBeUndefined()
+    await expect(migratePostgresOnDeploy(config, { VERCEL: "1", VERCEL_ENV: "production", VITEHUB_MIGRATE_ON_DEPLOY: "0" })).resolves.toBeUndefined()
   })
 
   it.each([
@@ -65,20 +74,35 @@ describe("migrateOnDeploy for Postgres", () => {
     })
   })
 
-  it.skipIf(!url)("applies the pending migrations after the build of `vitehub deploy`", async () => {
-    const sql = postgres(url!, { max: 1, onnotice: () => {} })
+  it.skipIf(!url)("applies the pending migrations once to the URL database, not PGDATABASE", async () => {
+    const admin = postgres(url!, { max: 1, onnotice: () => {} })
+    const name = `vitehub_mod_${randomUUID().replaceAll("-", "")}`
+    const fallbackName = `${name}_fallback`
+    let sql: postgres.Sql | undefined
+    let fallback: postgres.Sql | undefined
     try {
-      await sql.unsafe("drop table if exists deploy_notes; drop schema if exists drizzle cascade")
-      const config = await postgresProject({ dialect: "postgresql", connection: { url: url! } })
+      const targetUrl = await createDatabase(admin, name)
+      const fallbackUrl = await createDatabase(admin, fallbackName)
+      sql = postgres(targetUrl, { max: 1, onnotice: () => {} })
+      fallback = postgres(fallbackUrl, { max: 1, onnotice: () => {} })
+      const config = await postgresProject({ dialect: "postgresql", connection: { url: targetUrl } })
+      const env = { VITEHUB_MIGRATE_ON_DEPLOY: "1", PGDATABASE: fallbackName }
       const log = vi.fn()
-      await migratePostgresOnDeploy(config, { VITEHUB_MIGRATE_ON_DEPLOY: "1" }, log)
+      await migratePostgresOnDeploy(config, env, log)
       expect(await sql`select count(*)::int as count from deploy_notes`).toEqual([{ count: 0 }])
-      await migratePostgresOnDeploy(config, { VITEHUB_MIGRATE_ON_DEPLOY: "1" }, log)
+      await migratePostgresOnDeploy(config, env, log)
       expect(await sql`select count(*)::int as count from drizzle.__drizzle_migrations`).toEqual([{ count: 1 }])
+      expect(await fallback`select to_regclass('deploy_notes') as name`).toEqual([{ name: null }])
     }
     finally {
-      await sql.unsafe("drop table if exists deploy_notes; drop schema if exists drizzle cascade")
-      await sql.end()
+      try {
+        await Promise.all([sql?.end(), fallback?.end()])
+        await admin`drop database if exists ${admin(fallbackName)} with (force)`
+        await admin`drop database if exists ${admin(name)} with (force)`
+      }
+      finally {
+        await admin.end()
+      }
     }
   })
 })
