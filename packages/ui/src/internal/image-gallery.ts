@@ -58,6 +58,7 @@ export function useImageZoom(images: () => readonly GalleryImage[], origin: (ind
   }
   function open(index: number) {
     flight?.stop();
+    origin(index)?.focus({ preventScroll: true });
     closing.value = false;
     current.value = index;
     void flyIn(index);
