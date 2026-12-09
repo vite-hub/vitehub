@@ -92,7 +92,7 @@ export function inferFields(documents: ReadonlyArray<{ file: string, fields: Rec
     const nullable = types.delete("null")
     const empty = types.get("empty[]")
     const hasListEvidence = types.has("string[]") || types.has("array")
-    const evidence = [...types].filter(([type]) => type !== "empty[]")
+    const evidence = [...types].filter((entry): entry is [ContentInferredType, string[]] => entry[0] !== "empty[]")
     if (empty && !hasListEvidence) evidence.push(["array", empty])
     const ranked = evidence.sort(([typeA, filesA], [typeB, filesB]) => filesB.length - filesA.length || typeA.localeCompare(typeB))
     const field: ContentInferredField = { name, required: present.get(name) === documents.length, type: ranked[0]?.[0] ?? "null" }
