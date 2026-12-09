@@ -207,7 +207,11 @@ Wrangler applies only the migrations after the last tag that the Worker already 
 }
 ```
 
-Each Cloudflare build puts the tags of the lock first, in the lock order, and adds each new tag after them. It then appends the new tags to the lock. A tag stays in the lock when a feature is turned off, so it keeps its place when the feature comes back. A named Wrangler environment with its own `migrations` has its own list in `cloudflare.env.<name>.migrations`. Commit the file, so CI builds keep the order of your deploys. Without the file, the first build writes it from the current order. An invalid file fails the build with `VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID`.
+Each Cloudflare build puts the tags of the lock first, in the lock order, and adds each new tag after them. A tag stays in the lock when a feature is turned off, so it keeps its place when the feature comes back. A named Wrangler environment with its own `migrations` has its own list in `cloudflare.env.<name>.migrations`.
+
+If the Worker is already deployed and has no lock file, start with the Wrangler config from the last successful deploy. Copy its migration tags in order into the matching lists in the lock file before adding new migrations. For a new Worker, the first local build writes the lock from the current order.
+
+When you add a migration, run the Cloudflare build locally and commit the updated lock before you deploy. CI does not update the lock and fails with `VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED` if any tag is missing. An invalid file fails the build with `VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID`.
 
 ### Your own Worker classes
 

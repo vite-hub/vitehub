@@ -128,7 +128,8 @@ export const cloudflareMigrationsLockFile = "vitehub.lock.json"
 
 function lockedTags(value: unknown): string[] | undefined {
   if (value === undefined) return []
-  return Array.isArray(value) && value.every(tag => typeof tag === "string") ? value : undefined
+  if (!Array.isArray(value) || !value.every(tag => typeof tag === "string" && tag.length > 0) || new Set(value).size !== value.length) return undefined
+  return value
 }
 
 function lockMigrations(target: Record<string, unknown>, locked: readonly string[]): string[] {
@@ -138,41 +139,63 @@ function lockMigrations(target: Record<string, unknown>, locked: readonly string
   target.migrations = migrations.map((entry: unknown, index) => ({ entry, index }))
     .sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
     .map(({ entry }) => entry)
-  const added = migrations.flatMap(entry => tagOf(entry) ?? []).filter(tag => !position.has(tag))
+  const added = migrations.flatMap((entry) => {
+    const tag = tagOf(entry)
+    return tag && !position.has(tag) ? [tag] : []
+  })
   return [...locked, ...new Set(added)]
 }
 
 async function applyCloudflareMigrationsLock(config: Record<string, unknown>, rootDir: string): Promise<void> {
   const file = join(rootDir, cloudflareMigrationsLockFile)
   let lock: unknown = {}
-  if (existsSync(file)) {
-    try {
-      lock = JSON.parse(await readFile(file, "utf8"))
-    }
-    catch (error) {
-      if (!(error instanceof SyntaxError)) throw error
-      lock = undefined
+  try {
+    lock = JSON.parse(await readFile(file, "utf8"))
+  }
+  catch (error) {
+    if (error instanceof SyntaxError) lock = undefined
+    else if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+  }
+  const invalid = () => viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID({ file })
+  if (!isPlainObject(lock)) throw invalid()
+  const locked = lock.cloudflare === undefined ? {} : lock.cloudflare
+  if (!isPlainObject(locked)) throw invalid()
+  const tags = lockedTags(locked.migrations)
+  const lockedEnvs = locked.env === undefined ? {} : locked.env
+  if (!tags || !isPlainObject(lockedEnvs)) throw invalid()
+  for (const env of Object.values(lockedEnvs)) {
+    if (!isPlainObject(env) || !lockedTags(env.migrations)) throw invalid()
+  }
+  const next: Record<string, unknown> = { ...locked }
+  let changed = false
+  if (Array.isArray(config.migrations)) {
+    const updated = lockMigrations(config, tags)
+    if (updated.length > tags.length) {
+      next.migrations = updated
+      changed = true
     }
   }
-  const locked = isPlainObject(lock) ? lock.cloudflare ?? {} : undefined
-  const tags = isPlainObject(locked) ? lockedTags(locked.migrations) : undefined
-  if (!isPlainObject(lock) || !isPlainObject(locked) || !tags) throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID({ file })
-  const next: Record<string, unknown> = { ...locked }
-  if (Array.isArray(config.migrations)) next.migrations = lockMigrations(config, tags)
-  const lockedEnvs = section(locked, "env")
-  const envs: Record<string, unknown> = { ...lockedEnvs }
+  const envs = new Map(Object.entries(lockedEnvs))
   const configEnvs = section(config, "env")
   for (const name of Object.keys(configEnvs)) {
     const target = section(configEnvs, name)
     if (!Array.isArray(target.migrations)) continue
-    const envTags = lockedTags(section(lockedEnvs, name).migrations)
-    if (!envTags) throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID({ file })
-    envs[name] = { ...section(lockedEnvs, name), migrations: lockMigrations(target, envTags) }
+    const env = section(lockedEnvs, name)
+    const envTags = lockedTags(env.migrations)
+    if (!envTags) throw invalid()
+    const updated = lockMigrations(target, envTags)
+    if (updated.length > envTags.length) {
+      envs.set(name, { ...env, migrations: updated })
+      changed = true
+    }
   }
-  if (Object.keys(envs).length) next.env = envs
-  if (!next.migrations && !next.env) return
-  const written = { ...lock, cloudflare: next }
-  if (!existsSync(file) || JSON.stringify(written) !== JSON.stringify(lock)) await writeFile(file, `${JSON.stringify(written, null, 2)}\n`)
+  if (!changed) return
+  const ci = process.env.CI
+  if (ci && ci !== "false" && ci !== "0" && !process.env.VITEST) {
+    throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED({ file })
+  }
+  if (envs.size) next.env = Object.fromEntries(envs)
+  await writeFile(file, `${JSON.stringify({ ...lock, cloudflare: next }, null, 2)}\n`)
 }
 
 /**
