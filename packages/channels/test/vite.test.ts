@@ -18,10 +18,10 @@ async function createTempProject(): Promise<string> {
   return root
 }
 
-async function writeChannel(root: string, path: string): Promise<string> {
+async function writeChannel(root: string, path: string, source = "export default { adapter: { kind: 'fixture', send: async () => ({ id: 'fixture-1' }) } }\n"): Promise<string> {
   const file = join(root, path)
   await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, "export default { adapter: { kind: 'fixture', send: async () => ({ id: 'fixture-1' }) } }\n")
+  await writeFile(file, source)
   return file
 }
 
@@ -47,6 +47,8 @@ describe("hubChannels", () => {
   it("aliases the discovered Channel registry into Nitro builds", async () => {
     const root = await createTempProject()
     const definition = await writeChannel(root, "server/channels/alerts.ts")
+    await writeChannel(root, "server/channels/hook.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default { adapter: bluesky({ connection: 'bluesky' }) }\n")
+    await writeChannel(root, "server/channels/dynamic.ts", "import { bluesky } from 'vite-hub/channels/adapters'\nexport default process.env.USE_BLUESKY ? { adapter: bluesky({ connection: 'bluesky' }) } : { adapter: { kind: 'fixture', send: async () => ({}) } }\n")
     const plugin = hubChannels()
     const inlineConfig = {
       configFile: false as const,
@@ -69,6 +71,7 @@ describe("hubChannels", () => {
     expect(resolved.ssr.noExternal).toEqual(["existing", "@vite-hub/channels"])
     expect(resolved.environments.ssr?.resolve.noExternal).toEqual(["existing", "@vite-hub/channels"])
     await expect(readFile(registryFile, "utf8")).resolves.toContain(JSON.stringify(definition))
+    await expect(readFile(registryFile, "utf8")).resolves.toContain('export const adapters = {"hook":"bluesky"}')
 
     const addedDefinition = await writeChannel(root, "server/channels/incidents.ts")
     await (plugin.handleHotUpdate as (context: unknown) => void)({

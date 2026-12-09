@@ -16,16 +16,21 @@ import type { ChannelHandler, ChannelStore } from "../src/index.ts"
 
 let pds: ReturnType<typeof fakePds>
 
-beforeEach(async () => {
-  pds = fakePds()
+function useConnections(): void {
   const store = createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: createClient({ url: ":memory:" }) }), encryptionKeys: [new Uint8Array(32).fill(3)] })
   setConnectionsRuntimeConfig({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
+}
+
+beforeEach(async () => {
+  pds = fakePds()
+  useConnections()
   await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
   pds.hits.length = 0
 })
 
 afterEach(() => {
   setConnectionsRuntimeConfig(undefined)
+  vi.restoreAllMocks()
 })
 
 function created(): Array<{ collection: string, record: unknown, repo: string }> {
@@ -262,6 +267,41 @@ describe("receive()", () => {
       { ...notification, reason: "like" },
     ]
     for (const raw of skipped) expect(await mentions.receive(raw as never)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
+  })
+
+  it("skips firehose posts without a mention facet before it reads the Connection", async () => {
+    const { jetstream } = mentionFixtures()
+    const inspect = vi.spyOn(getConnectionsRuntime(), "inspect")
+    const mentions = channel({}, { mention: () => {} })
+    const record = { ...mentionRecord, facets: mentionRecord.facets.slice(1) }
+    const plain = [
+      { ...jetstream, commit: { ...jetstream.commit, record } },
+      { ...jetstream, commit: { ...jetstream.commit, record: { ...mentionRecord, facets: undefined } } },
+    ]
+    for (const raw of plain) expect(await mentions.receive(raw as never)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
+    expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it("ignores firehose mentions while the Connection has no account, and warns once with the fix", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      useConnections()
+      const mentions = channel({}, { mention: () => {} })
+      for (let index = 0; index < 3; index++) {
+        expect(await mentions.receive(mentionFixtures().jetstream)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
+      }
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain("vitehub connections set-key bluesky")
+
+      await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+      vi.advanceTimersByTime(60_000)
+      expect((await mentions.receive(mentionFixtures().jetstream))[1]).toMatchObject({ name: "mention", status: "handled" })
+      expect(warn).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })
 
