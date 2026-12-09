@@ -39,6 +39,18 @@ describe("createBrowser().run()", () => {
 
     expect(error?.cause).toMatchObject({ code: "BROWSER_SESSION_FAILED" })
   })
+
+  it("refuses the unguarded content action in a public-network Definition", async () => {
+    const definition = defineBrowser({
+      network: "public",
+      run: async (_input: undefined, { browser }) => await browser.content("https://example.com/"),
+    })
+
+    expect(await unreachable().run(definition)).toEqual([
+      undefined,
+      [expect.objectContaining({ code: "BROWSER_OPERATION_UNSUPPORTED" }), undefined],
+    ])
+  })
 })
 
 describe.skipIf(!findChromiumExecutable())("createBrowser().run() with a local Chromium", () => {
