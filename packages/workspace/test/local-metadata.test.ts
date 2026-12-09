@@ -3,7 +3,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 
+import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
+import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
+
+import type { WorkspaceDefinition, WorkspaceSource } from "../src/core/types.ts"
 
 const roots: string[] = []
 
@@ -116,3 +120,41 @@ it("isolates nested metadata reads from the cache and later writes", async () =>
   await expect(reopened.getMeta!("object")).resolves.toEqual(persisted)
   await expect(reopened.getMeta!("array")).resolves.toEqual(persisted.items)
 })
+
+it("drops null metadata entries on the next write", async () => {
+  const { metadataPath, store } = await fixture()
+  await writeFile(metadataPath, JSON.stringify({ ready: "persisted", stale: null }))
+  await store.setMeta!("new", "saved")
+  expect(JSON.parse(await readFile(metadataPath, "utf8"))).toEqual({ ready: "persisted", new: "saved" })
+})
+
+it("deletes a metadata key set to undefined", async () => {
+  const { metadataPath, store } = await fixture()
+  await store.setMeta!("ready", undefined)
+  await expect(store.getMeta!("ready")).resolves.toBeUndefined()
+  expect(JSON.parse(await readFile(metadataPath, "utf8"))).toEqual({})
+})
+
+it("leaves no owner key for a file removed upstream", async () => {
+  const { metadataPath, store } = await fixture()
+  const upstream = new Map([["a.md", "A"], ["b.md", "B"], ["c.md", "C"]])
+  const source: WorkspaceSource = {
+    async getKeys() {
+      return [...upstream.keys()]
+    },
+    async getItem(key) {
+      return { content: upstream.get(key), key }
+    },
+  }
+  const definition: WorkspaceDefinition = { name: "support", sources: { docs: { source, materialize: "startup" } } }
+  await syncWorkspaceDefinition(definition, store)
+  await materializeWorkspaceSources(definition, store)
+  const ownerKeys = async () => Object.keys(JSON.parse(await readFile(metadataPath, "utf8"))).filter(key => key.startsWith("workspace-file-owner:"))
+  expect(await ownerKeys()).toHaveLength(3)
+  upstream.delete("a.md")
+  upstream.delete("b.md")
+  await materializeWorkspaceSources(definition, store)
+  const metadata: Record<string, unknown> = JSON.parse(await readFile(metadataPath, "utf8"))
+  expect(Object.entries(metadata).filter(([key]) => key.startsWith("workspace-file-owner:"))).toEqual([[expect.stringContaining("c.md"), expect.any(Object)]])
+  expect(Object.values(metadata)).not.toContain(null)
+}, 30_000)
