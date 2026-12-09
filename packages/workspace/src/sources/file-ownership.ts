@@ -109,7 +109,7 @@ export async function removeWorkspaceFileOwner(store: WorkspaceStore, path: stri
   const owners = volatileFileOwners(store)
   owners.set(fileOwnerMetaKey(path), null)
   if (store.getMeta && store.setMeta) {
-    await store.setMeta(fileOwnerMetaKey(path), null)
+    await store.setMeta(fileOwnerMetaKey(path), undefined)
     owners.delete(fileOwnerMetaKey(path))
   }
 }

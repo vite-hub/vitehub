@@ -13,7 +13,7 @@ const renderer = createRenderer({
 })
 
 const emptyCounter = { limit: 5, remaining: 5, used: 0, window: "1m" }
-const activeCounter = { ...emptyCounter, remaining: 4, resetAt: 1_780_000_000_000, used: 1 }
+const activeCounter = { ...emptyCounter, remaining: 4, resetAt: "2026-05-28T20:26:40.000Z", used: 1 }
 
 it("resets the original peek key while displaying its redacted response", async () => {
   mocks.peek.mockResolvedValue({ name: "login", key: "apiKey=[redacted]", status: "known", counters: [activeCounter] })
@@ -67,7 +67,7 @@ it.each([
 })
 
 it("hides Reset when the post-reset peek returns the missing memory counter shape", async () => {
-  const target = { name: "login", key: "203.0.113.7", provider: "memory", status: "known" }
+  const target = { name: "login", key: "203.0.113.7", driver: "memory", status: "known" }
   mocks.peek.mockResolvedValueOnce({ ...target, counters: [activeCounter] })
     .mockResolvedValueOnce({ ...target, counters: [emptyCounter] })
   mocks.reset.mockResolvedValue({ status: "reset" })

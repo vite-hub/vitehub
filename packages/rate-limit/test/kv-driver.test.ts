@@ -52,9 +52,9 @@ describe("kvRateLimitDriver", () => {
     const kv = fakeKV()
     const limiter = createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart + 15_000, storage: kv }), limit: 2, name: "uploads", window: "1m" })
 
-    await expect(limiter.consume({ key: "user" })).resolves.toEqual([undefined, { limit: 2, remaining: 1, resetAt: windowStart + 60_000, refund: expect.any(Function), used: 1, windowMs: 60_000 }])
+    await expect(limiter.consume({ key: "user" })).resolves.toEqual([undefined, { limit: 2, remaining: 1, resetAt: new Date(windowStart + 60_000), refund: expect.any(Function), used: 1, windowMs: 60_000 }])
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 0, used: 2 }])
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { remaining: 0, resetAt: windowStart + 60_000, retryAfter: 45, used: 3 } }, undefined])
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { remaining: 0, resetAt: new Date(windowStart + 60_000), retryAfter: 45, used: 3 } }, undefined])
     expect(limiter.capabilities).toMatchObject({ enforcement: "strict", rejectedAttempts: "counted", scope: "global" })
     expect([...kv.ttls]).toEqual([[`rate-limit:uploads:60000:user:${windowStart}`, 60], [`rate-limit:uploads:60000:user:${windowStart}:rejected`, 60]])
   })
@@ -67,7 +67,7 @@ describe("kvRateLimitDriver", () => {
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { retryAfter: 1 } }, undefined])
     now = windowStart + 60_000
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: windowStart + 120_000 }])
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { resetAt: new Date(windowStart + 120_000) }])
   })
 
   it("keeps keys with separators apart", async () => {
@@ -106,7 +106,7 @@ describe("kvRateLimitDriver", () => {
     await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 5, used: 0 }])
     await limiter.consume({ key: "user" })
     await limiter.consume({ key: "user" })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 3, resetAt: windowStart + 60_000, used: 2 }])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 3, resetAt: new Date(windowStart + 60_000), used: 2 }])
     await expect(limiter.reset({ key: "user" })).resolves.toEqual([undefined, undefined])
     await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { used: 0 }])
   })
@@ -329,7 +329,7 @@ describe("kv provider at runtime", () => {
     await expect(checkRateLimit(event(), "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject([undefined, {}])
     await expect(checkRateLimit(event(), "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
     expect([...kv.values.values()]).toEqual([2, 1])
-    await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ counters: [{ used: 2 }], provider: "kv", scope: "global", status: "known" })
+    await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ counters: [{ used: 2 }], driver: "kv", scope: "global", status: "known" })
     await expect(resetRateLimit("uploads", "user")).resolves.toMatchObject({ scope: "global", status: "reset" })
     expect(info).toHaveBeenCalledTimes(1)
   })
@@ -377,7 +377,7 @@ describe("kv provider at runtime", () => {
     expect(kv.values.size).toBe(0)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("uses fs-lite, which has no shared atomic increment"))
-    await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ provider: "memory", scope: "process" })
+    await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ driver: "memory", scope: "process" })
   })
 
   it("fails on a KV store that cannot share counts without memoryFallback", async () => {
