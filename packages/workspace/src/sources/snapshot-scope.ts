@@ -22,6 +22,9 @@ export async function listSnapshotScope(store: WorkspaceStore, mountPath: string
   else if (scope === undefined && mountPath) listRoot = mountPath
   const entries = folder?.listing && listRoot !== undefined ? folder.listing() : listRoot === undefined ? undefined : store.list(listRoot, { recursive: !folder || folder.recursive })
   const listed = entries && new Map((await entries).map(entry => [entry.path, entry]))
-  if ([...directories].some(directory => listed?.get(directory)?.type !== "directory")) return
-  return { files, stat: async (path: string) => listed?.get(path) ?? await store.stat(path) }
+  const stat = async (path: string) => listed?.get(path) ?? await store.stat(path)
+  for (const directory of directories) {
+    if ((await stat(directory))?.type !== "directory") return
+  }
+  return { files, stat }
 }

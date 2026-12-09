@@ -128,7 +128,9 @@ it("still rematerializes an overlay listing when another Workspace took over a l
   await expect(store.readFile(`docs/${files[0]!.path}`)).resolves.toMatchObject({ content: "other" })
   const workspace = await overlayWorkspace(definition, base)
 
-  await workspace.fs.list(`docs/${files[0]!.path.split("/").slice(0, -1).join("/")}` as never)
+  const path = `docs/${files[0]!.path}`
+  const entries = await workspace.fs.list(path.slice(0, path.lastIndexOf("/")) as never)
 
-  await expect(workspace.fs.readFile(`docs/${files[0]!.path}` as never)).resolves.toBe(files[0]!.content)
+  expect(entries.find(entry => entry.path === path)).toMatchObject({ metadata: { workspaceSourceOwner: "support" } })
+  await expect(workspace.fs.readFile(path as never)).resolves.toBe(files[0]!.content)
 })
