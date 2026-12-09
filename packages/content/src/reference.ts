@@ -143,7 +143,7 @@ function fieldValue(document: ContentDocumentSummary, field: string): unknown {
   return Object.hasOwn(document.data, field) ? document.data[field] : undefined
 }
 
-async function documentsOf(collection: AnyContentCollection, ref: ContentReferenceRead | undefined, filter?: Record<string, string>): Promise<ContentDocumentSummary[]> {
+async function documentsOf(collection: AnyContentCollection, ref: ContentReferenceRead | undefined): Promise<ContentDocumentSummary[]> {
   const items: ContentDocumentSummary[] = []
   let revision: string | null = null
   const locales = collection.kind === "documents" ? collection.locales ?? [undefined] : [undefined]
@@ -151,7 +151,7 @@ async function documentsOf(collection: AnyContentCollection, ref: ContentReferen
     let cursor: string | null = null
     do {
       const read = revision ? { revision } : typeof ref === "object" ? ref : ref ? { ref } : {}
-      const page: ContentPage = await collection.list({ ...read, limit: 1000, ...locale ? { locale } : {}, ...filter ? { filter } : {}, ...cursor ? { cursor } : {} })
+      const page: ContentPage = await collection.list({ ...read, limit: 1000, ...locale ? { locale } : {}, ...cursor ? { cursor } : {} })
       items.push(...page.items.filter(document => !document.fallback))
       cursor = page.nextCursor
       revision = page.revision
@@ -210,10 +210,8 @@ export async function contentUsedIn(collections: readonly AnyContentCollection[]
   const found = await Promise.all(collections.map(async (source) => {
     const fields = contentReferenceFields(source.schema).filter(field => field.collection === collection)
     if (!fields.length || (canRead && !await canRead(source.name))) return []
-    return (await Promise.all(fields.map(async ({ field }) => {
-      const documents = await documentsOf(source, ref, { [field]: id })
-      return documents.filter(document => idsOf(fieldValue(document, field)).includes(id)).map(document => referrer(source.name, document, field))
-    }))).flat()
+    const documents = await documentsOf(source, ref)
+    return fields.flatMap(({ field }) => documents.filter(document => idsOf(fieldValue(document, field)).includes(id)).map(document => referrer(source.name, document, field)))
   }))
   return await readableEntries(found.flat(), entry => entry, canRead)
 }
