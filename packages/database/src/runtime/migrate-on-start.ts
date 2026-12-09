@@ -158,16 +158,16 @@ function scopeDataLossApproval(
   databases: Iterable<readonly [string, Pick<StartMigrationDatabase, "d1" | "migrations">]>,
 ): DataLossApproval | undefined {
   if (typeof approval !== "object" || !approval.length) return approval
-  const owners = new Map<string, Set<string>>()
+  const keys = new Map<string, string | false>()
   for (const [database, { d1, migrations }] of databases) {
-    for (const migration of [...migrations.map(file => file.name), ...d1?.files.map(file => file.tag) ?? []]) {
-      owners.set(migration, (owners.get(migration) ?? new Set()).add(database))
+    for (const migration of new Set([...migrations.map(file => file.name), ...d1?.files.map(file => file.tag) ?? []])) {
+      const qualified = `${database}:${migration}`
+      for (const key of [migration, qualified]) keys.set(key, keys.has(key) ? false : qualified)
     }
   }
   return approval.flatMap((name) => {
-    if (name.includes(":")) return [name]
-    const databases = owners.get(name)
-    return databases?.size === 1 ? [...databases].map(database => `${database}:${name}`) : []
+    const qualified = keys.get(name)
+    return qualified && keys.get(qualified) === qualified ? [qualified] : []
   })
 }
 
@@ -189,6 +189,7 @@ function planByName(
   const separate = place === "SQLite file" ? "separate SQLite files" : "a separate Postgres database for each"
   const seen = new Map<string, { hash: string, name: string }>()
   const pending = new Map<string, PendingEntry>()
+  const approved = new Set<string>()
   for (const database of databases) {
     for (const migration of database.migrations) {
       const other = seen.get(migration.name)
@@ -206,14 +207,17 @@ function planByName(
           problem: `Its shared ${place} has already applied a migration "${migration.name}" with other SQL, so this one would never run. Regenerate it with another name, or use ${separate}.`,
         })
       }
-      if (!applied.has(migration.name) && !pending.has(migration.name)) pending.set(migration.name, { migration, name: database.name })
+      if (!applied.has(migration.name)) {
+        if (!pending.has(migration.name)) pending.set(migration.name, { migration, name: database.name })
+        if (allowsDataLoss(allowDataLoss, database.name, migration.name)) approved.add(migration.name)
+      }
     }
   }
   const ordered = [...pending.values()].sort((a, b) => a.migration.when - b.migration.when || a.migration.name.localeCompare(b.migration.name))
   if (allowDataLoss === true) return ordered
   const checked = withoutNewTableDataLoss(ordered.map(({ migration }) => migration), dialect)
   for (const database of databases) {
-    const losses = checked.flatMap((migration, index) => ordered[index]!.name === database.name && !allowsDataLoss(allowDataLoss, database.name, migration.name)
+    const losses = checked.flatMap((migration, index) => ordered[index]!.name === database.name && !approved.has(migration.name)
       ? migration.dataLoss.map(loss => `${migration.name}: ${loss.reason}: ${loss.statement}`)
       : [])
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })

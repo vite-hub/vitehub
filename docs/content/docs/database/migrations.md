@@ -189,6 +189,7 @@ const database = {
 ```
 
 If more than one Database ships the same folder name, a bare name approves none of them. Use `databaseName:folderName` to approve one, for example `default:20261204100915_drop_admin_plugin_columns`.
+If colons in names make the qualified name ambiguous, it approves none of the matching migrations. Rename the Database or migration folder to remove the ambiguity.
 
 `allowDataLoss: true` allows every pending migration. At run time, `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds to the list. It takes the same names, separated by commas, or `1` to allow every migration for that start:
 

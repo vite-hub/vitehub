@@ -101,6 +101,54 @@ it("merges the build's data loss approval with VITEHUB_DATABASE_ALLOW_DATA_LOSS"
   expect(resolveDataLossApproval(false, "b")).toEqual(["b"])
 })
 
+it("keeps qualified approvals independent of the order of Definitions sharing a ledger", async () => {
+  const { database, url } = await project()
+  const client = createClient({ url })
+  const migration = "20251202000000_cleanup"
+  const targets = () => ["main", "alias"].map(name => ({ db: drizzle({ client }), dialect: "sqlite" as const, migrations: startupMigrations(database.migrationsDir), name }))
+  try {
+    await folder(database.migrationsDir, "20251201000000_init", "CREATE TABLE notes (id INTEGER PRIMARY KEY);")
+    await migrateOnStart(targets(), { log: () => {} })
+    await client.execute("INSERT INTO notes VALUES (1)")
+    await folder(database.migrationsDir, migration, "DROP TABLE notes;")
+
+    await expect(migrateOnStart(targets(), { allowDataLoss: [migration], log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
+    await migrateOnStart(targets(), { allowDataLoss: [`alias:${migration}`], log: () => {} })
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE name = 'notes'")).rows).toEqual([])
+  }
+  finally {
+    client.close()
+  }
+})
+
+it.skipIf(process.platform === "win32")("refuses an ambiguous qualified name even when only one Database is selected", async () => {
+  const { database, root, url } = await project()
+  const client = createClient({ url })
+  const migration = "20251202000000_cleanup"
+  const suffix = "20251203000000_cleanup"
+  const otherDir = join(root, "other")
+  const name = "collision"
+  try {
+    await folder(database.migrationsDir, "20251201000000_init", "CREATE TABLE notes (id INTEGER PRIMARY KEY);")
+    const db = drizzle({ client })
+    await migrateOnStart([{ db, dialect: "sqlite", migrations: startupMigrations(database.migrationsDir), name }], { log: () => {} })
+    await client.execute("INSERT INTO notes VALUES (1)")
+    await folder(database.migrationsDir, `${migration}:${suffix}`, "DROP TABLE notes;")
+    await folder(otherDir, suffix, "DROP TABLE other;")
+
+    const databases = {
+      [name]: { dialect: "sqlite" as const, migrations: startupMigrations(database.migrationsDir) },
+      [`${name}:${migration}`]: { dialect: "sqlite" as const, migrations: startupMigrations(otherDir) },
+    }
+    const load = async () => ({ allowDataLoss: [`${name}:${migration}:${suffix}`], databases })
+    await expect(ensureDatabaseMigrations({ databases: { [name]: { db } }, load }, [name])).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
+    expect((await client.execute("SELECT id FROM notes")).rows.map(row => row[0])).toEqual([1])
+  }
+  finally {
+    client.close()
+  }
+})
+
 it("does not approve a folder name shared by independent databases, even when only one is selected", async () => {
   const { root, url } = await project()
   const migration = "20251202000000_cleanup"
