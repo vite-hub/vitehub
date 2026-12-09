@@ -872,7 +872,7 @@ test("A Markdown field commits before a save shortcut or route leave", { timeout
       const event = new Event("beforeunload", { cancelable: true });
       return !window.dispatchEvent(event);
     }));
-    await page.getByRole("link", { name: "English", exact: true }).evaluate((link) => link.click());
+    await page.getByRole("link", { name: /^English/ }).evaluate((link) => link.click());
     await page.waitForURL(/\/content\/en$/);
     assert.equal(controls.saves.at(-1)?.data.hours, "Open daily until noon\n");
   });
