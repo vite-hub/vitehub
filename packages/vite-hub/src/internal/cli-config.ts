@@ -27,7 +27,7 @@ type LoadNuxt = (options: {
   dotenv?: false
   envName?: string
   import?: (id: string) => Promise<unknown>
-  overrides: { dev?: boolean, devtools: { enabled: false }, vite?: { mode: string }, vitehubCliDiscovery: true, vitehubNodeTest?: true }
+  overrides: { dev?: boolean, devtools: { enabled: false }, vite?: { mode?: string, vitehubEnvMetadataOnly?: true }, vitehubCliDiscovery: true, vitehubNodeTest?: true }
   ready: true
 }) => Promise<{
   close?: () => Promise<void> | void
@@ -89,14 +89,16 @@ export async function loadViteHubCliConfig(
     resolveViteConfig?: ResolveViteConfig
     prepareNuxtTypes?: boolean
     nodeTest?: boolean
+    envMetadataOnly?: boolean
   } = {},
 ): Promise<Pick<ResolvedConfig, "plugins" | "root"> & { inputs: string[], vitehubConfigResolved: true }> {
   const resolvedMode = mode ?? (command === "build" ? "production" : "development")
   const markers = dependencies.nodeTest ? { vitehubCliDiscovery: true, vitehubNodeTest: true } as const : { vitehubCliDiscovery: true } as const
+  const envMetadata = dependencies.envMetadataOnly ? { vitehubEnvMetadataOnly: true } as const : {}
   const resolveViteConfig = dependencies.resolveViteConfig ?? defaultResolveViteConfig
   if (!hasConfig(rootDir, "nuxt")) {
     // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
-    const config = await resolveViteConfig({ root: rootDir, ...markers } as InlineConfig, command, resolvedMode)
+    const config = await resolveViteConfig({ root: rootDir, ...markers, ...envMetadata } as InlineConfig, command, resolvedMode)
     return { ...config, inputs: config.configFileDependencies ?? [], vitehubConfigResolved: true }
   }
 
@@ -107,7 +109,7 @@ export async function loadViteHubCliConfig(
     dev: command === "serve",
     ...(importConfig ? { import: importConfig.import } : {}),
     envName: resolvedMode,
-    overrides: { devtools: { enabled: false }, ...(mode ? { vite: { mode } } : {}), ...markers },
+    overrides: { devtools: { enabled: false }, ...(mode || dependencies.envMetadataOnly ? { vite: { mode, ...envMetadata } } : {}), ...markers },
     ready: true,
   }
   if (mode) {
@@ -131,6 +133,7 @@ export async function loadViteHubCliConfig(
       configFile: false,
       root: viteRoot,
       ...markers,
+      ...envMetadata,
     } as InlineConfig, command, resolvedMode)
     const layers = (nuxt.options._layers ?? []).flatMap(layer => layer.config.rootDir ? [layer.config.rootDir] : [])
     return { ...config, inputs: [...layers, ...config.configFileDependencies ?? [], ...importConfig?.files ?? []], vitehubConfigResolved: true }

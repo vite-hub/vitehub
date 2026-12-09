@@ -17,15 +17,17 @@ import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 
 import { namedQueueJobs, namedQueueStats } from "./jobs.ts"
+import { queueOutboxStore, sendInTransaction, stageForBatch, sweepQueueOutbox } from "./outbox.ts"
 import { createTestQueueClient } from "./test-client.ts"
-import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeIdempotency, getQueueRuntimeConfig, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
+import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeIdempotency, getQueueRuntimeConfig, hasQueueRuntimeOutbox, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
 import { toResultError } from "@vite-hub/runtime"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
-import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
+import type { QueueOutboxSender } from "./outbox.ts"
+import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueueOutbox, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -158,7 +160,7 @@ async function validateQueuePayload(name: string, schema: StandardSchemaV1 | und
  */
 export async function sendToNamedQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const result = await sendQueueJob(name, payload, options)
-  if (result[1]) logEnqueuedJobs([result[1].messageId])
+  if (result[1] && result[1].status !== "duplicate") logEnqueuedJobs([result[1].messageId])
   return result
 }
 
@@ -170,7 +172,35 @@ async function sendQueueJob(name: string, payload: unknown, options?: QueueEnque
   const { rules } = activeQueueRules()
   const delayError = queueDelayError({ delay: options?.delay }, activeQueueCapabilities(), name, rules)
   if (delayError) return [delayError, undefined]
-  return await queue.send(value, options)
+  const transaction = options?.transaction
+  const native = queue.driver === "postgres" && typeof transaction?.$query === "function"
+  const store = transaction === undefined || native ? undefined : queueOutboxStore()
+  if (!store || !transaction) return await queue.send(value, options)
+  const unsupported = queueUnsupportedOptionsError({ ...options, transaction: undefined }, rules, activeQueueCapabilities())
+  if (unsupported) return [unsupported, undefined]
+  return await sendInTransaction(store, queueOutboxSender, name, value, { ...options, transaction })
+}
+
+/** The driver clients and capabilities that the outbox sends with. */
+export const queueOutboxSender: QueueOutboxSender = {
+  capabilities: () => activeQueueCapabilities(),
+  client: name => loadQueueClient(name),
+  driver: () => activeQueueRules().driver,
+}
+
+async function stageForNamedQueue(name: string, payload: unknown, options: QueueDeferOptions = {}): Promise<Result<QueueStagedJob, QueueErrorCode | "QUEUE_OUTBOX_UNAVAILABLE">> {
+  const store = queueOutboxStore()
+  if (!store) return [toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_UNAVAILABLE()), undefined]
+  const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
+  if (invalid) return [invalid, undefined]
+  const { rules } = activeQueueRules()
+  const capabilities = activeQueueCapabilities()
+  const optionError = queueDelayError({ delay: options.delay }, capabilities, name, rules) ?? queueUnsupportedOptionsError(options, rules, capabilities)
+  if (optionError) return [optionError, undefined]
+  const [error, staged] = await stageForBatch(store, queueOutboxSender, name, value, options)
+  if (error) return [error, undefined]
+  // SAFETY: the outbox builds `statement` with `db.run()` or `db.execute()` of the Default Database, a Drizzle batch item.
+  return [undefined, staged as QueueStagedJob]
 }
 
 function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
@@ -225,14 +255,16 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
     const entries = queue.driver === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
     if (!entries) return [sendError, undefined]
     for (const [position, entry] of entries.entries()) {
-      const index = accepted[position]?.index
-      if (index === undefined) continue
-      if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status: "queued" })
-      else if (entry.status === "deferred") sent.push({ index, status: "queued" })
+      const job = accepted[position]
+      if (job === undefined) continue
+      const { index } = job
+      const status = job.item.idempotencyKey ? "accepted" : "queued"
+      if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status })
+      else if (entry.status === "deferred") sent.push({ index, status })
       else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why })
     }
   }
-  logEnqueuedJobs(sent.map(job => job.messageId))
+  logEnqueuedJobs(sent.filter(job => job.status !== "duplicate").map(job => job.messageId))
   return [undefined, { errors: errors.toSorted((first, second) => first.index - second.index), sent }]
 }
 
@@ -258,7 +290,8 @@ function activeQueueCapabilities(): QueueCapabilities {
   const { defaultDatabase, driver, local, rules, test } = activeQueueRules()
   const flags = queueCapabilities(rules, local)
   const needsDatabase = rules === "cloudflare" && !defaultDatabase
-  if (!needsDatabase && !test) return flags
+  const outbox = !flags.transaction && hasQueueRuntimeOutbox()
+  if (!needsDatabase && !test && !outbox) return flags
   const testReason = "Test mode records sends but does not keep a job store."
   // SAFETY: The host provides a reason for each false flag, and the overrides cover each flag disabled here.
   const reasons = {
@@ -271,6 +304,7 @@ function activeQueueCapabilities(): QueueCapabilities {
     idempotency: flags.idempotency && !needsDatabase,
     jobs: flags.jobs && !test,
     stats: flags.stats && !test,
+    transaction: flags.transaction || outbox,
   }, reasons)
 }
 
@@ -321,6 +355,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
     name,
     send: (payload, options) => sendToNamedQueue(name, payload, options),
     sendBatch: (items, options) => sendBatchToNamedQueue(name, items, options),
+    stage: (payload, options) => stageForNamedQueue(name, payload, options),
     stats: namedQueueStats(name, activeQueueCapabilities),
   }
 }
@@ -330,7 +365,25 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
  * loads the driver on the first send. Config errors, for example an unknown name, reject that call.
  * If the name is a union, dispatch accepts only payloads that fit every possible Queue.
  */
-export function useQueue<TName extends QueueName>(name: TName): TName extends QueueName ? QueueHandle<QueuePayload<TName>> : never
-export function useQueue(name: QueueName): QueueHandle<unknown> {
-  return namedQueueHandle(name)
+export function useQueue<TName extends QueueName>(name: TName): TName extends QueueName ? QueueHandle<QueuePayload<TName>> : never {
+  // SAFETY: The handle always dispatches to `name`, and its runtime methods can receive any payload for that Queue.
+  return namedQueueHandle(name) as TName extends QueueName ? QueueHandle<QueuePayload<TName>> : never
+}
+
+function outboxResult<T>(run: (store: NonNullable<ReturnType<typeof queueOutboxStore>>) => Promise<T>): Promise<Result<T, "QUEUE_OUTBOX_UNAVAILABLE">> {
+  const store = queueOutboxStore()
+  if (!store) return Promise.resolve([toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_UNAVAILABLE()), undefined])
+  return run(store).then(value => [undefined, value])
+}
+
+/**
+ * Returns the outbox of the Default Database: the jobs of `send({ transaction })` and `stage()` that wait for a send,
+ * were sent, or `failed`. Database errors reject.
+ */
+export function useQueueOutbox(): QueueOutbox {
+  return {
+    list: ({ limit, queue, state }: NonNullable<Parameters<QueueOutbox["list"]>[0]> = {}) => outboxResult(store => store.list({ ...(limit === undefined ? {} : { limit }), ...(queue === undefined ? {} : { topic: queue }), ...(state === undefined ? {} : { state }) })),
+    retry: id => outboxResult(async store => ({ retried: await store.retry(id) })),
+    sweep: ({ limit }: NonNullable<Parameters<QueueOutbox["sweep"]>[0]> = {}) => outboxResult(store => sweepQueueOutbox(store, queueOutboxSender, limit)),
+  }
 }

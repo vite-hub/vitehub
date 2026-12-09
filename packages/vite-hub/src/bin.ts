@@ -70,6 +70,7 @@ runViteHubCliEntrypoint({
     database: async () => (await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/cli")))?.createDbCliContributor()?.namespaces[0],
   },
   loadConfig: (root, command, mode) => loadViteHubCliConfig(root, command, mode, {
+    envMetadataOnly: namespace === "env" && feature === "example",
     prepareNuxtTypes: namespace === "email" && feature === "preview",
   }),
   runtimeFeatureGuard: async (namespace, feature, cwd) => {

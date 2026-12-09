@@ -3,6 +3,7 @@ import type { QueueDefinition, QueueDriver, QueueHandle, QueueTransaction } from
 
 export interface QueueConformanceBehavior {
   enqueuedAt: boolean
+  repeatedKey: "accepted" | "duplicate"
   stableId: boolean
 }
 
