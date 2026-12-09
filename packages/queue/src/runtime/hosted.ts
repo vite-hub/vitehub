@@ -82,8 +82,8 @@ function createVercelCallbackOptions(name: string, definition: QueueDefinition, 
 /** Handle one Vercel Queue delivery. The generated consumer route is a Fetchable module that passes its Request here. */
 export async function handleHostedVercelQueueCallback(request: Request, name: string, definition: QueueDefinition): Promise<Response> {
   const queue = await loadQueueClient(name)
-  if (queue.provider !== "vercel") {
-    throw queueErrorDiagnostics.QUEUE_DRIVER_MISMATCH({ driver: queue.provider, expected: "vercel" })
+  if (queue.driver !== "vercel") {
+    throw queueErrorDiagnostics.QUEUE_DRIVER_MISMATCH({ driver: queue.driver, expected: "vercel" })
   }
 
   const retries = queueRetryPolicy(definition.retries)

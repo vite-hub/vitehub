@@ -2,7 +2,7 @@
 // records each start and end of a handler in `<table>_runs` with its own client.
 import postgres from "postgres"
 
-import { createPostgresQueueEngine } from "../../src/providers/postgres.ts"
+import { createPostgresQueueEngine } from "../../src/drivers/postgres.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL ?? ""
 const table = process.env.QUEUE_TABLE ?? ""

@@ -39,7 +39,7 @@ const config = {
     database: true,
     kv: true,
     queue: true,
-    sandboxTask: true,
+    sandbox: { tasks: true },
     schedule: true,
     workflow: true,
     workspace: true,

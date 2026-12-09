@@ -91,7 +91,7 @@ export function defineSandboxTaskConformance(host: SandboxTaskConformanceHost): 
     it("checks the driver and returns the capabilities of the driver subpath", async () => {
       const [error, data] = await within(async () => await useSandboxTask("echo").check())
       expect(error).toBeUndefined()
-      expect(data?.provider).toBe(host.name)
+      expect(data?.driver).toBe(host.name)
       expect(data?.capabilities).toBe(host.capabilities)
     })
 

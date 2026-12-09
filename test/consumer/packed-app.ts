@@ -30,7 +30,7 @@ export const consumerNuxt = process.env.VITEHUB_CONSUMER_NUXT === "4.7"
       overrides: { nitro: "3.0.261102-rc", rolldown: "1.2.4", vite: "npm:@voidzero-dev/vite-plus-core@0.1.24" },
     }
 
-const featurePackages: Record<string, string> = { rateLimit: "rate-limit", sandboxTask: "sandbox" }
+const featurePackages: Record<string, string> = { rateLimit: "rate-limit" }
 
 export async function viteHubPrimitiveIds() {
   const manifest = JSON.parse(await readFile(join(repoRoot, "packages/vite-hub/package.json"), "utf8")) as PackageManifest

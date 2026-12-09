@@ -1,7 +1,7 @@
 ----------------------------- MODULE QueueJobs -----------------------------
 (***************************************************************************)
 (* The job life cycle of the postgres Queue provider,                       *)
-(* packages/queue/src/providers/postgres.ts.                                *)
+(* packages/queue/src/drivers/postgres.ts.                                *)
 (*                                                                         *)
 (* Each SQL statement is one atomic step: claim (the update over the        *)
 (* FOR UPDATE SKIP LOCKED select), the insert with ON CONFLICT on the       *)

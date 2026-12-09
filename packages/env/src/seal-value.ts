@@ -67,7 +67,7 @@ export interface UnsealOptions {
   secret?: string | SecretEnv<string> | readonly (string | SecretEnv<string>)[]
   /**
    * The database that counts the uses of a value sealed with `uses`, such as `db` from `vite-hub/database`. `unseal()`
-   * needs it for such a value. SQLite, libSQL, and D1 work. It keeps a random id, the uses left, and the expiry, never
+   * needs it for such a value. SQLite, libSQL, D1, and Postgres work. It keeps a random id, the uses left, and the expiry, never
    * the value.
    */
   db?: SealUsesDatabase
@@ -190,8 +190,8 @@ function toHex(bytes: Uint8Array): string {
 }
 
 function usesDatabase(db: unknown, problem: string): SealUsesDatabase {
-  if (typeof db !== "object" || db === null || typeof Reflect.get(db, "all") !== "function") argumentError(problem)
-  // SAFETY: the check above found the `all()` method that SealUsesDatabase needs.
+  if (typeof db !== "object" || db === null || (typeof Reflect.get(db, "all") !== "function" && typeof Reflect.get(db, "execute") !== "function")) argumentError(problem)
+  // SAFETY: the check above found the `all()` or `execute()` method that SealUsesDatabase needs.
   return db as SealUsesDatabase
 }
 
