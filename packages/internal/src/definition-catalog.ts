@@ -389,6 +389,15 @@ export async function writeRuntimeRegistryFiles<TDefinition extends Pick<Discove
 }
 
 /**
+ * The specifier of `file` for an `import()` type in the generated declaration `typesFile`. It is relative to that
+ * file, like the types of `.nuxt`, so the types stay valid when the project is checked out at another path.
+ */
+export function typeModuleSpecifier(typesFile: string, file: string): string {
+  const path = relative(dirname(typesFile), file).replaceAll("\\", "/")
+  return path.startsWith("../") ? path : `./${path}`
+}
+
+/**
  * Writes generated output only when its bytes change. A running dev server watches these files, so an identical
  * rewrite, for example from a CLI command that loads the project, would rebuild it for nothing.
  */

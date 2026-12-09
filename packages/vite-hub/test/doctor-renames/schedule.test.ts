@@ -43,4 +43,30 @@ describe("vitehub/no-removed-apis: schedule", () => {
     expect(text).toContain("no longer has `idempotencyKey`")
     expect(text).toContain("no longer has `attemptId`")
   })
+
+  it("reports the Schedule number durations and renamed duration options", async () => {
+    const files = {
+      "server/plugins/schedule.ts": lines(
+        "import { installProcessScheduleRuntime } from \"@vite-hub/schedule/internal/runtime/process\"",
+        "import { installOsSchedule } from \"vite-hub/schedule/os\"",
+        "installProcessScheduleRuntime({ catchUpMs: 60000, interval: 1000, registry })",
+        "installOsSchedule(\"report\", schedule, { command, randomDelay: 30 })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("`installProcessScheduleRuntime()` no longer reads `catchUpMs`")
+    expect(text).toContain("Rename `catchUpMs` to `catchUp`")
+    expect(text).toContain("`installProcessScheduleRuntime()` no longer takes the number 1000")
+    expect(text).toContain("`installOsSchedule()` no longer takes the number 30")
+  })
+
+  it("reports the nested runtime duration options of hubSchedule", async () => {
+    const files = {
+      "vite.config.ts": lines(
+        "import { hubSchedule } from \"vite-hub/schedule/vite\"",
+        "export default [hubSchedule({ runtime: { driver: \"process\", catchUpMs: 0, intervalMs: 1000, leaseTtlMs: 30000 } })]",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(3).fill("VHUB0033"))
+  })
 })

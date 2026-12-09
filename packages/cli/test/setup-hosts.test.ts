@@ -56,7 +56,7 @@ const developerInputs: Record<string, readonly string[]> = {
   "database.connection": ["--option", "database.connection.url=libsql://example.com"],
   "i18n.locales": ["--option", 'i18n.locales=["en","es"]'],
   "mcp.auth": ["--option", "mcp.auth=false"],
-  "sandboxTask.driver": ["--option", "sandboxTask.driver=vercel"],
+  "sandbox.tasks.driver": ["--option", "sandbox.tasks.driver=vercel"],
   "workspace.store": ["--option", "workspace.store.driver=github", "--option", "workspace.store.repo=owner/repo"],
 }
 

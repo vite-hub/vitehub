@@ -204,7 +204,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "presets": "presets",
   "queue": "queue",
   "rate-limit": "rateLimit",
-  "sandbox": "sandboxTask",
+  "sandbox": "sandbox",
   "shell": "shell",
   "sync": "sync",
   "ui": "ui",

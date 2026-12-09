@@ -14,7 +14,7 @@ The same Schedule file and the same `useSchedule(name)` calls run on every host.
 
 | Capability | Cloudflare | Vercel | Netlify | Deno | Process (Node and Docker) |
 | --- | --- | --- | --- | --- | --- |
-| `catchUp` | No. Each Cron Trigger checks its own minute only. | No. Vercel Cron calls the route for the current time only. | No. Netlify calls a scheduled function for the current time only. | No. `Deno.cron` calls the handler for the current time only. | Yes. A wake after a restart runs the minutes that no wake ran, within `catchUpMs`. |
+| `catchUp` | No. Each Cron Trigger checks its own minute only. | No. Vercel Cron calls the route for the current time only. | No. Netlify calls a scheduled function for the current time only. | No. `Deno.cron` calls the handler for the current time only. | Yes. A wake after a restart runs the minutes that no wake ran, within `catchUp`. |
 | `history` | Yes, with a Default Database. | Yes, with a Default Database. | No. Netlify scheduled functions record no runs. | No. The `Deno.cron` output runs without Nitro plugins. | Yes |
 | `details` | No. The Workflow binding does not return the payload of an instance, so `get()` returns only `id`, `name`, and `createdAt`. | No. Workflow DevKit does not return the input of a run, so `get()` and `list()` return only `id`, `name`, and `createdAt`. | No. Netlify has no Workflow driver. | No. The `Deno.cron` output has no Workflow. | Yes |
 | `list` | No. The Workflow binding cannot list instances. | Yes | No. Netlify has no Workflow driver. | No. The `Deno.cron` output has no Workflow. | Yes |

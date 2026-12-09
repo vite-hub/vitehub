@@ -315,6 +315,10 @@ const codes = {
     why: ({ problem }: { problem: string }): string => problem,
     fix: "Pass `--file` a ChatGPT credential file that `vitehub connections export` wrote, of at most 60 KiB, that only your user can read (`chmod 600`).",
   },
+  CONNECTIONS_CLI_MANAGEMENT_OFF: {
+    why: ({ origin }: { origin: string }): string => `${origin} does not serve the Connections management route. A production build mounts it only when the ViteHub config sets \`connections.management\`.`,
+    fix: "Set `connections: { management: { actor: './server/connections-actor.ts' } }` in the ViteHub config, then build and deploy again. Use a session-based actor such as the signed-in admin example at https://vitehub.dev/docs/connections/server-api#management-routes. Pass an authorized manager's session cookie with `--cookie` or `VITEHUB_CONNECTIONS_COOKIE`.",
+  },
   CONNECTIONS_CLI_REQUEST_FAILED: {
     why: ({ problem }: { problem: string }): string => problem,
     fix: "Follow the fix of the server error that the message shows, then run the command again.",
