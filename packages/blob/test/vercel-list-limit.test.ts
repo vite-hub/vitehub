@@ -65,3 +65,10 @@ describe("Vercel Blob list({ limit: 0 })", () => {
     expect(folderPage).toMatchObject({ items: [], folders: ["docs/nested/"] })
   })
 })
+
+describe("Vercel Blob downloadTimeout", () => {
+  it("rejects a bare number with RUNTIME_DURATION_INVALID", () => {
+    const options = { driver: "vercel", downloadTimeout: 5000 } as unknown as Parameters<typeof createBundledVercelBlobDriver>[0]
+    expect(() => createBundledVercelBlobDriver(options)).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+  })
+})

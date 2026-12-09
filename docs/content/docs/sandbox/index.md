@@ -34,7 +34,7 @@ On the `vercel` and `cloudflare` hosts, `useSandbox()` uses the Sandbox of the h
 
 For a fixed package with a typed result, use a [Task](/docs/sandbox/tasks). The code below is a Task.
 
-::code-tree{feature="sandboxTask"}
+::code-tree{feature="sandbox"}
 ```ts [server/sandbox-tasks/pixels/index.ts]
 type ImageSize = { width: number, height: number }
 
@@ -88,7 +88,7 @@ export default defineNuxtConfig({
   vitehub: {
     host: 'vercel',
     // Each run starts a Vercel Sandbox
-    sandboxTask: true,
+    sandbox: { tasks: true },
   },
 })
 ```
@@ -103,7 +103,7 @@ export default defineConfig({
     vitehub({
       host: 'vercel',
       // Each run starts a Vercel Sandbox
-      sandboxTask: true,
+      sandbox: { tasks: true },
     }),
   ],
 })

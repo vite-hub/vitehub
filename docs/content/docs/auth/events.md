@@ -10,7 +10,7 @@ icon: i-lucide-history
 
 The event log is off until you set `events.store` on the Auth Definition. Without it, Auth creates no event tables and loads no database for the log.
 
-Use the app's SQLite Drizzle database or another one. Like the Env and Connections stores, it uses the `run` and `all` contract. It works with Node SQLite, libSQL, and Cloudflare D1, not Postgres.
+Use the app's Drizzle database or another one. Like the Env and Connections stores, it works with Node SQLite, libSQL, Cloudflare D1, and Postgres, and creates its table on first use.
 
 Here, users and events share the `auth` Database. [`authDatabase('auth')`](/docs/auth/configure#keep-users-in-the-app-database) adds the Better Auth tables to it.
 

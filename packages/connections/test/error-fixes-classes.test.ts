@@ -20,7 +20,7 @@ it.each(codes)("gives %s a fix and its own docs page", (code) => {
 
 it.each(["database", "rotation"] as const)("shows how to configure a custom store for %s", (missing) => {
   const error = connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing })
-  expect(error.fix).toContain("setConnectionsRuntime({ definitions, store })")
+  expect(error.fix).toContain("setConnectionsRuntimeConfig({ definitions, store })")
 })
 
 it("prints the fix of an unknown option and of a server that does not answer", async () => {

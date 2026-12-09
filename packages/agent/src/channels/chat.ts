@@ -21,7 +21,7 @@ import { withAgentChannelSyncDefinition } from "../internal/channel-sync.ts"
 import { defineMessageChannelInstructions } from "../internal/channels.ts"
 import { importOptionalKV } from "../internal/optional-kv.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { serverVariable } from "../internal/server-variable.ts"
+import { serverVariable } from "@vite-hub/webhooks/verify"
 import { createTelegramChannelSyncProvider } from "../internal/telegram-channel-sync.ts"
 import type { AgentChannelChatRouteBody } from "../server.ts"
 import type {
