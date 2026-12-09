@@ -17,10 +17,6 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
       fix: "When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. Use your app's build command, then run `wrangler dev` from the app root to preview the Worker locally, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
     },
-    BROWSER_CDP_PUBLIC_NETWORK_INVALID: {
-      why: "`BROWSER_CDP_PUBLIC_NETWORK` and the `publicNetwork` option of `cdpBrowser()` accept only `requests`.",
-      fix: "Set `BROWSER_CDP_PUBLIC_NETWORK=requests` to accept `network: \"public\"` with checks of request URLs only, or remove it.",
-    },
     BROWSER_CDP_TOKEN_INVALID: {
       why: "The CDP token cannot be sent in an Authorization header.",
       fix: "Set `BROWSER_CDP_TOKEN` or the `token` option of `cdpBrowser()` to the bearer token from your Chromium provider, with no line breaks.",
@@ -62,8 +58,8 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "If the URL comes from a user or a web page, skip it or tell the user that the address is not public. To open a page on a private network on purpose, use a Browser Definition without `network: \"public\"` for URLs that your code controls.",
     },
     BROWSER_NETWORK_ENFORCE_UNAVAILABLE: {
-      why: ({ definition, driver, file }: { definition: string, driver: string, file: string }) => `Browser Definition "${definition}" (${file}) sets \`network: { access: "public", enforce: "connections" }\`, but the "${driver}" driver of this build checks request URLs only.`,
-      fix: "Build for a Node or Docker host, where `localBrowser()` checks each connection. Or set `network: \"public\"` to accept request checks.",
+      why: ({ definition, driver, file }: { definition: string, driver: string, file: string }) => `Browser Definition "${definition}" (${file}) sets \`network: "public"\`, which needs a check of each connection, but the "${driver}" driver of this build checks request URLs only.`,
+      fix: "Build for a Node or Docker host, where `localBrowser()` checks each connection. If the browser has no route to your private network, accept checks of request URLs only with `network: { access: \"public\", enforce: \"requests\" }`.",
     },
     BROWSER_NETWORK_UNSUPPORTED: {
       why: ({ reason }: { reason: string }) => reason,

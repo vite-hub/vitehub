@@ -106,7 +106,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     private readonly options: DefinitionRunTarget,
     private readonly pageOptions: BrowserPageOptions & { network?: "any" | "public" },
     private readonly extensions?: BrowserExtensions,
-    private readonly enforce: BrowserNetworkEnforcement = "requests",
+    private readonly enforce: BrowserNetworkEnforcement = "connections",
   ) {}
 
   content(input: BrowserActionInput, options?: BrowserContentOptions) {
@@ -131,8 +131,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     const checksConnections = network === "public" && client.capabilities.publicNetwork.includes("connections")
     const checksRequests = network === "public" && !checksConnections && client.capabilities.publicNetwork.includes("requests")
     if (network && this.enforce === "connections" && !checksConnections) {
-      const requestOption = checksRequests ? " Or accept request checks with `network: \"public\"`." : ""
-      throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork", `The Definition sets \`network: { access: "public", enforce: "connections" }\`, but this driver cannot check each connection. Use \`localBrowser()\` on a Node or Docker host.${requestOption}`)
+      const requestOption = checksRequests ? " If the browser has no route to your private network, accept checks of request URLs only with `network: { access: \"public\", enforce: \"requests\" }`." : ""
+      throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork", `The Definition sets \`network: "public"\`, which needs a check of each connection, but this driver checks request URLs at most. Use \`localBrowser()\` on a Node or Docker host.${requestOption}`)
     }
     if (network && !checksConnections && !checksRequests) throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork")
     const driverNetwork = checksConnections ? network : network ? undefined : requestedNetwork

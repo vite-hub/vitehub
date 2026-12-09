@@ -415,7 +415,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     this.assertCapabilities(idleTimeoutMs, options.require)
     const { extensions, network, require, viewport } = options
     if (network === "public" && !this.capabilities.publicNetwork.includes("connections")) {
-      const reason = this.capabilities.publicNetwork.includes("requests") ? "Request checks are only available on a Browser Definition page. Use `network: \"public\"` on the Definition and call `browser.open()` in its `run`." : undefined
+      const reason = this.capabilities.publicNetwork.includes("requests") ? "Request checks are only available on a Browser Definition page. Set `network: { access: \"public\", enforce: \"requests\" }` on the Definition and call `browser.open()` in its `run`." : undefined
       throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", reason)
     }
     if (extensions !== undefined) assertBrowserExtensions(extensions)
