@@ -27,8 +27,8 @@ const collections = ["en", "es", "th"].map((name, index) => ({
   },
 }));
 
-async function fixture(page) {
-  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [] };
+async function fixture(page, collectionDefinitions = collections) {
+  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [] };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
     collection: "en",
@@ -55,17 +55,18 @@ async function fixture(page) {
     if (controls.hold[action]) await controls.hold[action];
     if (controls.delay[action])
       await new Promise((resolve) => setTimeout(resolve, controls.delay[action]));
-    if (controls.fail[action])
+    const failure = controls.fail[action];
+    if (failure)
       return route.fulfill({
-        status: 503,
+        status: failure.status ?? 503,
         json: {
           t: "s",
           i,
-          e: {
+          e: failure === true ? {
             status: 503,
             code: "CONSOLE_REQUEST_FAILED",
             message: "The local fixture is temporarily unavailable.",
-          },
+          } : failure,
         },
       });
     const query = input.body ?? {};
@@ -79,7 +80,7 @@ async function fixture(page) {
         auth: false,
       };
     else if (operation === "definitions.list")
-      value = { section: "content", kind: "document-editor", collections };
+      value = { section: "content", kind: "document-editor", collections: collectionDefinitions };
     else if (operation === "documents.action") {
       const document = documents.find((doc) => doc.id === query.id);
       if (action === "overview")
@@ -146,6 +147,20 @@ async function fixture(page) {
             change: "update",
           })),
         };
+      } else if (action === "rename") {
+        assert.ok(document);
+        if (documents.some((doc) => doc.id === query.to))
+          return route.fulfill({
+            status: 409,
+            json: {
+              t: "s",
+              i,
+              e: { status: 409, code: "CONTENT_RENAME_TARGET_EXISTS", message: "This id is already taken." },
+            },
+          });
+        controls.renames.push(query);
+        Object.assign(document, { id: query.to, path: `content/en/${query.to}.md`, pendingRename: true, state: "draft" });
+        value = document;
       } else if (action === "revisions") value = { revisions: [] };
       else value = null;
     } else return route.continue();
@@ -217,6 +232,27 @@ test("Content hydrates Rich without changing stored Markdown", { timeout: 120_00
     );
     assert.equal(controls.saves.length, 1, "Loading tables must not save a replacement body");
     assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The link input names internal paths and saves one", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.locator(".tiptap").waitFor();
+    await page.locator(".tiptap p").first().click({ clickCount: 3 });
+    await page.getByRole("button", { name: "Link", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Link URL", exact: true });
+    assert.equal(await input.getAttribute("placeholder"), "Paste a link, or /about");
+    await input.fill("/about");
+    await page.getByRole("button", { name: "Apply link", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.tiptap a[href="/about"]'));
+    await page.waitForFunction(() => document.body.innerText.includes("Changed"));
+    assert.match(controls.saves.at(-1).body, /\]\(\/about\)/);
   } finally {
     await browser.close();
   }
@@ -549,18 +585,95 @@ test("A schema date field opens a compact calendar that takes the focus", { time
   }
 });
 
-async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280 }) {
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("My first post");
+    assert.equal(await hint.innerText(), "content/en/my-first-post.md");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    await page.locator("#field-id").fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The File row renames a document with Enter, cancels with Esc, and names a taken id", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    const file = page.getByRole("button", { name: "content/en/weather.md" });
+    const input = page.getByRole("textbox", { name: "File", exact: true });
+    await file.click();
+    assert.equal(await input.inputValue(), "weather");
+    assert.equal(await input.evaluate((element) => element === document.activeElement), true, "the input takes the focus");
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. Links to the old name will stop working.",
+    );
+    await input.fill("changed-my-mind");
+    await page.keyboard.press("Escape");
+    await file.waitFor();
+    assert.equal(controls.renames.length, 0, "Esc renames nothing");
+
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("July rain in Thailand");
+    await file.click();
+    await input.fill("document-1");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#field-file-error").innerText(), "Already taken");
+    assert.equal(controls.renames.length, 0);
+
+    await input.fill("rainy-season");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`${origin}/_vitehub/content/en/rainy-season`);
+    await page.getByRole("button", { name: "content/en/rainy-season.md" }).waitFor();
+    assert.equal(controls.renames.length, 1);
+    const saved = controls.saves.at(-1);
+    assert.equal(saved?.data.title, "July rain in Thailand", "the pending edit saves first");
+    assert.deepEqual(
+      { id: controls.renames[0].id, to: controls.renames[0].to, ifDigest: controls.renames[0].ifDigest },
+      { id: "weather", to: "rainy-season", ifDigest: `saved-${controls.saves.length}` },
+    );
+    await page.getByRole("button", { name: "Review rename in collection" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Publish", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Review rename in collection" }).click();
+    await page.waitForURL(`${origin}/_vitehub/content/en`);
+    assert.equal(controls.publishes.length, 0, "reviewing the rename does not publish either side");
+  } finally {
+    await browser.close();
+  }
+});
+
+async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280, hasTouch = false, state = "published" }) {
   const schema = collections[0].schema;
   const restore = { properties: schema.properties, required: schema.required };
   schema.properties = { ...schema.properties, ...properties };
   schema.required = [...schema.required, ...required];
-  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch });
   const controls = await fixture(page);
   Object.assign(controls.documents[0].data, data);
+  controls.documents[0].state = state;
   await page.goto(`${origin}/_vitehub/content/en/weather`);
   await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
   Object.assign(schema, restore);
   return { controls, page };
+}
+
+async function savedData(controls, check) {
+  for (let tries = 0; tries < 100 && !check(controls.saves.at(-1)?.data ?? {}); tries++)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  return controls.saves.at(-1)?.data ?? {};
 }
 
 test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
@@ -572,6 +685,225 @@ test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
     });
     const labels = await page.locator("label[for^='field-']").allInnerTexts();
     for (const label of ["SEO title", "OG image", "Canonical address"]) assert.ok(labels.includes(label), `${label} in ${labels.join(", ")}`);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("How to plan and publish your first product launch with a small team");
+    const id = page.locator("#field-id");
+    const slug = "how-to-plan-and-publish-your-first-product-launch-with-a-small-team";
+    assert.equal(await id.inputValue(), slug);
+    assert.equal(await hint.innerText(), `content/en/${slug}.md`);
+    assert.equal(await id.getAttribute("aria-describedby"), "field-id-hint");
+    const inputBox = await id.boundingBox();
+    const hintBox = await hint.boundingBox();
+    assert.ok(inputBox && hintBox && hintBox.y >= inputBox.y + inputBox.height, "The path must sit below the ID input");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    const longId = "a".repeat(120);
+    await id.fill(longId);
+    assert.equal(await hint.innerText(), `content/en/${longId}.md`);
+    assert.ok(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth), "A long path must wrap within its row");
+    await id.fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A media field uploads a dropped or pasted file and refuses a file of the wrong type", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(output ? { recordVideo: { dir: `${output}/video`, size: { width: 1280, height: 800 } } } : {}) });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    const uploads = [];
+    const cover = { "x-vitehub-blob": { kind: "image" }, type: "object" };
+    const mediaCollection = {
+      ...collections[0],
+      name: "media-docs",
+      label: "Media docs",
+      schema: { ...collections[0].schema, properties: { ...collections[0].schema.properties, cover } },
+    };
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+      let value;
+      if (operation === "sections.list")
+        value = {
+          sections: ["content"],
+          contributions: [{ ...contribution, pages: [{ id: "media", label: "Media", icon: "i-lucide-image", view: { kind: "media-library" } }] }],
+          projectName: "Content playground",
+          scoped: true,
+          auth: false,
+        };
+      else if (operation === "definitions.list")
+        value = { section: "content", kind: "document-editor", collections: [mediaCollection] };
+      else if (operation === "media.action" && input.action === "info")
+        value = { access: { manage: true, read: true, write: true }, served: "/media/", store: "default" };
+      else if (operation === "media.action" && input.action === "get") value = null;
+      else if (operation === "media.upload") {
+        const [file] = input.files;
+        uploads.push(file.filename);
+        value = {
+          uploads: [{
+            duplicate: false,
+            file: { contentType: file.contentType, createdAt: "2026-10-28T10:00:00.000Z", name: file.filename, pathname: `images/${file.filename}`, size: 1, updatedAt: "2026-10-28T10:00:00.000Z" },
+          }],
+        };
+      } else return route.fallback();
+      return route.fulfill({ json: { t: "s", i, r: value } });
+    });
+    await page.goto(`${origin}/_vitehub/content/media-docs/weather`);
+    await page.getByRole("button", { name: "Show 1 more" }).click();
+    const field = page.locator(".vitehub-media-field");
+    await field.waitFor();
+    const send = (type, name, mime) =>
+      field.evaluate(
+        (element, [kind, filename, contentType]) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File(["x"], filename, { type: contentType }));
+          const init = { bubbles: true, cancelable: true };
+          const event = kind === "paste" ? new ClipboardEvent("paste", { ...init, clipboardData: transfer }) : new DragEvent(kind, { ...init, dataTransfer: transfer });
+          (kind === "paste" ? element.ownerDocument.body : element).dispatchEvent(event);
+        },
+        [type, name, mime],
+      );
+    await captureMatrix(page, "media-field-idle", [".vitehub-media-field"]);
+    await send("dragover", "cover.png", "image/png");
+    await page.waitForTimeout(200);
+    assert.equal(await field.getAttribute("data-dragging"), "true");
+    assert.ok((await field.innerText()).includes("Drop to upload"));
+    await captureMatrix(page, "media-field-dragging", [".vitehub-media-field"]);
+    await page.waitForTimeout(600);
+    await send("drop", "cover.png", "image/png");
+    await page.getByText("cover.png", { exact: true }).waitFor();
+    await page.waitForTimeout(800);
+    assert.deepEqual(uploads, ["cover.png"]);
+    await page.getByRole("button", { name: "Remove cover" }).click({ force: true });
+    await field.locator("#field-cover").focus();
+    await send("paste", "pasted.png", "image/png");
+    await page.getByText("pasted.png", { exact: true }).waitFor();
+    assert.deepEqual(uploads, ["cover.png", "pasted.png"]);
+    await page.getByRole("button", { name: "Remove cover" }).click({ force: true });
+    await send("drop", "notes.pdf", "application/pdf");
+    await page.getByText("notes.pdf is not an image.").waitFor();
+    assert.deepEqual(uploads, ["cover.png", "pasted.png"]);
+    await captureMatrix(page, "media-field-refused", [".vitehub-media-field"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+async function captureMatrix(page, name, selectors = []) {
+  for (const scheme of ["light", "dark"])
+    for (const width of [1280, 390]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      await page.waitForTimeout(300);
+      await capture(page, `${name}-${scheme}-${width}`, selectors);
+    }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+test("A collection header opens a read-only list of its fields", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByText("July in Thailand").first().waitFor();
+    await captureMatrix(page, "fields-closed");
+    await page.getByRole("button", { name: "Fields of English" }).click();
+    const list = page.getByRole("list", { name: "Fields of English" });
+    await list.waitFor();
+    const rows = (await list.locator("li").allInnerTexts()).map((row) => row.replace(/\s+/g, " "));
+    assert.deepEqual(rows, ["Title title Text", "Description description Text, optional"]);
+    const popover = page.locator(".console-popover");
+    assert.ok((await popover.innerText()).includes("Defined in code. Change the fields of this collection to change this form."));
+    assert.ok((await popover.innerText()).includes("content/en/**/*.md"));
+    await captureMatrix(page, "fields");
+    await page.keyboard.press("Escape");
+    await list.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The dashboard lists the documents edited last under each collection", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    const recent = ["document-3", "document-2", "weather"].map((id, index) => ({
+      id,
+      title: id === "weather" ? "July in Thailand" : `Document ${id.slice(-1)}`,
+      updatedAt: new Date(Date.now() - (index + 1) * 3_600_000).toISOString(),
+    }));
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+      if (operation === "sections.list")
+        return route.fulfill({
+          json: {
+            t: "s",
+            i,
+            r: {
+              sections: ["content"],
+              contributions: [{ ...contribution, pages: [{ id: "overview", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } }] }],
+              projectName: "Content playground",
+              scoped: true,
+              auth: false,
+            },
+          },
+        });
+      if (operation !== "documents.action" || input.action !== "overview") return route.fallback();
+      const value = {
+        collections: collections.map((collection) => ({
+          name: collection.name,
+          states: { draft: 0, changed: 0, published: 9, deleted: 0 },
+          changes: [],
+          scheduled: [],
+          recent: collection.name === "en" ? recent : [],
+        })),
+        activity: [],
+      };
+      return route.fulfill({ json: { t: "s", i, r: value } });
+    });
+    await page.goto(`${origin}/_vitehub/content`);
+    await page.getByText("Collections", { exact: true }).first().waitFor();
+    await page.getByText("9 published").first().waitFor();
+    await page.waitForTimeout(800);
+    await captureMatrix(page, "recent");
+    const list = page.getByRole("list", { name: "Recently edited in English" });
+    await list.waitFor();
+    assert.deepEqual(
+      (await list.locator("li").allInnerTexts()).map((row) => row.replace(/\s+/g, " ")),
+      ["Document 3 1h ago", "Document 2 2h ago", "July in Thailand 3h ago"],
+    );
+    assert.equal(await page.getByRole("list", { name: "Recently edited in Español" }).count(), 0);
+    assert.ok(await page.getByText("Recent activity", { exact: true }).count());
+    await list.getByRole("link", { name: /Document 3/ }).click();
+    await page.waitForURL("**/content/en/document-3");
+    assert.deepEqual(errors, []);
   } finally {
     await browser.close();
   }
@@ -600,6 +932,354 @@ test("URL and email fields use their own input type without the browser bubble",
     await page.keyboard.press("Control+Enter");
     await page.keyboard.press("Tab");
     assert.equal(await page.locator("#field-contact-error").innerText(), "Contact must be a valid email address.");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A small enum is a segmented control with no silent default", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const properties = {
+    status: { type: "string", enum: ["draft", "review", "live"] },
+    category: { type: "string", enum: ["guide", "release"], default: "guide" },
+    level: { enum: [1, "1"], default: 1 },
+  };
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties, required: ["status"], data: { category: "release", level: 1 }, state: "changed",
+    });
+    const status = page.getByRole("radiogroup", { name: "Status" });
+    assert.equal(await status.getByRole("radio").count(), 3);
+    assert.equal(await status.locator("[aria-checked='true']").count(), 0, "a required field with no value shows no option as chosen");
+    assert.equal(await page.locator("label[for='field-status'] .bg-error").count(), 1, "the red dot stays");
+    assert.equal(await page.getByRole("radiogroup", { name: "Category" }).getByRole("radio", { name: "release" }).getAttribute("aria-checked"), "true");
+    controls.fail.publish = {
+      status: 422, code: "CONTENT_INVALID", message: "Invalid content",
+      details: { issues: [{ path: ["status"], message: "Choose a status." }] },
+    };
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.locator("#field-status-error").waitFor();
+    await page.locator("#field-status [role='radio']:focus").waitFor();
+    assert.equal(await status.getByRole("radio", { name: "draft" }).evaluate((radio) => radio === document.activeElement), true);
+    assert.equal(await status.getAttribute("aria-describedby"), "field-status-error");
+    await status.getByRole("radio", { name: "review" }).click();
+    assert.equal(await status.getByRole("radio", { name: "review" }).getAttribute("aria-checked"), "true");
+    await page.keyboard.press("ArrowRight");
+    const live = status.getByRole("radio", { name: "live" });
+    assert.equal(await live.getAttribute("aria-checked"), "true");
+    assert.equal(await live.evaluate((radio) => radio === document.activeElement), true);
+    assert.equal((await savedData(controls, (data) => data.status === "live")).status, "live");
+    assert.equal(await page.locator("label[for='field-status'] .bg-error").count(), 0);
+    const levels = page.getByRole("radiogroup", { name: "Level" });
+    assert.equal(await levels.locator("[aria-checked='true']").count(), 1);
+    await levels.getByRole("radio").nth(1).click();
+    assert.deepEqual(await levels.getByRole("radio").evaluateAll((radios) => radios.map((radio) => radio.getAttribute("aria-checked"))), ["false", "true"]);
+    assert.equal((await savedData(controls, (data) => data.level === "1")).level, "1");
+    await page.close();
+
+    const narrow = await openSchemaFields(browser, {
+      properties: { status: { type: "string", enum: ["WORKSHOP", "COMMUNITY", "WEBINAR"] } },
+      required: ["status"], width: 390, hasTouch: true,
+    });
+    assert.equal(await narrow.page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
+    const fit = await narrow.page.getByRole("radiogroup", { name: "Status" }).evaluate((group) => ({
+      right: Math.max(...[group, ...group.querySelectorAll("[role='radio']")].map((element) => element.getBoundingClientRect().right)),
+      row: group.closest("[data-vitehub-field]").getBoundingClientRect().right,
+      overflow: group.scrollWidth > group.clientWidth,
+    }));
+    assert.ok(fit.right <= fit.row, `the control ends at ${fit.right}px inside a row that ends at ${fit.row}px`);
+    assert.equal(fit.overflow, false, "the option labels do not overflow the control");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Many enum values are chosen as checkboxes or one menu in schema order", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const topics = Array.from({ length: 20 }, (_, index) => `topic-${index + 1}`);
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: {
+        channels: { type: "array", uniqueItems: true, items: { type: "string", enum: ["email", "sms", "push"] } },
+        topics: { type: "array", uniqueItems: true, items: { type: "string", enum: topics } },
+        repeats: { type: "array", items: { type: "string", enum: ["email", "sms", "push"] } },
+      },
+      required: ["channels"],
+      data: { channels: ["fax"], topics: ["retired", "topic-3"], repeats: ["email", "email", "sms"] },
+    });
+    const channels = page.getByRole("group", { name: "Channels" });
+    assert.equal(await channels.getByRole("checkbox").count(), 3);
+    await channels.getByRole("checkbox", { name: "push" }).click();
+    await channels.getByRole("checkbox", { name: "email" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.channels?.length === 3)).channels, ["email", "push", "fax"]);
+    await page.getByRole("button", { name: "Remove fax" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.channels?.length === 2)).channels, ["email", "push"]);
+
+    const trigger = page.locator("#field-topics");
+    assert.deepEqual(await trigger.locator("[data-console='select-chip']").allInnerTexts(), ["topic-3"]);
+    await trigger.click();
+    const list = page.locator("[data-console='select-content']");
+    await list.waitFor();
+    assert.equal(await list.getByRole("option").count(), 20);
+    await list.getByRole("option", { name: "topic-12" }).click();
+    await list.getByRole("option", { name: "topic-1", exact: true }).click();
+    await page.keyboard.press("Escape");
+    assert.deepEqual((await savedData(controls, (data) => data.topics?.length === 4)).topics, ["topic-1", "topic-3", "topic-12", "retired"]);
+    await page.getByRole("button", { name: "Remove retired" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.topics?.length === 3)).topics, ["topic-1", "topic-3", "topic-12"]);
+    assert.deepEqual(await trigger.locator("[data-console='select-chip']").allInnerTexts(), ["topic-1", "topic-3", "topic-12"]);
+
+    const repeatRows = page.getByRole("list", { name: "Repeats" });
+    const lastRow = repeatRows.getByRole("listitem").last();
+    await lastRow.getByRole("radio", { name: "push" }).click();
+    assert.deepEqual((await savedData(controls, (data) => data.repeats?.at(-1) === "push")).repeats, ["email", "email", "push"]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A color field pairs a swatch picker with a hex input", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { controls, page } = await openSchemaFields(browser, {
+      properties: { accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", "x-vitehub-color": true } },
+      required: ["accent"],
+      data: { accent: "#1E90FF" },
+    });
+    const accent = page.locator("#field-accent");
+    const swatch = page.getByLabel("Pick accent");
+    assert.equal(await accent.inputValue(), "#1E90FF");
+    assert.equal(await swatch.inputValue(), "#1e90ff");
+    await accent.selectText();
+    await page.keyboard.insertText("#11223380");
+    assert.equal(await accent.inputValue(), "#11223380");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("#field-accent-error").innerText(), "Accent must be a hex color with six digits after the #.");
+    assert.equal(await swatch.getAttribute("data-empty"), "");
+    await swatch.fill("#ff6600");
+    assert.equal(await accent.inputValue(), "#ff6600");
+    assert.equal(await page.locator("#field-accent-error").count(), 0);
+    assert.equal((await savedData(controls, (data) => data.accent === "#ff6600")).accent, "#ff6600");
+    assert.equal(await swatch.getAttribute("data-empty"), null);
+  } finally {
+    await browser.close();
+  }
+});
+
+async function withMarkdownSettings(data, check) {
+  const browser = await chromium.launch({ headless: true });
+  const settings = {
+    name: "settings",
+    label: "Settings",
+    kind: "singleton",
+    document: "settings",
+    format: "json",
+    path: "content/settings.json",
+    titleField: "title",
+    access: { read: true, write: true, publish: true },
+    schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", minLength: 1 },
+        hours: { type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true },
+      },
+      required: ["title"],
+    },
+  };
+  collections.push(settings);
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    controls.documents.push({
+      id: "settings",
+      collection: "settings",
+      path: "content/settings.json",
+      data: { title: "Cafe", ...data },
+      body: "",
+      digest: "digest-settings",
+      revision: "revision-1",
+      state: "published",
+      updatedAt: "2026-10-28T10:00:00.000Z",
+    });
+    await page.goto(`${origin}/_vitehub/content/settings`);
+    await check(page, controls);
+  } finally {
+    collections.splice(collections.indexOf(settings), 1);
+    await browser.close();
+  }
+}
+
+test("A Markdown field on a JSON singleton saves the formatted text and reloads it unchanged", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({}, async (page, controls) => {
+    const hours = page.getByRole("textbox", { name: "Hours", exact: true });
+    await hours.waitFor();
+    const row = await page.locator("[data-vitehub-field='field-hours']").evaluate((element) => ({
+      label: element.querySelector("label").getBoundingClientRect(),
+      editor: element.querySelector(".vitehub-markdown-editor").getBoundingClientRect(),
+      form: element.parentElement.getBoundingClientRect(),
+    }));
+    assert.ok(row.editor.top >= row.label.bottom, "the label sits above the editor");
+    assert.ok(row.editor.width >= row.form.width - 1, `the editor takes the full row: ${row.editor.width}px of ${row.form.width}px`);
+
+    await hours.click();
+    await page.keyboard.type("Open daily");
+    await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Control+B");
+    await page.keyboard.press("End");
+    const saved = (await savedData(controls, (data) => data.hours?.includes("**"))).hours;
+    assert.equal(saved, "**Open daily**\n");
+    assert.equal(controls.documents.at(-1).data.hours, saved);
+    const count = controls.saves.length;
+
+    await page.reload();
+    await hours.waitFor();
+    await page.locator("[data-vitehub-field='field-hours'] strong").waitFor();
+    assert.equal(await hours.innerText(), "Open daily");
+    await page.waitForTimeout(1500);
+    assert.equal(controls.saves.length, count, "opening the field does not rewrite the stored Markdown");
+  });
+});
+
+test("A Markdown field can edit source the rich editor cannot preserve", { timeout: 120_000 }, async () => {
+  const original = "* Main hours\n\n+ Holiday hours\n";
+  await withMarkdownSettings({ hours: original }, async (page, controls) => {
+    const hours = page.locator("textarea#field-hours");
+    await hours.waitFor();
+    assert.equal(await hours.inputValue(), original);
+    assert.equal(controls.saves.length, 0);
+
+    const edited = original.replace("Holiday hours", "Holiday hours vary");
+    await hours.fill(edited);
+    assert.equal((await savedData(controls, (data) => data.hours === edited)).hours, edited);
+    await page.reload();
+    assert.equal(await hours.inputValue(), edited);
+  });
+});
+
+test("A Markdown field commits before a save shortcut or route leave", { timeout: 120_000 }, async () => {
+  await withMarkdownSettings({ hours: "Open\n" }, async (page, controls) => {
+    const hours = page.getByRole("textbox", { name: "Hours", exact: true }).and(page.locator("[contenteditable='true']"));
+    await hours.click();
+    await page.keyboard.press("End");
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 10_000));
+
+    await page.keyboard.insertText(" daily");
+    await page.keyboard.press("Control+s");
+    assert.equal((await savedData(controls, (data) => data.hours === "Open daily\n")).hours, "Open daily\n");
+
+    await hours.press("End");
+    await page.keyboard.insertText(" until noon");
+    assert.ok(await page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      return !window.dispatchEvent(event);
+    }));
+    await page.getByRole("link", { name: /^English/ }).evaluate((link) => link.click());
+    await page.waitForURL(/\/content\/en$/);
+    assert.equal(controls.saves.at(-1)?.data.hours, "Open daily until noon\n");
+  });
+});
+
+test("Short fields that follow each other share a row when the form is wide", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  const shipping = ["Shipping to continental United States", "Shipping to continental United Kingdom"];
+  const fields = {
+    properties: {
+      date: { type: "string", format: "date" },
+      summary: { type: "string", maxLength: 500 },
+      featured: { type: "boolean" },
+      accent: { type: "string", "x-vitehub-color": true },
+      publishedAt: { type: "string", format: "date-time" },
+      category: { type: "string", enum: ["guide", "release", ...shipping] },
+      stage: { type: "string", enum: ["draft", "in-review", "archived"], default: "draft" },
+      price: { type: "number" },
+    },
+    data: {
+      date: "2026-07-01",
+      summary: "Warm days and afternoon rain.",
+      accent: "#1e90ff",
+      publishedAt: "2026-07-01T09:30:00.000Z",
+      category: shipping[0],
+      stage: "in-review",
+      price: 12,
+    },
+  };
+  const names = ["description", "date", "summary", "featured", "accent", "publishedAt", "category", "stage", "price"];
+  const pairs = [["description", "date"], ["featured", "accent"], ["publishedAt", "category"]];
+  try {
+    for (const width of [1280, 1024, 390]) {
+      const { page } = await openSchemaFields(browser, { ...fields, width });
+      const layout = await page.locator("[role='group'][aria-label='Properties']").evaluate((form, names) => ({
+        form: form.getBoundingClientRect().width,
+        order: [...form.querySelectorAll("[data-vitehub-field]")].map((row) => row.dataset.vitehubField),
+        rows: Object.fromEntries(names.map((name) => {
+          const row = form.querySelector(`[data-vitehub-field='field-${name}']`);
+          const box = row.getBoundingClientRect();
+          const right = Math.max(...[...row.querySelectorAll("*")].map((child) => child.getBoundingClientRect()).filter((child) => child.width).map((child) => child.right));
+          return [name, { left: box.left, overflow: right - box.right, top: box.top, width: box.width }];
+        })),
+      }), names);
+      const { form, rows } = layout;
+      assert.deepEqual(layout.order, names.map((name) => `field-${name}`), "the rows follow the field order");
+      for (const name of names) assert.ok(rows[name].overflow <= 0.5, `${name} at ${width}px overflows its row by ${rows[name].overflow}px`);
+      const full = (name) => assert.ok(rows[name].width >= form - 1, `${name} at ${width}px is ${rows[name].width}px of ${form}px`);
+      for (const name of ["summary", "stage", "price"]) full(name);
+      if (width === 1280) assert.ok(form >= 672, `the form is ${form}px at 1280px`);
+      if (form >= 672) {
+        for (const [first, second] of pairs) {
+          assert.equal(rows[second].top, rows[first].top, `${first} and ${second} share a row at ${width}px`);
+          assert.ok(rows[second].left >= rows[first].left + rows[first].width, `${second} sits after ${first}`);
+        }
+        await page.locator("#field-description").focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await page.evaluate(() => document.activeElement.closest("[data-vitehub-field]")?.dataset.vitehubField), "field-date");
+        const category = page.locator("#field-category");
+        await category.click();
+        for (const name of shipping) {
+          const label = page.getByRole("option", { name, exact: true }).locator("[data-console='select-item-label']");
+          assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth), `${name} fits in the open menu`);
+        }
+        await page.getByRole("option", { name: shipping[1], exact: true }).click();
+        assert.match(await category.innerText(), /United Kingdom/);
+      } else {
+        for (const name of names) full(name);
+        assert.ok(rows.date.top > rows.description.top, `the fields stack in one column at ${width}px`);
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Collection fields and metadata stay reachable on a narrow screen", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const name = "longFieldName".repeat(7);
+    const label = "LongFieldLabel".repeat(7);
+    const path = "content/guides/**/*.md, content/news/*.md";
+    const properties = Object.fromEntries(Array.from({ length: 25 }, (_, index) => [`field${index}`, { type: "string" }]));
+    await fixture(page, [{ ...collections[0], path, titleField: name, schema: { type: "object", properties: { ...properties, [name]: { type: "string", title: label } } } }]);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByText("July in Thailand").first().waitFor();
+    await page.getByRole("button", { name: "Fields of English" }).tap();
+    const popover = page.locator(".console-popover");
+    await popover.waitFor();
+    const bounds = await popover.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 844);
+    const region = popover.getByRole("region", { name: "Fields of English" });
+    if (!await region.evaluate(element => element === document.activeElement)) await page.keyboard.press("Tab");
+    assert.ok(await region.evaluate(element => element === document.activeElement));
+    await page.keyboard.press("End");
+    await page.waitForFunction(element => element.lastElementChild.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom, await region.elementHandle());
+    assert.ok(await region.evaluate(element => element.scrollTop > 0 && element.scrollWidth === element.clientWidth));
+    for (const value of [label, name, path]) {
+      const matches = popover.getByText(value, { exact: true });
+      assert.ok(await matches.count(), value);
+      for (const match of await matches.all()) assert.ok(await match.evaluate(element => element.scrollWidth === element.clientWidth), value);
+    }
   } finally {
     await browser.close();
   }

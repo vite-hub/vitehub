@@ -1525,7 +1525,7 @@ describe("ViteHub Nuxt integration", () => {
       }
       for (const [name, body] of Object.entries(sources)) {
         const file = resolve(root, "custom-server/agents", name === "flat" ? "flat.ts" : `${name}/agent.ts`)
-        const source = `import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/agent/channels'\n${body}`
+        const source = `import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/channels/adapters'\n${body}`
         await mkdir(dirname(file), { recursive: true })
         await writeFile(file, source)
         const transformed: { code: string } | undefined = await Reflect.apply(transform, {}, [source, file])
@@ -3274,7 +3274,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await runNitroConfigHook(config)
     expect(config).not.toHaveProperty("cloudflare.wrangler.ratelimits.0")
     expect(config).toHaveProperty("cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
-    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", provider: "durable-object" }] })
+    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", driver: "durable-object" }] })
   })
 
   it("validates Cloudflare dev startup and updates against inferred production KV", async () => {
@@ -3294,7 +3294,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(kv.api.getConfig().kv).toMatchObject({ store: { driver: "cloudflare" } })
     await writeFile(definition, policy("1d"))
     await Reflect.apply(rateLimit.configResolved as Function, {}, [config])
-    await expect(readFile(resolve(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+    await expect(readFile(resolve(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('"driver":"memory"')
     await writeFile(definition, policy("1h"))
     await Reflect.apply(rateLimit.handleHotUpdate as Function, {}, [{ file: definition, server: { config } }])
     expect(error).not.toHaveBeenCalled()
@@ -5159,7 +5159,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...names("vite-hub/env", "checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"),
       ...names("vite-hub/kv", "kv"),
       ...names("vite-hub/queue", "defineQueue", "useQueue"),
-      ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"),
+      ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit", "useRateLimit"),
       ...names("vite-hub/schedule", "useSchedule"),
       ...names("vite-hub/source", "useSource"),
     ])

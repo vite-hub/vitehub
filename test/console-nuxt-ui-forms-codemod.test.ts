@@ -1,11 +1,12 @@
-import { spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { expect, it } from "vitest"
 
-it("maps the Nuxt UI form props to the Console form components and skips what it cannot map", () => {
+it("maps the Nuxt UI form props to the Console form components and skips what it cannot map", { timeout: 30_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "console-forms-codemod-"))
   try {
     const components = join(root, "packages/vite-hub/src/console/runtime/components")
@@ -47,11 +48,12 @@ const items = ["a", "b"];
     const log = join(root, "report.txt")
     const stdoutFd = openSync(log, "w")
     try {
-      const result = spawnSync(process.execPath, [script, "UFormField", "UInput", "USelect", "USelectMenu", "URadioGroup", "UPopover"], {
+      const child = spawn(process.execPath, [script, "UFormField", "UInput", "USelect", "USelectMenu", "URadioGroup", "UPopover"], {
         stdio: ["ignore", stdoutFd, "inherit"],
+        timeout: 20_000,
       })
-      if (result.error) throw result.error
-      expect(result.status).toBe(0)
+      const result = await once(child, "close")
+      expect(result).toEqual([0, null])
     }
     finally {
       closeSync(stdoutFd)

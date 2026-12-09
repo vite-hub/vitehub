@@ -7,6 +7,7 @@ import { parseContentWithoutIndexHooks } from "./source-paths.ts"
 import { contentDocumentUrl } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
+import type { ContentRef } from "./collections-runtime.ts"
 import type { ContentCommit } from "./commit-cache.ts"
 import type { ContentSourceInput } from "./content-source.ts"
 import type { ContentDocumentUrl } from "./documents.ts"
@@ -15,14 +16,14 @@ type ContentSourceItem = SourceItem<string, unknown, object>
 
 /** The rules of a check, by name. */
 export type ContentCheckRule =
-  | "parse" | "frontmatter" | "link" | "route" | "anchor" | "title" | "description" | "duplicate" | "heading-order"
+  | "parse" | "frontmatter" | "link" | "route" | "anchor" | "title" | "description" | "duplicate" | "heading-order" | "fields" | "reference"
 
 export type ContentCheckSeverity = "error" | "warning"
 
 /** The diagnostic code of each rule. `CONTENT_R0069` is a check that could not run. */
 export type ContentCheckCode =
   | "CONTENT_R0060" | "CONTENT_R0061" | "CONTENT_R0062" | "CONTENT_R0063" | "CONTENT_R0064"
-  | "CONTENT_R0065" | "CONTENT_R0066" | "CONTENT_R0067" | "CONTENT_R0068"
+  | "CONTENT_R0065" | "CONTENT_R0066" | "CONTENT_R0067" | "CONTENT_R0068" | "CONTENT_DOCUMENT_FIELDS_INVALID" | "CONTENT_REFERENCE_MISSING"
 
 /** The code and severity of each rule. Only errors keep a commit from becoming the head. */
 export const contentCheckRules: Readonly<Record<ContentCheckRule, { code: ContentCheckCode, severity: ContentCheckSeverity }>> = {
@@ -35,6 +36,8 @@ export const contentCheckRules: Readonly<Record<ContentCheckRule, { code: Conten
   "description": { code: "CONTENT_R0066", severity: "warning" },
   "duplicate": { code: "CONTENT_R0067", severity: "warning" },
   "heading-order": { code: "CONTENT_R0068", severity: "warning" },
+  "fields": { code: "CONTENT_DOCUMENT_FIELDS_INVALID", severity: "error" },
+  "reference": { code: "CONTENT_REFERENCE_MISSING", severity: "warning" },
 }
 
 /**
@@ -48,9 +51,11 @@ export const contentCheckLimits = {
 
 /** One problem that a check found. */
 export interface ContentCheckFinding {
-  /** The Content source name, such as `docs`. */
+  /** The Content source name, such as `docs`, or the collection name for a finding of a collection document. */
   source: string
-  /** The file in the Source, such as `guide/start.md`. */
+  /** The collection of the document, such as `posts`. Absent for a finding of a Source. */
+  collection?: string
+  /** The file in the Source, such as `guide/start.md`, or the Workspace path of a collection document, such as `posts/hello.md`. */
   path: string
   /** The page URL of the document, such as `/guide/start`, or null for a document without a page. */
   url: string | null
@@ -69,6 +74,11 @@ export interface ContentCheckResult {
   ok: boolean
   /** The Sources that the check read, with the commit of a `github()` Source. */
   sources: Array<{ source: string, sha: string | null, pages: number }>
+  /**
+   * The collections that the check read: the ref, or null for a revision that `sha` named, the revision, and how many
+   * documents it validated against `fields`. The revision is null before the first save.
+   */
+  collections: Array<{ collection: string, ref: ContentRef | null, revision: string | null, documents: number }>
   errors: number
   warnings: number
   /** Errors first, then by Source, file, and line. */
@@ -184,7 +194,7 @@ function fileText(item: ContentSourceItem | undefined): string | undefined {
   if (item.content instanceof Uint8Array) return new TextDecoder().decode(item.content)
 }
 
-function frontmatterLine(text: string | undefined, key: string): number | null {
+export function frontmatterLine(text: string | undefined, key: string): number | null {
   if (!text?.startsWith("---")) return null
   const end = text.indexOf("\n---", 3)
   const lines = text.slice(0, end === -1 ? undefined : end).split("\n")
@@ -467,9 +477,9 @@ export function sortContentFindings(findings: ContentCheckFinding[]): ContentChe
 }
 
 /** The result of the findings of one or more Sources. */
-export function contentCheckResult(sources: ContentCheckResult["sources"], findings: ContentCheckFinding[]): ContentCheckResult {
+export function contentCheckResult(sources: ContentCheckResult["sources"], findings: ContentCheckFinding[], collections: ContentCheckResult["collections"] = []): ContentCheckResult {
   const errors = findings.filter(finding => finding.severity === "error").length
-  return { ok: errors === 0, sources, errors, warnings: findings.length - errors, findings: sortContentFindings(findings) }
+  return { ok: errors === 0, sources, collections, errors, warnings: findings.length - errors, findings: sortContentFindings(findings) }
 }
 
 /** `guide.md:12` or `guide.md`. */
