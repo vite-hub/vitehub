@@ -64,4 +64,29 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("update()")
     expect(text).not.toContain("delete()")
   })
+
+  it("reports the webhook queue exports and error codes that moved from Agent to Channels", async () => {
+    const files = {
+      "server/plugins/shutdown.ts": lines(
+        "import { drainDeferredWebhookAdmissions, webhookQueueShutdown, type DrainDeferredWebhookAdmissionsResult } from \"vite-hub/agent/server\"",
+        "export const drain = async (): Promise<DrainDeferredWebhookAdmissionsResult> => await drainDeferredWebhookAdmissions()",
+        "export const stop = webhookQueueShutdown",
+        "export const stopped = (error: { code: string }) => error.code === \"AGENT_R0594\" || error.code === \"AGENT_R0593\"",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Import `drainDeferredWebhookAdmissions` from `vite-hub/channels/server`.")
+    expect(text).toContain("Import `webhookQueueShutdown` from `vite-hub/channels/server`.")
+    expect(text).toContain("DrainDeferredWebhookAdmissionsResult")
+    expect(text).toContain("CHANNEL_WEBHOOK_QUEUE_STOPPED")
+    expect(text).toContain("CHANNEL_WEBHOOK_QUEUE_DELIVERY_INVALID")
+  })
+
+  it("does not report the error code still used for Agent webhook delivery options", async () => {
+    const files = {
+      "server/api/hook.ts": "export const invalidOptions = (error: { code: string }) => error.code === \"AGENT_R0776\"",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    expect(result.diagnostics).toEqual([])
+  })
 })

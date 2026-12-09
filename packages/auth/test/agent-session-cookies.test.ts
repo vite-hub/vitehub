@@ -1,7 +1,7 @@
 import { defineHandler } from "h3"
 import { defineAgent } from "@vite-hub/agent"
 import { chat } from "@vite-hub/agent/capabilities"
-import { createAgentWebhookRequest, createChannelChatRouteHandler } from "@vite-hub/agent/server/internal"
+import { createWebhookRequest, createChannelChatRouteHandler } from "@vite-hub/agent/server/internal"
 import { getStandardContext, installStandardContext } from "@vite-hub/runtime/internal/h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -70,7 +70,7 @@ describe("session cookies of the Agent chat route", () => {
     const app = defineHandler((event) => {
       installStandardContext(event)
       const { headers, method, signal, url } = event.req
-      return route(createAgentWebhookRequest({ body: event.req.body ?? undefined, from: event.req, headers, method, signal, url }), { agentName: "support", event: event.req } as never)
+      return route(createWebhookRequest({ body: event.req.body ?? undefined, from: event.req, headers, method, signal, url }), { agentName: "support", event: event.req } as never)
     })
 
     const response = await app.fetch(chatRequest(cookie))

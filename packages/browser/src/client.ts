@@ -395,6 +395,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     try {
       // SAFETY: the rest type makes `input` optional only when the input type of the Definition accepts `undefined`.
       return [undefined, await runDefinition(definition, input as TInput, {
+        capabilities: this.capabilities,
         client: async () => this,
         content: (target, options) => options?.format === "markdown" ? actions.markdown(target) : actions.content(target),
       })]
