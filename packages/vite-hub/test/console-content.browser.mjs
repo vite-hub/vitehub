@@ -606,6 +606,38 @@ test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
   }
 });
 
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("How to plan and publish your first product launch with a small team");
+    const id = page.locator("#field-id");
+    const slug = "how-to-plan-and-publish-your-first-product-launch-with-a-small-team";
+    assert.equal(await id.inputValue(), slug);
+    assert.equal(await hint.innerText(), `content/en/${slug}.md`);
+    assert.equal(await id.getAttribute("aria-describedby"), "field-id-hint");
+    const inputBox = await id.boundingBox();
+    const hintBox = await hint.boundingBox();
+    assert.ok(inputBox && hintBox && hintBox.y >= inputBox.y + inputBox.height, "The path must sit below the ID input");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    const longId = "a".repeat(120);
+    await id.fill(longId);
+    assert.equal(await hint.innerText(), `content/en/${longId}.md`);
+    assert.ok(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth), "A long path must wrap within its row");
+    await id.fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("A media field uploads a dropped or pasted file and refuses a file of the wrong type", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -725,6 +757,68 @@ test("A collection header opens a read-only list of its fields", { timeout: 120_
     await captureMatrix(page, "fields");
     await page.keyboard.press("Escape");
     await list.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The dashboard lists the documents edited last under each collection", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    const recent = ["document-3", "document-2", "weather"].map((id, index) => ({
+      id,
+      title: id === "weather" ? "July in Thailand" : `Document ${id.slice(-1)}`,
+      updatedAt: new Date(Date.now() - (index + 1) * 3_600_000).toISOString(),
+    }));
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+      if (operation === "sections.list")
+        return route.fulfill({
+          json: {
+            t: "s",
+            i,
+            r: {
+              sections: ["content"],
+              contributions: [{ ...contribution, pages: [{ id: "overview", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } }] }],
+              projectName: "Content playground",
+              scoped: true,
+              auth: false,
+            },
+          },
+        });
+      if (operation !== "documents.action" || input.action !== "overview") return route.fallback();
+      const value = {
+        collections: collections.map((collection) => ({
+          name: collection.name,
+          states: { draft: 0, changed: 0, published: 9, deleted: 0 },
+          changes: [],
+          scheduled: [],
+          recent: collection.name === "en" ? recent : [],
+        })),
+        activity: [],
+      };
+      return route.fulfill({ json: { t: "s", i, r: value } });
+    });
+    await page.goto(`${origin}/_vitehub/content`);
+    await page.getByText("Collections", { exact: true }).first().waitFor();
+    await page.getByText("9 published").first().waitFor();
+    await page.waitForTimeout(800);
+    await captureMatrix(page, "recent");
+    const list = page.getByRole("list", { name: "Recently edited in English" });
+    await list.waitFor();
+    assert.deepEqual(
+      (await list.locator("li").allInnerTexts()).map((row) => row.replace(/\s+/g, " ")),
+      ["Document 3 1h ago", "Document 2 2h ago", "July in Thailand 3h ago"],
+    );
+    assert.equal(await page.getByRole("list", { name: "Recently edited in Español" }).count(), 0);
+    assert.ok(await page.getByText("Recent activity", { exact: true }).count());
+    await list.getByRole("link", { name: /Document 3/ }).click();
+    await page.waitForURL("**/content/en/document-3");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
