@@ -12,9 +12,14 @@ export type BrowserUnavailableData = {
   reason: string
 }
 
+type BrowserDefinitionNotFoundData = {
+  emptyTestRegistry?: boolean
+  name: string
+}
+
 type BrowserRunErrorCodes = {
   BROWSER_CONTENT_FAILED: { fix: string, status: number, why: (data: { action?: string, status?: number }) => string }
-  BROWSER_DEFINITION_NOT_FOUND: { fix: string, status: number, why: (data: { name: string }) => string }
+  BROWSER_DEFINITION_NOT_FOUND: { fix: (data: BrowserDefinitionNotFoundData) => string, status: number, why: (data: BrowserDefinitionNotFoundData) => string }
   BROWSER_RUN_FAILED: { fix: string, why: (data: { name?: string }) => string }
   BROWSER_SESSION_FAILED: { fix: string, status: number, why: (data: { operation: string }) => string }
   BROWSER_SESSION_REF_INVALID: { data: (data: { reason: BrowserSessionRefReason }) => { reason: BrowserSessionRefReason }, fix: string, status: number, why: (data: { reason: BrowserSessionRefReason }) => string }
@@ -32,8 +37,10 @@ export const browserRunErrors: ErrorCatalog<BrowserRunErrorCodes> = /*#__PURE__*
       status: 502,
     },
     BROWSER_DEFINITION_NOT_FOUND: {
-      why: ({ name }: { name: string }) => `No Browser Definition is named ${JSON.stringify(name)}.`,
-      fix: "Add `server/browsers/<name>.ts` that default-exports `defineBrowser()`, or pass a name that `vitehub inspect definitions --kind browser` lists.",
+      why: ({ name }: BrowserDefinitionNotFoundData) => `No Browser Definition is named ${JSON.stringify(name)}.`,
+      fix: ({ emptyTestRegistry, name }: BrowserDefinitionNotFoundData) => emptyTestRegistry
+        ? `The test sees no Browser Definitions, because Node did not load the ViteHub test loader. Start Node with \`node --import vite-hub/test/register --test\`, or set a stand-in with \`hub.setBrowser(${JSON.stringify(name)}, input => result)\` from \`vite-hub/test\`.`
+        : "Add `server/browsers/<name>.ts` that default-exports `defineBrowser()`, or pass a name that `vitehub inspect definitions --kind browser` lists.",
       status: 404,
     },
     BROWSER_RUN_FAILED: {
