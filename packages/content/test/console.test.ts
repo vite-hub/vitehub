@@ -54,7 +54,7 @@ const roles: ContentAuthorize = ({ user, action }) => {
   return user?.role === "reader" && action === "read-draft"
 }
 
-async function setup(workspace?: string, title: z.ZodType = z.string().min(1)) {
+async function setup(workspace?: string, title: z.ZodType = z.string().min(1), authorize = roles) {
   const content = defineContent({
     workspace: workspace ?? await historyWorkspace(),
     collections: {
@@ -65,7 +65,7 @@ async function setup(workspace?: string, title: z.ZodType = z.string().min(1)) {
       }),
       notes: documents({ path: "notes/*.md", fields: { body: z.string().optional() } }),
     },
-    authorize: roles,
+    authorize,
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -237,6 +237,46 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await expect(actions.get({ collection: "posts", id: "hello" }, reader)).resolves.toBeNull()
     const history = await actions.revisions({ collection: "posts", id: "hi" }, reader)
     expect(history.revisions.map(revision => [revision.action, revision.renamedFrom])).toEqual([["rename", "hello"], ["save", undefined]])
+  })
+
+  it("opens and restores pre-rename history at the new id without bypassing read permissions", async () => {
+    const { actions } = await setup(undefined, undefined, (input) => roles(input)
+      && !(input.user?.id === "restricted" && input.action === "read-draft" && input.id === "hello"))
+    const first = await actions.save(hello, editor)
+    const changed = await actions.save({ ...hello, body: "Changed", ifDigest: first.digest }, editor)
+    const renamed = await actions.rename({ collection: "posts", id: "hello", to: "hi", ifDigest: changed.digest }, editor)
+    const history = await actions.revisions({ collection: "posts", id: "hi" }, reader)
+    expect(history.revisions).toContainEqual(expect.objectContaining({ id: first.revision }))
+
+    const earlier = { collection: "posts", id: "hi", revision: first.revision }
+    const restricted = { user: { ...editor.user, id: "restricted" } }
+    await expect(actions.raw(earlier, restricted)).resolves.toBeNull()
+    await expect(failure(actions.restore({ ...earlier, ifDigest: renamed.digest }, restricted))).resolves.toMatchObject({ status: 404 })
+    await expect(actions.raw(earlier, reader)).resolves.toMatchObject({ id: "hello", path: "posts/hello.md", digest: first.digest })
+    await expect(actions.restore({ ...earlier, ifDigest: renamed.digest }, editor)).resolves.toMatchObject({ id: "hi", body: hello.body })
+    await expect(actions.get({ collection: "posts", id: "hello" }, reader)).resolves.toBeNull()
+  })
+
+  it("publishes a rename only when both sides were reviewed and authorized", async () => {
+    const { actions } = await setup(undefined, undefined, (input) => roles(input)
+      && !(input.user?.id === "restricted" && input.action === "publish" && input.id === "hello"))
+    const first = await actions.save(hello, editor)
+    await publishAll(actions, editor)
+    const renamed = await actions.rename({ collection: "posts", id: "hello", to: "hi", ifDigest: first.digest }, editor)
+    const addition = { id: "hi", digest: renamed.digest }
+    const deletion = { id: "hello", digest: null }
+    const publish = { collection: "posts", expect: [addition, deletion] }
+
+    await expect(failure(actions.publish({ ...publish, expect: [addition] }, editor))).resolves.toMatchObject({ status: 409, code: "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED" })
+    await expect(failure(actions.publish({ ...publish, expect: [deletion] }, editor))).resolves.toMatchObject({ status: 409, code: "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED" })
+    await expect(failure(actions.publish(publish, { user: { ...editor.user, id: "restricted" } }))).resolves.toMatchObject({ status: 403 })
+    await expect(failure(actions.publish({ ...publish, expect: [{ ...addition, digest: "stale" }, deletion] }, editor))).resolves.toMatchObject({ status: 409, code: "WORKSPACE_CONFLICT" })
+    await expect(actions.get({ collection: "posts", id: "hello", ref: "published" }, reader)).resolves.not.toBeNull()
+    await expect(actions.get({ collection: "posts", id: "hi", ref: "published" }, reader)).resolves.toBeNull()
+
+    await expect(actions.publish(publish, editor)).resolves.toMatchObject({ documents: [{ id: "hi", renamedFrom: "hello" }, { id: "hello", removed: true }] })
+    await expect(actions.get({ collection: "posts", id: "hello", ref: "published" }, reader)).resolves.toBeNull()
+    await expect(actions.get({ collection: "posts", id: "hi", ref: "published" }, reader)).resolves.not.toBeNull()
   })
 
   it("publishes only the reviewed drafts and names the documents that moved", async () => {

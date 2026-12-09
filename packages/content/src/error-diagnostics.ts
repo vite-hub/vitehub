@@ -382,6 +382,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,
     },
+    CONTENT_RENAME_PUBLISH_PAIR_REQUIRED: {
+      fix: "Review and publish the old id's deletion and the new id's draft together.",
+      why: "Publishing one side of the rename would leave the rename incomplete. Nothing was published.",
+    },
     CONTENT_RENAME_SCHEDULED: {
       fix: "Cancel the schedule with `content.unschedule(id)` or `vitehub content unschedule <schedule>`, rename the document, then schedule the new id again.",
       why: ({ collection, id, schedule }: { collection: string, id: string, schedule: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} cannot be renamed, because schedule ${JSON.stringify(schedule)} publishes it.`,

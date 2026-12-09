@@ -158,7 +158,7 @@ async function fixture(page) {
             },
           });
         controls.renames.push(query);
-        Object.assign(document, { id: query.to, path: `content/en/${query.to}.md`, state: "draft" });
+        Object.assign(document, { id: query.to, path: `content/en/${query.to}.md`, pendingRename: true, state: "draft" });
         value = document;
       } else if (action === "revisions") value = { revisions: [] };
       else value = null;
@@ -623,6 +623,11 @@ test("The File row renames a document with Enter, cancels with Esc, and names a 
       { id: controls.renames[0].id, to: controls.renames[0].to, ifDigest: controls.renames[0].ifDigest },
       { id: "weather", to: "rainy-season", ifDigest: `saved-${controls.saves.length}` },
     );
+    await page.getByRole("button", { name: "Review rename in collection" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Publish", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Review rename in collection" }).click();
+    await page.waitForURL(`${origin}/_vitehub/content/en`);
+    assert.equal(controls.publishes.length, 0, "reviewing the rename does not publish either side");
   } finally {
     await browser.close();
   }

@@ -549,6 +549,8 @@ export interface ViteHubConsoleDocument {
   /** When the document last changed on the draft, as an ISO timestamp, or null when the owner cannot tell. */
   updatedAt: string | null
   state?: ViteHubConsoleDocumentState
+  /** The draft must be published together with the other side of a pending rename. */
+  pendingRename?: true
   /** Public URL path of the document, such as `/blog/hello`, when the owner maps documents to pages. */
   url?: string | null
   /** App-relative route for a token-free draft share link, when the app supports direct previews. */

@@ -94,6 +94,8 @@ export interface ConsoleDocument {
   /** The locale of this version, in a collection with locales. With `fallback`, it is the source locale. */
   locale?: string
   path: string
+  /** Publish both sides of this pending rename from the collection. */
+  pendingRename?: true
   revision: string
   schedule?: ConsoleDocumentSchedule
   /** The source locale version on the draft when this was read. Save a translation made from it with `sourceDigest: source.digest`. */

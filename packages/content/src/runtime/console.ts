@@ -149,6 +149,7 @@ function translate(error: unknown): never {
   }
   if (code === "CONTENT_NOT_FOUND") throw failure(404, "CONTENT_NOT_FOUND", "This document does not exist.")
   if (code === "CONTENT_RENAME_TARGET_EXISTS") throw failure(409, code, "A document with this id already exists.")
+  if (code === "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED") throw failure(409, code, "Open the collection and publish both the new draft and the old id’s deletion together.")
   if (code === "CONTENT_RENAME_SCHEDULED") throw failure(409, code, "A schedule publishes this document. Cancel the schedule, then rename it.")
   if (code === "CONTENT_LEASE_HELD" && isRecord(details) && isRecord(details.holder)) {
     const holder = details.holder
@@ -443,6 +444,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       translated ? collection.status(document.id) : undefined,
     ])
     if (status) result.state = status.state
+    if (status?.renamedFrom !== undefined || status?.renamedTo !== undefined) result.pendingRename = true
     if (status?.schedule) result.schedule = scheduleView(status.schedule)
     if (status?.conflict) result.conflict = { published: status.published }
     const translations = (source ?? status)?.translations
@@ -641,7 +643,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       await allow(context, collection, "read-draft", id)
       const revision = optionalText(input.revision, "revision")
       return await attempt(async () => {
-        const file = await collection.raw(id, revision ? { revision, ...localeInput(input) } : { ref: "draft", ...localeInput(input) })
+        const file = await collection.raw(id, revision ? { revision, ...localeInput(input), canReadDocument: canReadDocument(context) } : { ref: "draft", ...localeInput(input) })
         return file ? { ...file } : null
       })
     },
@@ -692,6 +694,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       return await attempt(async () => {
         const result = await content.publish({
           expect: expected.map(({ id, digest, locale }) => ({ collection: collection.name, id, digest, ...(locale === undefined ? {} : { locale }) })),
+          requireRenamePairs: true,
           metadata: writeMetadata(context),
         })
         return {
@@ -712,6 +715,12 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const expected = expectations(input.expect)
       if (expected.some(entry => entry.locale !== undefined)) throw invalidInput("schedule() publishes the source locale only. Publish translations with publish().")
       for (const { id } of expected) await allow(context, collection, "publish", id)
+      for (const { id } of expected) {
+        const status = await collection.status(id)
+        if (status?.renamedFrom !== undefined || status?.renamedTo !== undefined) {
+          throw failure(409, "CONTENT_RENAME_PUBLISH_PAIR_REQUIRED", "Publish both sides of the rename from the collection before scheduling this document.")
+        }
+      }
       return await attempt(async () => {
         const schedule = await content.schedule({
           at,

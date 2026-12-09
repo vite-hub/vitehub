@@ -46,6 +46,8 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Create and delete | **New** starts at the title. The id follows the title until you edit it. **Delete** removes the document from the draft. It stays published until you publish the deletion. |
 | Rename | Click the **File** row of a saved document and type a new id. <kbd>Enter</kbd> saves your pending edits, then renames the document and its translations on the draft. <kbd>Esc</kbd> cancels. An id that exists shows **Already taken**. Links to the old id stop working after you publish the rename. History of the new id keeps the old revisions and shows **Renamed from** the old id. Settings have no rename. |
 
+For a renamed document that was already published, choose **Review rename in collection** and publish the new draft and the old id's deletion together. Restoring a pre-rename version in History keeps the current id.
+
 ## Fields as properties
 
 Each field is a row built from its JSON Schema. The row label is the field name in sentence case, such as **Published at** for `publishedAt`. The words id, url, seo, faq, api, cta, and og stay in capitals, so `seoTitle` reads **SEO title**. A `title` in the JSON Schema replaces the label.

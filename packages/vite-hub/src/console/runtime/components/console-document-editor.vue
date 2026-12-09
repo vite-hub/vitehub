@@ -1988,6 +1988,7 @@ const menuItems = computed(() => [[
         />
       </ConsoleTooltip>
       <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
+      <Button v-else-if="publishable && base?.pendingRename" data-variant="outline" data-size="sm" aria-description="Publish the new draft and the old id’s deletion together in the collection." @click="router.push(listRoute())"><span data-slot="label">Review rename in collection</span></Button>
       <!-- A split button: Publish now, or Schedule… from the arrow. A deleted document publishes its deletion now only. -->
       <div v-else-if="publishable" class="relative inline-flex -space-x-px" data-orientation="horizontal">
         <ConsoleTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount">

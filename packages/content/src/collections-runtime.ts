@@ -180,6 +180,8 @@ export interface ContentReadOptions {
   ref?: ContentRef
   /** Read from one history revision instead of a ref head, for example one returned by `revisions()`. */
   revision?: string
+  /** Restrict which document ids a historical read may follow across renames. */
+  canReadDocument?: ContentRevisionsOptions["canReadDocument"]
   /**
    * The locale to read in a collection with `locales`. Defaults to the source locale. `get()` returns the source locale
    * version with `fallback: true` when the locale has no translation; `raw()` returns null.
@@ -364,6 +366,8 @@ export interface ContentPublishOptions<TCollection extends string = string> {
    * `WORKSPACE_CONFLICT` instead of being published. Confirm and approve flows must publish this way.
    */
   expect?: readonly ContentPublishExpectation[]
+  /** Refuse to publish either side of a pending rename without the other in the same locale. */
+  requireRenamePairs?: boolean
   /** Expected `published` head revision id, or null before the first publish. A different head throws `WORKSPACE_CONFLICT`. */
   ifHead?: string | null
   message?: string
@@ -1662,7 +1666,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (target?.path === path) return await withLocales(await frameDraft(target, true), (await refState("draft")).opened)
       const opened = await openFor("get", options)
       if (!opened) return null
-      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale)
+      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale, options.canReadDocument)
       if (historical === undefined) return null
       if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale), opened)
       if (locale === sourceLocale) return null
@@ -1721,7 +1725,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       pathFor(id, locale)
       const opened = await openFor("raw", options)
       if (!opened) return null
-      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale)
+      const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale, options.canReadDocument)
       if (historical === undefined) return null
       const path = pathFor(historical, locale)
       const digest = opened.files.get(path)
@@ -2342,7 +2346,19 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         for (const locale of new Set(group.map(document => document.locale))) {
           const localized = group.filter(document => document.locale === locale)
           const ids = (change: ContentPublishedDocument["change"]) => localized.filter(document => document.change === change).map(document => document.id)
-          const renamed = await draftRenames(collection, locale, ids("add"), new Set(ids("delete")))
+          const added = new Set(ids("add"))
+          const deleted = new Set(ids("delete"))
+          let renamed: Map<string, string>
+          if (publishOptions.requireRenamePairs && (added.size || deleted.size)) {
+            const runtime = requireCollection(collection)
+            const draftEntries = runtime.entries(draft.files, locale)
+            const publishedEntries = published ? runtime.entries(published.files, locale) : new Map<string, CollectionEntry>()
+            renamed = await draftRenames(collection, locale, [...draftEntries.keys()].filter(id => !publishedEntries.has(id)), new Set([...publishedEntries.keys()].filter(id => !draftEntries.has(id))))
+            for (const [to, from] of renamed) {
+              if (added.has(to) !== deleted.has(from)) throw contentErrorDiagnostics.CONTENT_RENAME_PUBLISH_PAIR_REQUIRED()
+            }
+          }
+          else renamed = await draftRenames(collection, locale, [...added], deleted)
           for (const document of localized) {
             const from = document.change === "add" ? renamed.get(document.id) : undefined
             if (from !== undefined) document.renamedFrom = from
