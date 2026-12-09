@@ -176,7 +176,10 @@ it("skips an optional server until its Connection is connected", async () => {
   finally { await revoked.close() }
 })
 
-it("asks to reconnect an optional server whose Connection needs reconnecting", async () => {
+it.each([
+  ["a static config", { connection: "mail", optional: true }],
+  ["a resolver", () => ({ connection: " mail ", optional: true })],
+] satisfies Array<[string, McpCapabilityOptions["servers"][string]]>)("asks to reconnect an optional server whose Connection needs reconnecting, from %s", async (_name, mail) => {
   const { getMcpWarnings } = await import("../src/capabilities/mcp.ts")
   const definition = mcpEndpointConnection()
   const test = createTestRuntime(definition)
@@ -189,7 +192,7 @@ it("asks to reconnect an optional server whose Connection needs reconnecting", a
   const context = createAgentInvocationContextStore()
   await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })
   try {
-    const resolved = await resolveWith(connections, { mail: { connection: "mail", optional: true } }, { unavailableNotice: true }, context)
+    const resolved = await resolveWith(connections, { mail }, { unavailableNotice: true }, context)
     try {
       expect(resolved.tools?.mcp_mail_search).toBeUndefined()
       expect(getMcpWarnings(resolved.input)).toEqual([expect.objectContaining({ code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", server: "mail" })])

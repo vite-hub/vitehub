@@ -870,36 +870,37 @@ describe("mcp capability", () => {
     }
   })
 
-  it("links the Invocation in the Console instead of listing the left-out servers", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+  it.each([
+    { name: "a content journal and the Console", configuration: "content", console: true, linked: true },
+    { name: "a metadata journal", configuration: "metadata", console: true, linked: false },
+    { name: "no journal", configuration: undefined, console: true, linked: false },
+    { name: "no Console", configuration: "content", console: false, linked: false },
+  ] as const)("links the Console Invocation from the notice only with $name", async ({ configuration, console: withConsole, linked }) => {
     const { mcp } = await import("../src/capabilities.ts")
-    const { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } = await import("../src/internal/agent-telemetry.ts")
-    const { createAgentInvocationContextStore } = await import("../src/invocation-context.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { agentInvocationId } = await import("../src/invocations.ts")
+    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const { consoleInvocationUrl } = await import("@vite-hub/runtime/internal/console")
     vi.stubEnv("VITEHUB_PUBLIC_URL", "https://agents.example.test")
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    const context = createAgentInvocationContextStore()
-    await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })
+    const notices: unknown[] = []
     try {
-      const resolved = await resolveAgentCapabilities({
+      const agent = defineAgent({
+        name: "agent",
         capabilities: [mcp({
-          servers: {
-            crm: () => { throw Object.assign(new Error("Connection \"crm\" must be connected again."), { code: "CONNECTIONS_NEEDS_RECONNECT" }) },
-          },
+          servers: { crm: () => { throw Object.assign(new Error("Connection \"crm\" must be connected again."), { code: "CONNECTIONS_NEEDS_RECONNECT" }) } },
           unavailableNotice: true,
         })],
-      }, { ...runtime(), run: { runId: "run-1" } }, {}, undefined, "read", { context })
+        driver: { run: ({ input }) => { notices.push(input.context?.["vitehub.chat.final-reply.notices"]); return "done" } },
+        ...(configuration ? { invocations: defineAgentInvocations({ configuration, store: createMemoryAgentInvocationStore() }) } : {}),
+      })
+      await runAgentWithContext(agent, { ...runtime(), capabilities: withConsole ? { console: {} } : {}, run: { runId: "run-1" } }, { prompt: "Hi" })
 
       const url = consoleInvocationUrl("https://agents.example.test", "agent", await agentInvocationId("run-1", "agent"))
-      expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
-        `> ⚠️ Some tools were unavailable, so I answered without them. Details: ${url}`,
-      ])
-      const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
-      expect((inspection?.state as { servers: unknown[] } | undefined)?.servers).toEqual([
-        { kind: "credential", name: "crm", status: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)" },
-      ])
-      await resolved.close()
+      expect(notices).toEqual([[linked
+        ? `> ⚠️ Some tools were unavailable, so I answered without them. Details: ${url}`
+        : "> ⚠️ crm needs to be reconnected in the Console, so I answered without its tools."]])
     }
     finally {
       warn.mockRestore()

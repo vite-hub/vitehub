@@ -22,6 +22,7 @@ import type {
 import type { McpAvailabilityWarning, McpClient, McpClientConfig, McpConnectionServerConfig, McpFailureKind, McpToolFingerprints, McpToolOverride, McpToolOverrides } from "../mcp/types.ts"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentInspectedInvocationContextKey } from "../invocation-context.ts"
 
 interface McpToolDrift {
   added: string[]
@@ -59,8 +60,6 @@ export interface McpToolServerDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > {
-  /** The Connection that the server config names, known before the server resolves. */
-  connection?: string
   name: string
   resolve: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => MaybePromise<ResolvedMcpToolServer | false | null | undefined>
 }
@@ -278,8 +277,10 @@ function defaultMcpUnavailableNotices(leftOut: McpLeftOutServer[], consoleUrl: s
 }
 
 async function mcpNoticeConsoleUrl(context: AgentCapabilityRuntimeContext): Promise<string | undefined> {
+  const invocation = context.context.get(agentInspectedInvocationContextKey)
+  if (!isRuntimeRecord(invocation) || typeof invocation.agentName !== "string" || typeof invocation.runId !== "string") return
   const { runInvocationReference } = await import("../invocations.ts")
-  return (await runInvocationReference(context.agentIdentity?.name, context.run))?.consoleUrl
+  return (await runInvocationReference(invocation.agentName, { runId: invocation.runId }))?.consoleUrl
 }
 
 async function readMcpRequestBody(request: Request): Promise<string> {
@@ -415,9 +416,8 @@ export function defineMcpToolCapability<
       const tools: AgentToolSet = {}
       const clients: McpClient[] = []
       const leftOut: McpLeftOutServer[] = []
-      const leaveOut = (index: number, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connection: boolean) => {
-        const { connection: connectionName, name } = options.servers[index]!
-        const server = mcpLeftOutServer(name, phase, kind, error, connection)
+      const leaveOut = (index: number, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connectionName: string | undefined) => {
+        const server = mcpLeftOutServer(options.servers[index]!.name, phase, kind, error, connectionName !== undefined)
         servers[index]!.status = mcpLeftOutStatus(server.warning)
         servers[index]!.kind = kind
         if (connectionName) servers[index]!.connectionName = connectionName
@@ -442,7 +442,7 @@ export function defineMcpToolCapability<
       for (const [index, definition] of definitions.entries()) {
         if (definition.status !== "rejected") continue
         const kind = options.degradeUnavailable ? mcpFailureKind(definition.reason) : undefined
-        if (kind) leaveOut(index, "resolve", kind, definition.reason, false)
+        if (kind) leaveOut(index, "resolve", kind, definition.reason, undefined)
         else {
           hardFailure ??= definition
         }
@@ -482,8 +482,7 @@ export function defineMcpToolCapability<
           const kind = options.degradeUnavailable ? mcpFailureKind(result.reason) : undefined
           if (kind) {
             const definition = definitions[index]
-            const connection = definition?.status === "fulfilled" && definition.value ? definition.value.connectionBinding !== undefined : false
-            leaveOut(index, "discovery", kind, result.reason, connection)
+            leaveOut(index, "discovery", kind, result.reason, definition?.status === "fulfilled" && definition.value ? definition.value.connectionBinding?.name : undefined)
           }
           else {
             servers[index]!.status = "Discovery failed"

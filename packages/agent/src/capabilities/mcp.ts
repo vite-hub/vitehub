@@ -202,7 +202,6 @@ function createMcpCapability<
     ...(usesConnections ? { requires: [{ primitive: "connections" }] } : {}),
     servers: Object.entries(options.servers).map(([name, server]) => ({
       name,
-      ...(v.is(connectionConfigSchema, server) ? { connection: server.connection } : {}),
       async resolve(context) {
         const owned = typeof server === "function"
         const connection = owned ? await server(context) : server
