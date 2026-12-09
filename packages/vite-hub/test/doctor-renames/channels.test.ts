@@ -142,4 +142,12 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("CHANNEL_GMAIL_OAUTH_REFRESH_FAILED")
     expect(text).toContain("CHANNEL_GMAIL_CREDENTIALS_MISSING")
   })
+
+  it("does not report the error code still used for Agent webhook delivery options", async () => {
+    const files = {
+      "server/api/hook.ts": "export const invalidOptions = (error: { code: string }) => error.code === \"AGENT_R0776\"",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    expect(result.diagnostics).toEqual([])
+  })
 })

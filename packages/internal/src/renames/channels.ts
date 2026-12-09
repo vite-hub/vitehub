@@ -18,7 +18,6 @@ export const channelsRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "agent/server", name: "DrainDeferredWebhookAdmissionsResult", fix: "Import the type from `vite-hub/channels/server`.", importOnly: true },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0593", to: ["CHANNEL_WEBHOOK_QUEUE_DELIVERY_INVALID"] },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0594", to: ["CHANNEL_WEBHOOK_QUEUE_STOPPED"] },
-  { kind: "renamed-error-code", module: "channels", from: "AGENT_R0776", to: ["CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID", "AGENT_R0776"] },
   { kind: "removed-export", module: "agent/channels", name: "channelEnv", fix: "Import `channelEnv` from `vite-hub/channels/server`.", importOnly: true },
   { kind: "removed-export", module: "agent/channels", name: "channelEnvValue", fix: "Import `channelEnvValue` from `vite-hub/channels/server`.", importOnly: true },
   { kind: "renamed-error-code", module: "channels", from: "AGENT_R0584", to: ["CHANNEL_TELEGRAM_REQUEST_FAILED"] },
