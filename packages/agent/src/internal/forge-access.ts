@@ -8,7 +8,7 @@ import * as v from "valibot"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import type { AgentCallbackContext } from "../types.ts"
-import { readBuiltInEnv } from "./builtin-env.ts"
+import { readBuiltInEnv } from "@vite-hub/channels/server/internal"
 import { loadForge } from "./forge-module.ts"
 import { pullRequestCheckoutPlan, pullRequestRepositories } from "./pull-request-checkout.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"

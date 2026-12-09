@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { decodeText } from "../src/internal/windows-1252.ts"
+import { decodeText } from "../src/windows-1252.ts"
 
 describe("Windows-1252 decoding", () => {
   it("decodes C1 bytes from the Encoding Standard index", () => {
