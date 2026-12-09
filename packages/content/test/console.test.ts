@@ -225,6 +225,20 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(restored).toMatchObject({ data: { title: "Hello" }, state: "published" })
   })
 
+  it("renames a document, names the old id in its history, and refuses a taken id", async () => {
+    const { actions } = await setup()
+    const first = await actions.save(hello, editor)
+    await actions.save({ ...hello, id: "taken" }, editor)
+    const rename = { collection: "posts", id: "hello", to: "hi", ifDigest: first.digest }
+    await expect(failure(actions.rename({ ...rename, to: "taken" }, editor))).resolves.toMatchObject({ status: 409, code: "CONTENT_RENAME_TARGET_EXISTS" })
+    await expect(failure(actions.rename(rename, reader))).resolves.toMatchObject({ status: 403 })
+    await expect(failure(actions.rename({ ...rename, ifDigest: "stale" }, editor))).resolves.toMatchObject({ status: 409, code: "WORKSPACE_CONFLICT" })
+    await expect(actions.rename(rename, editor)).resolves.toMatchObject({ id: "hi", path: "posts/hi.md", data: { title: "Hello" }, state: "draft" })
+    await expect(actions.get({ collection: "posts", id: "hello" }, reader)).resolves.toBeNull()
+    const history = await actions.revisions({ collection: "posts", id: "hi" }, reader)
+    expect(history.revisions.map(revision => [revision.action, revision.renamedFrom])).toEqual([["rename", "hello"], ["save", undefined]])
+  })
+
   it("publishes only the reviewed drafts and names the documents that moved", async () => {
     const { actions } = await setup()
     const first = await actions.save(hello, editor)

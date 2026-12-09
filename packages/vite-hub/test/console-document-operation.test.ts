@@ -32,6 +32,7 @@ it.each([undefined, null, { collection: "posts" }])("preserves an optional docum
         raw: unused,
         references: unused,
         remove: unused,
+        rename: unused,
         resolve: unused,
         restore: unused,
         revisions: unused,
