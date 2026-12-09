@@ -58,14 +58,45 @@ async function readJson(response: Response, operation: string): Promise<Record<s
   return value
 }
 
-async function browserSocketUrlOnEndpointHost(base: URL, headers: Record<string, string> | undefined): Promise<string> {
+const hostCheckRejection = "Host header is specified and is not an IP address or localhost."
+
+async function readVersion(base: URL, headers: Record<string, string> | undefined): Promise<Record<string, unknown> | "host refused"> {
   const operation = "read the CDP version endpoint"
   const abort = new AbortController()
-  const version = await withBrowserTimeout(
-    fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).then(response => readJson(response, operation)),
+  return await withBrowserTimeout(
+    fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).then(async (response) => {
+      if (response.status === 500 && (await response.clone().text()).trim() === hostCheckRejection) return "host refused"
+      return await readJson(response, operation)
+    }),
     () => browserProviderError("cdp", operation),
     { onTimeout: error => abort.abort(error) },
   )
+}
+
+async function readVersionByAddress(endpoint: URL, headers: Record<string, string> | undefined): Promise<{ base: URL, version: Record<string, unknown> }> {
+  const operation = "read the CDP version endpoint"
+  const abort = new AbortController()
+  return await withBrowserTimeout(
+    (async () => {
+      const { lookup } = await import("node:dns/promises")
+      for (const { address, family } of await lookup(endpoint.hostname, { all: true })) {
+        const base = new URL(endpoint)
+        base.hostname = family === 6 ? `[${address}]` : address
+        const response = await fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).catch(() => undefined)
+        if (response) return { base, version: await readJson(response, operation) }
+      }
+      throw browserProviderError("cdp", operation)
+    })(),
+    () => browserProviderError("cdp", operation),
+    { onTimeout: error => abort.abort(error) },
+  )
+}
+
+async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<string, string> | undefined): Promise<string> {
+  const direct = await readVersion(endpoint, headers)
+  const { base, version } = direct === "host refused"
+    ? await readVersionByAddress(endpoint, headers)
+    : { base: endpoint, version: direct }
   const advertised = typeof version.webSocketDebuggerUrl === "string" && URL.canParse(version.webSocketDebuggerUrl)
     ? new URL(version.webSocketDebuggerUrl)
     : undefined
