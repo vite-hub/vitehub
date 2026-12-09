@@ -4251,6 +4251,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ triggerId }: { triggerId: string }) => `[vitehub] Channel trigger "${triggerId}" can pull only with the Channel's State. Run it through the Channel's webhook route.`,
       fix: "Call `context.pull()` only in a trigger that runs from the Channel webhook route, where the Channel State is bound.",
     },
+    AGENT_CHANNEL_SEND_PREREQUISITES_MISSING: {
+      why: ({ channel, missing }: { channel: string, missing: readonly string[] }) => `The ${channel}() Channel has send features that need more setup: Make sure ${missing.join(" and ")}.`,
+      fix: "Install the packages that the message names with `pnpm add`. Run `vitehub env check` to list missing Env values.",
+    },
     AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] ${name} requires a non-empty reason.`,
       fix: "The model called the skip reply tool that the message names without a reason. It reads this error and can call the tool again; if it does not, tell it in the Agent instructions to give a short `reason` when it skips a reply.",
