@@ -39,6 +39,7 @@ export type {
   QueueOutboxEntry,
   QueueOutboxSweepResult,
   QueueSendResult,
+  QueueSendStatus,
   QueueStagedJob,
   QueueTransaction,
   ResolvedQueueOptions,
