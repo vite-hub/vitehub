@@ -32,7 +32,7 @@ async function telegramApi(
   fetchImpl: typeof fetch,
   method: string,
   body?: Record<string, unknown>,
-): Promise<unknown> {
+) {
   let response: Response
   try {
     response = await fetchImpl(telegramApiUrl(options, method), {
@@ -50,11 +50,18 @@ async function telegramApi(
     const description = redactTelegramDescription(isRecord(result) && typeof result.description === "string" ? result.description : undefined, options)
     throw channelErrors.CHANNEL_TELEGRAM_REQUEST_REJECTED({ description, method, status: response.status })
   }
-  return result.result
+  return { result: result.result, status: response.status }
 }
 
-function telegramRemoteState(result: unknown): Record<string, unknown> {
-  const info: Record<PropertyKey, unknown> = isRecord(result) ? result : {}
+async function inspectTelegramWebhook(options: TelegramChannelSyncOptions, fetchImpl: typeof fetch) {
+  const { result: info, status } = await telegramApi(options, fetchImpl, "getWebhookInfo")
+  if (!isRecord(info) || typeof info.url !== "string") {
+    throw channelErrors.CHANNEL_TELEGRAM_REQUEST_REJECTED({
+      description: "Expected a webhook URL string in the response",
+      method: "getWebhookInfo",
+      status,
+    })
+  }
   return {
     customCertificate: info.has_custom_certificate === true,
     ...(typeof info.ip_address === "string" ? { ipAddress: info.ip_address } : {}),
@@ -67,17 +74,8 @@ function telegramRemoteState(result: unknown): Record<string, unknown> {
     ...(typeof info.max_connections === "number" ? { maxConnections: info.max_connections } : {}),
     pendingUpdateCount:
       typeof info.pending_update_count === "number" ? info.pending_update_count : 0,
-    url: typeof info.url === "string" ? info.url : "",
+    url: info.url,
   }
-}
-
-async function inspectTelegramWebhook(
-  options: TelegramChannelSyncOptions,
-  fetchImpl: typeof fetch,
-): Promise<Record<string, unknown>> {
-  return telegramRemoteState(
-    await telegramApi(options, fetchImpl, "getWebhookInfo"),
-  )
 }
 
 export function createTelegramChannelSyncProvider(
@@ -110,7 +108,7 @@ export function createTelegramChannelSyncProvider(
     },
     async plan({ desiredUrl, fetch, force }): Promise<ChannelSyncPlan> {
       const current = await inspectTelegramWebhook(options, fetch)
-      const currentUrl = typeof current.url === "string" ? current.url : ""
+      const currentUrl = current.url
       if (options.mode === "disabled") {
         return {
           action: currentUrl ? "delete" : "none",

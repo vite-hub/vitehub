@@ -1,13 +1,14 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { build } from "vite"
 import { afterAll, expect, it } from "vitest"
 
 const dist = resolve(import.meta.dirname, "../dist")
 const channelsDist = resolve(import.meta.dirname, "../../channels/dist")
+const channelsInternal = "@vite-hub/channels/server/internal"
 const roots: string[] = []
 
 afterAll(async () => {
@@ -29,11 +30,14 @@ async function bundleAgent(imports: string, adapterImports: string, channels: st
     configFile: false,
     logLevel: "silent",
     root,
+    resolve: {
+      alias: { [channelsInternal]: fileURLToPath(import.meta.resolve(channelsInternal)) },
+    },
     build: {
       minify: false,
       outDir,
       ssr: entry,
-      rolldownOptions: { external: id => !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
+      rolldownOptions: { external: id => id !== channelsInternal && !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("file:") && !id.startsWith("\0") },
     },
   })
   const files = await readdir(outDir, { recursive: true })
