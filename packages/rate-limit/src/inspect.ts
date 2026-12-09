@@ -5,11 +5,11 @@ import { createRateLimitManifest, readRateLimitManifest } from "./internal/manif
 
 import type { ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
 import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
-import type { RateLimitManifestEntry, RateLimitManifestProvider } from "./internal/manifest.ts"
+import type { RateLimitManifestEntry, RateLimitManifestDriver } from "./internal/manifest.ts"
 import type { RateLimitDeclaration } from "./types.ts"
 
 export interface RateLimitInspectionOptions {
-  counterDriver?: RateLimitManifestProvider | false
+  counterDriver?: RateLimitManifestDriver | false
   projectRoot: string
   rootDir: string
   scanDirs?: string[]
@@ -22,8 +22,8 @@ const counterScopes = new Map<string, string>([
 ])
 
 function counterGuarantee(entry: RateLimitManifestEntry): string {
-  if (entry.provider === "cloudflare-binding") return "cloudflare-binding, best-effort, local checks with counts shared asynchronously within each location"
-  return `${entry.provider}, ${entry.capabilities.enforcement}, ${counterScopes.get(entry.capabilities.scope) ?? entry.capabilities.scope}`
+  if (entry.driver === "cloudflare-binding") return "cloudflare-binding, best-effort, local checks with counts shared asynchronously within each location"
+  return `${entry.driver}, ${entry.enforcement}, ${counterScopes.get(entry.scope) ?? entry.scope}`
 }
 
 function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLimitDeclaration, counter: RateLimitManifestEntry | undefined): ViteHubDefinitionSummary {
@@ -65,6 +65,6 @@ export const rateLimitConsoleSection: ViteHubConsoleSectionContribution<RateLimi
   read: inspectRateLimitDefinitions,
   view: {
     kind: "definition-catalog",
-    notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: the durable-object counter on Cloudflare is one exact counter that every Worker isolate shares, a cloudflare-binding counter checks a local cached count, shares updates asynchronously within each location, and cannot be read or reset, a memory counter exists only in this server process, and a kv counter is one atomic counter that every process and isolate that uses the KV store shares.",
+    notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the driver: the durable-object counter on Cloudflare is one exact counter that every Worker isolate shares, a cloudflare-binding counter checks a local cached count, shares updates asynchronously within each location, and cannot be read or reset, a memory counter exists only in this server process, and a kv counter is one atomic counter that every process and isolate that uses the KV store shares.",
   },
 }

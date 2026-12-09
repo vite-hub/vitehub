@@ -31,7 +31,7 @@ import { resolveFallbackAgentInvocations } from "../invocations/app.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { finalChannelOutputContextKey, requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
 import { agentChannelHistoryHeader } from "../internal/channel-history.ts"
-import { agentChannelSyncProviderHeader } from "../internal/channel-sync.ts"
+import { channelSyncProviderHeader } from "@vite-hub/channels/server/internal"
 import { getAgentChannelStatusDefinition } from "../internal/channel-status.ts"
 import type { AgentChannelStatus } from "../internal/channel-status.ts"
 import { hasResolvedAgentInvokerInput, resolveInputAgentInvoker, resolveAgentInvoker, withResolvedAgentInvokerInput } from "../invoker.ts"
@@ -41,7 +41,8 @@ import { admitAgentChannelStateCommit, createAgentChannelStateCommit, releaseAge
 import { toHttpErrorResponse } from "../http-error.ts"
 import { isWorkflowRun } from "../http-response.ts"
 import { messageChannelStateContextKey } from "../internal/channels.ts"
-import { chatChannelHandler, runChannelHandler, type ChatMention } from "../internal/chat-channel-handlers.ts"
+import type { ChatMention } from "@vite-hub/channels/adapters"
+import { chatChannelHandler, runChannelHandler } from "../internal/chat-channel-handlers.ts"
 import type { ChannelHandler } from "@vite-hub/channels"
 import { acceptChannelFormAnswer, channelFormsOf, registerChannelForms } from "../internal/channel-forms.ts"
 import { chatMessageHeaderPartType, stripEchoedChatMessageMetadata } from "../internal/chat-message-header.ts"
@@ -3507,7 +3508,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         return new Response(null, {
           headers: {
             "cache-control": "no-store",
-            [agentChannelSyncProviderHeader]: registration.provider,
+            [channelSyncProviderHeader]: registration.provider,
           },
           status: 204,
         })

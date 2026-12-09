@@ -97,5 +97,5 @@ it.each([
   const runtime = await readFile(join(rootDir, ".vitehub/nitro/queue/plugin.ts"), "utf8")
   expect(runtime).toContain(`"namePrefix": "nuxt-queue-app-"`)
   expect(runtime).toContain(`"${name}": "sync"`)
-  expect(runtime).toContain('import { withIdempotency } from "vite-hub/database"')
+  expect(runtime).toContain('import { useOutbox, withIdempotency } from "vite-hub/database"')
 })

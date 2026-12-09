@@ -152,7 +152,8 @@ export interface BrowserDriverInfo {
 export interface BrowserDriverOpenOptions {
   /** Unpacked Chromium extensions to load. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
-  idleTimeoutMs?: number
+  /** How long an idle session stays open, such as `"2m"`. Only Cloudflare Browser Run supports it. A bare number fails with `RUNTIME_DURATION_INVALID`. */
+  idleTimeout?: Duration
   /**
    * Which servers the browser may reach. A raw session needs `connections` in `capabilities.publicNetwork` to open
    * with `"public"`. A Browser Definition can also use request checks on its managed page.
@@ -167,10 +168,7 @@ export interface BrowserDriverOpenOptions {
   viewport?: BrowserViewport
 }
 
-export interface BrowserOpenOptions extends Omit<BrowserDriverOpenOptions, "idleTimeoutMs"> {
-  /** How long an idle session stays open, such as `"2m"`. Only Cloudflare Browser Run supports it. */
-  idleTimeout?: Duration
-}
+export interface BrowserOpenOptions extends BrowserDriverOpenOptions {}
 
 export interface BrowserDriverSession<TConnection = unknown> {
   close(): MaybePromise<void>
@@ -428,9 +426,22 @@ export interface BrowserPageOptions {
   /**
    * Which servers the page may reach. `"public"` fails navigation and every request of the page, its frames, and its
    * workers to a scheme other than `http:` and `https:`, a local name, or a private, loopback, link-local, or other
-   * non-public address. Use it when the page URL comes from a user. Default `"any"`.
+   * non-public address. Use it when the page URL comes from a user. Default `"any"`. `"public"` requires a driver
+   * that checks each connection. `{ access: "public", enforce: "requests" }` also accepts checks of request URLs only.
    */
-  network?: "any" | "public"
+  network?: "any" | "public" | BrowserPublicNetwork
+}
+
+/**
+ * `network: "public"` with the weakest check that the Definition accepts. `"public"` is
+ * `{ access: "public", enforce: "connections" }`: `browser.open()` returns `BROWSER_OPERATION_UNSUPPORTED` on a driver
+ * that checks request URLs only, such as Cloudflare Browser Run or a remote CDP browser, and a build for such a host
+ * fails. Set `enforce: "requests"` only when the browser has no route to your private network.
+ */
+export interface BrowserPublicNetwork {
+  access: "public"
+  /** The weakest check that the Definition accepts. Default `"connections"`. `"requests"` accepts checks of request URLs only. */
+  enforce?: BrowserNetworkEnforcement
 }
 
 /** A Browser Definition: `defineBrowser({ run, viewport, userAgent, network, extensions })`. */

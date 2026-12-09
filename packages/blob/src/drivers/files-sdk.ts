@@ -6,6 +6,7 @@ import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
 import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsUnsignedCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
+import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
@@ -239,6 +240,19 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     async getArrayBuffer(pathname) {
       try {
         return await (await files()).download(pathname).then(file => file.arrayBuffer())
+      }
+      catch (error) {
+        if (isNotFound(error)) return null
+        throw error
+      }
+    },
+    async getBounded(pathname, maxBytes) {
+      try {
+        const client = await files()
+        checkBlobReadSize(pathname, maxBytes, (await client.head(pathname)).size)
+        const file = await client.download(pathname, { as: "stream" })
+        const bytes = await readBlobBytes(pathname, maxBytes, file.stream(), file.size)
+        return new Blob([bytes], { type: file.type })
       }
       catch (error) {
         if (isNotFound(error)) return null
