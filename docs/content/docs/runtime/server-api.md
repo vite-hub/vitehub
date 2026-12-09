@@ -154,18 +154,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app
 
 ## Read a body with a size limit
 
-`readBody()` reads the body of a `Response` and refuses a body that is too large. Use it for a response that you do not control, such as a page or a file at a URL that a user gave you.
+`readBody()` reads the body of a `Response` and refuses a body that is too large. The byte limit does not validate fetch destinations or redirects.
 
 ```ts [server/api/preview.post.ts] fragment
 import { readBody } from 'vite-hub/runtime/body'
 
-const response = await fetch(url)
+const response = await fetch('https://example.com/')
 const html = await readBody(response, { maxBytes: 512 * 1024 })
-const image = await readBody(await fetch(imageUrl), { maxBytes: 5_000_000, as: 'bytes' })
+const image = await readBody(await fetch('https://example.com/image.png'), { maxBytes: 5_000_000, as: 'bytes' })
 ```
 
 - `as` is `'text'` (UTF-8, the default) or `'bytes'` (a `Uint8Array`).
-- It checks `Content-Length` first and refuses a larger body before it reads a byte. It also counts the bytes that arrive and cancels the body at the first chunk over the limit, so a server that sends no size, or a false one, cannot fill memory.
+- `maxBytes` must be a finite, non-negative number. An invalid limit throws `RangeError`.
+- For a response with an unencoded body, it checks `Content-Length` first. It also counts the bytes from the stream and stops at the first chunk over the limit. For an encoded response, it uses only the stream size, because `Content-Length` can describe the encoded size instead.
 - A body over `maxBytes` throws [`RUNTIME_BODY_TOO_LARGE`](/docs/runtime/diagnostics/runtime_body_too_large). To keep the first bytes of a large body instead, read the stream yourself.
 
 ## Node process lifecycle

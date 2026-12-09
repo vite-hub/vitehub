@@ -1,37 +1,47 @@
+/* Read a Response within a byte limit. Stop the body without waiting for cancellation to finish. */
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 
-export interface ReadBodyOptions<As extends "text" | "bytes" = "text"> {
-  /** The most bytes to accept. The read stops with `RUNTIME_BODY_TOO_LARGE` when the body is larger. */
+export type ReadBodyOptions<As extends "text" | "bytes" = "text"> = {
+  /** The most bytes to accept. Use a finite, non-negative number. */
   maxBytes: number
-  /** `"text"` decodes UTF-8 (the default). `"bytes"` returns a `Uint8Array`. */
-  as?: As
-}
+} & (As extends "bytes" ? { as: "bytes" } : { as?: "text" })
 
 /**
- * Read the body of a `Response` that must fit in `maxBytes`. It checks `Content-Length` first and refuses a larger
- * body before it reads a byte. It also counts the bytes that arrive, and cancels the body at the first chunk over the
- * limit, so a server that lies about its size, or sends no size, cannot fill memory. It throws `RUNTIME_BODY_TOO_LARGE`.
+ * Read the body of a `Response` as UTF-8 text (default) or as a `Uint8Array` (`as: "bytes"`).
+ * Throw `RUNTIME_BODY_TOO_LARGE` if the body exceeds `maxBytes`. Check `Content-Length` first for bodies without
+ * content encoding. Count stream bytes even when the header is missing or incorrect.
+ * Throw `RangeError` if `maxBytes` is not finite and non-negative.
  */
 export async function readBody(response: Response, options: ReadBodyOptions<"bytes">): Promise<Uint8Array<ArrayBuffer>>
 export async function readBody(response: Response, options: ReadBodyOptions<"text">): Promise<string>
 export async function readBody(response: Response, { maxBytes, as = "text" }: ReadBodyOptions<"text" | "bytes">): Promise<string | Uint8Array<ArrayBuffer>> {
+  if (!Number.isFinite(maxBytes) || maxBytes < 0) {
+    throw new RangeError("maxBytes must be a finite, non-negative number.")
+  }
   const tooLarge = () => runtimeErrorDiagnostics.RUNTIME_BODY_TOO_LARGE({ limit: String(maxBytes) })
-  if (Number(response.headers.get("content-length")) > maxBytes) {
-    await response.body?.cancel()
+  const { body, headers } = response
+  if (!body) return as === "bytes" ? new Uint8Array(0) : ""
+  const encoding = headers.get("content-encoding")
+  if ((encoding === null || encoding.toLowerCase() === "identity") && Number(headers.get("content-length")) > maxBytes) {
+    void body.cancel().catch(() => undefined)
     throw tooLarge()
   }
   const chunks: Uint8Array[] = []
   let size = 0
-  const reader = response.body?.getReader()
-  for (;;) {
-    const chunk = await reader?.read()
-    if (!chunk || chunk.done) break
-    size += chunk.value.byteLength
-    if (size > maxBytes) {
-      await reader?.cancel()
-      throw tooLarge()
+  const reader = body.getReader()
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      size += chunk.value.byteLength
+      if (size > maxBytes) {
+        void reader.cancel().catch(() => undefined)
+        throw tooLarge()
+      }
+      chunks.push(chunk.value)
     }
-    chunks.push(chunk.value)
+  } finally {
+    reader.releaseLock()
   }
   const bytes = new Uint8Array(size)
   let offset = 0
