@@ -3,7 +3,7 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncre
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
-import { consoleFieldValueIssue, consoleLabelInSentence, consoleValueParts, consoleValueSummary } from "../client/schema-form";
+import { consoleFieldValueIssue, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
@@ -318,6 +318,7 @@ function updateChild(name: string, value: unknown): void {
       v-if="field.kind === 'string'"
       :id="inputId"
       v-model="text"
+      v-bind="consoleTextInputAttributes(field)"
       class="w-full"
       variant="ghost"
       placeholder="Empty"
