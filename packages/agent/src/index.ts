@@ -4232,7 +4232,7 @@ export async function publishAgentActivity(
   agent: Pick<AgentDefinition, 'name' | 'channels'>,
   options: { channelId: string, target: AgentActivityTarget, activity: AgentActivityUpdate, abortSignal?: AbortSignal },
 ): Promise<void> {
-  const channel = agent.channels?.[options.channelId]
+  const channel = normalizeAgentChannels(agent.channels)?.[options.channelId]
   if (!channel?.activity) throw agentDiagnostics.AGENT_CHANNEL_ACTIVITY_UNSUPPORTED({ channelId: options.channelId })
   const pending: Promise<unknown>[] = []
   const memoized = new Map<string, unknown>()

@@ -6,6 +6,8 @@ import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 export { bluesky } from "./bluesky.ts"
 export { discord, slack, teams, telegram } from "./adapters/chat-channels.ts"
+export { forgejo, github, gitlab } from "./adapters/forge.ts"
+export type { ForgeAdapterContext, ForgeAdapterDefinitionOf, ForgeAdapterDefinitions, ForgeAdapterValue, ForgeChannelAdapter, ForgeChannelKind, ForgeChannelOptions, ForgejoAdapterExtensionOptions, ForgejoChannelOptions, GitHubAdapterExtensionOptions, GitHubChannelOptions, GitLabAdapterExtensionOptions } from "./adapters/forge.ts"
 export { gmail } from "./adapters/gmail.ts"
 export type { GmailAdapterExtensionOptions, GmailChannelAdapter, GmailChannelOptions } from "./adapters/gmail.ts"
 export { createGmailOAuthClient, gmailEnvNames, gmailLabelPalette } from "./adapters/gmail-client.ts"

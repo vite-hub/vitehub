@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { channelAdapter, github, webChat } from "../src/channels.ts"
+import { channelAdapter, webChat } from "../src/channels.ts"
+import { github } from "@vite-hub/channels/adapters"
 import { discord, slack, teams, telegram } from "@vite-hub/channels/adapters"
 import type { AgentChannelMessageOf, AgentRuntimeConfig } from "../src/types.ts"
 
@@ -211,7 +212,8 @@ describe("built-in Channel message inference", () => {
         },
       },
     })
-    expectTypeOf(channel.capabilities[0].workspace).not.toBeUndefined()
+    type Converted = NonNullable<(typeof channel)["~channel"]>
+    expectTypeOf<Converted["capabilities"][0]["workspace"]>().not.toBeUndefined()
     type Message = NonNullable<AgentChannelMessageOf<{ review: typeof channel }>>
     expectTypeOf<Message["inspect"]>().toEqualTypeOf<() => Promise<string>>()
   })

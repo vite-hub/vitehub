@@ -143,6 +143,23 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("CHANNEL_GMAIL_CREDENTIALS_MISSING")
   })
 
+  it("reports the forge adapters, their option types, and their sync codes that moved from Agent to Channels", async () => {
+    const files = {
+      "server/channels/review.ts": lines(
+        "import { forgejo, github, gitlab, type GitHubChannelOptions } from \"vite-hub/agent/channels\"",
+        "export const review = github({ pullRequest: true })",
+        "export const channels = [gitlab(), forgejo()]",
+        "export type Options = GitHubChannelOptions",
+        "export const denied = (error: { code: string }) => error.code === \"AGENT_R0994\"",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("`github()` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("Import `gitlab` from `vite-hub/channels/adapters`.")
+    expect(text).toContain("`GitHubChannelOptions` no longer exists in `vite-hub/agent/channels`")
+    expect(text).toContain("CHANNEL_FORGE_SYNC_PERMISSION_MISSING")
+  })
+
   it("does not report the error code still used for Agent webhook delivery options", async () => {
     const files = {
       "server/api/hook.ts": "export const invalidOptions = (error: { code: string }) => error.code === \"AGENT_R0776\"",

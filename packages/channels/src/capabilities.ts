@@ -84,6 +84,54 @@ export const blueskyCapabilities: ChannelCapabilities = defineDriverCapabilities
   react: "Bluesky has likes, not reactions, and the bluesky() adapter does not like posts yet.",
 })
 
+export const githubCapabilities: ChannelCapabilities = defineDriverCapabilities("github", {
+  send: false,
+  pull: false,
+  thread: false,
+  update: false,
+  delete: false,
+  react: false,
+}, {
+  send: "The github() adapter starts Agent runs from GitHub webhooks. Agent effects write its comments and statuses.",
+  pull: "GitHub pushes events to a webhook.",
+  thread: "The github() adapter does not send messages.",
+  update: "The github() adapter does not send messages.",
+  delete: "The github() adapter does not send messages.",
+  react: "Agent effects add GitHub reactions, not the github() adapter.",
+})
+
+export const gitlabCapabilities: ChannelCapabilities = defineDriverCapabilities("gitlab", {
+  send: false,
+  pull: false,
+  thread: false,
+  update: false,
+  delete: false,
+  react: false,
+}, {
+  send: "The gitlab() adapter starts Agent runs from GitLab webhooks. Agent effects write its comments and statuses.",
+  pull: "GitLab pushes events to a webhook.",
+  thread: "The gitlab() adapter does not send messages.",
+  update: "The gitlab() adapter does not send messages.",
+  delete: "The gitlab() adapter does not send messages.",
+  react: "Agent effects add GitLab reactions, not the gitlab() adapter.",
+})
+
+export const forgejoCapabilities: ChannelCapabilities = defineDriverCapabilities("forgejo", {
+  send: false,
+  pull: false,
+  thread: false,
+  update: false,
+  delete: false,
+  react: false,
+}, {
+  send: "The forgejo() adapter starts Agent runs from Forgejo webhooks. Agent effects write its comments and statuses.",
+  pull: "Forgejo pushes events to a webhook.",
+  thread: "The forgejo() adapter does not send messages.",
+  update: "The forgejo() adapter does not send messages.",
+  delete: "The forgejo() adapter does not send messages.",
+  react: "Agent effects add Forgejo reactions, not the forgejo() adapter.",
+})
+
 export const gmailCapabilities: ChannelCapabilities = defineDriverCapabilities("gmail", {
   send: false,
   pull: false,

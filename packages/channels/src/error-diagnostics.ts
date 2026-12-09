@@ -46,6 +46,34 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ error, status }: { error: string, status: number }) => `Discord thread title update failed: ${status}${error ? ` ${error}` : ""}.`,
       fix: "Check that the Discord bot token can manage threads in the channel. The message shows the Discord status and error. A retry helps only for 429 or 5xx.",
     },
+    CHANNEL_FORGE_BASE_URL_INVALID: {
+      why: () => "Forge baseUrl must be an instance URL without credentials, query, or fragment.",
+      fix: "Set the Forge baseUrl to the instance URL, such as `https://gitlab.example.com`, without credentials, query, or fragment.",
+    },
+    CHANNEL_FORGE_SYNC_CREDENTIAL_MISSING: {
+      why: ({ option, variable }: { option: "token" | "webhookSecret", variable: string }) => `Forge webhook sync requires ${option} or ${variable}.`,
+      fix: "Pass the option that the message names to the Channel, or set the Server Env variable that it names.",
+    },
+    CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS: {
+      why: ({ repository }: { repository: string }) => `Forge webhook sync found duplicate hooks for ${repository} at the desired URL.`,
+      fix: "Remove the duplicate webhooks of the repository that the message names in the forge settings, then run the sync again.",
+    },
+    CHANNEL_FORGE_SYNC_FAILED: {
+      why: ({ message, status }: { message: string, status?: number }) => `Forge webhook sync failed${status ? ` with HTTP ${status}` : ""}: ${message}`,
+      fix: "Check that the Forge token can manage webhooks of the repository. The message shows the HTTP status. A retry helps only for network errors and 5xx.",
+    },
+    CHANNEL_FORGE_SYNC_PERMISSION_MISSING: {
+      why: ({ verb }: { verb: string }) => `Forge cannot manage hooks with ${verb}.`,
+      fix: "Give the Forge token permission to manage repository webhooks, such as admin:repo_hook on GitHub.",
+    },
+    CHANNEL_FORGE_SYNC_PLAN_INVALID: {
+      why: ({ detail }: { detail: string }) => `Forge webhook sync requires ${detail}.`,
+      fix: "Run `vitehub channels sync` with the public app URL, and apply the plan that the same Channel returned.",
+    },
+    CHANNEL_FORGE_SYNC_REPOSITORIES_INVALID: {
+      why: ({ detail }: { detail: string }) => `Forge sync.repositories ${detail}`,
+      fix: "Give the Forge Channel sync.repositories a non-empty list of owner/name paths, such as [\"acme/app\"]. GitLab paths can include nested groups.",
+    },
     CHANNEL_GMAIL_CERTIFICATES_FAILED: {
       why: ({ status }: { status: number }) => `Google OAuth certificates request failed with HTTP ${status}.`,
       fix: "Check that the server can reach https://www.googleapis.com/oauth2/v3/certs. A retry helps when Google was only unavailable.",

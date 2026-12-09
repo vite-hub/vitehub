@@ -1,9 +1,9 @@
 import { expectTypeOf, it } from "vitest"
 import { codexDriver, defineAgent, defineCapability } from "../src/index.ts"
 import { runAgentInline } from "../src/internal/agent-run.ts"
-import { github, type GmailChannel } from "../src/channels.ts"
-import { gmail, type GmailMessage } from "@vite-hub/channels/adapters"
+import { github, gmail, type GmailMessage } from "@vite-hub/channels/adapters"
 import type { AgentChannelDefinition, AgentChannelMessageOf, AgentRuntimeContext, WorkspaceAgentWorkspaceConfig } from "../src/index.ts"
+import type { GmailChannel } from "../src/channels.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
 it("selects a parent with extends and rejects preset selection", () => {
@@ -453,11 +453,12 @@ it("rejects conflicting preset option selectors", () => {
 
 it("types the declared Channels of an Agent and of its children", () => {
   const channel = github()
+  type Channel = NonNullable<(typeof channel)["~channel"]>
   const agent = defineAgent({ driver: codexDriver(), channels: { github: channel } })
-  expectTypeOf(agent.channels.github).toEqualTypeOf<typeof channel>()
+  expectTypeOf(agent.channels.github).toEqualTypeOf<Channel>()
   const child = defineAgent({ extends: agent, channels: { web: () => github() } })
-  expectTypeOf(child.channels.github).toEqualTypeOf<typeof channel>()
-  expectTypeOf(child.channels.web).toEqualTypeOf<typeof channel>()
+  expectTypeOf(child.channels.github).toEqualTypeOf<Channel>()
+  expectTypeOf(child.channels.web).toEqualTypeOf<Channel>()
   const preset = defineAgent({ options: { enabled: true }, configure: () => defineAgent({ driver: codexDriver(), channels: { github: github() } }) })
   expectTypeOf(defineAgent({ extends: preset }).channels.github.kind).toEqualTypeOf<"github">()
   // @ts-expect-error An Agent without Channels keeps the optional record.

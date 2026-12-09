@@ -4724,7 +4724,7 @@ describe("agent message protocol", () => {
 
   it("adds GitHub webhook defaults to delivery triggers", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
@@ -4761,7 +4761,7 @@ describe("agent message protocol", () => {
 
   it("attaches GitHub webhook defaults to pull request comment events", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
@@ -4794,7 +4794,7 @@ describe("agent message protocol", () => {
 
   it("keeps GitHub events on the channel trigger", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
@@ -4816,7 +4816,7 @@ describe("agent message protocol", () => {
   it("feeds GitHub PR comment commands through input commands and write-back effects", async () => {
     const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
     const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -5023,7 +5023,7 @@ describe("agent message protocol", () => {
   it("bounds GitHub PR metadata before input commands", async () => {
     const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
     const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     let pullRequestContext: unknown
@@ -5114,7 +5114,7 @@ describe("agent message protocol", () => {
   it("pages GitHub PR metadata until it can mark omitted context", async () => {
     const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
     const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     let pullRequestContext: unknown
@@ -5203,7 +5203,7 @@ describe("agent message protocol", () => {
   it("marks unavailable GitHub PR metadata", async () => {
     const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
     const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     let pullRequestContext: unknown
@@ -5271,7 +5271,7 @@ describe("agent message protocol", () => {
   it("handles unauthorized GitHub PR comment commands without running the agent", async () => {
     const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
     const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const commandRun = vi.fn(({ input }) => {
       const pullRequest = input.context?.pullRequest as { trigger?: { actor?: { association?: string } } } | undefined
       return pullRequest?.trigger?.actor?.association === "MEMBER"
@@ -5332,7 +5332,7 @@ describe("agent message protocol", () => {
   it("ignores unsupported GitHub PR comment commands without running the agent", async () => {
     const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
     const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const summaryRun = vi.fn(() => "unexpected")
     const run = vi.fn(() => "unexpected")
     const agent = defineAgent({
@@ -5385,7 +5385,7 @@ describe("agent message protocol", () => {
   it("filters GitHub PR comment input commands by configured channel id", async () => {
     const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
     const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("@vite-hub/channels/adapters")
     const calls: string[] = []
     const fetchMetadata = vi.fn(async () => new Response(null, { status: 404 }))
     const agent = defineAgent({

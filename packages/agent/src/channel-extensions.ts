@@ -1,8 +1,9 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { GmailMessage } from "@vite-hub/channels/adapters"
+import type { ForgeChannelKind, GmailMessage } from "@vite-hub/channels/adapters"
 import type { WorkspaceName } from "@vite-hub/workspace"
 
 import type { AgentChannelOptions } from "./channels/channel-adapter.ts"
+import type { ForgeAgentChannelOptions, ForgejoAgentChannelOptions, GitHubAgentChannelOptions } from "./channels/github-options.ts"
 
 import type {
   AgentCallbackContext,
@@ -16,6 +17,8 @@ import type {
   AgentRuntimeConfig,
   AgentTriggerDefinition,
 } from "./types.ts"
+
+type ForgeInstanceOptionName = "history" | "message" | "baseUrl" | "token" | "webhookSecret" | "sync"
 
 declare module "@vite-hub/channels" {
   interface ChannelExtensionOptions {
@@ -44,6 +47,37 @@ declare module "@vite-hub/channels/adapters" {
       data?: StandardSchemaV1<unknown, TData>
       methods?: TMethods & AgentChannelMessageMethods<AgentRuntimeConfig, TData>
     }
+  }
+
+  interface ForgeAdapterContext extends AgentCallbackContext {}
+
+  interface GitHubAdapterExtensionOptions<TData, TMethods, THistoryItem> extends Omit<GitHubAgentChannelOptions, "history" | "message"> {
+    history?: AgentChannelHistory<THistoryItem>
+    message?: {
+      data?: StandardSchemaV1<unknown, TData>
+      methods?: TMethods & AgentChannelMessageMethods<AgentRuntimeConfig, TData>
+    }
+  }
+
+  interface GitLabAdapterExtensionOptions<TData, TMethods, THistoryItem> extends Omit<ForgeAgentChannelOptions, ForgeInstanceOptionName> {
+    history?: AgentChannelHistory<THistoryItem>
+    message?: {
+      data?: StandardSchemaV1<unknown, TData>
+      methods?: TMethods & AgentChannelMessageMethods<AgentRuntimeConfig, TData>
+    }
+  }
+
+  interface ForgejoAdapterExtensionOptions<TData, TMethods, THistoryItem> extends Omit<ForgejoAgentChannelOptions, ForgeInstanceOptionName> {
+    history?: AgentChannelHistory<THistoryItem>
+    message?: {
+      data?: StandardSchemaV1<unknown, TData>
+      methods?: TMethods & AgentChannelMessageMethods<AgentRuntimeConfig, TData>
+    }
+  }
+
+  interface ForgeAdapterDefinitions<TKind extends ForgeChannelKind, TData, TMethods, TWorkspace extends boolean> {
+    definition: AgentChannelDefinitionOf<AgentRuntimeConfig, TKind, TData, TMethods extends AgentChannelMessageMethods<AgentRuntimeConfig, TData> ? TMethods : Record<never, never>>
+      & (TWorkspace extends true ? { capabilities: readonly [AgentCapabilityDefinition & { workspace: NonNullable<AgentCapabilityDefinition["workspace"]> }, ...AgentCapabilityDefinition[]] } : unknown)
   }
 
   interface GmailAdapterExtensionOptions {

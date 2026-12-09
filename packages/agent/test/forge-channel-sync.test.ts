@@ -2,8 +2,8 @@ import type { EventKind, ForgeOptionsBase, ForgeProvider, WebhookInput, WebhookU
 import { fake } from "forges/fake"
 import { createRuntimeContext } from "@vite-hub/runtime"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { forgejo, gitlab } from "../src/channels.ts"
-import type { ForgejoChannelOptions } from "../src/channels.ts"
+import { forgejo, gitlab } from "./support/forge-channels.ts"
+import type { ForgejoChannelOptions } from "@vite-hub/channels/adapters"
 import type { AgentCallbackContext } from "../src/types.ts"
 import { getChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { runAgentChannelSyncCli } from "../src/internal/channel-sync-cli.ts"
@@ -175,13 +175,19 @@ for (const host of hosts) describe(`${host} webhook sync`, () => {
   })
 
   it("fails on duplicate target URLs without changing hooks", async () => {
-    const provider = await sync(host)
+    const provider = await sync(host, { ...options, sync: { repositories: [`${token}/${secret}`] } })
     await provider.apply(await provider.plan(planInput()), fetcher)
     const factory = stores.get(host)!
     const hook = factory.store.webhooks[0]!
     await factory.webhooks.create(hook.ref.target, { url, events })
     const previous = JSON.stringify(factory.store.webhooks)
-    await expect(provider.plan(planInput())).rejects.toThrow("duplicate hooks")
+    const error = await provider.plan(planInput()).catch((error: unknown) => error)
+    expect(error).toMatchObject({
+      code: "CHANNEL_FORGE_SYNC_DUPLICATE_HOOKS",
+      message: expect.stringContaining("[redacted]/[redacted]"),
+    })
+    expect(JSON.stringify(error)).not.toContain(token)
+    expect(JSON.stringify(error)).not.toContain(secret)
     expect(JSON.stringify(factory.store.webhooks)).toBe(previous)
   })
 
@@ -218,7 +224,10 @@ for (const host of hosts) describe(`${host} webhook sync`, () => {
   it("fails clearly if hooks cannot be managed", async () => {
     unsupported = true
     const provider = await sync(host)
-    await expect(provider.plan(planInput())).rejects.toThrow("cannot manage hooks")
+    await expect(provider.plan(planInput())).rejects.toMatchObject({
+      code: "CHANNEL_FORGE_SYNC_PERMISSION_MISSING",
+      message: expect.stringContaining("cannot manage hooks"),
+    })
   })
 
   it("redacts failed request messages and serialized errors", async () => {
@@ -332,13 +341,13 @@ it.each(hosts)("round trips %s subscriptions through the real client and CLI tra
   }
 })
 
-it.each(hosts)("redacts %s HTTP error bodies from the real client", async host => {
+it.each(hosts)("reports and redacts %s HTTP 403 responses from the real client", async host => {
   realRequests = true
   const provider = await sync(host)
-  const transport: typeof fetch = async () => Response.json({ message: `${token} and ${secret} are invalid` }, { status: 401 })
+  const transport: typeof fetch = async () => Response.json({ message: `${token} and ${secret} lack permission` }, { status: 403 })
   const error = await provider.plan({ desiredUrl: url, fetch: transport, force: false }).catch((error: unknown) => error)
   expect(error).toBeInstanceOf(Error)
-  expect(error instanceof Error && error.message).toContain("HTTP 401")
+  expect(error).toMatchObject({ code: "CHANNEL_FORGE_SYNC_FAILED", message: expect.stringContaining("HTTP 403") })
   const serialized = error instanceof Error ? JSON.stringify({ ...error, message: error.message, cause: error.cause }) : String(error)
   expect(serialized).not.toContain(token)
   expect(serialized).not.toContain(secret)
