@@ -24,6 +24,7 @@ vi.mock("@vite-hub/netlify-blobs-runtime", () => ({
 }))
 
 import { createDriver } from "../src/drivers/netlify-blobs.ts"
+import { createBlobStorage } from "../src/storage.ts"
 
 const options = { driver: "netlify-blobs", name: "vitehub-blob", siteID: "site-id", token: "secret" } as const
 
@@ -51,6 +52,21 @@ function mockListPages(pages: Record<string, {
 }
 
 describe("Netlify Blobs driver", () => {
+  it("streams and cancels a bounded read of an object with no size metadata", async () => {
+    const cancel = vi.fn()
+    store.getWithMetadata.mockResolvedValueOnce({
+      data: new ReadableStream({ cancel, pull: controller => controller.enqueue(new Uint8Array(4)) }),
+      etag: "foreign",
+      metadata: {},
+    })
+    const storage = createBlobStorage(createDriver(options), "default", { images: false })
+
+    expect((await storage.get("foreign.bin", { maxBytes: 2 }))[0]).toMatchObject({ code: "BLOB_READ_TOO_LARGE" })
+    expect(store.getMetadata).not.toHaveBeenCalled()
+    expect(store.getWithMetadata).toHaveBeenCalledWith("foreign.bin", expect.objectContaining({ type: "stream" }))
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   const validNetlifyCursor = btoa(JSON.stringify({ directoriesConsumed: false, index: 10 })).replaceAll("=", "")
   const longerNetlifyCursor = btoa(JSON.stringify({ directoriesConsumed: false, index: 100 })).replaceAll("=", "")
 
@@ -455,9 +471,9 @@ describe("Netlify Blobs driver", () => {
 
     expect(head).toMatchObject({
       metadata: metadata,
-      size: 0,
       uploadedAt: new Date(0),
     })
+    expect(head).not.toHaveProperty("size")
     expect(listed.items[0]).toMatchObject({
       metadata: {},
       size: 7,
@@ -486,9 +502,9 @@ describe("Netlify Blobs driver", () => {
         size: "large",
         uploadedAt: "eventually",
       },
-      size: 0,
       uploadedAt: new Date(0),
     })
+    expect(result).not.toHaveProperty("size")
   })
 
   it("lists only what the list answer holds", async () => {
