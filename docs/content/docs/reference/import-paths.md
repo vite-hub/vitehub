@@ -165,6 +165,7 @@ the same behavior.
 | `vite-hub/runtime/body` | `readBody()`: read a `Response` as text or bytes and throw `RUNTIME_BODY_TOO_LARGE` when it is over `maxBytes`. See [Read a body with a size limit](/docs/runtime/server-api#read-a-body-with-a-size-limit). |
 | `vite-hub/runtime/durability` | `getDurabilityReport()` and the `Durability` type: where each primitive of a Node server keeps its state. See [Durability and instances](/docs/frameworks-hosts/node-self-hosted#durability-and-instances). |
 | `vite-hub/runtime/event-loop` | `watchEventLoop()`: logs when the event loop of a Node process stops running, with the state of the main thread on Linux. A Node server starts it at boot. See [Blocked event loop](/docs/frameworks-hosts/node-self-hosted#blocked-event-loop). |
+| `vite-hub/runtime/fetch` | `publicFetch()`: `fetch()` for URLs that users supply. It refuses private, loopback, link-local, and other non-public addresses on every redirect. See [Public fetch](/docs/runtime/public-fetch). |
 | `vite-hub/sandbox/task` | Sandbox Task Definitions and `useSandboxTask()`. |
 | `vite-hub/schedule` | Schedule Definitions and `useSchedule()`. |
 | `vite-hub/schedule/os` | `installOsSchedule()`, `osScheduleStatus()`, and `uninstallOsSchedule()`: run a Schedule from a systemd, launchd, or Task Scheduler timer. See [OS timers](/docs/schedule/os-timers). |
@@ -203,6 +204,7 @@ the same behavior.
 | `vite-hub/workspace/lineage` | `derivedFrom` helpers: `lineageDigest()`, `readDerivedFrom()`, and `staleDerivedFiles()`. |
 | `vite-hub/workspace/blob-database` | Content-addressed Workspace history Store and Database schema. Requires `drizzle-orm`. |
 | `vite-hub/workspace/blob-database/postgres` | Postgres Database schema of the Workspace history Store. Requires `drizzle-orm`. |
+| `vite-hub/content/database/postgres` | Postgres Database schema of the Content sessions table. Requires `drizzle-orm`. |
 | `vite-hub/workspace/loader` and `vite-hub/workspace/server` | Workspace loader and manual server extension APIs. |
 
 ViteHub adapters use `vite-hub/*` imports. You install their optional third-party providers and SDKs yourself. Provider Output, build plugins, and provider modules not listed here stay in their own packages.

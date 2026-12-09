@@ -7,8 +7,10 @@ interface RuntimeCodeParams {
   limit?: string
   message?: unknown
   option?: string
+  reason?: string
   suggestion?: string
   unit?: string
+  url?: string
   value?: string
 }
 
@@ -47,6 +49,10 @@ type RuntimeErrorCode =
   | "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_EXCEEDED"
   | "RUNTIME_EXECUTION_BUDGET_LIMIT_INVALID"
+  | "RUNTIME_FETCH_BLOCKED"
+  | "RUNTIME_FETCH_INTEGRITY_UNSUPPORTED"
+  | "RUNTIME_FETCH_REDIRECT_REFUSED"
+  | "RUNTIME_FETCH_TOO_MANY_REDIRECTS"
   | "RUNTIME_HIDDEN_ERROR"
   | "RUNTIME_PUBLIC_URL_INVALID"
   | "RUNTIME_RETRIES_INVALID"
@@ -113,6 +119,22 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
   RUNTIME_EXECUTION_BUDGET_LIMIT_INVALID: {
     why: () => "[vitehub] Execution budget limits must be finite non-negative numbers.",
     fix: "Set each limit of `executionBudget`, such as `maxToolCalls` or `maxOutputBytes`, to a finite number of 0 or more, or remove it.",
+  },
+  RUNTIME_FETCH_BLOCKED: {
+    why: ({ reason, url }) => `\`publicFetch()\` refused ${url}: ${reason}. It reaches only http and https servers on the public internet.`,
+    fix: "If the URL comes from a user or a web page, skip it or tell the user that the address is not public. To reach a server on a private network on purpose, call `fetch()` for that URL with an address that your code controls.",
+  },
+  RUNTIME_FETCH_INTEGRITY_UNSUPPORTED: {
+    why: () => "`publicFetch()` does not support integrity metadata.",
+    fix: "Do not pass `integrity` to `publicFetch()`. If you need to verify the response, check its digest against a trusted value before you use it.",
+  },
+  RUNTIME_FETCH_REDIRECT_REFUSED: {
+    why: ({ url }) => `\`publicFetch()\` got a redirect from ${url}, and the request sets \`redirect: "error"\`.`,
+    fix: "Remove `redirect: \"error\"` to let `publicFetch()` follow the redirect, or use `redirect: \"manual\"` to read the redirect response yourself.",
+  },
+  RUNTIME_FETCH_TOO_MANY_REDIRECTS: {
+    why: ({ counter, url }) => `\`publicFetch()\` followed more than ${counter} redirects from ${url}.`,
+    fix: "Check whether the server redirects in a loop. To read the redirect chain yourself, use `redirect: \"manual\"`.",
   },
   RUNTIME_HIDDEN_ERROR: {
     why: () => "The server failed. The error is not a ViteHub error, so its message and stack stay on the server.",
