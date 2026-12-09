@@ -213,6 +213,7 @@ function mentionedDids(record: unknown): string[] {
  * notifications with a five-minute overlap at the cursor, for a Schedule. The Channel keeps the cursor. The first pull
  * starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay`. One pull
  * reads at most 10 pages. When the backlog is longer, the cursor keeps the page, and the next pull continues there.
+ * After a continued scan, a second scan starts at the head with the old overlap before the checkpoint advances.
  *
  * @example
  * export default defineChannel({
@@ -355,19 +356,23 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
       const now = Date.now()
       if (cursor === undefined) return { events: [], cursor: `bluesky:${now}:${now}` }
-      const managed = /^bluesky:(-?\d*):(-?\d+)(?::(-?\d+):(.+))?$/.exec(cursor)
-      const startedAt = managed?.[1] ? Number(managed[1]) : undefined
-      const checkpoint = managed ? Number(managed[2]) : Date.parse(cursor)
-      const resumed = managed?.[4]
-      let newest = managed?.[3] === undefined ? checkpoint : Number(managed[3])
-      if (!Number.isSafeInteger(checkpoint) || !Number.isSafeInteger(newest) || newest < checkpoint || (startedAt !== undefined && (!Number.isSafeInteger(startedAt) || startedAt > checkpoint))) {
+      const managed = /^bluesky(-recheck)?:(-?\d+|):(-?\d+)(?::(-?\d+)(?::(.+))?)?$/.exec(cursor)
+      const recheck = managed?.[1] !== undefined
+      const startedAt = managed?.[2] ? Number(managed[2]) : undefined
+      const checkpoint = managed ? Number(managed[3]) : Date.parse(cursor)
+      const savedNewest = managed?.[4]
+      const resumed = managed?.[5]
+      let newest = savedNewest === undefined ? checkpoint : Number(savedNewest)
+      if (!Number.isSafeInteger(checkpoint) || !Number.isSafeInteger(newest) || newest < checkpoint || (startedAt !== undefined && (!Number.isSafeInteger(startedAt) || startedAt > checkpoint)) || (recheck ? savedNewest === undefined : savedNewest !== undefined && resumed === undefined)) {
         throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
       }
       const since = Math.max(checkpoint - pullOverlapMs, now - maxReplayMs, startedAt ?? -Infinity)
       const { bsky } = await client()
       const events: BlueskyNotificationInput[] = []
+      const scanCursor = (prefix: string, page?: string) => `${prefix}:${startedAt ?? ""}:${checkpoint}:${newest}${page === undefined ? "" : `:${page}`}`
       const caughtUp = (): ChannelPullPage => {
-        const next = newest === checkpoint && resumed === undefined ? cursor : startedAt === undefined ? new Date(newest).toISOString() : `bluesky:${startedAt}:${newest}`
+        if (resumed !== undefined && !recheck) return { events: events.reverse(), cursor: scanCursor("bluesky-recheck") }
+        const next = newest === checkpoint && !recheck ? cursor : startedAt === undefined ? new Date(newest).toISOString() : `bluesky:${startedAt}:${newest}`
         return { events: events.reverse(), cursor: next }
       }
       let page = resumed
@@ -383,7 +388,7 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
         page = listed.cursor
         if (!page) return caughtUp()
       }
-      return { events: events.reverse(), cursor: `bluesky:${startedAt ?? ""}:${checkpoint}:${newest}:${page}` }
+      return { events: events.reverse(), cursor: scanCursor(recheck ? "bluesky-recheck" : "bluesky", page) }
     },
   }
 }
