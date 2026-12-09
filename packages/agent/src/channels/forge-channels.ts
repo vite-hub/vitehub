@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { channelEnvValue } from "@vite-hub/channels/server"
 import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
-import { withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
+import { cleanSecret, maybeString, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { forgeAccessKey, sameGitHubHost, type ForgeAccess } from "../internal/forge-access.ts"
 import { createForgeChannelSyncProvider } from "../internal/forge-channel-sync.ts"
 import { forgeChannelFetch, forgeDeliveryEffects, type ForgeTarget } from "../internal/forge-channel.ts"
@@ -60,7 +60,6 @@ import {
 } from "./github-options.ts"
 import { githubPullRequestTaskPrompt } from "./github-pull-request.ts"
 import { githubEventTriggers, githubPullRequestServerTrigger } from "./github-triggers.ts"
-import { cleanSecret, maybeString } from "./values.ts"
 
 export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: GitHubChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { message: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods>, pullRequest: true | (GitHubPullRequestCommentEventOptions<TRuntimeConfig> & { workspace?: true | { mount?: string } }) }): AgentChannelDefinitionOf<TRuntimeConfig, "github", TData, TMethods> & { capabilities: readonly [AgentCapabilityDefinition<TRuntimeConfig> & { workspace: NonNullable<AgentCapabilityDefinition<TRuntimeConfig>["workspace"]> }, ...AgentCapabilityDefinition<TRuntimeConfig>[]] }
 export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig, TData = unknown, const TMethods extends AgentChannelMessageMethods<TRuntimeConfig, TData> = AgentChannelMessageMethods<TRuntimeConfig, TData>, THistoryItem = unknown>(options: GitHubChannelOptions<TRuntimeConfig, TData, TMethods, THistoryItem> & { pullRequest: true | (GitHubPullRequestCommentEventOptions<TRuntimeConfig> & { workspace?: true | { mount?: string } }) }): AgentChannelDefinitionOf<TRuntimeConfig, "github", TData, TMethods> & { capabilities: readonly [AgentCapabilityDefinition<TRuntimeConfig> & { workspace: NonNullable<AgentCapabilityDefinition<TRuntimeConfig>["workspace"]> }, ...AgentCapabilityDefinition<TRuntimeConfig>[]] }

@@ -1,8 +1,8 @@
 import { createChannel, defineChannel } from "@vite-hub/channels"
 import { slackCapabilities } from "@vite-hub/channels/capabilities"
 
-import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "../../../channels/test/conformance/spec.ts"
-import { slack } from "../../src/channels.ts"
+import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "./spec.ts"
+import { slackConnector, withChatSend } from "../../src/server/internal.ts"
 import { fakeChat, installFakeKV } from "./fake-chat.ts"
 
 installFakeKV()
@@ -16,7 +16,7 @@ const threads = {
 
 const fake = fakeChat(threads)
 const tracked = trackedHandler()
-const channel = createChannel("slack", defineChannel({ adapter: slack({ adapter: fake.adapter as never }), on: { mention: tracked.handler } }))
+const channel = createChannel("slack", defineChannel({ adapter: withChatSend({ kind: "slack" }, slackCapabilities, () => slackConnector({ adapter: fake.adapter as never })), on: { mention: tracked.handler } }))
 
 defineChannelConformanceSuite({
   calls: fake.calls,

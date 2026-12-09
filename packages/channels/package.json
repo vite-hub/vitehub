@@ -79,11 +79,15 @@
   "dependencies": {
     "@vite-hub/runtime": "workspace:*",
     "@vite-hub/webhooks": "workspace:*",
+    "chat": "catalog:chat",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs"
   },
   "devDependencies": {
     "@atproto/api": "^0.33.1",
+    "@chat-adapter/discord": "catalog:chat",
+    "@chat-adapter/teams": "catalog:chat",
+    "@chat-adapter/telegram": "catalog:chat",
     "@libsql/client": "catalog:database",
     "@types/node": "catalog:tooling",
     "@vite-hub/connections": "workspace:*",
@@ -98,11 +102,23 @@
     "vitest": "catalog:tooling"
   },
   "peerDependencies": {
+    "@chat-adapter/discord": "^4.45.0",
+    "@chat-adapter/teams": "^4.45.0",
+    "@chat-adapter/telegram": "^4.45.0",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
+    "@chat-adapter/discord": {
+      "optional": true
+    },
+    "@chat-adapter/teams": {
+      "optional": true
+    },
+    "@chat-adapter/telegram": {
+      "optional": true
+    },
     "@vite-hub/connections": {
       "optional": true
     },

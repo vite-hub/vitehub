@@ -5,6 +5,7 @@ import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 export { bluesky } from "./bluesky.ts"
+export type { ChatChannelAdapter, ChatConnector, ChatConnectorAdapter, ChatMention, ChatMessage, ChatMessageOptions, ChatSendOptions, ChatSendReceipt, DiscordAdapterOptions, DiscordConnectorOptions, SlackConnectorOptions, TeamsAdaptiveCardMessage, TeamsChatMessage, TeamsConnectorAdapterOptions, TeamsConnectorOptions, TelegramConnectorAdapterOptions, TelegramConnectorOptions } from "./adapters/chat.ts"
 export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, BlueskyInbound, BlueskyLinkCard, BlueskyMention, BlueskyMessage, BlueskyPost, BlueskyReplyRefs, BlueskySelfLabel } from "./bluesky.ts"
 
 /**

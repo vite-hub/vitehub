@@ -6,9 +6,45 @@ export const agentHostOptions = ["ackTimeout", "durableState", "stateScope"] as 
 export const channelErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/channels/diagnostics",
   codes: {
+    CHANNEL_CHAT_ADAPTER_UNSUPPORTED: {
+      why: ({ label, action }: { label: string, action: "open direct messages" | "post channel messages" }) => `The ${label} adapter cannot ${action}.`,
+      fix: "Pass a Chat adapter that has the method that the message names, or send without a `user:` recipient or `thread`.",
+    },
+    CHANNEL_CHAT_PACKAGE_MISSING: {
+      why: ({ call, name }: { call: string, name: string }) => `${call} requires ${name} to be installed.`,
+      fix: "Run pnpm add with the package that the message names. For @vite-hub/kv, also set kv in vitehub().",
+    },
+    CHANNEL_CHAT_RECIPIENT_INVALID: {
+      why: ({ label }: { label: "Slack" | "Teams" }) => `The ${label} recipient is not a ${label} thread ID.`,
+      fix: "Pass a thread ID that the Chat adapter encodes as `recipient`, such as the `threadId` of a message that the Channel received.",
+    },
+    CHANNEL_CHAT_RECIPIENT_MISSING: {
+      why: ({ label }: { label: string }) => `${label} send requires a recipient.`,
+      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
+    },
+    CHANNEL_CHAT_ROOT_ID_MISSING: {
+      why: ({ label }: { label: string }) => `${label} did not return a root message ID, so replies cannot go under it.`,
+      fix: "Make the `postChannelMessage()` method of the Chat adapter return the `id` of the message that the provider created.",
+    },
+    CHANNEL_CHAT_THREAD_KEY_MISSING: {
+      why: ({ label }: { label: string }) => `${label} thread requires a non-empty key.`,
+      fix: "Pass `thread: { key }` with a non-empty key to `send()`, or omit `thread`.",
+    },
+    CHANNEL_CHAT_THREAD_RECIPIENT_INVALID: {
+      why: ({ label }: { label: string }) => `A ${label} thread requires a channel recipient without a message ID.`,
+      fix: "Pass the channel, not a message thread, as `recipient` when you send with `thread`.",
+    },
+    CHANNEL_CHAT_THREAD_UNSUPPORTED: {
+      why: ({ name }: { name: string }) => `The ${name}() Channel does not support thread in send().`,
+      fix: "Remove `thread` from `send()` for this Channel. Only the `slack()` and `teams()` Channels support `thread`.",
+    },
     CHANNEL_DEFINITION_FAILED: {
       why: ({ channel }: { channel: string }) => `The Channel Definition "${channel}" is missing or failed to load.`,
       fix: "Add `server/channels/<name>.ts` with a default export from `defineChannel()`. Read `error.cause` for the load error.",
+    },
+    CHANNEL_DISCORD_THREAD_TITLE_FAILED: {
+      why: ({ error, status }: { error: string, status: number }) => `Discord thread title update failed: ${status}${error ? ` ${error}` : ""}.`,
+      fix: "Check that the Discord bot token can manage threads in the channel. The message shows the Discord status and error. A retry helps only for 429 or 5xx.",
     },
     CHANNEL_INVALID_MESSAGE: {
       why: ({ detail }: { detail: string }) => detail,
@@ -53,6 +89,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
     CHANNEL_SEND_PACED: {
       why: ({ channel, retryAfter }: { channel: string, retryAfter: number }) => `Channel "${channel}" is in a send interval. The next send can go in ${retryAfter} seconds.`,
       fix: "Send again after `error.retryAfter` seconds. In a Queue handler, cap each retry delay at 3600 seconds and allow enough attempts for the full wait.",
+    },
+    CHANNEL_SLACK_ADAPTER_MISSING: {
+      why: "Sending with slack() requires an adapter, such as createSlackAdapter() from @chat-adapter/slack.",
+      fix: "Pass the Slack adapter of the app to `slack({ adapter })`, such as `slack({ adapter: createSlackAdapter() })`.",
     },
     CHANNEL_STORE_FAILED: {
       why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,

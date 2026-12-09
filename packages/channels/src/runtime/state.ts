@@ -11,9 +11,24 @@ import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefin
 import type { ChannelDefinitionClient, ChannelDefinitionName, ChannelRegistryDefinition } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
-let registryOverride: { agentChannel?: AgentChannelLoader, options: CreateChannelOptions, registry: ChannelDefinitionRegistry } | undefined
-let channels = new Map<string, Promise<ChannelClient<unknown, unknown, unknown, unknown>>>()
-const loaded = new Map<string, ChannelClient<unknown, unknown, unknown, unknown>>()
+type RuntimeClient = ChannelClient<unknown, unknown, unknown, unknown>
+
+interface ChannelRuntime {
+  registry: ChannelDefinitionRegistry
+  agentChannel: AgentChannelLoader | undefined
+  options: CreateChannelOptions
+  channels: Map<string, Promise<RuntimeClient>>
+  loaded: Map<string, RuntimeClient>
+}
+
+interface RuntimeConfiguration {
+  override?: ChannelRuntime
+}
+
+const runtimeKey = Symbol.for("vitehub.channels.runtime.v1")
+// SAFETY: Channels copies use this versioned symbol only for the RuntimeConfiguration shape.
+const runtimeHolder = globalThis as typeof globalThis & { [runtimeKey]?: RuntimeConfiguration }
+let discovery: { configuration: RuntimeConfiguration, runtime: ChannelRuntime } | undefined
 
 const notLoaded = "The Channel has not loaded yet. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
 
@@ -35,25 +50,29 @@ const unloadedCapabilities: ChannelCapabilities = defineDriverCapabilities("unkn
 
 /**
  * Replaces the discovered Channels, and the Channels that Agents define inline, for tests and custom hosts. `options`
- * replaces the store and the Queue of `receive()`.
+ * replaces the store and the Queue of `receive()`. The override and its cache are shared across installed copies.
  */
 export function setChannelRuntimeRegistry(registry: ChannelDefinitionRegistry | undefined, loadAgentChannel?: AgentChannelLoader, options: CreateChannelOptions = {}): void {
-  registryOverride = registry ? { registry, options, ...(loadAgentChannel ? { agentChannel: loadAgentChannel } : {}) } : undefined
-  channels = new Map()
-  loaded.clear()
+  runtimeHolder[runtimeKey] = registry ? { override: createRuntime(registry, loadAgentChannel, options) } : {}
 }
 
-function getChannelOptions(): CreateChannelOptions {
-  if (registryOverride) return registryOverride.options
-  return { ...(discoveredStore ? { store: discoveredStore } : {}), ...(discoveredEnqueue ? { enqueue: discoveredEnqueue } : {}) }
+function createRuntime(registry: ChannelDefinitionRegistry, agentChannel: AgentChannelLoader | undefined, options: CreateChannelOptions): ChannelRuntime {
+  return { registry, agentChannel, options, channels: new Map(), loaded: new Map() }
 }
 
-function getRegistry(): ChannelDefinitionRegistry {
-  return registryOverride ? registryOverride.registry : discoveredRegistry
-}
-
-function getAgentChannelLoader(): AgentChannelLoader | undefined {
-  return registryOverride ? registryOverride.agentChannel : discoveredAgentChannel
+function getRuntime(): ChannelRuntime {
+  const configuration = runtimeHolder[runtimeKey] ??= {}
+  if (configuration.override) return configuration.override
+  if (discovery?.configuration !== configuration) {
+    discovery = {
+      configuration,
+      runtime: createRuntime(discoveredRegistry, discoveredAgentChannel, {
+        ...(discoveredStore ? { store: discoveredStore } : {}),
+        ...(discoveredEnqueue ? { enqueue: discoveredEnqueue } : {}),
+      }),
+    }
+  }
+  return discovery.runtime
 }
 
 function toChannelDefinition(loaded: unknown): ChannelDefinition | undefined {
@@ -65,15 +84,18 @@ function toChannelDefinition(loaded: unknown): ChannelDefinition | undefined {
   return undefined
 }
 
-async function loadAgentChannelDefinition(name: string): Promise<ChannelDefinition | undefined> {
-  const adapter = await getAgentChannelLoader()?.(name)
+async function loadAgentChannelDefinition(name: string, runtime: ChannelRuntime): Promise<ChannelDefinition | undefined> {
+  const adapter = await runtime.agentChannel?.(name)
   if (adapter === undefined) return undefined
   return toChannelDefinition(isChannelDefinition(adapter) ? adapter : { adapter })
 }
 
 /** Loads a discovered Channel Definition by name. `@vite-hub/agent` uses it to resolve `defineAgent({ channels: [name] })`. */
 export async function loadChannelDefinition(name: string): Promise<ChannelDefinition | undefined> {
-  const registry = getRegistry()
+  return await loadRegisteredChannel(name, getRuntime().registry)
+}
+
+async function loadRegisteredChannel(name: string, registry: ChannelDefinitionRegistry): Promise<ChannelDefinition | undefined> {
   const entry = Object.hasOwn(registry, name) ? registry[name] : undefined
   if (!entry) return undefined
   let loaded: unknown = await entry()
@@ -82,17 +104,17 @@ export async function loadChannelDefinition(name: string): Promise<ChannelDefini
   return toChannelDefinition(loaded)
 }
 
-async function resolveDefinition(name: string): Promise<ChannelDefinition> {
-  const definition = await loadChannelDefinition(name) ?? await loadAgentChannelDefinition(name)
+async function resolveDefinition(name: string, runtime: ChannelRuntime): Promise<ChannelDefinition> {
+  const definition = await loadRegisteredChannel(name, runtime.registry) ?? await loadAgentChannelDefinition(name, runtime)
   if (!definition) {
     throw channelsErrorDiagnostics.CHANNELS_R0002({ message: `[vitehub] No Channel Definition was discovered for "${name}", and no Agent defines it inline.` })
   }
   return definition
 }
 
-async function resolveChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown, unknown>> {
+async function resolveChannel(name: string, runtime: ChannelRuntime): Promise<RuntimeClient> {
   // SAFETY: A discovered Channel has one adapter; useChannel() types its message and send options from the registry.
-  return createChannel(name, await resolveDefinition(name), getChannelOptions()) as ChannelClient<unknown, unknown, unknown, unknown>
+  return createChannel(name, await resolveDefinition(name, runtime), runtime.options) as RuntimeClient
 }
 
 /**
@@ -100,21 +122,21 @@ async function resolveChannel(name: string): Promise<ChannelClient<unknown, unkn
  * throws when the handler throws or returns a failed `Result`, so the Queue retries the job.
  */
 export async function runChannelEvent(job: ChannelEventJob): Promise<void> {
-  await runChannelHandler(job.channel, (await resolveDefinition(job.channel)).on, job.event)
+  await runChannelHandler(job.channel, (await resolveDefinition(job.channel, getRuntime())).on, job.event)
 }
 
-function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown, unknown>> {
-  const cache = channels
-  const existing = cache.get(name)
+function resolveCachedChannel(name: string): Promise<RuntimeClient> {
+  const runtime = getRuntime()
+  const existing = runtime.channels.get(name)
   if (existing) return existing
-  const pending = resolveChannel(name).then((channel) => {
-    if (cache === channels) loaded.set(name, channel)
+  const pending = resolveChannel(name, runtime).then((channel) => {
+    runtime.loaded.set(name, channel)
     return channel
   }, (cause: unknown) => {
-    if (cache.get(name) === pending) cache.delete(name)
+    if (runtime.channels.get(name) === pending) runtime.channels.delete(name)
     throw cause
   })
-  cache.set(name, pending)
+  runtime.channels.set(name, pending)
   return pending
 }
 
@@ -146,10 +168,10 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
   return {
     name,
     get capabilities() {
-      return loaded.get(name)?.capabilities ?? unloadedCapabilities
+      return getRuntime().loaded.get(name)?.capabilities ?? unloadedCapabilities
     },
     get capabilitiesLoaded() {
-      return loaded.has(name)
+      return getRuntime().loaded.has(name)
     },
     async loadCapabilities() {
       try {
