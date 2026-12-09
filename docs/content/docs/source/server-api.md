@@ -28,27 +28,32 @@ Source, Source Reader, Source Item, revision, cache, and error types are exporte
 
 ## Source reader API
 
+Every method returns an `[error, value]` tuple. The error has a `SOURCE_*` code: `SOURCE_NOT_FOUND`, `SOURCE_PATH_INVALID`, `SOURCE_FAILED`, or `SOURCE_OPERATION_UNSUPPORTED` when the loader cannot do the operation.
+
 | Method | Returns |
 | --- | --- |
-| `source.revision()` | The pinned revision, when supported. |
+| `source.capabilities` | `{ files, revision, meta }`. Each flag says if the operation works. It never throws, and it is right on the first read for a Source value and for a loaded Source file. Before a Source file loads, each flag is `false`. Run `vitehub inspect capabilities source` to see the flags of the built-in loaders. |
+| `source.loadCapabilities()` | `[error, capabilities]`. Loads the Source file and returns its real flags without reading an item. |
+| `source.revision()` | The pinned revision. A loader with no revision returns `SOURCE_OPERATION_UNSUPPORTED`. |
 | `source.keys()` | All Source keys. |
 | `source.get(key)` | The loader's typed item, with content, data, or both. |
 | `source.items()` | All items, from `getItems()` when set, else `getKeys()` and `getItem()`. |
 | `source.read(key, options?)` | File readers only. Text by default, or `Uint8Array` with `{ encoding: 'binary' }`. |
 | `source.meta(key)` | Metadata for one key, when the loader supports it. |
 | `source.exists(key)` | Whether a key exists. |
-| `source.list(prefix?)` | File readers only. Direct child files and folders below a prefix. |
+| `source.list(prefix?, { cursor?, limit? })` | File readers only. A page `{ items, cursor }` of direct child files and folders below a prefix. `cursor` is `null` on the last page. |
 
 ```ts [server/api/docs.get.ts] fragment
 import { useSource } from 'vite-hub/source'
 
 export default defineEventHandler(async () => {
   const reader = useSource('docs')
+  const [keysError, files] = await reader.keys()
+  if (keysError) throw keysError
+  const [listError, root] = await reader.list('', { limit: 100 })
+  if (listError) throw listError
 
-  return {
-    files: await reader.keys(),
-    root: await reader.list(''),
-  }
+  return { files, root: root.items, next: root.cursor }
 })
 ```
 
@@ -72,11 +77,10 @@ import { defineEventHandler } from 'vite-hub/server'
 import { useSource } from 'vite-hub/source'
 
 export default defineEventHandler(async () => {
-  const handbook = useSource('handbook')
+  const [error, files] = await useSource('handbook').keys()
+  if (error) throw error
 
-  return {
-    files: await handbook.keys(),
-  }
+  return { files }
 })
 ```
 
@@ -104,7 +108,7 @@ export const sections = splitSource({
 
 const reader = useSource(sections)
 await reader.keys()
-// ['guide.md#Install', 'guide.md#Usage']
+// [undefined, ['guide.md#Install', 'guide.md#Usage']]
 await reader.read('guide.md#Usage')
 ```
 

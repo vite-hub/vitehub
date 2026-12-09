@@ -225,7 +225,8 @@ describe("hubBrowser", () => {
     expect(runtime).toContain("export const loadCloudflarePlaywright = undefined")
     expect(types).toContain("interface ViteHubBrowserDefinitionModules")
     expect(types).toContain('"code-image": typeof import(')
-    expect(types).toContain("server/browsers/code-image.ts")
+    expect(types).toContain('typeof import("../../server/browsers/code-image.ts")')
+    expect(types).not.toContain(root)
 
     const jsxDefinition = join(root, "server", "browsers", "jsx-browser.jsx")
     await writeFile(jsxDefinition, "export default defineBrowser({ run: async () => undefined })\n", "utf8")
