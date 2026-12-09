@@ -6,7 +6,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
 import type { ChannelCapabilities } from "./capabilities.ts"
-import type { ChannelAdapter, ChannelClient, ChannelClientFor, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelFirehoseItem, ChannelFirehoseOptions, ChannelFirehoseOutcome, ChannelHandler, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelAdapter, ChannelClient, ChannelClientFor, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelFirehoseOptions, ChannelFirehoseOutcome, ChannelHandler, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
 import { isReceiveData } from "./receive-data.ts"
 
@@ -397,7 +397,16 @@ export function createChannel(
         const close = () => connection.abort()
         signal.addEventListener("abort", close, { once: true })
         const iterator = firehose.call(adapter, { collections, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
-        let batch: ChannelFirehoseItem[] = []
+        let batch: Array<{ cursor: string, event: unknown }> = []
+        const keep = async (next: string): Promise<ChannelFirehoseOutcome | undefined> => {
+          try {
+            await cursors.set(firehoseKey, next)
+          }
+          catch (cause) {
+            return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+          }
+          cursor = next
+        }
         const flush = async (): Promise<ChannelFirehoseOutcome | undefined> => {
           const last = batch.at(-1)
           if (!last) return
@@ -409,29 +418,36 @@ export function createChannel(
           catch (cause) {
             return [channelErrors.CHANNEL_FIREHOSE_HANDLER_FAILED({ cause, channel: name }), undefined]
           }
-          try {
-            await cursors.set(firehoseKey, last.cursor)
-          }
-          catch (cause) {
-            return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
-          }
-          cursor = last.cursor
+          return await keep(last.cursor)
         }
+        const read = () => iterator.next().then(step => ({ step }), (error: unknown) => ({ error, step: undefined }))
         let dropped: unknown
         try {
-          let next = iterator.next()
+          let next = read()
           let due: Promise<undefined> | undefined
           for (;;) {
-            const step = due ? await Promise.race([next, due]) : await next
-            if (step === undefined) {
+            const result = due ? await Promise.race([next, due]) : await next
+            if (result === undefined) {
               due = undefined
               const failed = await flush()
               if (failed) return failed
               continue
             }
+            const { step } = result
+            if (!step) {
+              dropped = result.error
+              break
+            }
             if (step.done) break
-            next = iterator.next()
-            batch.push(step.value)
+            next = read()
+            const item = step.value
+            if (!("event" in item)) {
+              if (batch.length > 0 || item.cursor === cursor) continue
+              const failed = await keep(item.cursor)
+              if (failed) return failed
+              continue
+            }
+            batch.push({ cursor: item.cursor, event: item.event })
             backoff = reconnectMin
             due ??= sleep(batchWait)
             if (batch.length >= batchSize) {
@@ -441,12 +457,10 @@ export function createChannel(
             }
           }
         }
-        catch (cause) {
-          dropped = cause
-        }
         finally {
           signal.removeEventListener("abort", close)
           connection.abort()
+          await iterator.return?.()
         }
         if (signal.aborted) break
         const failed = await flush()

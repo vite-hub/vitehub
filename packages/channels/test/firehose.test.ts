@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { bluesky } from "../src/adapters.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
 
-import type { ChannelFirehoseConnectOptions, ChannelStore } from "../src/index.ts"
+import type { ChannelFirehoseConnectOptions, ChannelFirehoseItem, ChannelStore } from "../src/index.ts"
 
 type Tick = { n: number }
 
@@ -17,22 +17,29 @@ function cursorStore(values = new Map<string, unknown>()): ChannelStore & { valu
 
 function ticker(connections: Array<(cursor: number) => Array<number | Error>>) {
   const opened: Array<string | undefined> = []
+  let closed = 0
   const adapter = {
     kind: "ticker",
-    async* firehose({ cursor, signal }: ChannelFirehoseConnectOptions): AsyncIterable<{ cursor: string, event: Tick }> {
+    async* firehose({ cursor, signal }: ChannelFirehoseConnectOptions): AsyncIterable<ChannelFirehoseItem<Tick>> {
       opened.push(cursor)
-      const script = connections[opened.length - 1]
-      if (!script) {
-        await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }))
-        return
+      try {
+        if (cursor === undefined) yield { cursor: "0" }
+        const script = connections[opened.length - 1]
+        if (!script) {
+          await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }))
+          return
+        }
+        for (const step of script(Number(cursor ?? 0))) {
+          if (step instanceof Error) throw step
+          yield { cursor: String(step), event: { n: step } }
+        }
       }
-      for (const step of script(Number(cursor ?? 0))) {
-        if (step instanceof Error) throw step
-        yield { cursor: String(step), event: { n: step } }
+      finally {
+        closed++
       }
     },
   }
-  return { adapter, opened }
+  return { adapter, opened, closed: () => closed }
 }
 
 function run(channel: ReturnType<typeof createChannel<ReturnType<typeof ticker>["adapter"]>>, onEvents: (events: Tick[]) => unknown, options: { batchSize?: number } = {}) {
@@ -91,6 +98,38 @@ describe("firehose()", () => {
     expect([...store.values.values()]).toEqual(["2"])
   })
 
+  it("keeps a start position, so a first batch that fails comes again after a restart", async () => {
+    const store = cursorStore()
+    const first = ticker([() => [1, 2]])
+    const [error] = await run(createChannel("ticks", defineChannel({ adapter: first.adapter }), { store }), () => {
+      throw new Error("database down")
+    }).done
+    expect(error?.code).toBe("CHANNEL_FIREHOSE_HANDLER_FAILED")
+    expect([...store.values.values()]).toEqual(["0"])
+
+    const second = ticker([from => [from + 1, from + 2, from + 3, from + 4]])
+    const { done, handled } = run(createChannel("ticks", defineChannel({ adapter: second.adapter }), { store }), () => {})
+    await done
+    expect(second.opened).toEqual(["0"])
+    expect(handled.slice(0, 2)).toEqual([1, 2])
+  })
+
+  it("closes the connection and owns the next read when a handler fails or the connection drops", async () => {
+    const failing = ticker([() => [1, 2, 3, 4]])
+    await run(createChannel("ticks", defineChannel({ adapter: failing.adapter }), { store: cursorStore() }), () => {
+      throw new Error("database down")
+    }).done
+    expect(failing.closed()).toBe(1)
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const dropping = ticker([() => [1, 2, new Error("socket closed")], from => [from + 1, from + 2]])
+    const { done, handled } = run(createChannel("ticks", defineChannel({ adapter: dropping.adapter }), { store: cursorStore() }), () => new Promise(resolve => setTimeout(resolve, 50)))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect((await done)[0]).toBeUndefined()
+    expect(handled).toEqual([1, 2, 3, 4])
+    expect(dropping.closed()).toBe(2)
+  })
+
   it("starts a new process at the kept cursor", async () => {
     const store = cursorStore()
     const first = ticker([() => [1, 2, 3, 4]])
@@ -139,53 +178,60 @@ const post = (time: number, rkey = String(time)) => ({
 })
 
 describe("bluesky().firehose()", () => {
-  it("subscribes to Jetstream with the collections and cursor, and skips events at or before the cursor", async () => {
+  async function connect(cursor: string | undefined, maxReplay?: "30m") {
     FakeSocket.opened = []
     vi.stubGlobal("WebSocket", FakeSocket)
-    const now = Date.now() * 1000
-    const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe" })
+    const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe", ...(maxReplay ? { maxReplay } : {}) })
     const controller = new AbortController()
     const seen: unknown[] = []
     const reading = (async () => {
-      for await (const item of adapter.firehose({ collections: ["app.bsky.feed.post", "app.bsky.feed.like"], cursor: String(now - 10), signal: controller.signal })) seen.push(item)
+      for await (const item of adapter.firehose({ collections: ["app.bsky.feed.post", "app.bsky.feed.like"], cursor, signal: controller.signal })) seen.push(item)
     })()
-
     await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1))
     const socket = FakeSocket.opened[0]!
-    const url = new URL(socket.url)
+    return { seen, socket, url: new URL(socket.url), stop: async () => {
+      controller.abort()
+      await reading
+    } }
+  }
+
+  it("subscribes to Jetstream with the collections and the cursor time", async () => {
+    const now = Date.now() * 1000
+    const { url, stop, socket } = await connect(String(now - 10))
+    await stop()
     expect(url.origin + url.pathname).toBe("wss://jetstream.test/subscribe")
     expect(url.searchParams.getAll("wantedCollections")).toEqual(["app.bsky.feed.post", "app.bsky.feed.like"])
     expect(url.searchParams.get("cursor")).toBe(String(now - 10))
-
-    socket.emit(post(now - 10))
-    socket.emit({ did: "did:plc:alice", time_us: now - 5, kind: "identity", identity: {} })
-    socket.emit(post(now - 1))
-    socket.emit("not json")
-    await vi.waitFor(() => expect(seen).toHaveLength(1))
-    controller.abort()
-    await reading
-
-    expect(seen).toEqual([{ cursor: String(now - 1), event: post(now - 1) }])
     expect(socket.closed).toBe(true)
   })
 
-  it("reads no further back than maxReplay, and starts at the live tail without a cursor", async () => {
-    FakeSocket.opened = []
-    vi.stubGlobal("WebSocket", FakeSocket)
-    const adapter = bluesky({ connection: "bluesky", maxReplay: "30m" })
-    for (const cursor of ["1", undefined]) {
-      const controller = new AbortController()
-      const reading = (async () => {
-        for await (const _ of adapter.firehose({ collections: ["app.bsky.feed.post"], cursor, signal: controller.signal })) break
-      })()
-      await vi.waitFor(() => expect(FakeSocket.opened.length).toBeGreaterThan(cursor ? 0 : 1))
-      controller.abort()
-      await reading
-    }
+  it("skips only the handled events of the cursor time, so a commit split across batches is not lost", async () => {
+    const at = Date.now() * 1000 - 10
+    const { seen, socket, stop } = await connect(`${at} did:plc:alice/app.bsky.feed.post/a`)
+    socket.emit(post(at, "a"))
+    socket.emit(post(at, "b"))
+    socket.emit({ did: "did:plc:alice", time_us: at + 5, kind: "identity", identity: {} })
+    socket.emit(post(at + 9, "c"))
+    socket.emit("not json")
+    await vi.waitFor(() => expect(seen).toHaveLength(2))
+    await stop()
 
-    const [old, live] = FakeSocket.opened.map(socket => new URL(socket.url))
-    expect(old!.host).toBe("jetstream2.us-east.bsky.network")
-    expect(Date.now() * 1000 - Number(old!.searchParams.get("cursor"))).toBeLessThanOrEqual(30 * 60 * 1_000_000 + 5_000_000)
-    expect(live!.searchParams.has("cursor")).toBe(false)
+    expect(seen).toEqual([
+      { cursor: `${at} did:plc:alice/app.bsky.feed.post/a did:plc:alice/app.bsky.feed.post/b`, event: post(at, "b") },
+      { cursor: `${at + 9} did:plc:alice/app.bsky.feed.post/c`, event: post(at + 9, "c") },
+    ])
+  })
+
+  it("starts at now with a start position, and reads no further back than maxReplay", async () => {
+    const before = Date.now() * 1000
+    const live = await connect(undefined)
+    await live.stop()
+    const start = Number(live.url.searchParams.get("cursor"))
+    expect(start).toBeGreaterThanOrEqual(before)
+    expect(live.seen).toEqual([{ cursor: String(start) }])
+
+    const old = await connect("1 did:plc:alice/app.bsky.feed.post/a", "30m")
+    await old.stop()
+    expect(Date.now() * 1000 - Number(old.url.searchParams.get("cursor"))).toBeLessThanOrEqual(30 * 60 * 1_000_000 + 5_000_000)
   })
 })

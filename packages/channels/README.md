@@ -216,7 +216,7 @@ export default defineDaemon({
 });
 ```
 
-Any adapter can define `firehose({ collections, cursor, signal })`, an async iterable of `{ cursor, event }` for one connection.
+Any adapter can define `firehose({ collections, cursor, signal })`, an async iterable of `{ cursor, event }` for one connection. An item `{ cursor }` without `event` is a start position that the Channel keeps before the first batch.
 
 ## Draw a chat page for a demo
 

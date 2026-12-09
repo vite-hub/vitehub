@@ -359,9 +359,9 @@ Each event is a Jetstream commit: `{ did, time_us, kind: 'commit', commit: { ope
 
 - A batch has at most `batchSize` events (default `100`) and waits at most `batchWait` (default `"1s"`) for more.
 - The Channel keeps the cursor of a batch only after `onEvents` resolves, in the same store as the `pull()` cursor. With the built-in Database integration, a restart or a deploy continues at that cursor.
-- When the connection drops, `firehose()` reconnects from the kept cursor, with a backoff from 1 second up to 30 seconds. Events at or before the cursor do not come again.
+- When the connection drops, `firehose()` reconnects from the kept cursor, with a backoff from 1 second up to 30 seconds. Events that a batch took do not come again. The cursor names the events of its Jetstream time that a batch took, so a commit that two batches split is not lost.
 - When `onEvents` throws, `firehose()` returns `CHANNEL_FIREHOSE_HANDLER_FAILED` and keeps the cursor of the last batch that passed. Throw the error, and the Daemon restarts with backoff and reads the batch again.
-- The first run starts at the live tail. After a long stop, it reads at most `maxReplay` back.
+- The first run keeps its start time as the cursor before it reads, so a first batch that fails comes again. After a long stop, it reads at most `maxReplay` back.
 - When `signal` aborts, it returns `[undefined, { channel, cursor }]`. Events that no batch took yet come again on the next run.
 
 `bluesky({ jetstream })` sets another Jetstream subscribe URL. The default is `wss://jetstream2.us-east.bsky.network/subscribe`. Jetstream is public, so `firehose()` does not use the Connection. It needs a server that keeps a WebSocket open: the Node and Docker Daemon, or the Vercel Daemon.

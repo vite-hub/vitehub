@@ -104,7 +104,7 @@ export type BlueskyCommitEvent
 /** A commit event of Jetstream, as `firehose()` yields it. `receive()` takes it too, and reads mentions from posts. */
 export interface BlueskyJetstreamCommit {
   did: string
-  /** The Jetstream time of the event in microseconds. `firehose()` keeps it as the cursor. */
+  /** The Jetstream time of the event in microseconds. Events of one repo commit share it. */
   time_us: number
   kind: "commit"
   commit: { rev: string, operation: "create" | "update" | "delete", collection: string, rkey: string, cid?: string, record?: unknown }
@@ -399,13 +399,29 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
     },
 
     async* firehose({ collections, cursor, signal }: ChannelFirehoseConnectOptions): AsyncGenerator<ChannelFirehoseItem<BlueskyJetstreamCommit>> {
-      const after = cursor === undefined ? undefined : Math.max(Number(cursor), (Date.now() - maxReplayMs) * 1000)
+      const floor = (Date.now() - maxReplayMs) * 1000
+      const [time = "", ...handled] = cursor?.split(" ") ?? []
+      let at = cursor === undefined ? Date.now() * 1000 : Number(time)
+      let seen = new Set(handled)
+      if (at < floor) {
+        at = floor
+        seen = new Set()
+      }
+      if (cursor === undefined) yield { cursor: String(at) }
       const url = new URL(options.jetstream ?? defaultJetstream)
       for (const collection of collections) url.searchParams.append("wantedCollections", collection)
-      if (after !== undefined) url.searchParams.set("cursor", String(after))
+      url.searchParams.set("cursor", String(at))
       for await (const data of socketMessages(url, signal)) {
         const event = readJetstreamCommit(data)
-        if (event && (after === undefined || event.time_us > after)) yield { cursor: String(event.time_us), event }
+        if (!event || event.time_us < at) continue
+        const id = `${event.did}/${event.commit.collection}/${event.commit.rkey}`
+        if (event.time_us > at) {
+          at = event.time_us
+          seen = new Set()
+        }
+        else if (seen.has(id)) continue
+        seen.add(id)
+        yield { cursor: [at, ...seen].join(" "), event }
       }
     },
   }

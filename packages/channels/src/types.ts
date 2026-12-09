@@ -89,11 +89,11 @@ export interface ChannelFirehoseConnectOptions {
   signal: AbortSignal
 }
 
-/** One event of an adapter's `firehose()`, with the cursor to resume after it. */
-export interface ChannelFirehoseItem<TEvent = unknown> {
-  cursor: string
-  event: TEvent
-}
+/**
+ * One event of an adapter's `firehose()`, with the cursor to resume after it. An item without `event` is a start
+ * position: the Channel keeps it before the first batch, so a failed first batch comes again.
+ */
+export type ChannelFirehoseItem<TEvent = unknown> = { cursor: string, event: TEvent } | { cursor: string }
 
 /** The options of `firehose()`. */
 export interface ChannelFirehoseOptions<TEvent = unknown> {
@@ -449,7 +449,7 @@ type GuaranteedReceipt<TReceipt> = {
   [TKey in "id" | "recipient" as [TReceipt] extends [never] ? never : [TReceipt] extends [Record<TKey, string>] ? TKey : never]: string
 }
 
-type ChannelFirehoseEvent<TAdapter> = TAdapter extends { firehose?: (options: never) => AsyncIterable<{ event: infer TEvent }> } ? TEvent : unknown
+type ChannelFirehoseEvent<TAdapter> = TAdapter extends { firehose?: (options: never) => AsyncIterable<infer TItem> } ? TItem extends { event: infer TEvent } ? TEvent : never : unknown
 
 export type ChannelClientFor<TAdapter> = ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>, ChannelInboundEvent<TAdapter>, ChannelMessageOptions<TAdapter>, ChannelUpdateMessage<TAdapter>, GuaranteedReceipt<ReceiptOf<TAdapter, "send"> | ReceiptOf<TAdapter, "sendPaced">>, ChannelFirehoseEvent<TAdapter>>
 
