@@ -427,9 +427,17 @@ export interface QueueTransaction {
   rollback: () => never
 }
 
+/**
+ * `queued`: the driver stored a new job. `duplicate`: a job with the same `idempotencyKey` exists, or `dedupeFor` still
+ * holds the key, so the send stored nothing. `messageId` is then the ID of the first job when the driver knows it.
+ * `accepted`: the provider took the send and dedupes on its side, so ViteHub cannot tell a new job from a duplicate.
+ * Vercel returns it for a send with an `idempotencyKey`.
+ */
+export type QueueSendStatus = "accepted" | "duplicate" | "queued"
+
 export type QueueSendResult = {
   messageId?: string
-  status: "queued"
+  status: QueueSendStatus
 }
 
 export interface NormalizedQueueEnqueueInput<TPayload = unknown> {

@@ -230,7 +230,7 @@ pnpm vitehub queue send welcome-email '{"email":"dev@example.com"}' --delay 30s
 pnpm vitehub queue send welcome-email '{"email":"dev@example.com"}' --url https://app.example.com
 ```
 
-Pass the JSON payload as the second argument, and add `--url` to target a deployed app. `queue send` returns `{ queue, status: "queued", messageId }`. Like the route, this means that the queue accepted the job, not that the job ran.
+Pass the JSON payload as the second argument, and add `--url` to target a deployed app. `queue send` returns `{ queue, status: "queued", messageId }`, or `status: "duplicate"` when its idempotency key names a job that exists. Like the route, this means that the queue accepted the job, not that the job ran.
 
 ::details{summary="Options, access, and errors of the CLI commands"}
 Both commands call the `queue.list` and `queue.send` [operations](/docs/console/operations) of the Queues section, on the dev server or on a deployment with `--url`. They need the Console RPC of `vitehub()`, and `queue.send` is registered only when `console.invoke` is enabled.

@@ -114,6 +114,22 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         if (host.behavior.stableId) expect(job?.id).toBe(sent?.messageId)
       }, TEST_TIMEOUT)
 
+      it.runIf(host.capabilities.idempotency)("tells a new job from a repeated idempotencyKey", async () => {
+        const idempotencyKey = `repeat-${Date.now().toString(36)}`
+        const [firstError, first] = await host.queue("conformance").send({ order: 1 }, { idempotencyKey })
+        const [repeatError, repeat] = await host.queue("conformance").send({ order: 2 }, { idempotencyKey })
+        expect(firstError).toBeUndefined()
+        expect(repeatError).toBeUndefined()
+        if (host.behavior.repeatedKey === "accepted") {
+          expect([first?.status, repeat?.status]).toEqual(["accepted", "accepted"])
+          return
+        }
+        expect(first?.status).toBe("queued")
+        expect(repeat?.status).toBe("duplicate")
+        const jobs = await delivered("conformance", 1)
+        expect(jobs.map(job => job.payload)).toEqual([{ order: 1 }])
+      }, TEST_TIMEOUT)
+
       it("sends every job of a batch", async () => {
         const [error, sent] = await host.queue("conformance").sendBatch([{ payload: { order: 1 } }, { payload: { order: 2 } }])
         expect(error).toBeUndefined()

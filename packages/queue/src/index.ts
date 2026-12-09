@@ -35,6 +35,7 @@ export type {
   QueueSendBatchResult,
   QueueStats,
   QueueSendResult,
+  QueueSendStatus,
   QueueTransaction,
   ResolvedQueueOptions,
 } from "./types.ts"

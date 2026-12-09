@@ -158,7 +158,7 @@ async function validateQueuePayload(name: string, schema: StandardSchemaV1 | und
  */
 export async function sendToNamedQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const result = await sendQueueJob(name, payload, options)
-  if (result[1]) logEnqueuedJobs([result[1].messageId])
+  if (result[1] && result[1].status !== "duplicate") logEnqueuedJobs([result[1].messageId])
   return result
 }
 
@@ -225,14 +225,16 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
     const entries = queue.driver === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
     if (!entries) return [sendError, undefined]
     for (const [position, entry] of entries.entries()) {
-      const index = accepted[position]?.index
-      if (index === undefined) continue
-      if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status: "queued" })
-      else if (entry.status === "deferred") sent.push({ index, status: "queued" })
+      const job = accepted[position]
+      if (job === undefined) continue
+      const { index } = job
+      const status = job.item.idempotencyKey ? "accepted" : "queued"
+      if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status })
+      else if (entry.status === "deferred") sent.push({ index, status })
       else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why })
     }
   }
-  logEnqueuedJobs(sent.map(job => job.messageId))
+  logEnqueuedJobs(sent.filter(job => job.status !== "duplicate").map(job => job.messageId))
   return [undefined, { errors: errors.toSorted((first, second) => first.index - second.index), sent }]
 }
 

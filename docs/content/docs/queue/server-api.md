@@ -259,7 +259,7 @@ export async function enqueueWelcome(email: string) {
 
 The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `useQueue(name).send()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
 
-Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'queued'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance, or for `dedupeFor`. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
+Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'duplicate'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance, or for `dedupeFor`. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
 
 ### Postgres options
 
@@ -321,7 +321,7 @@ export async function enqueueCapture(host: string) {
 }
 ```
 
-A repeat send in the window adds no job. Local and Postgres return the accepted job's message ID. Cloudflare returns `status: 'queued'` without a message ID on a repeat. After the window, the driver uses its usual rules for `idempotencyKey`. If `idempotencyKey` is missing or empty, `dedupeFor` returns [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key). Netlify rejects it with `QUEUE_OPERATION_UNSUPPORTED`.
+A repeat send in the window adds no job. Local, Postgres and Cloudflare return `status: 'duplicate'`. Local and Postgres also return the first job's message ID, and Cloudflare returns none. Vercel dedupes on its side and returns `status: 'accepted'`. After the window, the driver uses its usual rules for `idempotencyKey`. If `idempotencyKey` is missing or empty, `dedupeFor` returns [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key). Netlify rejects it with `QUEUE_OPERATION_UNSUPPORTED`.
 
 | Driver | How the window works |
 | --- | --- |
@@ -380,13 +380,21 @@ Returns a `Promise<Result<QueueSendResult, QueueErrorCode>>`, with `Result` from
 ```ts [examples/queue-send-result.ts]
 type QueueSendResult = {
   messageId?: string
-  status: 'queued'
+  status: 'queued' | 'duplicate' | 'accepted'
 }
 ```
 
 Config errors, such as an unknown queue name or a missing Cloudflare binding, throw. See [Queue limits and errors](/docs/queue/limits-and-errors).
 
-`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and for duplicate sends suppressed by the Default Database.
+`status` tells what the send did:
+
+| `status` | Meaning | Drivers |
+| --- | --- | --- |
+| `'queued'` | The driver stored a new job. | Every driver. Vercel only for a send without `idempotencyKey`. |
+| `'duplicate'` | A job holds the same `idempotencyKey`, or `dedupeFor` still holds it. The send stored nothing. | Local, postgres, and Cloudflare with a Default Database. |
+| `'accepted'` | The provider took the send and dedupes it on its side. ViteHub cannot tell a new job from a duplicate. | Vercel, for a send with `idempotencyKey`. |
+
+Refund a budget that you spent before the send only on `'duplicate'`. On `'accepted'`, the job may be new. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job, also on `'duplicate'`. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and on `'duplicate'`.
 
 ### `useQueue(name).sendBatch(items, options?)`
 
@@ -403,7 +411,7 @@ if (error) throw error
 for (const failed of result.errors) console.error(failed.index, failed.code, failed.message)
 ```
 
-The result is `{ sent, errors }`, as in Workflow `startBatch()`. `sent` has one entry for each queued job: its `status`, its `index` in `items`, and its `messageId` when available. `errors` has one entry for each job that failed, with its `code`, `index` and `message`. An invalid payload or option fails only that job, as does a per-job rejection on Vercel. The other jobs are sent. Invalid call options return `[error, undefined]` and send nothing. A batch takes neither `region` nor `transaction`; use `send()` to set either option. Set `idempotencyKey` only on individual batch items on drivers that support it. Netlify sends the jobs one at a time and stops at the first provider failure with `[error, undefined]`.
+The result is `{ sent, errors }`, as in Workflow `startBatch()`. `sent` has one entry for each job that the driver accepted: its `status`, which is `'duplicate'` for a job whose `idempotencyKey` is taken, its `index` in `items`, and its `messageId` when available. `errors` has one entry for each job that failed, with its `code`, `index` and `message`. An invalid payload or option fails only that job, as does a per-job rejection on Vercel. The other jobs are sent. Invalid call options return `[error, undefined]` and send nothing. A batch takes neither `region` nor `transaction`; use `send()` to set either option. Set `idempotencyKey` only on individual batch items on drivers that support it. Netlify sends the jobs one at a time and stops at the first provider failure with `[error, undefined]`.
 
 For Vercel batch retries, give each job the same `idempotencyKey` from the first attempt. Without one, each call makes a new key, so retries are not deduplicated, also after a request failure.
 
