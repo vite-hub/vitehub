@@ -52,4 +52,13 @@ describe("Memory Store metadata isolation", () => {
 
     expect(await store.getMeta!("sync")).toEqual({ configHash: "a", paths: { "doc.md": { digest: "1" } } })
   })
+
+  it("deletes a metadata key set to undefined and keeps null", async () => {
+    const store = createMemoryWorkspaceStore()
+    await store.setMeta!("cursor", "a")
+    await store.setMeta!("cursor", undefined)
+    await expect(store.getMeta!("cursor")).resolves.toBeUndefined()
+    await store.setMeta!("cursor", null)
+    await expect(store.getMeta!("cursor")).resolves.toBeNull()
+  })
 })
