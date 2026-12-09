@@ -143,4 +143,18 @@ describe("vitehub/no-removed-apis: workspace", () => {
     expect(text).toContain("copyPath")
     expect(text).toContain("movePath")
   })
+
+  it("reports retryDelayMs and a number retryDelay on Workspace preparation", async () => {
+    const files = {
+      "server/plugins/prepare.ts": lines(
+        "import { createWorkspacePreparation } from \"vite-hub/workspace/runtime\"",
+        "export const a = createWorkspacePreparation({ retryDelayMs: 2000, workspace: \"docs\" })",
+        "export const b = createWorkspacePreparation({ retryDelay: 5000, workspace: \"docs\" })",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("retryDelayMs")
+    expect(text).toContain("retryDelay")
+    expect(text).toContain("5000")
+  })
 })

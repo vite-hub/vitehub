@@ -201,7 +201,7 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKSPACE_R0033: withFix("Run the operation again. If it fails again, check the Blob store of the project in the Vercel dashboard."),
     WORKSPACE_R0034: withFix("Pass the Workspace name, for example `createWorkspacePreparation({ workspace: \"docs\" })`."),
     WORKSPACE_R0035: withFix("Pass Source keys of the Workspace as non-empty strings, for example `sources: [\"handbook\"]`, or omit `sources`."),
-    WORKSPACE_R0036: withFix("Set `retryDelayMs` to a number of milliseconds from 0 to 2147483647, or omit it to use 10000."),
+    WORKSPACE_R0036: withFix("Set `retryDelay` to a duration of at most 2147483647 milliseconds, such as `30s`, or omit it to use `10s`."),
     WORKSPACE_R0037: withFix("Set `materialize: \"startup\"` on the Sources to prepare, or pass their keys in `sources`."),
     WORKSPACE_R0038: withFix("Check each Source that the message names: its URL, repository, or files, and its credentials. Without `requireNonEmpty`, an empty Source is ready."),
     WORKSPACE_R0039: withFix("`stop()` cancelled this preparation. Call `start()` again to prepare the Workspace."),

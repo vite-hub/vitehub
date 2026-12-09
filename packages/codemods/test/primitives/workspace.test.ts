@@ -84,4 +84,39 @@ describe("primitives: workspace", () => {
       { line: 3, message: expect.stringContaining("`copyPath` and `copyFile`") },
     ])
   })
+
+  it("renames retryDelayMs and rewrites the number to a duration", () => {
+    const code = [
+      "import { createWorkspacePreparation } from \"vite-hub/workspace/runtime\"",
+      "export const preparation = createWorkspacePreparation({ retryDelayMs: 10000, workspace: \"docs\" })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import { createWorkspacePreparation } from \"vite-hub/workspace/runtime\"",
+      "export const preparation = createWorkspacePreparation({ retryDelay: \"10s\", workspace: \"docs\" })",
+      "",
+    ].join("\n"))
+  })
+
+  it("preserves a computed string key when migrating retryDelayMs", () => {
+    const code = [
+      'import { createWorkspacePreparation } from "vite-hub/workspace/runtime"',
+      'createWorkspacePreparation({ ["retryDelayMs"]: 10000, workspace: "docs" })',
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe(code.replace('["retryDelayMs"]: 10000', '["retryDelay"]: "10s"'))
+  })
+
+  it.each(["retryDelayMs", "retryDelayMs: null", "retryDelayMs: 1e-8"])("leaves %s for manual retry delay migration", (option) => {
+    const code = [
+      "import { createWorkspacePreparation } from \"vite-hub/workspace/runtime\"",
+      "const retryDelayMs = Number(process.env.PREPARATION_RETRY_MS ?? 1000)",
+      `export const preparation = createWorkspacePreparation({ workspace: "docs", ${option} })`,
+      "",
+    ].join("\n")
+    const plan = planRenames("a.ts", code, renames)
+    expect(plan?.after).toBeUndefined()
+    expect(plan?.followUps).toEqual([
+      { line: 3, message: expect.stringContaining("Replace `retryDelayMs` with `retryDelay` by hand") },
+    ])
+  })
 })
