@@ -96,6 +96,12 @@ export const db = deferred(() => getRuntimeDatabases().databases.default.db, tru
 // SAFETY: the generated registry gives the schema type of the default database.
 export const schema = deferred(() => virtualSchema) as DefaultDatabaseEntry["schema"]
 
+/**
+ * The `tx` of `db.transaction()` on a Database, by name: `DatabaseTransaction` for the default Database, or
+ * `DatabaseTransaction<"analytics">`. On Postgres it has `tx.$query()`.
+ */
+export type DatabaseTransaction<Name extends keyof RuntimeDatabaseLookup = "default"> = Parameters<Parameters<RuntimeDatabaseLookup[Name]["db"]["transaction"]>[0]>[0]
+
 type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
 
 type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
