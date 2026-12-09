@@ -115,7 +115,34 @@ export function selectBrowserDriver(host: string | undefined, build: boolean, re
 
 const hostDriverModule = ownModule(import.meta.url, "internal/host-driver")
 
-async function warnUnloadableExtensions(
+type ObjectProperties = Extract<ReturnType<typeof unwrapExpression>, { type: "ObjectExpression" }>["properties"]
+
+function hasDirectKey(property: ObjectProperties[number], name: string) {
+  return property.type === "Property" && !property.computed
+    && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === name
+}
+
+function knownProperty(properties: ObjectProperties, name: string): ReturnType<typeof unwrapExpression> | "absent" | undefined {
+  for (const property of properties.toReversed()) {
+    if (property.type !== "Property" || property.computed) return
+    if (hasDirectKey(property, name)) return unwrapExpression(property.value)
+  }
+  return "absent"
+}
+
+function isLiteral(value: ReturnType<typeof knownProperty>, literal: string) {
+  return typeof value === "object" && value.type === "Literal" && value.value === literal
+}
+
+function definitionOptions(node: Parameters<Parameters<typeof walk>[1]>[0]) {
+  if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || node.callee.name !== "defineBrowser") return
+  const argument = node.arguments[0]
+  if (!argument || argument.type === "SpreadElement") return
+  const options = unwrapExpression(argument)
+  return options.type === "ObjectExpression" ? options : undefined
+}
+
+async function checkDefinitionsForDriver(
   config: Pick<ResolvedConfig, "logger" | "root">,
   definitions: ReturnType<typeof discoverBrowserDefinitions>,
   driver: BrowserHostDriver,
@@ -123,19 +150,20 @@ async function warnUnloadableExtensions(
   const { parseSync } = await import("vite")
   for (const definition of definitions) {
     const source = await readFile(definition.handler, "utf8")
+    const { program } = parseSync(definition.handler, source, { preserveParens: false, sourceType: "module" })
     let hasExtensions = false
-    walk(parseSync(definition.handler, source, { preserveParens: false, sourceType: "module" }).program, (node) => {
-      if (hasExtensions) return false
-      if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || node.callee.name !== "defineBrowser") return
-      const argument = node.arguments[0]
-      if (!argument || argument.type === "SpreadElement") return
-      const options = unwrapExpression(argument)
-      hasExtensions = options.type === "ObjectExpression" && options.properties.some(property => property.type === "Property"
-        && !property.computed
-        && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === "extensions")
+    walk(program, (node) => {
+      const options = definitionOptions(node)
+      if (options) hasExtensions ||= options.properties.some(property => hasDirectKey(property, "extensions"))
     })
+    const exported = program.body.find(statement => statement.type === "ExportDefaultDeclaration")
+    const options = exported && exported.declaration.type === "CallExpression" ? definitionOptions(exported.declaration) : undefined
+    const network = options ? knownProperty(options.properties, "network") : undefined
+    const enforce = typeof network === "object" && network.type === "ObjectExpression" ? knownProperty(network.properties, "enforce") : undefined
+    const file = relative(config.root, definition.handler)
+    if (isLiteral(network, "public") || enforce === "absent" || isLiteral(enforce, "connections")) throw browserErrorDiagnostics.BROWSER_NETWORK_ENFORCE_UNAVAILABLE({ definition: definition.name, driver, file })
     if (!hasExtensions) continue
-    config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${relative(config.root, definition.handler)}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` returns BROWSER_OPERATION_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
+    config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${file}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` returns BROWSER_OPERATION_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
   }
 }
 
@@ -374,7 +402,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
         return
       }
       if (!resolved || shouldSkipViteProviderBuild(resolved.command)) return
-      if (enabled && driver !== "local") await warnUnloadableExtensions(resolved, discoverDefinitions(resolved.root), driver)
+      if (enabled && driver !== "local") await checkDefinitionsForDriver(resolved, discoverDefinitions(resolved.root), driver)
       const rootDir = resolved.root
       const clientOutDir = resolved.build.outDir
       const cloudflare = enabled && driver === "cloudflare"

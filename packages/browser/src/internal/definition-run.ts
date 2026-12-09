@@ -17,6 +17,7 @@ import type {
   BrowserDefinition,
   BrowserDefinitionBrowser,
   BrowserExtensions,
+  BrowserNetworkEnforcement,
   BrowserOpenOptions,
   BrowserPage,
   BrowserPageOptions,
@@ -103,8 +104,9 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   constructor(
     private readonly options: DefinitionRunTarget,
-    private readonly pageOptions: BrowserPageOptions,
+    private readonly pageOptions: BrowserPageOptions & { network?: "any" | "public" },
     private readonly extensions?: BrowserExtensions,
+    private readonly enforce: BrowserNetworkEnforcement = "connections",
   ) {}
 
   content(input: BrowserActionInput, options?: BrowserContentOptions) {
@@ -128,6 +130,10 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     const client = await this.options.client()
     const checksConnections = network === "public" && client.capabilities.publicNetwork.includes("connections")
     const checksRequests = network === "public" && !checksConnections && client.capabilities.publicNetwork.includes("requests")
+    if (network && this.enforce === "connections" && !checksConnections) {
+      const requestOption = checksRequests ? " If the browser has no route to your private network, accept checks of request URLs only with `network: { access: \"public\", enforce: \"requests\" }`." : ""
+      throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork", `The Definition sets \`network: "public"\`, which needs a check of each connection, but this driver checks request URLs at most. Use \`localBrowser()\` on a Node or Docker host.${requestOption}`)
+    }
     if (network && !checksConnections && !checksRequests) throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork")
     const driverNetwork = checksConnections ? network : network ? undefined : requestedNetwork
     const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...sessionOptions, ...(driverNetwork ? { network: driverNetwork } : {}), ...(require ? { require } : {}) }
@@ -196,10 +202,12 @@ export async function runDefinition<TInput, TResult>(
   input: TInput,
   options: DefinitionRunTarget,
 ): Promise<TResult> {
+  const { network } = definition
   const browser = new BrowserDefinitionBrowserImpl(
     options,
-    { network: definition.network, userAgent: definition.userAgent, viewport: definition.viewport },
+    { network: typeof network === "object" ? network.access : network, userAgent: definition.userAgent, viewport: definition.viewport },
     definition.extensions,
+    typeof network === "object" ? network.enforce : undefined,
   )
   let result: TResult
   try {

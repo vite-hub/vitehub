@@ -72,7 +72,7 @@ describe("Cloudflare Rate Limit bindings", () => {
     expect(() => assertCloudflareRateLimitPolicies(declarations)).not.toThrow()
   })
 
-  it("writes durable-object as the provider of a Rate Limit that the binding cannot count", async () => {
+  it("writes durable-object as the driver of a Rate Limit that the binding cannot count", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-do-window-"))
     roots.push(root)
     const source = { column: 1, file: join(root, "tutor.ts"), line: 1 }
@@ -82,7 +82,7 @@ describe("Cloudflare Rate Limit bindings", () => {
     ], "cloudflare-binding")
 
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
-    expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])
+    expect(manifest.rateLimits.map((entry: { name: string, driver: string }) => [entry.name, entry.driver])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])
   })
 
   it("writes exact global guarantees for the default Durable Object counter", async () => {
@@ -91,15 +91,14 @@ describe("Cloudflare Rate Limit bindings", () => {
 
     await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       rateLimits: [{
-        capabilities: {
-          enforcement: "strict",
-          rejectedAttempts: "counted",
-          scope: "global",
-        },
+        capabilities: expect.objectContaining({ cost: true }),
+        driver: "durable-object",
+        enforcement: "strict",
         name: "upload",
-        provider: "durable-object",
+        rejectedAttempts: "counted",
+        scope: "global",
       }],
-      schemaVersion: 3,
+      schemaVersion: 4,
     })
   })
 
@@ -109,16 +108,15 @@ describe("Cloudflare Rate Limit bindings", () => {
 
     await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       rateLimits: [{
-        capabilities: {
-          enforcement: "best-effort",
-          rejectedAttempts: "unknown",
-          scope: "location",
-          windows: [10_000, 60_000],
-        },
+        capabilities: expect.objectContaining({ cost: true }),
+        driver: "cloudflare-binding",
+        enforcement: "best-effort",
         name: "upload",
-        provider: "cloudflare-binding",
+        rejectedAttempts: "unknown",
+        scope: "location",
+        windows: [10_000, 60_000],
       }],
-      schemaVersion: 3,
+      schemaVersion: 4,
     })
   })
 })

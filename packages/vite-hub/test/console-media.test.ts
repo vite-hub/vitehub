@@ -56,6 +56,7 @@ function actions(): ConsoleDocumentActions {
     raw: unused,
     references,
     remove: unused,
+    rename: unused,
     resolve: unused,
     restore: unused,
     revisions: unused,
