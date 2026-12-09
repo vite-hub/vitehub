@@ -1,7 +1,10 @@
+import vitehub from "vite-hub/doctor";
+
 import changedLines from "./doctor.config.json" with { type: "json" };
 
 export default {
   ...changedLines,
+  extensions: [vitehub],
   extends: [
     "vite/strict",
     "typescript/strict",
@@ -11,6 +14,7 @@ export default {
     "h3/strict",
     "nuxt/strict",
     "design-system/recommended",
+    "vitehub/recommended",
   ],
   exclude: [
     "docs/**",
