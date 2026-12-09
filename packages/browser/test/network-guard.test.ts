@@ -244,7 +244,11 @@ describe("network: \"public\" per driver", () => {
     expect(opened).toEqual([{ idleTimeoutMs: undefined, require: ["fullChromium"] }])
   })
 
-  it.each([cdpRequestCheckBrowserCapabilities, cloudflareBrowserCapabilities])("fails a Definition that needs per-connection checks on a driver that checks requests only", async (capabilities) => {
+  it.each([
+    ["CDP without request checks", cdpBrowserCapabilities],
+    ["CDP with request checks", cdpRequestCheckBrowserCapabilities],
+    ["Cloudflare", cloudflareBrowserCapabilities],
+  ] as const)("fails a Definition that needs per-connection checks on %s", async (_name, capabilities) => {
     const { driver, opened } = fakeDriver(capabilities)
     const definition = defineBrowser({
       network: { access: "public", enforce: "connections" },
@@ -256,6 +260,13 @@ describe("network: \"public\" per driver", () => {
     const [runError, error] = await createBrowser({ driver }).run(definition)
     expect(runError).toBeUndefined()
     expect(error).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { operation: "publicNetwork", reason: expect.stringContaining("enforce: \"connections\"") } })
+    expect(error).toMatchObject({ data: { reason: expect.stringContaining("localBrowser()") } })
+    const requestAdvice = { data: { reason: expect.stringContaining("accept request checks") } }
+    if (capabilities.publicNetwork.includes("requests")) expect(error).toMatchObject(requestAdvice)
+    else {
+      expect(error).not.toMatchObject(requestAdvice)
+      expect(error).not.toMatchObject({ data: { reason: expect.stringContaining("BROWSER_CDP_PUBLIC_NETWORK=requests") } })
+    }
     expect(opened).toEqual([])
   })
 

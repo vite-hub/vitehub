@@ -117,10 +117,15 @@ const hostDriverModule = ownModule(import.meta.url, "internal/host-driver")
 
 type ObjectProperties = Extract<ReturnType<typeof unwrapExpression>, { type: "ObjectExpression" }>["properties"]
 
+function hasDirectKey(property: ObjectProperties[number], name: string) {
+  return property.type === "Property" && !property.computed
+    && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === name
+}
+
 function knownProperty(properties: ObjectProperties, name: string) {
   for (const property of properties.toReversed()) {
     if (property.type !== "Property" || property.computed) return
-    if ((property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === name) return unwrapExpression(property.value)
+    if (hasDirectKey(property, name)) return unwrapExpression(property.value)
   }
 }
 
@@ -144,7 +149,7 @@ async function checkDefinitionsForDriver(
     let hasExtensions = false
     walk(program, (node) => {
       const options = definitionOptions(node)
-      if (options) hasExtensions ||= knownProperty(options.properties, "extensions") !== undefined
+      if (options) hasExtensions ||= options.properties.some(property => hasDirectKey(property, "extensions"))
     })
     const exported = program.body.find(statement => statement.type === "ExportDefaultDeclaration")
     const options = exported && exported.declaration.type === "CallExpression" ? definitionOptions(exported.declaration) : undefined

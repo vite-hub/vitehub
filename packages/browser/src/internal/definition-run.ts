@@ -130,10 +130,11 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     const client = await this.options.client()
     const checksConnections = network === "public" && client.capabilities.publicNetwork.includes("connections")
     const checksRequests = network === "public" && !checksConnections && client.capabilities.publicNetwork.includes("requests")
-    if (network && !checksConnections && !checksRequests) throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork")
     if (network && this.enforce === "connections" && !checksConnections) {
-      throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork", "The Definition sets `network: { access: \"public\", enforce: \"connections\" }`, and this driver checks request URLs only. Use `localBrowser()` on a Node or Docker host, or accept request checks with `network: \"public\"`.")
+      const requestOption = checksRequests ? " Or accept request checks with `network: \"public\"`." : ""
+      throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork", `The Definition sets \`network: { access: "public", enforce: "connections" }\`, but this driver cannot check each connection. Use \`localBrowser()\` on a Node or Docker host.${requestOption}`)
     }
+    if (network && !checksConnections && !checksRequests) throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork")
     const driverNetwork = checksConnections ? network : network ? undefined : requestedNetwork
     const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...sessionOptions, ...(driverNetwork ? { network: driverNetwork } : {}), ...(require ? { require } : {}) }
     const [openError, providerSession] = await client.open(openOptions)

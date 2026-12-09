@@ -74,7 +74,7 @@ describe("hubBrowser", () => {
     await mkdir(join(root, "server", "browsers"), { recursive: true })
     await writeFile(
       join(root, "server", "browsers", "capture.ts"),
-      "const extensions = { paths: ['./extensions/consent'], required: false }; export default defineBrowser({ extensions, run: async () => undefined })\n",
+      "const extensions = { paths: ['./extensions/consent'], required: false }; const task = { run: async () => undefined }; export default defineBrowser({ extensions, ...task })\n",
     )
     await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ run: async () => ({ extensions: [] }) })\n")
     const warn = vi.fn()
