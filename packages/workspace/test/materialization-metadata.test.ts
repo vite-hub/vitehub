@@ -575,7 +575,7 @@ it("does not inspect unrelated root-mounted inline Sources when listing a direct
   expect(list.mock.calls.map(([path]) => path)).toEqual(["portal"])
 
   expect((await view.list(".agents/skills/coding", { recursive: true })).map(({ path }) => path)).toEqual([skillPath])
-  expect(list.mock.calls.map(([path]) => path)).toEqual(["portal", ".agents/skills/coding", ".agents/skills/coding"])
+  expect(list.mock.calls.map(([path]) => path)).toEqual(["portal", ".agents/skills/coding"])
 })
 
 it.each([false, true])("reconciles moved inline Source paths and preserves user edits=%s", async (edited) => {

@@ -221,11 +221,12 @@ it("checks only the Source files below a listed folder", { timeout: 30_000 }, as
   const view = createWorkspaceSourceView({ name: "docs", sources: { repo: custom({ files: sourceFiles(40), materialize: "startup", mount: "repo" }) } }, store)
   await view.materializeSources()
   await view.list("repo/dir1")
-  const readFile = vi.spyOn(store, "readFile")
+  const getMeta = vi.spyOn(store, "getMeta")
 
   await expect(view.list("repo/dir1")).resolves.toHaveLength(10)
 
-  expect(new Set(readFile.mock.calls.map(([path]) => path.split("/")[1]))).toEqual(new Set(["dir1"]))
+  const owners = getMeta.mock.calls.map(([key]) => key).filter(key => key.startsWith("workspace-file-owner:"))
+  expect(new Set(owners.map(key => decodeURIComponent(key.slice("workspace-file-owner:".length)).split("/")[1]))).toEqual(new Set(["dir1"]))
 })
 
 it.each([
