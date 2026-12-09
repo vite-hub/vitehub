@@ -218,6 +218,20 @@ describe("vitehub rate-limit", () => {
     expect(JSON.parse(json.stdout.output())).toEqual(JSON.parse(JSON.stringify(known)))
   })
 
+  it("prints the latest supported reset date as text and JSON", async () => {
+    const resetAt = new Date(8_640_000_000_000_000)
+    const counter = { ...known, counters: [{ ...known.counters[0], resetAt }] }
+    const fetch = devServer(counter)
+    const text = context()
+    const json = context()
+    const iso = "+275760-09-13T00:00:00.000Z"
+
+    await expect(runRateLimitCli(["peek", "login", "192.0.2.1"], text.context, { fetch })).resolves.toBe(0)
+    expect(text.stdout.output()).toContain(iso)
+    await expect(runRateLimitCli(["peek", "login", "192.0.2.1", "--json"], json.context, { fetch })).resolves.toBe(0)
+    expect(JSON.parse(json.stdout.output())).toMatchObject({ counters: [{ resetAt: iso }] })
+  })
+
   it("prints an unused counter and a reset", async () => {
     const unused = context()
     await expect(runRateLimitCli(["peek", "login", "192.0.2.1"], unused.context, {

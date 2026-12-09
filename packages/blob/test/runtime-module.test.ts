@@ -481,7 +481,7 @@ describe("Blob Nitro runtime module", () => {
     const [streamError, stream] = await reader.stream("q1.txt", { range: { offset: 1, length: 3 } })
     expect(streamError).toBeUndefined()
     expect(await new Response(stream?.body).text()).toBe("eve")
-    expect(await reader.url("q1.txt")).toEqual([undefined, null])
+    expect(await reader.url("q1.txt")).toEqual([undefined, "/reports/q1.txt"])
     expect(await storage.url("q1.txt")).toEqual([undefined, null])
     expect((await reader.head("q1.txt"))[1]).toMatchObject({ pathname: "q1.txt", size: 7, url: "/reports/q1.txt" })
     expect((await reader.list())[1]?.items.map(item => item.pathname)).toEqual(["archive/q1.txt", "q1.txt"])

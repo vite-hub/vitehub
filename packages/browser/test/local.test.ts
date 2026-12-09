@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
+import { ok } from "./result.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 
 import { createBrowser } from "../src/client.ts"
@@ -31,11 +32,11 @@ describe("localBrowser", () => {
     await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
   })
 
-  it("rejects idleTimeoutMs, which a local Chromium cannot honor", async () => {
+  it("rejects idleTimeout, which a local Chromium cannot honor", async () => {
     const provider = localBrowser({ executablePath: "/vitehub/does-not-exist/chromium" })
 
-    await expect(provider.open({ idleTimeoutMs: 120_000 })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-    await expect(provider.open({ idleTimeoutMs: 120_000 })).rejects.toThrow("configure an idle timeout for a local Chromium")
+    await expect(provider.open({ idleTimeout: "2m" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await expect(provider.open({ idleTimeout: "2m" })).rejects.toThrow("configure an idle timeout for a local Chromium")
   })
 
   it("applies startupTimeout while the Chromium endpoint is unresponsive", async () => {
@@ -109,7 +110,7 @@ describe("localBrowser", () => {
       message: expect.stringContaining("manifest.json"),
     })
     await expect(localBrowser({ executablePath: headlessShell }).open({ extensions: { paths: [markerExtension] } })).rejects.toMatchObject({
-      code: "BROWSER_EXTENSIONS_UNSUPPORTED",
+      code: "BROWSER_OPERATION_UNSUPPORTED",
       message: expect.stringContaining("headless shell"),
     })
   })
@@ -121,7 +122,7 @@ describe("localBrowser", () => {
     await mkdir(folder)
     await writeFile(join(folder, "manifest.json"), "{}")
 
-    await expect(localBrowser().open({ extensions: { paths: [folder] } })).rejects.toMatchObject({
+    await expect(Promise.resolve(localBrowser().open({ extensions: { paths: [folder] } }))).rejects.toMatchObject({
       code: "BROWSER_EXTENSIONS_INVALID",
       message: expect.stringContaining("comma"),
     })
@@ -210,9 +211,9 @@ describe("findChromiumExecutable", () => {
 
 describe.skipIf(!findChromiumExecutable())("localBrowser with the Chromium of this machine", () => {
   it("finds Chromium, opens a page, and reads its title and HTML", async () => {
-    const session = await createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: busyRunnerStartupTimeout }) }).open()
+    const session = await ok(createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: busyRunnerStartupTimeout }) }).open())
     try {
-      const control = await session.attach(cdp())
+      const control = await ok(session.attach(cdp()))
       try {
         const { page } = await attachCDPPage(control.client)
         await page.goto("data:text/html,<!doctype html><title>Local title</title><p>hi</p>")

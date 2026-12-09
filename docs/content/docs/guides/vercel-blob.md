@@ -76,7 +76,7 @@ export default defineConfig({
 :::
 ::
 
-`access` must match your store. See [Vercel Blob options](/docs/blob/configure#vercel-blob) for `allowOverwrite`, `downloadTimeoutMs`, and `token`.
+`access` must match your store. See [Vercel Blob options](/docs/blob/configure#vercel-blob) for `allowOverwrite`, `downloadTimeout`, and `token`.
 
 ### Create the store and connect it
 

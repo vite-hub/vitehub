@@ -151,9 +151,16 @@ const windowSchema = v.custom<Duration>((value) => {
 const finiteNumber = v.pipe(v.number(), v.finite())
 const targetFields = { key: v.string(), name: v.string(), driver: v.picklist(["memory", "kv", "cloudflare-binding", "durable-object"]) }
 const scopeSchema = v.picklist(["global", "location", "process"])
-const counterSchema = v.object({
+const counterFields = {
   limit: finiteNumber, remaining: finiteNumber, resetAt: v.optional(v.pipe(v.string(), v.isoTimestamp(), v.transform(value => new Date(value)))),
   used: finiteNumber, window: windowSchema, windowMs: finiteNumber,
+}
+const counterSchema = v.object({
+  ...counterFields,
+  resetAt: v.optional(v.union([
+    counterFields.resetAt.wrapped,
+    v.pipe(v.string(), v.check(value => new Date(value).toJSON() === value), v.transform(value => new Date(value))),
+  ])),
 })
 const unavailableSchema = v.object({ ...targetFields, reason: v.string(), status: v.literal("unavailable") })
 const unsupportedSchema = v.object({ ...targetFields, reason: v.string(), status: v.literal("unsupported") })

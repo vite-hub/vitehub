@@ -6,10 +6,10 @@ import { queueCapabilities } from "../src/internal/capabilities.ts"
 
 import { defineQueue } from "../src/definition.ts"
 import { normalizeQueueEnqueueInput } from "../src/enqueue.ts"
-import { createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
-import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine } from "../src/providers/local.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueueEngine } from "../src/providers/postgres.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
+import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine } from "../src/drivers/local.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueueEngine } from "../src/drivers/postgres.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { namedQueueHandle } from "../src/runtime/client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeIdempotency, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import type { CloudflareQueueBinding, QueueDefinition, QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
@@ -64,13 +64,13 @@ it("sends valid Vercel batch items despite bad item timing or region, and reject
   setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send: vi.fn(), sendBatch, handleCallback: vi.fn() } }))
   setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
   const queue = namedQueueHandle("audit")
-  const items = [{ payload: "ok", idempotencyKey: "stable" }, { payload: "retention", retention: 50 as never }, { payload: "region", region: "iad1" } as never]
-  for (const [options, code] of [[{ idempotencyKey: "batch" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ region: "iad1" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ retention: 50 }, "RUNTIME_DURATION_INVALID"]] as const) {
+  const items = [{ payload: "ok", idempotencyKey: "stable" }, { payload: "retention", retention: 50 as never }, { payload: "region", region: "iad1" } as never, { payload: "dedupe", dedupeFor: "1h" } as never]
+  for (const [options, code] of [[{ idempotencyKey: "batch" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ region: "iad1" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ dedupeFor: "1h" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ retention: 50 }, "RUNTIME_DURATION_INVALID"]] as const) {
     expect(await queue.sendBatch(items, options as never)).toMatchObject([{ code }, undefined])
   }
   expect(sendBatch).not.toHaveBeenCalled()
   expect(await queue.sendBatch(items, { retention: "1h" })).toMatchObject([undefined, {
-    errors: [{ code: "RUNTIME_DURATION_INVALID", index: 1 }, { code: "QUEUE_OPERATION_UNSUPPORTED", index: 2 }],
+    errors: [{ code: "RUNTIME_DURATION_INVALID", index: 1 }, { code: "QUEUE_OPERATION_UNSUPPORTED", index: 2 }, { code: "QUEUE_OPERATION_UNSUPPORTED", index: 3 }],
     sent: [{ index: 0, messageId: "provider-id" }],
   }])
   expect(sendBatch).toHaveBeenCalledExactlyOnceWith("audit", [{ payload: "ok", idempotencyKey: "stable", retentionSeconds: 3600 }])
@@ -90,8 +90,16 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
     const item = { payload: {}, [key]: 60 }
     const options = { delay: "1m" as const, [key]: 60 }
     for (const result of [await client.sendBatch([{ payload: {} }, item]), await client.sendBatch([{ payload: {} }], options)]) {
-      expect(result).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION", fix: expect.stringContaining("Rename `delaySeconds` to `delay`"), why: expect.stringContaining(key) }, undefined])
+      expect(result).toMatchObject([{
+        code: "QUEUE_OPERATION_UNSUPPORTED",
+        data: { operation: key, reason: expect.stringContaining(key) },
+        fix: expect.stringContaining(key === "delaySeconds" ? '{ delay: "60s" }' : '{ retention: "1h" }'),
+      }, undefined])
     }
+  }
+  const window = { dedupeFor: "1h" }
+  for (const result of [await client.sendBatch([{ payload: {}, ...window } as never]), await client.sendBatch([{ payload: {} }], window as never)]) {
+    expect(result).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", why: expect.stringContaining("`dedupeFor`") }, undefined])
   }
   const item = { body: {}, transaction }
   const options = { delay: "1m", transaction }
@@ -156,8 +164,8 @@ it.each(["cloudflare", "vercel"] as const)("rejects a caller message id through 
   const [error, result] = await client.send("event", { id: "own-id" } as QueueEnqueueOptions)
   expect(result).toBeUndefined()
   expect(error).toMatchObject({
-    code: "QUEUE_UNSUPPORTED_OPTION",
-    fix: "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it.",
+    code: "QUEUE_OPERATION_UNSUPPORTED",
+    why: expect.stringContaining("ViteHub generates the message ID"),
   })
   expect(send).not.toHaveBeenCalled()
 })

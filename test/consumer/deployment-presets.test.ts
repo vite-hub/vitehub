@@ -219,7 +219,7 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
           kv: false,
           queue: true,
           rateLimit: true,
-          sandboxTask: true,
+          sandbox: { tasks: true },
           workflow: false,
           workspace: false,
         }),

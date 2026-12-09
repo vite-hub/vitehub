@@ -1,4 +1,4 @@
-import { authRenames } from "./auth.ts"
+import { authRenames, requireCallerRewrite } from "./auth.ts"
 import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { channelsRenames } from "./channels.ts"
@@ -14,6 +14,7 @@ import { sandboxRenames } from "./sandbox.ts"
 import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { scheduleRenames } from "./schedule.ts"
 import { shellRenames } from "./shell.ts"
+import { sourceRenames } from "./source.ts"
 import { workflowRenames } from "./workflow.ts"
 import { workspaceRenames } from "./workspace.ts"
 
@@ -35,6 +36,8 @@ export type {
   TupleResult,
 } from "./types.ts"
 
+export { requireCallerRewrite }
+
 export const renames: readonly RenameRow[] = [
   ...authRenames,
   ...blobRenames,
@@ -52,6 +55,7 @@ export const renames: readonly RenameRow[] = [
   ...sandboxTaskRenames,
   ...scheduleRenames,
   ...shellRenames,
+  ...sourceRenames,
   ...workflowRenames,
   ...workspaceRenames,
 ]

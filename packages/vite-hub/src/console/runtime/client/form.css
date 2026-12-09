@@ -182,6 +182,10 @@
     @apply pointer-events-auto text-dimmed;
   }
 
+  [data-console="select-value"][data-chips]:not([data-placeholder]) {
+    @apply flex flex-wrap gap-1 whitespace-normal;
+  }
+
   [data-console="select-trailing"] {
     @apply absolute inset-y-0 end-0 flex items-center pe-2.5;
   }
@@ -229,6 +233,10 @@
 
   [data-console="select-item-label"] {
     @apply truncate;
+  }
+
+  .console-schema-enum-options [data-console="select-item-label"] {
+    @apply whitespace-normal wrap-anywhere;
   }
 
   [data-console="select-item-description"] {
@@ -407,6 +415,27 @@
     @apply ms-2 w-full;
   }
 
+  [data-console="radio-segmented"],
+  [data-console="radio-segmented"] [data-slot="segmented-control"] {
+    @apply min-w-0 max-w-full;
+  }
+
+  [data-console="radio-segmented"] [data-slot="segmented-control-item"] {
+    @apply h-auto min-h-6.5 min-w-0 flex-auto px-2.5 text-[13px] whitespace-normal pointer-coarse:text-base;
+  }
+
+  [data-console="radio-segmented"] [data-slot="segmented-control-item"] > span {
+    @apply min-w-0 wrap-anywhere;
+  }
+
+  [data-console="radio-segmented"][data-invalid] [data-slot="segmented-control"] {
+    @apply border-error;
+  }
+
+  [data-console="radio-segmented"] [data-slot="segmented-control-indicator"]:not([data-visible]) {
+    @apply invisible;
+  }
+
   /* Date and time inputs of the schema form */
   [data-console="date-input"] {
     @apply relative inline-flex items-center gap-0.5 rounded-md bg-transparent px-2.5 py-1.5 text-base/5 text-highlighted transition-colors select-none hover:bg-elevated has-focus:bg-elevated disabled:bg-transparent md:text-sm dark:disabled:bg-transparent;
@@ -465,7 +494,7 @@
     @apply ring ring-error ring-inset;
   }
 
-  [data-console="tags-item"] {
+  :is([data-console="tags-item"], [data-console="select-chip"]) {
     @apply inline-flex items-center gap-0.5 rounded-sm bg-elevated px-1.5 py-0.5 text-[10px]/3 font-medium wrap-anywhere text-default ring ring-accented ring-inset data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:bg-accented;
   }
 
@@ -479,6 +508,35 @@
 
   [data-console="tags-control"] {
     @apply flex-1 border-0 bg-transparent placeholder:text-dimmed disabled:cursor-not-allowed disabled:opacity-75;
+  }
+
+  /* Color swatch of the schema form: the native color input, drawn as a small filled square. */
+  [data-console="color-swatch"] {
+    @apply size-5 shrink-0 cursor-pointer appearance-none rounded-sm border-0 bg-transparent p-0 outline outline-(--border) -outline-offset-1 disabled:cursor-not-allowed disabled:opacity-75;
+  }
+
+  [data-console="color-swatch"]::-webkit-color-swatch-wrapper {
+    @apply p-0;
+  }
+
+  [data-console="color-swatch"]::-webkit-color-swatch {
+    @apply rounded-sm border-0;
+  }
+
+  [data-console="color-swatch"]::-moz-color-swatch {
+    @apply rounded-sm border-0;
+  }
+
+  [data-console="color-swatch"][data-empty] {
+    @apply outline-dashed;
+  }
+
+  [data-console="color-swatch"][data-empty]::-webkit-color-swatch {
+    @apply opacity-0;
+  }
+
+  [data-console="color-swatch"][data-empty]::-moz-color-swatch {
+    @apply opacity-0;
   }
 
   /* Calendar of the schema form */

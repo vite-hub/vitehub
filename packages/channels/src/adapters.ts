@@ -5,6 +5,15 @@ import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 export { bluesky } from "./bluesky.ts"
+export { discord, slack, teams, telegram } from "./adapters/chat-channels.ts"
+export { forgejo, github, gitlab } from "./adapters/forge.ts"
+export type { ForgeAdapterContext, ForgeAdapterDefinitionOf, ForgeAdapterDefinitions, ForgeAdapterValue, ForgeChannelAdapter, ForgeChannelKind, ForgeChannelOptions, ForgejoAdapterExtensionOptions, ForgejoChannelOptions, GitHubAdapterExtensionOptions, GitHubChannelOptions, GitLabAdapterExtensionOptions } from "./adapters/forge.ts"
+export { gmail } from "./adapters/gmail.ts"
+export type { GmailAdapterExtensionOptions, GmailChannelAdapter, GmailChannelOptions } from "./adapters/gmail.ts"
+export { createGmailOAuthClient, gmailEnvNames, gmailLabelPalette } from "./adapters/gmail-client.ts"
+export type { GmailClient, GmailConnectionFetch, GmailLabelColor, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailOAuthCredentials, GmailRequest, GmailSettings } from "./adapters/gmail-client.ts"
+export type { ChatAdapterContext, ChatAdapterDefinitionOf, ChatAdapterDefinitions, ChatAdapterExtensionOptions, ChatAdapterInput, ChatAdapterValue, DiscordChannelOptions, SlackChannelOptions, TeamsAdapterOptions, TeamsChannelOptions, TelegramChannelOptions } from "./adapters/chat-channels.ts"
+export type { ChatChannelAdapter, ChatConnector, ChatConnectorAdapter, ChatMention, ChatMessage, ChatMessageOptions, ChatPlatformAdapter, ChatSendOptions, ChatSendReceipt, DiscordAdapterOptions, DiscordConnectorOptions, SlackConnectorOptions, TeamsAdaptiveCardMessage, TeamsChatMessage, TeamsConnectorAdapterOptions, TeamsConnectorOptions, TelegramConnectorAdapterOptions, TelegramConnectorOptions } from "./adapters/chat.ts"
 export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, BlueskyInbound, BlueskyLinkCard, BlueskyMention, BlueskyMessage, BlueskyPost, BlueskyReplyRefs, BlueskySelfLabel } from "./bluesky.ts"
 
 /**
@@ -48,7 +57,7 @@ export interface StripeAdapterOptions {
   secret?: ChannelWebhookSecret
   /** Another route next to `/_vitehub/channels/<name>`. A string literal. */
   path?: string
-  /** The old webhook State and queue scope to keep when this Channel moves. */
+  /** The old webhook State and queue scope to keep when this Channel moves. Needs `@vite-hub/agent`. */
   stateScope?: WebhookAdapterOptions<StripeEvent>["stateScope"]
   /** Maximum age of the signed timestamp, such as `"10m"`. Defaults to `"5m"`. */
   tolerance?: Duration

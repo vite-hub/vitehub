@@ -1,6 +1,7 @@
 import { diffArrays } from "diff"
 
 import { parseDocumentFile, renderDocumentFile } from "./documents.ts"
+import { editMarkdownFile, sameValue } from "./frontmatter.ts"
 
 import type { ContentFormat } from "./documents.ts"
 
@@ -117,27 +118,16 @@ function mergeBody(base: string, ours: string, theirs: string): string | undefin
   return merged + baseTokens.slice(at).join("")
 }
 
-function same(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true
-  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false
-  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((value, index) => same(value, right[index]))
-  if (Array.isArray(right)) return false
-  const l = left as Record<string, unknown>
-  const r = right as Record<string, unknown>
-  const keys = Object.keys(l)
-  return keys.length === Object.keys(r).length && keys.every(key => Object.hasOwn(r, key) && same(l[key], r[key]))
-}
-
 function mergeFields(base: Record<string, unknown>, ours: Record<string, unknown>, theirs: Record<string, unknown>): { fields: Record<string, unknown>, conflicts: string[] } {
   const fields: Record<string, unknown> = Object.create(null)
   const conflicts: string[] = []
   for (const key of new Set([...Object.keys(ours), ...Object.keys(theirs), ...Object.keys(base)])) {
     const [b, o, t] = [base, ours, theirs].map(fields => Object.hasOwn(fields, key) ? fields[key] : undefined)
-    if (!same(o, t) && !same(t, b) && !same(o, b)) {
+    if (!sameValue(o, t) && !sameValue(t, b) && !sameValue(o, b)) {
       conflicts.push(key)
       continue
     }
-    const value = same(o, b) ? t : o
+    const value = sameValue(o, b) ? t : o
     if (value !== undefined) fields[key] = value
   }
   return { fields, conflicts }
@@ -165,11 +155,11 @@ export function mergeContentDocument(base: string, ours: string, theirs: string,
   const conflicts: ContentMergeConflict[] = fields.conflicts.map(field => ({ field }))
   if (body === undefined) conflicts.push({ body: true })
   if (conflicts.length) return { conflicts }
-  if (format !== "markdown") return { text: same(fields.fields, o.frontmatter) ? ours : same(fields.fields, t.frontmatter) ? theirs : renderDocumentFile(fields.fields, "", format) }
-  const head = same(fields.fields, o.frontmatter)
+  if (format !== "markdown") return { text: sameValue(fields.fields, o.frontmatter) ? ours : sameValue(fields.fields, t.frontmatter) ? theirs : renderDocumentFile(fields.fields, "", format) }
+  const head = sameValue(fields.fields, o.frontmatter)
     ? frontmatterBlock(ours, o.body)
-    : same(fields.fields, t.frontmatter) ? frontmatterBlock(theirs, t.body) : undefined
-  if (head === undefined) return { text: renderDocumentFile(fields.fields, body!, format) }
+    : sameValue(fields.fields, t.frontmatter) ? frontmatterBlock(theirs, t.body) : undefined
+  if (head === undefined) return { text: editMarkdownFile(ours, fields.fields, body!) }
   const separator = head && body && !head.endsWith("\n") ? (head.includes("\r\n") ? "\r\n" : "\n") : ""
   return { text: head + separator + body! }
 }

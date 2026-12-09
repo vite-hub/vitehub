@@ -1,39 +1,44 @@
 import { AtpAgent, BlobRef, RichText } from "@atproto/api"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { bluesky as blueskyProvider } from "../../connections/src/bluesky.ts"
 import { defineConnection } from "../../connections/src/definition.ts"
 import { createDatabaseConnectionStore } from "../../connections/src/store.ts"
-import { getConnectionsRuntime, setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { getConnectionsRuntime, setConnectionsRuntimeConfig } from "../../connections/src/runtime/state.ts"
 import { bluesky } from "../src/adapters.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
 
 import { CREATED_AT, DID, HANDLE, OWNER, PASSWORD, STRANGER, fakePds, postCid } from "./conformance/fake-pds.ts"
 
-import type { ChannelHandler } from "../src/index.ts"
+import type { ChannelHandler, ChannelStore } from "../src/index.ts"
 
 let pds: ReturnType<typeof fakePds>
 
+function useConnections(): void {
+  const store = createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: createClient({ url: ":memory:" }) }), encryptionKeys: [new Uint8Array(32).fill(3)] })
+  setConnectionsRuntimeConfig({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
+}
+
 beforeEach(async () => {
   pds = fakePds()
-  const store = createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: createClient({ url: ":memory:" }) }), encryptionKeys: [new Uint8Array(32).fill(3)] })
-  setConnectionsRuntime({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
+  useConnections()
   await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
   pds.hits.length = 0
 })
 
 afterEach(() => {
-  setConnectionsRuntime(undefined)
+  setConnectionsRuntimeConfig(undefined)
+  vi.restoreAllMocks()
 })
 
 function created(): Array<{ collection: string, record: unknown, repo: string }> {
   return pds.hits.filter(hit => hit.path === "com.atproto.repo.createRecord").map(hit => JSON.parse(hit.body.toString()))
 }
 
-function channel(options: { replyTo?: { dids: string[] } } = {}, on: Record<string, ChannelHandler> = {}) {
-  return createChannel("bluesky", defineChannel({ adapter: bluesky({ connection: "bluesky", ...options }), on }))
+function channel(options: { maxReplay?: "30m", replyTo?: { dids: string[] } } = {}, on: Record<string, ChannelHandler> = {}, store?: ChannelStore) {
+  return createChannel("bluesky", defineChannel({ adapter: bluesky({ connection: "bluesky", ...options }), on }), store ? { store } : undefined)
 }
 
 const png = (size: number, fill = 7) => new Blob([new Uint8Array(size).fill(fill)], { type: "image/png" })
@@ -207,6 +212,26 @@ describe("receive()", () => {
     expect(seen[0]?.data.reply).toEqual({ root, parent: { uri: uri, cid: postCid } })
   })
 
+  it("reads links from the post text that have no link facet, once each", async () => {
+    const { jetstream } = mentionFixtures()
+    const text = "@alice.test look at https://vitehub.dev, then (https://example.com/a?b=1). Also https://vitehub.dev"
+    const record = { ...mentionRecord, text, facets: mentionRecord.facets.slice(0, 1) }
+    const seen: Array<{ data: { links: string[] } }> = []
+    await channel({}, { mention: event => void seen.push(event as never) }).receive({ ...jetstream, commit: { ...jetstream.commit, record } })
+
+    expect(seen[0]?.data.links).toEqual(["https://vitehub.dev", "https://example.com/a?b=1"])
+  })
+
+  it("keeps the facet URI of a shortened link and adds plain links after it", async () => {
+    const { notification } = mentionFixtures()
+    const text = "@alice.test vitehub.dev/report... and https://example.com"
+    const record = { ...mentionRecord, text, facets: [mentionRecord.facets[0], { index: { byteStart: 12, byteEnd: 33 }, features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://vitehub.dev/report?a=1" }] }] }
+    const seen: Array<{ data: { links: string[] } }> = []
+    await channel({}, { mention: event => void seen.push(event as never) }).receive({ ...notification, record } as never)
+
+    expect(seen[0]?.data.links).toEqual(["https://vitehub.dev/report?a=1", "https://example.com"])
+  })
+
   it("runs the handler once for the same post URI from either source", async () => {
     const { jetstream, notification, uri } = mentionFixtures()
     const seen: string[] = []
@@ -243,17 +268,116 @@ describe("receive()", () => {
     ]
     for (const raw of skipped) expect(await mentions.receive(raw as never)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
   })
+
+  it("skips firehose posts without a mention facet before it reads the Connection", async () => {
+    const { jetstream } = mentionFixtures()
+    const inspect = vi.spyOn(getConnectionsRuntime(), "inspect")
+    const mentions = channel({}, { mention: () => {} })
+    const record = { ...mentionRecord, facets: mentionRecord.facets.slice(1) }
+    const plain = [
+      { ...jetstream, commit: { ...jetstream.commit, record } },
+      { ...jetstream, commit: { ...jetstream.commit, record: { ...mentionRecord, facets: undefined } } },
+    ]
+    for (const raw of plain) expect(await mentions.receive(raw as never)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
+    expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it("ignores firehose mentions while the Connection has no account, and warns once with the fix", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      useConnections()
+      const mentions = channel({}, { mention: () => {} })
+      for (let index = 0; index < 3; index++) {
+        expect(await mentions.receive(mentionFixtures().jetstream)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
+      }
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain("vitehub connections set-key bluesky")
+
+      await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+      vi.advanceTimersByTime(60_000)
+      expect((await mentions.receive(mentionFixtures().jetstream))[1]).toMatchObject({ name: "mention", status: "handled" })
+      expect(warn).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe("pull()", () => {
   const item = (rkey: string, indexedAt: string, reason = "mention") => ({ ...mentionFixtures().notification, uri: `at://${OWNER}/app.bsky.feed.post/${rkey}`, reason, indexedAt })
+  const listed = () => pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-06T10:10:00.000Z") })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("starts at now on the first pull and keeps the cursor for the next one", async () => {
+    pds.state.notifications = [item("3kold", "2026-12-06T09:30:00.000Z"), item("3kolder", "2026-12-05T10:00:00.000Z")]
+    const seen: string[] = []
+    const mentions = channel({}, { mention: event => void seen.push(event.id.split("/").at(-1) ?? "") })
+
+    const [error, first] = await mentions.pull()
+    expect(error).toBeUndefined()
+    expect(first).toEqual({ channel: "bluesky", cursor: expect.any(String), results: [] })
+    expect(listed()).toHaveLength(0)
+
+    vi.setSystemTime(new Date("2026-12-06T10:12:00.000Z"))
+    pds.state.notifications.unshift(item("3knew", "2026-12-06T10:11:00.000Z"))
+    const [secondError, second] = await mentions.pull()
+    expect(secondError).toBeUndefined()
+    expect(seen).toEqual(["3knew"])
+    expect(second?.cursor).not.toBe(first?.cursor)
+
+    const [, third] = await mentions.pull()
+    expect(third?.results.map(result => result.status)).toEqual(["duplicate"])
+  })
+
+  it("keeps the startup floor across restarts without missing late mentions after startup", async () => {
+    const values = new Map<string, string>()
+    const store: ChannelStore = {
+      withIdempotency: async (_key, fn) => [undefined, await fn()],
+      cursors: { get: async key => values.get(key), set: async (key, value) => void values.set(key, value) },
+    }
+    const seen: string[] = []
+    const restart = () => channel({}, { mention: event => void seen.push(event.id.split("/").at(-1) ?? "") }, store)
+    pds.state.notifications = [item("3kbefore", "2026-12-06T10:09:00.000Z")]
+    expect((await restart().pull())[0]).toBeUndefined()
+    expect(listed()).toHaveLength(0)
+
+    vi.setSystemTime(new Date("2026-12-06T10:12:00.000Z"))
+    pds.state.notifications.unshift(item("3knew", "2026-12-06T10:11:00.000Z"))
+    expect((await restart().pull())[0]).toBeUndefined()
+    expect(seen).toEqual(["3knew"])
+
+    vi.setSystemTime(new Date("2026-12-06T10:13:00.000Z"))
+    pds.state.notifications.splice(1, 0, item("3klate", "2026-12-06T10:10:30.000Z"))
+    seen.length = 0
+    expect((await restart().pull())[0]).toBeUndefined()
+    expect(seen).toEqual(["3klate", "3knew"])
+  })
+
+  it("reads at most maxReplay back after a long stop", async () => {
+    pds.state.notifications = [item("3kwin", "2026-12-06T09:40:00.000Z"), item("3kfar", "2026-12-06T08:50:00.000Z")]
+    const seen: string[] = []
+    const mentions = channel({ maxReplay: "30m" }, { mention: event => void seen.push(event.id.split("/").at(-1) ?? "") })
+
+    const [error] = await mentions.pull({ cursor: "2026-12-06T08:00:00.000Z" })
+    expect(error).toBeUndefined()
+    expect(seen).toEqual(["3kwin"])
+  })
 
   it("reads late and equal-time mentions oldest first and deduplicates what it saw", async () => {
     pds.state.notifications = [item("3kc", "2026-12-06T10:03:00.000Z"), item("3kl", "2026-12-06T10:02:30.000Z", "like"), item("3kb", "2026-12-06T10:02:00.000Z"), item("3ka", "2026-12-06T10:01:00.000Z")]
     const seen: string[] = []
     const mentions = channel({}, { mention: event => void seen.push(event.id) })
 
-    const [error, first] = await mentions.pull()
+    const [error, first] = await mentions.pull({ cursor: "2026-12-06T10:00:30.000Z" })
     expect(error).toBeUndefined()
     expect(first?.results.map(result => result.status)).toEqual(["handled", "handled", "handled"])
     expect(first?.cursor).toBe("2026-12-06T10:03:00.000Z")
@@ -300,7 +424,7 @@ describe("pull()", () => {
 
   it("returns CHANNEL_PULL_FAILED when the PDS fails", async () => {
     pds.state.offline = true
-    const [error] = await channel().pull()
+    const [error] = await channel().pull({ cursor: "2026-12-06T10:05:00.000Z" })
     expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED" })
   })
 

@@ -10,6 +10,7 @@ import * as v from "valibot"
 
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { askOnTerminal, requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
+import { readConsoleSigningKey, signConsoleRequest } from "@vite-hub/internal/console-signature"
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
@@ -38,6 +39,7 @@ export interface ConnectionsCliOptions {
 
 interface ParsedArgs {
   credentials: Headers
+  signingKey: ReturnType<typeof readConsoleSigningKey>
   flags: Map<string, string | true>
   json: boolean
   positionals: string[]
@@ -79,6 +81,7 @@ function parse(args: string[], context: CliContext): ParsedArgs {
   if (cookie) credentials.set("cookie", cookie)
   return {
     credentials,
+    signingKey: cookie ? undefined : readConsoleSigningKey(env),
     flags,
     json: flags.has("--json"),
     positionals,
@@ -156,10 +159,10 @@ const activityResponse = v.looseObject({ activity: v.array(v.looseObject({
   operation: v.optional(v.string()), outcome: v.string(), timestamp: v.string(),
 })) })
 
-const managementRouteFix = "If the management route is not mounted, configure `connections: { management: { actor } }` in the production build. See https://vitehub.dev/docs/connections/server-api#management-routes."
+const managementRouteFix = "If the management route is not mounted, set `connections: { management: true }` in the production build. See https://vitehub.dev/docs/connections/server-api#management-routes."
 
 function statusFix(status: number, code: string | undefined): string | undefined {
-  if (status === 401 || status === 403) return "Pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts."
+  if (status === 401 || status === 403) return "Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to the private key of a VITEHUB_CONSOLE_KEY_<NAME> of the app, or pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts."
   if (status === 404 && !code) return managementRouteFix
   return undefined
 }
@@ -171,10 +174,12 @@ async function request<T>(parsed: ParsedArgs, options: ConnectionsCliOptions, bo
   let response: Response
   let text: string
   try {
+    const payload = JSON.stringify(body)
     const init: RequestInit = {
-      body: JSON.stringify(body),
+      body: payload,
       headers: {
         ...Object.fromEntries(parsed.credentials),
+        ...(parsed.signingKey ? await signConsoleRequest({ body: payload, caller: { via: "cli" }, key: parsed.signingKey, method: "POST", url: endpoint }) : {}),
         "content-type": "application/json",
         origin: base.origin,
       },
@@ -202,9 +207,8 @@ async function request<T>(parsed: ParsedArgs, options: ConnectionsCliOptions, bo
     const parsedError = v.safeParse(v.object({ error: errorBody }), value)
     const topLevel = v.safeParse(errorBody, value)
     const error = parsedError.success ? parsedError.output.error : topLevel.success ? topLevel.output : undefined
-    const fix = response.status === 404 && error?.code === "CONSOLE_NOT_FOUND"
-      ? managementRouteFix
-      : error?.fix ?? statusFix(response.status, error?.code)
+    if (response.status === 404 && error?.code === "CONSOLE_NOT_FOUND") throw connectionsErrorDiagnostics.CONNECTIONS_CLI_MANAGEMENT_OFF({ origin: endpoint.origin })
+    const fix = error?.fix ?? statusFix(response.status, error?.code)
     throw connectionsErrorDiagnostics.CONNECTIONS_CLI_REQUEST_FAILED({ problem: `${error?.message ?? `Request failed with ${response.status}.`}${error?.code ? ` (${error.code})` : ""}${fix ? `\n${fix}` : ""}` })
   }
   const result = v.safeParse(schema, value)
@@ -527,6 +531,7 @@ function usage(): string {
     "Options:",
     "  --url <url>   App URL, including its base path. Defaults to VITEHUB_CONNECTIONS_URL, then the running dev server of this project.",
     "  --cookie <value>  App session cookie (or VITEHUB_CONNECTIONS_COOKIE) that the app's Connections actor accepts.",
+    "  Without --cookie, VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> signs the request. The app accepts the matching VITEHUB_CONSOLE_KEY_<NAME>.",
     "  --port <port> Loopback callback port for connect. The OAuth client must allow http://127.0.0.1:<port>/callback.",
     "  --json        Print JSON.",
     "",
@@ -550,7 +555,8 @@ export async function runConnectionsCli(command: string, args: string[], context
     }
     else {
       const fix = connectionsErrorDiagnostics.is(error) && error.code.startsWith("CONNECTIONS_CLI_") ? error.fix : undefined
-      context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${fix ? `Fix: ${fix}\n` : ""}`)
+      const code = connectionsErrorDiagnostics.is(error) && error.code === "CONNECTIONS_CLI_MANAGEMENT_OFF" ? ` (${error.code})` : ""
+      context.stderr.write(`${error instanceof Error ? error.message : String(error)}${code}\n${fix ? `Fix: ${fix}\n` : ""}`)
     }
     return 1
   }

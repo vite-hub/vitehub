@@ -53,6 +53,11 @@
       "import": "./dist/server.js",
       "default": "./dist/server.js"
     },
+    "./server/internal": {
+      "types": "./dist/server/internal.d.ts",
+      "import": "./dist/server/internal.js",
+      "default": "./dist/server/internal.js"
+    },
     "./simulator": {
       "types": "./dist/simulator.d.ts",
       "import": "./dist/simulator.js",
@@ -72,17 +77,26 @@
     "test": "vp run --cache -t @vite-hub/channels#build && vp test"
   },
   "dependencies": {
+    "@chat-adapter/telegram": "catalog:chat",
     "@vite-hub/runtime": "workspace:*",
+    "@vite-hub/webhooks": "workspace:*",
+    "chat": "catalog:chat",
     "nostics": "catalog:runtime",
-    "pathe": "catalog:unjs"
+    "pathe": "catalog:unjs",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@atproto/api": "^0.33.1",
+    "@chat-adapter/discord": "catalog:chat",
+    "@chat-adapter/teams": "catalog:chat",
     "@libsql/client": "catalog:database",
     "@types/node": "catalog:tooling",
     "@vite-hub/connections": "workspace:*",
+    "@vite-hub/forge": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "@vite-hub/kv": "workspace:*",
     "drizzle-orm": "catalog:database",
+    "forges": "catalog:",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
@@ -91,11 +105,27 @@
     "vitest": "catalog:tooling"
   },
   "peerDependencies": {
+    "@chat-adapter/discord": "^4.45.0",
+    "@chat-adapter/teams": "^4.45.0",
     "@vite-hub/connections": "workspace:*",
+    "@vite-hub/forge": "workspace:*",
+    "@vite-hub/kv": "workspace:*",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
+    "@chat-adapter/discord": {
+      "optional": true
+    },
+    "@chat-adapter/teams": {
+      "optional": true
+    },
     "@vite-hub/connections": {
+      "optional": true
+    },
+    "@vite-hub/forge": {
+      "optional": true
+    },
+    "@vite-hub/kv": {
       "optional": true
     },
     "vite": {

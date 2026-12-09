@@ -2,7 +2,7 @@ import { durationText, renames } from "@vite-hub/internal/renames"
 import type { ContextField, NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedHandleField, RenamedMethod, RenamedOption, RenamedResultField, RenameRow, TupleResult } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
-import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectProperty, parentOf, propertyName, readsAsTuple, semanticParent, unwrap } from "../ast.ts"
+import { callArguments, isIdentifier, isNode, isNodeType, memberPath, numberValue, objectPropertyPaths, parentOf, propertyName, readsAsTuple, semanticParent, unwrap } from "../ast.ts"
 import type { Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 
@@ -74,8 +74,7 @@ export function checkOptions(ctx: RuleContext, module: string | ((module: string
   for (const row of optionRows) {
     if ((typeof module === "string" ? row.module !== module : !module(row.module)) || row.call !== call) continue
     const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
-    const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
-    if (property) reportOption(ctx, row, property)
+    for (const property of objectPropertyPaths(options, row.kind === "renamed-option" ? row.from : row.name)) reportOption(ctx, row, property)
   }
 }
 
@@ -171,14 +170,21 @@ export function contextFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisit
   }
 }
 
+function checkDurationValues(ctx: RuleContext, row: NumberDuration, argument: unknown): void {
+  const values = row.option ? objectPropertyPaths(unwrap(argument), row.option).map(property => property.value) : [argument]
+  for (const value of values) {
+    const number = numberValue(value)
+    if (number !== undefined) reportDuration(ctx, row, row.option ? value : argument, number)
+  }
+}
+
 function checkImportedFunctionDuration(ctx: RuleContext, resolver: Resolver, node: unknown): void {
   const entry = resolver.callee(node)
   if (!entry || entry.path.length > 0) return
   for (const row of durationRows) {
     if (row.module !== entry.module || row.call !== entry.name) continue
     const argument = callArguments(node)[row.argument]
-    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
-    if (value !== undefined) reportDuration(ctx, row, argument, value)
+    checkDurationValues(ctx, row, argument)
   }
 }
 
@@ -192,8 +198,7 @@ export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, impor
       : imports(row.module) && callee.object.name
     if (!receiver || row.call !== `${receiver}.${callee.property.name}`) continue
     const argument = callArguments(node)[row.argument]
-    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
-    if (value !== undefined) reportDuration(ctx, row, argument, value)
+    checkDurationValues(ctx, row, argument)
   }
 }
 
@@ -260,7 +265,9 @@ function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown
 
 function isDefinitionHandler(r: Resolver, handler: unknown, row: RemovedMethod): boolean {
   const property = parentOf(handler)
-  if (!isNodeType(property, "Property") || propertyName(property) !== "handler" || property.value !== handler) return false
+  if (!isNodeType(property, "Property") || property.value !== handler) return false
+  const name = propertyName(property)
+  if (name !== "handler" && name !== "run") return false
   const options = parentOf(property)
   const call = parentOf(options)
   if (!isNodeType(options, "ObjectExpression") || !isNodeType(call, "CallExpression") || !Array.isArray(call.arguments) || call.arguments[0] !== options) return false

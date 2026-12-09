@@ -1,5 +1,6 @@
-import { github, type GitHubChannelOptions } from '@vite-hub/agent/channels'
+import { github, type GitHubChannelOptions } from '@vite-hub/channels/adapters'
 import type { AgentChannelDefinition } from '@vite-hub/agent'
+import { agentForgeChannel } from '@vite-hub/agent/channels'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -654,7 +655,7 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
       return (options.identity ?? appBot)?.appId
     },
     channel(channelOptions = {}) {
-      return github({
+      const channel = agentForgeChannel(github({
         ...channelOptions,
         app: {
           token: async (_context, scope) => {
@@ -663,7 +664,9 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
             return { token, identity: name ? { login: name, appId, email } : undefined }
           },
         },
-      })
+      }))
+      invariant(channel, "github() returns a value that agentForgeChannel() maps")
+      return channel
     },
     async environment() {
       const current = checkoutScope.getStore()

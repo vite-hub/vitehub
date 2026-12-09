@@ -525,7 +525,7 @@ describe("Workspace runtime preparation", () => {
   it("retries validation failures while keeping public errors minimal", async () => {
     let validationAttempts = 0
     const preparation = createWorkspacePreparation({
-      retryDelayMs: 1,
+      retryDelay: "1ms",
       validate() {
         validationAttempts++
         if (validationAttempts === 1) throw new Error("consumer policy rejected the snapshot")
@@ -550,7 +550,7 @@ describe("Workspace runtime preparation", () => {
       throw new Error("private provider failure")
     })
     const preparation = createWorkspacePreparation({
-      retryDelayMs: 60_000,
+      retryDelay: "1m",
       workspace: registerPreparationWorkspace(getItems),
     })
 
@@ -576,7 +576,7 @@ describe("Workspace runtime preparation", () => {
         if (attempts > 1) return [{ content: "# Ready", key: "ready.md" }]
         started()
         await new Promise<void>((_resolve, reject) => {
-          const signal = ctx.abortSignal
+          const signal = ctx.signal
           if (!signal) return reject(new Error("missing preparation abort signal"))
           const abort = () => reject(signal.reason)
           if (signal.aborted) abort()
@@ -895,8 +895,9 @@ describe("Workspace runtime preparation", () => {
 
   it("validates preparation options at creation", () => {
     expect(() => createWorkspacePreparation({ workspace: "" })).toThrow("requires a Workspace name")
-    expect(() => createWorkspacePreparation({ retryDelayMs: -1, workspace: "docs" })).toThrow("retryDelayMs")
-    expect(() => createWorkspacePreparation({ retryDelayMs: 2_147_483_648, workspace: "docs" })).toThrow("retryDelayMs")
+    expect(() => createWorkspacePreparation({ retryDelay: 1000 as never, workspace: "docs" })).toThrow("is not a duration")
+    expect(() => createWorkspacePreparation({ retryDelay: "-1s" as never, workspace: "docs" })).toThrow("retryDelay")
+    expect(() => createWorkspacePreparation({ retryDelay: "25d", workspace: "docs" })).toThrow("retryDelay")
     expect(() => createWorkspacePreparation({ sources: [""], workspace: "docs" })).toThrow("sources")
   })
 })

@@ -1,0 +1,265 @@
+import dns from "node:dns/promises"
+import { syncBuiltinESMExports } from "node:module"
+
+import { describe, expect, it, vi } from "vitest"
+
+import { cdpBrowserCapabilities } from "../src/capabilities.ts"
+import { createBrowser } from "../src/client.ts"
+import { cdpBrowser } from "../src/drivers/cdp.ts"
+import { localBrowser } from "../src/drivers/local.ts"
+import { cdpRequestCheckBrowserCapabilities, cloudflareBrowserCapabilities, localBrowserCapabilities } from "../src/internal/capabilities.ts"
+import { attachCDPPage } from "../src/internal/cdp-page.ts"
+import { attachManagedCDP } from "../src/internal/connections.ts"
+import { hostBrowserDriver } from "../src/internal/host-driver.ts"
+import { blockedBrowserUrl } from "../src/internal/network-guard.ts"
+import { defineBrowser } from "../src/runtime.ts"
+
+import type { CDPClient } from "../src/controllers/cdp.ts"
+import type { BrowserCapabilities } from "../src/capabilities.ts"
+import type { CDPBrowserConnection } from "../src/internal/connections.ts"
+import type { BrowserDriver, BrowserDriverOpenOptions, BrowserNetworkEnforcement } from "../src/types.ts"
+
+type Navigate = () => Promise<{ errorText?: string, loaderId?: string }>
+
+function fakeClient(engine?: CDPClient["engine"], navigate: Navigate = async () => ({ loaderId: "document-loader" }), unsupportedSession?: string) {
+  const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
+  const send = vi.fn(async (method: string, _params?: object, _sessionId?: string): Promise<unknown> => {
+    if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
+    if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    if (method === "Page.navigate") return await navigate()
+    if (method === "Fetch.enable" && _sessionId && _sessionId === unsupportedSession) throw new Error("Fetch.enable wasn't found")
+    if (method === "Runtime.evaluate") return { result: { value: "complete" } }
+    return {}
+  })
+  const client: CDPClient = {
+    ...(engine ? { engine } : {}),
+    on(method, listener) {
+      const methodListeners = listeners.get(method) ?? new Set()
+      methodListeners.add(listener)
+      listeners.set(method, methodListeners)
+      return () => methodListeners.delete(listener)
+    },
+    send: send as CDPClient["send"],
+  }
+  return {
+    client,
+    emit(method: string, params: unknown, sessionId = "page-session") {
+      for (const listener of listeners.get(method) ?? []) listener(params, sessionId)
+    },
+    sent(method: string) {
+      return send.mock.calls.filter(([name]) => name === method).map(([, params, sessionId]) => ({ params, sessionId }))
+    },
+  }
+}
+
+describe("blockedBrowserUrl()", () => {
+  it.each([
+    "http://127.0.0.1/",
+    "http://localhost:3000/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://[::1]/",
+    "http://[::ffff:10.0.0.1]/",
+    "http://0x7f.1/",
+    "file:///etc/passwd",
+    "ws://127.0.0.1/",
+    "not a url",
+  ])("refuses %s", async (url) => {
+    expect(await blockedBrowserUrl(url)).toEqual(expect.any(String))
+  })
+
+  it.each(["about:blank", "data:text/html,hi", "blob:https://example.com/1", "https://1.1.1.1/", "http://[2606:4700:4700::1111]/"])("allows %s", async (url) => {
+    expect(await blockedBrowserUrl(url)).toBeUndefined()
+  })
+})
+
+describe("network: \"public\" on a CDP page", () => {
+  it("intercepts the requests of the page and of each child target", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { network: "public" })
+    expect(fake.sent("Fetch.enable")).toEqual([{ params: { patterns: [{ urlPattern: "*" }] }, sessionId: "page-session" }])
+    expect(fake.sent("Target.setAutoAttach")).toEqual([{ params: { autoAttach: true, flatten: true, waitForDebuggerOnStart: true }, sessionId: "page-session" }])
+
+    fake.emit("Target.attachedToTarget", { sessionId: "frame-session" })
+    await vi.waitFor(() => expect(fake.sent("Runtime.runIfWaitingForDebugger")).toEqual([{ params: {}, sessionId: "frame-session" }]))
+    expect(fake.sent("Fetch.enable").map(call => call.sessionId)).toEqual(["page-session", "frame-session"])
+
+    fake.emit("Fetch.requestPaused", { requestId: "private", request: { url: "http://10.0.0.5/admin" } }, "frame-session")
+    fake.emit("Fetch.requestPaused", { requestId: "public", request: { url: "https://1.1.1.1/" } })
+    await vi.waitFor(() => {
+      expect(fake.sent("Fetch.failRequest")).toEqual([{ params: { errorReason: "BlockedByClient", requestId: "private" }, sessionId: "frame-session" }])
+      expect(fake.sent("Fetch.continueRequest")).toEqual([{ params: { requestId: "public" }, sessionId: "page-session" }])
+    })
+  })
+
+  it("ignores requests of sessions that it does not guard", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { network: "public" })
+    fake.emit("Fetch.requestPaused", { requestId: "other", request: { url: "http://10.0.0.5/" } }, "other-session")
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(fake.sent("Fetch.failRequest")).toEqual([])
+  })
+
+  it("refuses a private page URL before it navigates", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client, { network: "public" })
+    await expect(page.goto("http://169.254.169.254/")).rejects.toMatchObject({
+      code: "BROWSER_NETWORK_BLOCKED",
+      message: expect.stringContaining("link-local"),
+    })
+    expect(fake.sent("Page.navigate")).toEqual([])
+  })
+
+  it("refuses paused requests and navigation when Node cannot resolve the host", async () => {
+    const lookup = vi.spyOn(dns, "lookup").mockRejectedValue(new Error("resolver unavailable"))
+    syncBuiltinESMExports()
+    try {
+      const fake = fakeClient()
+      const { page } = await attachCDPPage(fake.client, { network: "public" })
+      const url = "https://missing.invalid/"
+      fake.emit("Fetch.requestPaused", { requestId: "unresolved", request: { url } })
+      await vi.waitFor(() => expect(fake.sent("Fetch.failRequest")).toEqual([
+        { params: { errorReason: "BlockedByClient", requestId: "unresolved" }, sessionId: "page-session" },
+      ]))
+      expect(fake.sent("Fetch.continueRequest")).toEqual([])
+      await expect(page.goto(url)).rejects.toMatchObject({
+        code: "BROWSER_NETWORK_BLOCKED",
+        message: expect.stringContaining("could not verify DNS answers for missing.invalid"),
+      })
+      expect(fake.sent("Page.navigate")).toEqual([])
+    }
+    finally {
+      lookup.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it("fails pending and later page operations without resuming an uninterceptable worker", async () => {
+    const fake = fakeClient(undefined, async () => {
+      fake.emit("Target.attachedToTarget", { sessionId: "worker-session", targetInfo: { type: "worker" } })
+      return { loaderId: "document-loader" }
+    }, "worker-session")
+    const { page } = await attachCDPPage(fake.client, { network: "public" })
+    const failure = { code: "BROWSER_NETWORK_UNSUPPORTED", message: expect.stringContaining("worker") }
+    await expect(page.goto("about:blank", { timeout: "200ms" })).rejects.toMatchObject(failure)
+    await expect(page.title()).rejects.toMatchObject(failure)
+    expect(fake.sent("Runtime.runIfWaitingForDebugger")).toEqual([])
+  })
+
+  it("names the blocked redirect when the navigation fails", async () => {
+    const fake = fakeClient(undefined, async () => {
+      fake.emit("Fetch.requestPaused", { requestId: "hop", request: { url: "http://127.0.0.1/secret" } })
+      await vi.waitFor(() => expect(fake.sent("Fetch.failRequest")).toHaveLength(1))
+      return { errorText: "net::ERR_BLOCKED_BY_CLIENT" }
+    })
+    const { page } = await attachCDPPage(fake.client, { network: "public" })
+    await expect(page.goto("https://1.1.1.1/go")).rejects.toMatchObject({
+      code: "BROWSER_NETWORK_BLOCKED",
+      message: expect.stringContaining("http://127.0.0.1/secret"),
+    })
+  })
+
+  it("does not intercept without the policy", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client)
+    expect(fake.sent("Fetch.enable")).toEqual([])
+  })
+
+  it("fails clearly on Kitesurf, which cannot intercept requests", async () => {
+    await expect(attachCDPPage(fakeClient("kitesurf").client, { network: "public" })).rejects.toMatchObject({ code: "BROWSER_NETWORK_UNSUPPORTED" })
+  })
+})
+
+describe("defineBrowser({ network })", () => {
+  it("accepts \"public\" and \"any\" and refuses other values", () => {
+    const run = async () => undefined
+    expect(defineBrowser({ network: "public", run }).network).toBe("public")
+    expect(defineBrowser({ network: "any", run }).network).toBe("any")
+    // @ts-expect-error network accepts only "any" and "public"
+    expect(() => defineBrowser({ network: "intranet", run })).toThrow("`network` must be")
+  })
+})
+
+describe("network: \"public\" per driver", () => {
+  const url = "ws://127.0.0.1:9222/devtools/browser/abc"
+
+  function fakeDriver(capabilities: BrowserCapabilities, enforcement?: BrowserNetworkEnforcement, fake = fakeClient()) {
+    const opened: BrowserDriverOpenOptions[] = []
+    const connection: CDPBrowserConnection = {
+      [attachManagedCDP]: () => ({ client: fake.client, release() {} }),
+      endpoint: url,
+      kind: "cdp",
+    }
+    const driver: BrowserDriver<CDPBrowserConnection> = {
+      capabilities,
+      features: { liveHandoff: false },
+      isolation: "provider",
+      name: "fake",
+      open(options = {}) {
+        opened.push(options)
+        return { close() {}, connection, id: "fake-1", ...(options.network === "public" && enforcement ? { networkEnforcement: enforcement } : {}) }
+      },
+    }
+    return { driver, opened }
+  }
+
+  it("fails before it opens a session on a driver that cannot enforce the policy", async () => {
+    const { driver, opened } = fakeDriver(cdpBrowserCapabilities)
+    const [error] = await createBrowser({ driver }).open({ network: "public" })
+    expect(error).toMatchObject({
+      code: "BROWSER_OPERATION_UNSUPPORTED",
+      data: { driver: "cdp", operation: "publicNetwork", reason: expect.stringContaining("BROWSER_CDP_PUBLIC_NETWORK=requests") },
+      status: 501,
+    })
+    expect(opened).toEqual([])
+  })
+
+  it("passes the policy to the driver and shows the enforcement in inspect()", async () => {
+    const { driver, opened } = fakeDriver(localBrowserCapabilities, "connections")
+    const [error, session] = await createBrowser({ driver }).open({ network: "public" })
+    expect(error).toBeUndefined()
+    expect(opened).toEqual([expect.objectContaining({ network: "public" })])
+    expect(session!.inspect().networkEnforcement).toBe("connections")
+  })
+
+  it.each([cdpRequestCheckBrowserCapabilities, cloudflareBrowserCapabilities])("refuses raw sessions but checks requests on managed Definition pages", async (capabilities) => {
+    const fake = fakeClient()
+    const { driver, opened } = fakeDriver(capabilities, undefined, fake)
+    const client = createBrowser({ driver })
+    expect(await client.open({ network: "public" })).toEqual([
+      expect.objectContaining({ code: "BROWSER_OPERATION_UNSUPPORTED" }), undefined,
+    ])
+    expect(opened).toEqual([])
+
+    const definition = defineBrowser({
+      network: "public",
+      async run(_input: undefined, { browser }) {
+        const [error, session] = await browser.open({ network: "any" })
+        if (error) throw error
+        expect(fake.sent("Fetch.enable").map(call => call.sessionId)).toEqual(["page-session"])
+        return session.inspect().networkEnforcement
+      },
+    })
+    expect(await client.run(definition)).toEqual([undefined, "requests"])
+    expect(opened).toStrictEqual([{ idleTimeout: undefined, require: ["fullChromium"] }])
+  })
+
+  it("enforces every connection on local Chromium, and checks requests only on remote CDP after an explicit opt-in", () => {
+    expect(localBrowser().capabilities.publicNetwork).toEqual(["connections"])
+    expect(cdpBrowser({ url }).capabilities.publicNetwork).toEqual([])
+    expect(cdpBrowser({ publicNetwork: "requests", url }).capabilities.publicNetwork).toEqual(["requests"])
+    expect(hostBrowserDriver("cdp", { BROWSER_CDP_URL: url }).capabilities.publicNetwork).toEqual([])
+    expect(hostBrowserDriver("cdp", { BROWSER_CDP_PUBLIC_NETWORK: " requests ", BROWSER_CDP_URL: url }).capabilities.publicNetwork).toEqual(["requests"])
+    expect(() => hostBrowserDriver("cdp", { BROWSER_CDP_PUBLIC_NETWORK: "all", BROWSER_CDP_URL: url })).toThrow(expect.objectContaining({ code: "BROWSER_CDP_PUBLIC_NETWORK_INVALID" }))
+    // @ts-expect-error publicNetwork accepts only "requests"
+    expect(() => cdpBrowser({ publicNetwork: "connections", url })).toThrow(expect.objectContaining({ code: "BROWSER_CDP_PUBLIC_NETWORK_INVALID" }))
+  })
+
+  it("refuses local Chromium switches that would route around the egress proxy", async () => {
+    const driver = localBrowser({ args: ["--proxy-server=direct://"], executablePath: "/nonexistent/chromium" })
+    await expect(Promise.resolve().then(() => driver.open({ network: "public" }))).rejects.toMatchObject({
+      code: "BROWSER_NETWORK_UNSUPPORTED",
+      message: expect.stringContaining("--proxy-server"),
+    })
+  })
+})

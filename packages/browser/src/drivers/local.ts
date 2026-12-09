@@ -8,12 +8,15 @@ import { basename, join, resolve } from "node:path"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { localBrowserCapabilities } from "../internal/capabilities.ts"
+import { startEgressProxy } from "../internal/egress-proxy.ts"
 import { confirmLocalExtensions } from "../internal/local-extensions.ts"
 import { browserProviderError } from "../errors.ts"
 
 import type { BrowserDriver, BrowserExtensions } from "../types.ts"
 import type { CDPBrowserConnection } from "../internal/connections.ts"
+import type { EgressProxy, EgressProxyOptions } from "../internal/egress-proxy.ts"
 import type { ChildProcess } from "node:child_process"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -284,11 +287,35 @@ async function stopProcess(child: ChildProcess): Promise<void> {
   }
 }
 
+const proxySwitches = ["--no-proxy-server", "--proxy-auto-detect", "--proxy-bypass-list", "--proxy-pac-url", "--proxy-server", "--winhttp-proxy-resolver"]
+
+function assertNoProxySwitches(args: readonly string[]): void {
+  const own = args.find(arg => proxySwitches.some(name => arg === name || arg.startsWith(`${name}=`)))
+  if (own) {
+    throw browserErrorDiagnostics.BROWSER_NETWORK_UNSUPPORTED({ reason: `\`localBrowser({ args })\` sets ${own.split("=")[0]}, but \`network: "public"\` sends every connection of Chromium through the ViteHub egress proxy. Remove the switch from \`args\`.` })
+  }
+}
+
+function proxiedNetwork(proxy: string): string[] {
+  return [
+    `--proxy-server=${proxy}`,
+    "--proxy-bypass-list=<-loopback>",
+    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-quic",
+  ]
+}
+
 function removeProfile(profile: string): Promise<void> {
   return rm(profile, { force: true, recursive: true, maxRetries: 3 })
 }
 
 export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<CDPBrowserConnection> {
+  return localBrowserWithEgress(options, {})
+}
+
+/** `localBrowser()` with the options of its egress proxy, such as the DNS lookup. Tests use it to fake DNS answers. */
+export function localBrowserWithEgress(options: LocalBrowserOptions, egress: EgressProxyOptions): BrowserDriver<CDPBrowserConnection> {
   if (options?.executablePath !== undefined && (!options.executablePath || !isString(options.executablePath))) {
     throw browserErrorDiagnostics.BROWSER_R0007({ message: "[vitehub:browser] localBrowser() executablePath must be a non-empty string." })
   }
@@ -305,22 +332,26 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
     isolation: "trusted-host",
     name: "local",
     async open(openOptions = {}) {
-      if (openOptions.idleTimeoutMs !== undefined) {
+      if (openOptions.idleTimeout !== undefined) {
+        parseDuration(openOptions.idleTimeout, "idleTimeout")
         throw browserProviderError("local", "configure an idle timeout for a local Chromium")
       }
+      if (openOptions.network === "public") assertNoProxySwitches(options.args ?? [])
       const paths = extensionPaths(openOptions.extensions)
       const executablePath = resolveExecutable(options, paths.length > 0)
       const optional = openOptions.extensions?.required === false
       if (paths.length && headlessShell.test(basename(executablePath))) {
         if (optional) paths.length = 0
-        else throw browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({ reason: `${JSON.stringify(executablePath)} is the Chromium headless shell, which cannot load extensions.` })
+        else throw unsupportedOperation("BROWSER", localBrowserCapabilities, "extensions", "The configured Chromium is the headless shell, which cannot load extensions. Set `executablePath` to a full Chromium.")
       }
       const extensions = paths.length
         ? [`--disable-extensions-except=${paths.join(",")}`, `--load-extension=${paths.join(",")}`]
         : ["--disable-extensions"]
       let profile: string | undefined
       let child: ChildProcess | undefined
+      let proxy: EgressProxy | undefined
       try {
+        const network = openOptions.network === "public" ? proxiedNetwork((proxy = await startEgressProxy(egress)).url) : []
         const port = await openPort()
         profile = await mkdtemp(join(tmpdir(), "vitehub-browser-"))
         child = spawn(executablePath, [
@@ -337,12 +368,13 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
           ...(options.sandbox === false || chromiumRefusesSandboxAsRoot() ? ["--no-sandbox"] : []),
           "about:blank",
           ...(options.args || []),
+          ...network,
         ], {
           env: { ...process.env, ...options.env },
           stdio: ["ignore", "ignore", "pipe"],
         })
         const endpoint = await waitForEndpoint(port, child, startupTimeout)
-        const connection: CDPBrowserConnection = { endpoint, kind: "cdp" }
+        const connection: CDPBrowserConnection = { endpoint, kind: "cdp", ...(proxy ? { onNetworkBlocked: proxy.onBlocked } : {}) }
         const id = `local:${child.pid ?? "unknown"}`
         if (paths.length) await confirmLocalExtensions(connection, { driver, sessionId: id }, paths, startupTimeout)
         let closed = false
@@ -354,19 +386,22 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
               await stopProcess(child!)
             }
             finally {
+              await proxy?.close()
               await removeProfile(profile!)
             }
           },
           connection,
           features: { extensions: paths.length > 0 },
           id,
+          ...(proxy ? { networkEnforcement: "connections" as const } : {}),
         }
       }
       catch (error) {
         if (child) await stopProcess(child).catch(() => {})
+        await proxy?.close().catch(() => {})
         if (profile) await removeProfile(profile).catch(() => {})
         const code = getViteHubErrorShape(error)?.code
-        if (code === "BROWSER_EXTENSIONS_UNSUPPORTED") {
+        if (code === "BROWSER_OPERATION_UNSUPPORTED") {
           if (optional) return await driver.open({ ...openOptions, extensions: undefined })
           throw error
         }

@@ -58,6 +58,13 @@ const workflow = useWorkflow('reminder')
 if (workflow.capabilities.pause) await workflow.pause(id)
 ```
 
+`capabilities` is a property. It never throws. It is right on the first read when the build knows the driver or adapter. When a primitive is off, or the build cannot read the driver, every flag is `false` and each has the same reason, so `if (handle.capabilities.pause)` is safe on every handle. A handle that must load its driver first, such as a Channel with a custom adapter or a Workspace with a custom Store, also has `loadCapabilities()`. It returns `[error, capabilities]`.
+
+```ts [server/api/send.post.ts] fragment
+const [error, capabilities] = await useChannel('support').loadCapabilities()
+if (error) throw error
+```
+
 Every `false` has a reason. Read them from the terminal:
 
 ```bash
@@ -81,3 +88,5 @@ if (error?.code === 'WORKFLOW_OPERATION_UNSUPPORTED') {
 A runtime operation returns `[error, data]`. Only a request guard named `require*` throws. Each `require*` has a `check*` twin that returns the tuple. No `require*` returns a tuple.
 
 Use `check*` when you want to handle the failure. Use `require*` to stop the request at once.
+
+The page of a Browser Session is the other exception. `session.page` and its locators throw, as Playwright does, because a Browser Definition runs many page steps in a row. `browser.open()`, `browser.content()`, and the Browser Client methods return the tuple. `useBrowser(name).run()` turns an error that `run` throws into `BROWSER_RUN_FAILED`.

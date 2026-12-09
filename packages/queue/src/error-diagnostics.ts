@@ -12,6 +12,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue }: { queue: string }) => `This worker lost the claim of a running "${queue}" job, so another worker can run it. ViteHub aborted the job's signal and failed this attempt, and the attempt's staged writes are dropped.`,
       fix: "Keep the event loop free and the jobs database reachable, so the worker renews the claim in time. Pass `job.signal` to `fetch()` and other calls, so they stop when the claim is lost. Delivery is at least once, so make side effects safe to repeat.",
     },
+    QUEUE_DEDUPE_NEEDS_KEY: {
+      why: "A send has `dedupeFor` but its `idempotencyKey` is missing or empty. The window belongs to a key, so there is nothing to hold. ViteHub sent nothing.",
+      fix: "Add an `idempotencyKey` to the send, such as `capture:example.com`, or remove `dedupeFor`.",
+    },
+    QUEUE_DEDUPE_WINDOW_TOO_LONG: {
+      why: ({ driver, max }: { driver: string, max: string }) => `The ${driver} driver holds an \`idempotencyKey\` for at most ${max}, and the send asks for a longer \`dedupeFor\`. ViteHub sent nothing.`,
+      fix: "Send with a shorter `dedupeFor`, and a `retention` that is at least as long as it. For a longer window, use a driver that keeps keys in your database: `postgres` or Cloudflare with a Default Database.",
+    },
     QUEUE_DELAY_TOO_LONG: {
       why: ({ driver, max, queue }: { driver: string, max: string, queue: string }) => `A "${queue}" job asked for a \`delay\` longer than the ${max} that the ${driver} driver keeps. ViteHub sent nothing.`,
       fix: "Send with a shorter `delay`, or start a Workflow and call `step.sleep()` for a longer wait. `useQueue(name).capabilities.delay.max` is the longest delay of the driver.",
@@ -56,14 +64,6 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
         scope: "The transaction callback has already ended. ViteHub sent nothing.",
       }[reason]),
       fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
-    },
-    QUEUE_UNSUPPORTED_OPTION: {
-      why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue driver no longer reads the enqueue option ${options}.`,
-      fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
-        ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`."
-        : options.includes("`id`")
-          ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
-          : "Remove the option. It no longer exists.",
     },
 
     // Provider cause errors.
@@ -205,19 +205,19 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     // Definition and build errors.
     QUEUE_BATCH_TIMEOUT_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`maxBatchTimeout\` must be a duration from 0 to 60 seconds, such as \`"5s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `maxBatchTimeout` as a string such as `\"5s\"`, from `\"0s\"` to `\"60s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+      fix: "Write `maxBatchTimeout` as a string such as `\"5s\"`, from `\"0s\"` to `\"60s\"`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_BINDING_CONFLICT: {
       why: "A custom `queue.binding` works with one Queue Definition only, and this app has more.",
       fix: "Remove `queue.binding`, so that each Queue Definition gets its own generated binding.",
     },
     QUEUE_BUILD_OPTIONS_UNREADABLE: {
-      why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer, the Netlify workload, and the Vercel trigger, so that object cannot be a variable or use a spread or a computed key.`,
-      fix: "Write the options directly in the object of `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, run })`, without a variable, a spread, or a computed key.",
+      why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer, the Netlify workload, and the Vercel trigger, so that object must be a literal, or a top-level \`const\` of the file or of a relatively imported file, and it cannot use a computed key or a spread of a value that is not such a constant.`,
+      fix: "Write the options as an object literal in `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, run })`, or keep shared values in a `const` that the file declares or imports with a relative path. Do not use a computed key, a value from a call, or a `let`.",
     },
     QUEUE_CONCURRENCY_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`concurrency\` must be a whole number of 1 or more, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to limit the queue on Cloudflare and Vercel.`,
-      fix: "Write `concurrency` as a whole number of 1 or more, such as `concurrency: 2`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+      fix: "Write `concurrency` as a whole number of 1 or more, such as `concurrency: 2`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_CONTRIBUTION_INVALID: {
       why: ({ message }: { message: string }) => message,
@@ -229,7 +229,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_DEAD_LETTER_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`deadLetter\` must be the name of a Queue Definition, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `deadLetter` as the name of another Queue Definition, such as `deadLetter: \"emails-failed\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+      fix: "Write `deadLetter` as the name of another Queue Definition, such as `deadLetter: \"emails-failed\"`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_DEFINITIONS_CHANGED: {
       why: ({ context }: { context: string }) => `The ${context} Queue Definitions changed after Vite resolved the config.`,
@@ -257,7 +257,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MAX_BATCH_SIZE_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`maxBatchSize\` must be a whole number from 1 to 100, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `maxBatchSize` as a whole number from 1 to 100, such as `maxBatchSize: 5`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+      fix: "Write `maxBatchSize` as a whole number from 1 to 100, such as `maxBatchSize: 5`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_MISSING_DRIVER: {
       why: ({ hosting }: { hosting: string }) => `ViteHub cannot select a Queue driver for ${hosting} hosting.`,
@@ -285,11 +285,11 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_RETRIES_DELAY_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`retries.delay\` must be a duration from 0 to 12 hours, such as \`"30s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `retries.delay` as a string such as `\"30s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+      fix: "Write `retries.delay` as a string such as `\"30s\"`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_RETRIES_LIMIT_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer, the Netlify workload, and the Vercel trigger. It cannot read a variable, a spread, or a computed key in \`retries\`.`,
-      fix: "Write `retries` as an object directly in `export default defineQueue({ ... })`, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
+      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer, the Netlify workload, and the Vercel trigger. It cannot read a computed key, or a value from a call, a package import, or a \`let\`, in \`retries\`.`,
+      fix: "Write `retries` as an object, or a `const` that holds one, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
     },
   },
 })

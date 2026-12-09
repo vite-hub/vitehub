@@ -19,9 +19,19 @@ export type SizeUnit = "B" | "GB" | "KB" | "MB"
 type PowOf2 = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1024
 export type BlobSize = `${PowOf2}${SizeUnit}`
 
+/** Options of `blob.get()`. */
+export interface BlobGetOptions {
+  /** The most bytes to read. A larger object returns `BLOB_READ_TOO_LARGE`. */
+  maxBytes?: number
+}
+
 export interface BlobObject {
   pathname: string
   contentType: string | undefined
+  /**
+   * The size in bytes. Every driver sets it, except Netlify Blobs for an object that something other than ViteHub wrote:
+   * the host keeps no size for it, so `size` is missing, not 0.
+   */
   size?: number
   etag: string | undefined
   uploadedAt: Date
@@ -97,6 +107,8 @@ export type BlobErrorCode =
   | "BLOB_OPERATION_FAILED"
   | "BLOB_OPERATION_UNSUPPORTED"
   | "BLOB_PATHNAME_INVALID"
+  | "BLOB_READ_LIMIT_INVALID"
+  | "BLOB_READ_TOO_LARGE"
   | "BLOB_PATHNAME_TOO_LONG"
   | "BLOB_PUT_ACCESS_INVALID"
   | "BLOB_RESERVED_PATH"
@@ -217,6 +229,8 @@ export interface BlobDriverAdapter<TOptions> {
   delete(pathnames: string | string[]): Promise<void>
   get(pathname: string): Promise<Blob | null>
   getArrayBuffer(pathname: string): Promise<ArrayBuffer | null>
+  /** Read with a byte limit without buffering the whole source before checking it. */
+  getBounded?(pathname: string, maxBytes: number): Promise<Blob | null>
   /**
    * Stream an object, or a range of it, with its metadata, without reading it into memory. `serve()` uses it when the
    * driver has it. With `etag` (an `etag` the driver returned), returns `false` once the object has changed.
@@ -477,7 +491,12 @@ export interface BlobStorage {
    * empty prefix returns `BLOB_DELETE_PREFIX_EMPTY`, so a missing value never empties a store.
    */
   delete(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>>
-  get(pathname: string): Promise<Result<Blob | null, BlobErrorCode>>
+  /**
+   * Read an object into a `Blob`, or `null` when it does not exist. With `maxBytes`, an object over the limit returns
+   * `BLOB_READ_TOO_LARGE`. Built-in drivers reject known oversized objects without buffering the payload, and stop
+   * reading when the bytes received exceed the limit.
+   */
+  get(pathname: string, options?: BlobGetOptions): Promise<Result<Blob | null, BlobErrorCode>>
   /** Serve the `create`, `upload`, `complete`, and `abort` requests that the multipart client sends. */
   handleMultipartUpload(event: BlobMultipartEvent, options?: BlobMultipartHandlerOptions): Promise<Result<BlobMultipartHandlerResult, BlobErrorCode>>
   /** Store the files of a `multipart/form-data` request. */
@@ -500,8 +519,10 @@ export interface BlobStorage {
   resumeMultipartUpload(pathname: string, uploadId: string): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
   sign(pathname: string, options: BlobSignOptions): Promise<Result<BlobSignedRequest, BlobErrorCode>>
   /**
-   * The public URL of an object, or `null` when the store has none: `fs`, Netlify Blobs, an R2 binding, and a private
-   * Vercel Blob store have no public URL. Use `sign()` or `serve()` for those. It does not check that the object exists.
+   * The URL of an object, or `null` when it has none. A store with a public URL returns it. Another store that
+   * `blob.serve` serves, such as `fs`, Netlify Blobs, an R2 binding, or a private Vercel Blob store, returns its served
+   * URL: absolute with `serve.publicBaseUrl`, and otherwise the route path including the Nitro `baseURL`. A store that
+   * is not served returns `null`: use `sign()` for it. It does not check that the object exists.
    */
   url(pathname: string): Promise<Result<string | null, BlobErrorCode>>
   /**
@@ -587,7 +608,7 @@ export interface FsBlobStoreConfig {
 export interface VercelBlobStoreConfig extends HostedBlobStoreConfig {
   access?: "private" | "public"
   allowOverwrite?: boolean
-  downloadTimeoutMs?: number
+  downloadTimeout?: Duration
   driver: "vercel"
   token?: string
 }

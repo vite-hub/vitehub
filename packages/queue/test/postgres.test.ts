@@ -19,10 +19,10 @@ import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-cli
 import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/internal/runtime/create-client.ts"
 import { isPostgresJsSql } from "../src/internal/postgres-driver.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/providers/postgres.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 
 import type { ChildProcess } from "node:child_process"
-import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/providers/postgres.ts"
+import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/drivers/postgres.ts"
 import type { QueueDefinition, QueueJob, QueueTransaction } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
@@ -133,7 +133,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   if (!sql) return
-  for (const name of tables) await sql`drop table if exists ${sql(name)}`
+  for (const name of tables) await sql`drop table if exists ${sql(name)}, ${sql(`${name}_dedupe`)}`
   await sql.end()
 })
 
@@ -166,6 +166,39 @@ describe("postgres Queue connection", () => {
 })
 
 describe.skipIf(!url)("postgres Queue provider", () => {
+  it("starts with preprovisioned tables and a DML-only role", async () => {
+    const admin = sql!
+    const name = table()
+    const schema = admin(`${name}_schema`)
+    const roleName = `${name}_runtime`
+    const role = admin(roleName)
+    const connection = new URL(url!)
+    connection.searchParams.set("search_path", `${name}_schema`)
+    await admin`create schema ${schema}`
+    let runtime: PostgresQueueEngine | undefined
+    try {
+      await admin`create role ${role}`
+      await engine({ connection: { url: connection.href }, table: name }).status()
+      await admin`grant usage on schema ${schema} to ${role}`
+      await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
+      connection.searchParams.set("role", roleName)
+      runtime = engine({ connection: { url: connection.href }, table: name })
+      await runtime.start()
+      await runtime.status()
+      const client = createPostgresQueueClient(runtime, "jobs")
+      const options = { dedupeFor: "1h", idempotencyKey: "key" } as const
+      const [error, receipt] = await client.send({}, options)
+      expect(error).toBeUndefined()
+      expect(receipt?.messageId).toBeDefined()
+      expect(await client.send({}, options)).toEqual([undefined, receipt])
+    }
+    finally {
+      await runtime?.close()
+      await admin`drop schema ${schema} cascade`
+      await admin`drop role if exists ${role}`
+    }
+  })
+
   it.each(["URL", "borrowed client"])("claims and retries jobs without postgres.js type discovery (%s)", async (source) => {
     const name = table()
     const connectionUrl = new URL(url!)
@@ -452,6 +485,41 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect((await producer.job(first!.messageId!))?.payload).toEqual({ n: 1 })
     const [, other] = await createPostgresQueueClient(producer, "other").send({}, { delay: "1m", idempotencyKey: "order-1" })
     expect(other?.messageId).not.toBe(first?.messageId)
+  })
+
+  it("keeps a key taken for dedupeFor after the job has run, until the window ends", async () => {
+    const producer = engine({ table: table() })
+    const client = createPostgresQueueClient(producer, "jobs")
+    const [, first] = await client.send({ n: 1 }, { dedupeFor: "1h", idempotencyKey: "capture:a.com" })
+    await producer.clear()
+    expect(await producer.jobs()).toHaveLength(0)
+
+    const [, again] = await client.send({ n: 2 }, { idempotencyKey: "capture:a.com" })
+    expect(again?.messageId).toBe(first?.messageId)
+    expect(await producer.jobs()).toHaveLength(0)
+    const [, other] = await client.send({ n: 3 }, { dedupeFor: "1h", idempotencyKey: "capture:b.com" })
+    expect(other?.messageId).not.toBe(first?.messageId)
+
+    await sql!.unsafe(`update "${tables.at(-1)}_dedupe" set until = now() - interval '1 second'`)
+    const [, next] = await client.send({ n: 4 }, { dedupeFor: "1h", idempotencyKey: "capture:a.com" })
+    expect(next?.messageId).not.toBe(first?.messageId)
+    expect(await producer.jobs()).toHaveLength(2)
+    expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
+  })
+
+  it("holds the accepted ID when a live job gains a dedupe window", async () => {
+    const producer = engine({ table: table() })
+    const client = createPostgresQueueClient(producer, "jobs")
+    const key = { idempotencyKey: "existing" }
+    const [error, first] = await client.send({}, { ...key, delay: "1h" })
+    expect(error).toBeUndefined()
+    expect(first?.messageId).toBeDefined()
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    const [job] = await producer.jobs()
+    await sql!`delete from ${sql!(tables.at(-1)!)} where message_id = ${job!.id}`
+    expect(await client.send({}, key)).toEqual([undefined, first])
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    expect(await producer.jobs()).toEqual([])
   })
 
   it("pages jobs with a cursor, keeps jobs created at the same time once, and ends without a cursor", async () => {
@@ -992,7 +1060,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const web = await startServer("web", { ...env, QUEUE_WORKERS: "false", SEND: "5" })
     expect(web.output()).toContain("Queue uses the postgres driver with workers: false.")
     const listed = JSON.parse(web.output().match(/^list (.+)$/m)![1]!) as { queues: Array<{ name: string, pending: number }>, workers: boolean }
-    expect(listed).toMatchObject({ provider: "postgres", queues: [{ name: queue, pending: 5 }], workers: false })
+    expect(listed).toMatchObject({ driver: "postgres", queues: [{ name: queue, pending: 5 }], workers: false })
 
     await new Promise(resolve => setTimeout(resolve, 1500))
     const runs = () => sql!<{ key: string, worker: string }[]>`select key, worker from ${sql!(runsTable)} order by key`

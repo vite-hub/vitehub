@@ -1,7 +1,7 @@
 import { expectTypeOf } from "vitest"
 
 import { defineAgent } from "../src/index.ts"
-import { gmail } from "../src/channels.ts"
+import { gmail } from "@vite-hub/channels/adapters"
 
 const channels = { gmail: gmail() }
 

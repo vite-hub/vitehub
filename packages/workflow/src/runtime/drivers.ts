@@ -2,7 +2,7 @@ import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/int
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { cloudflareCapabilities, openWorkflowCapabilities } from "../capabilities.ts"
+import { cloudflareCapabilities, inlineWorkflowCapabilities, openWorkflowCapabilities } from "../capabilities.ts"
 import { createWorkflowError } from "../errors.ts"
 import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "../integrations/cloudflare.ts"
 
@@ -42,13 +42,15 @@ function isAgentTurn(definition: Pick<WorkflowDefinition, "internalAgentInvocati
   return Boolean(definition?.internalAgentWorkflow || definition?.internalAgentInvocationRecovery)
 }
 
-function resolveCloudflareBinding(event: unknown, binding: string | undefined, name: string, recovery: boolean): CloudflareWorkflowBinding | undefined {
+function cloudflareBindingName(binding: string | undefined, name: string, definition?: Pick<WorkflowDefinition, "internalAgentInvocationRecovery">): string {
+  const recovery = definition?.internalAgentInvocationRecovery ?? getWorkflowRuntimeRegistry()?.[name]?.internalAgentInvocationRecovery
+  return recovery ? getCloudflareWorkflowBindingName(name) : binding || getCloudflareWorkflowBindingName(name)
+}
+
+function readCloudflareBinding(event: unknown, bindingName: string): CloudflareWorkflowBinding | undefined {
   const env = getCloudflareEnv(event)
-  const bindingName = recovery ? getCloudflareWorkflowBindingName(name) : binding || getCloudflareWorkflowBindingName(name)
   // SAFETY: The binding of this name is a Workflows binding that the build declared.
   if (env && Object.hasOwn(env, bindingName)) return env[bindingName] as CloudflareWorkflowBinding
-  if (isDevelopmentServer()) return undefined
-  throw workflowErrorDiagnostics.WORKFLOW_R0036({ binding: bindingName, name })
 }
 
 function invalidCloudflareWorkflowStart() {
@@ -252,8 +254,9 @@ export function getWorkflowRuntimeDriver(
   definition?: Pick<WorkflowDefinition, "internalAgentInvocationRecovery" | "internalAgentWorkflow">,
 ): WorkflowRuntimeDriver {
   if (config.driver === "cloudflare") {
-    const recovery = Boolean(definition?.internalAgentInvocationRecovery ?? getWorkflowRuntimeRegistry()?.[name]?.internalAgentInvocationRecovery)
-    const binding = resolveCloudflareBinding(runtimeEvent, config.binding, name, recovery)
+    const bindingName = cloudflareBindingName(config.binding, name, definition)
+    const binding = readCloudflareBinding(runtimeEvent, bindingName)
+    if (!binding && !isDevelopmentServer()) throw workflowErrorDiagnostics.WORKFLOW_R0036({ binding: bindingName, name })
     return binding ? createCloudflareDriver(binding) : createInlineWorkflowDriver("cloudflare")
   }
   if (config.driver === "openworkflow") {
@@ -270,5 +273,9 @@ export function getWorkflowRuntimeDriver(
 
 /** The capabilities of the driver of `name`. */
 export function getWorkflowCapabilities(config: ResolvedWorkflowOptions, name: string, runtimeEvent: unknown): WorkflowCapabilities {
+  if (config.driver === "cloudflare") {
+    if (!isDevelopmentServer()) return cloudflareCapabilities
+    return readCloudflareBinding(runtimeEvent, cloudflareBindingName(config.binding, name)) ? cloudflareCapabilities : inlineWorkflowCapabilities
+  }
   return getWorkflowRuntimeDriver(config, name, runtimeEvent).capabilities
 }

@@ -10,6 +10,7 @@ import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isN
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, handleFieldVisitors, renamedMethodVisitors, resultFieldVisitors, tupleResultVisitors, workspaceOptionCall } from "./renames.ts"
+import { requireCallerVisitors } from "./require-caller.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -331,7 +332,9 @@ function ownerPluginFix(ctx: RuleContext, name: string, plugin: OwnerPlugin, nux
   const where = useFile ? `\`${key}\` of \`${file.name}\`, which already sets it`
     : nuxt && override ? `the highest-priority Nuxt ViteHub options that set \`${key}\` (inline module options take precedence over the \`vitehub\` key)`
     : nuxt ? `the \`vitehub\` key of \`nuxt.config.ts\`, such as \`vitehub: { ${key}: ... }\`` : `\`vitehub({ ${key}: ... })\``
-  const bare = plugin.form === "off-or-object" ? `\`vitehub()\` turns ${plugin.key} on by default` : `set \`${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}\``
+  const bare = plugin.form === "off-or-object" ? `\`vitehub()\` turns ${plugin.key} on by default`
+    : plugin.nested ? `set \`${plugin.key}: { ${plugin.nested}: true }\``
+      : `set \`${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}\``
   const caution = override || (higher && !higher.ok && higher.reason !== "no-vitehub")
     ? ` Make sure no framework value or spread overrides \`${key}\`.` : ""
   return `${remove} Pass its options in ${where}.${caution} If it had no options, ${bare}. \`npx @vite-hub/codemods owner-plugins\` moves it for you.`
@@ -364,7 +367,7 @@ export const noOwnerPlugins: DoctorRule = createRule({
 })
 
 
-const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandboxTask", "workflow", "workspace"]
+const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandbox", "workflow", "workspace"]
 
 function literalOptionProperties(options: unknown, properties = new Map<string, AstNode>()): Map<string, AstNode> {
   for (const property of objectProperties(options)) {
@@ -636,9 +639,11 @@ export const noRemovedApis: DoctorRule = createRule({
     const context = contextFieldVisitors(ctx, r)
     const tuples = tupleResultVisitors(ctx, r)
     const handles = handleFieldVisitors(ctx, r)
+    const callers = requireCallerVisitors(ctx, r)
     return {
       AwaitExpression(node) {
         tuples.AwaitExpression?.(node)
+        callers.AwaitExpression?.(node)
       },
       MemberExpression(node) {
         fields.MemberExpression?.(node)

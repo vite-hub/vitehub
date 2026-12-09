@@ -1,3 +1,6 @@
+/*
+ * Run Connections management routes with checked access. Only the Console's OAuth callback uses its own state proof.
+ */
 import * as v from "valibot";
 import { chatgptTransfers } from "./chatgpt-transfer.ts";
 
@@ -8,6 +11,7 @@ import { isConnectionError, type ConnectionsCatalogCode } from "../errors.ts";
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts";
 import { connectionNameSchema } from "../types.ts";
 import { connectionsRuntimeFor } from "./http-access.ts";
+import { readBodyBytes } from "./http-body.ts";
 import { managementErrorBody } from "./http-diagnostics.ts";
 import { page, readCookie, requestReturnPath, RETURN_COOKIE } from "./http-page.ts";
 
@@ -15,7 +19,6 @@ import { isConsoleState } from "../runtime.ts";
 import type { ConnectionsRuntime } from "../runtime.ts";
 import type { ConnectionsAccess } from "./http-access.ts";
 
-const MAX_BODY_BYTES = 64 * 1024;
 const STATE_COOKIE = "vitehub_connection_state";
 const MAX_APPROVAL_COUNT_PAGES = 10_000;
 
@@ -118,27 +121,10 @@ function originRejection(request: Request, agentName?: string): Response | undef
   return undefined;
 }
 
-async function readBody(request: Request): Promise<unknown> {
-  if (!request.body) return undefined;
-  const reader = request.body.getReader();
-  const bytes = new Uint8Array(MAX_BODY_BYTES);
-  let size = 0;
+function parseBody(bytes: Uint8Array | undefined): unknown {
+  if (!bytes?.byteLength) return undefined;
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value.byteLength > MAX_BODY_BYTES - size) {
-        await reader.cancel().catch(() => undefined);
-        return undefined;
-      }
-      bytes.set(value, size);
-      size += value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return undefined;
   }
@@ -284,7 +270,7 @@ const action: ConnectionsRoute = {
     }
     const rejected = originRejection(request, access.agentName);
     if (rejected) return rejected;
-    const parsed = v.safeParse(actionSchema, await readBody(request));
+    const parsed = v.safeParse(actionSchema, parseBody(access.signedBody ?? await readBodyBytes(request)));
     if (!parsed.success)
       return json(
         { error: managementErrorBody("CONNECTIONS_INVALID_REQUEST", "Invalid Connections request.") },

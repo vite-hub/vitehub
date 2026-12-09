@@ -31,22 +31,22 @@ describe("@vite-hub/source registry", () => {
 
     const docs = useSource("docs")
 
-    await expect(docs.keys()).resolves.toEqual(["README.md"])
-    await expect(docs.read("README.md")).resolves.toBe("# Docs\n")
-    await expect(docs.get("README.md")).resolves.toMatchObject({ mediaType: "text/markdown" })
-    await expect(docs.exists("README.md")).resolves.toBe(true)
-    await expect(docs.exists("missing.md" as any)).resolves.toBe(false)
-    await expect(docs.list()).resolves.toEqual([{ key: "README.md", type: "file" }])
-    await expect(docs.items()).resolves.toMatchObject([{ key: "README.md" }])
-    await expect(useSource("custom").get("data.json")).resolves.toMatchObject({ data: { ok: true } })
+    await expect(docs.keys()).resolves.toEqual([undefined, ["README.md"]])
+    await expect(docs.read("README.md")).resolves.toEqual([undefined, "# Docs\n"])
+    await expect(docs.get("README.md")).resolves.toMatchObject([undefined, { mediaType: "text/markdown" }])
+    await expect(docs.exists("README.md")).resolves.toEqual([undefined, true])
+    await expect(docs.exists("missing.md" as any)).resolves.toEqual([undefined, false])
+    await expect(docs.list()).resolves.toEqual([undefined, { items: [{ key: "README.md", type: "file" }], cursor: null }])
+    await expect(docs.items()).resolves.toMatchObject([undefined, [{ key: "README.md" }]])
+    await expect(useSource("custom").get("data.json")).resolves.toMatchObject([undefined, { data: { ok: true } }])
   })
 
   it("opens a Source value without a name", async () => {
-    await expect(useSource(file({ content: "# Inline\n", workspacePath: "inline.md" })).read("inline.md")).resolves.toBe("# Inline\n")
+    await expect(useSource(file({ content: "# Inline\n", workspacePath: "inline.md" })).read("inline.md")).resolves.toEqual([undefined, "# Inline\n"])
   })
 
   it("reports missing registrations on the first operation", async () => {
-    await expect(useSource("missing" as "docs").keys()).rejects.toMatchObject({ code: "SOURCE_NOT_FOUND", name: "ViteHubError" })
+    await expect(useSource("missing" as "docs").keys()).resolves.toMatchObject([{ code: "SOURCE_NOT_FOUND", name: "SOURCE_NOT_FOUND" }, undefined])
   })
 
   it("passes the abort signal to custom Source methods", async () => {
@@ -57,7 +57,7 @@ describe("@vite-hub/source registry", () => {
       custom: defineSource({
         name: "custom",
         async getKeys(ctx) {
-          receivedSignal = ctx.abortSignal
+          receivedSignal = ctx.signal
           return []
         },
         async getItem(key) {
@@ -66,7 +66,7 @@ describe("@vite-hub/source registry", () => {
       }),
     })
 
-    await useSource("custom", { abortSignal: controller.signal }).keys()
+    await useSource("custom", { signal: controller.signal }).keys()
 
     expect(receivedSignal).toBe(controller.signal)
   })

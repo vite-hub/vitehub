@@ -38,8 +38,9 @@ import { useSource } from 'vite-hub/source'
 
 // Read one file: docs/intro.md
 export default defineEventHandler(async () => {
-  const reader = useSource('docs')
-  return reader.read('intro.md')
+  const [error, intro] = await useSource('docs').read('intro.md')
+  if (error) throw error
+  return intro
 })
 ```
 
@@ -49,8 +50,9 @@ import { useSource } from 'vite-hub/source'
 
 // List the path of every file in the repository
 export default defineEventHandler(async () => {
-  const reader = useSource('handbook')
-  return reader.keys()
+  const [error, keys] = await useSource('handbook').keys()
+  if (error) throw error
+  return keys
 })
 ```
 

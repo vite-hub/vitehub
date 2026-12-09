@@ -51,13 +51,13 @@ Choose the provider in app or host config, not in the task.
 
 | Driver | Configure with | Host support |
 | --- | --- | --- |
-| Vercel Sandbox | The `vercel` host, or `sandboxTask: { driver: 'vercel' }` | Vercel. Other hosts, such as Node and Netlify, with Vercel credentials set. |
+| Vercel Sandbox | The `vercel` host, or `sandbox: { tasks: { driver: 'vercel' } }` | Vercel. Other hosts, such as Node and Netlify, with Vercel credentials set. |
 | Cloudflare Sandbox | The `cloudflare` host | Cloudflare Workers with the generated Container and Durable Object binding. |
-| Docker container | The `node` host, or `sandboxTask: { driver: 'container' }` | Node servers whose `docker` CLI reaches a Docker daemon. `vite dev` on every host. |
+| Docker container | The `node` host, or `sandbox: { tasks: { driver: 'container' } }` | Node servers whose `docker` CLI reaches a Docker daemon. `vite dev` on every host. |
 
-`sandboxTask: true` uses the Sandbox of the host. The `deno` and `netlify` hosts have no built-in Sandbox provider, so `sandboxTask: true` fails at config time there. Set `sandboxTask: { driver: 'vercel' }` to use Vercel Sandbox on the `node` or `netlify` host. `driver: 'cloudflare'` works only on the `cloudflare` host, and `driver: 'container'` only on the `node` host. The Vercel and Cloudflare providers run remote machines that may bill you. The container driver runs on your own Docker daemon.
+`sandbox: { tasks: true }` uses the Sandbox of the host. The `deno` and `netlify` hosts have no built-in Sandbox provider, so `sandbox: { tasks: true }` fails at config time there. Set `sandbox: { tasks: { driver: 'vercel' } }` to use Vercel Sandbox on the `node` or `netlify` host. `driver: 'cloudflare'` works only on the `cloudflare` host, and `driver: 'container'` only on the `node` host. The Vercel and Cloudflare providers run remote machines that may bill you. The container driver runs on your own Docker daemon.
 
-To set provider options, give `sandboxTask` an object with the `driver` and the options from the tables below. The Nuxt module takes the same object in its `vitehub` options.
+To set provider options, give `sandbox.tasks` an object with the `driver` and the options from the tables below. The Nuxt module takes the same object in its `vitehub` options.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -66,7 +66,7 @@ export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: {
     host: 'cloudflare',
-    sandboxTask: { driver: 'cloudflare', keepAlive: true, sleepAfter: '30m' },
+    sandbox: { tasks: { driver: 'cloudflare', keepAlive: true, sleepAfter: '30m' } },
   },
 })
 ```
@@ -80,7 +80,7 @@ import { vitehub } from 'vite-hub'
 export default defineConfig({
   plugins: [vitehub({
     host: 'cloudflare',
-    sandboxTask: { driver: 'cloudflare', keepAlive: true, sleepAfter: '30m' },
+    sandbox: { tasks: { driver: 'cloudflare', keepAlive: true, sleepAfter: '30m' } },
   })],
 })
 ```
@@ -98,7 +98,7 @@ For Cloudflare apps, use Nitro's `node-worker` dev runner (`nitro.devServer.runn
 To run the tasks in the host's Sandbox during development, set `remote: true`:
 
 ```ts fragment
-sandboxTask: { driver: 'vercel', remote: true }
+sandbox: { tasks: { driver: 'vercel', remote: true } }
 ```
 
 With `remote: true`, the Vercel provider needs Vercel credentials. The Cloudflare provider still cannot run in the dev server, because the dev server cannot host a Container. The `cloudflare` host writes the Durable Object and Container only to `.output/server/wrangler.json`. Build, then run `npx wrangler dev --config .output/server/wrangler.json`. Wrangler needs Docker.
@@ -115,12 +115,12 @@ A Container that is still provisioning or waiting for capacity can retry without
 When you cannot run Docker and you trust every task, `unsafeHostProcess: true` runs each task as a Node process on your computer, in a temporary folder that the run removes. The process is not isolated: it can read your files and use your network, and `executionAuthority` reports `isolation: 'none'`. It works on macOS, Linux, and WSL, and it rejects every `networkPolicy` other than `'allow-all'`. Builds ignore it.
 
 ```ts fragment
-sandboxTask: { unsafeHostProcess: true }
+sandbox: { tasks: { unsafeHostProcess: true } }
 ```
 
 ### Node and Docker deploys
 
-On the `node` host, `sandboxTask: true` uses the container driver. The server runs the `docker` CLI, which uses the local daemon socket or `DOCKER_HOST`. Each run starts one container and removes it, so the capacity of that daemon limits how many tasks run at once.
+On the `node` host, `sandbox: { tasks: true }` uses the container driver. The server runs the `docker` CLI, which uses the local daemon socket or `DOCKER_HOST`. Each run starts one container and removes it, so the capacity of that daemon limits how many tasks run at once.
 
 In a Docker deploy, the app container needs a Docker daemon too. The `.output/Dockerfile` that ViteHub writes copies the static `docker` CLI from `docker:29-cli`, and its usage comment mounts the host socket. This is the default:
 
@@ -130,14 +130,14 @@ docker run --init -p 3000:3000 --env-file .env -v my-app-data:/app/.vitehub \
   -v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock) my-app
 ```
 
-`--group-add` lets the `node` user of the image use the socket. With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and add `--user root`. Root in a rootless container is your own host user, and the host group of the socket does not exist in the container. The socket gives the app root access to the Docker host, so use it only for your own app. To keep the daemon off the app host, do not mount the socket and set `DOCKER_HOST` to a remote daemon, such as `tcp://sandbox-host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` set to a mounted folder with the client certificates. The generated image has no `ssh` client, so `ssh://` hosts do not work there. To use no daemon, set `sandboxTask: { driver: 'vercel' }` with Vercel credentials.
+`--group-add` lets the `node` user of the image use the socket. With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and add `--user root`. Root in a rootless container is your own host user, and the host group of the socket does not exist in the container. The socket gives the app root access to the Docker host, so use it only for your own app. To keep the daemon off the app host, do not mount the socket and set `DOCKER_HOST` to a remote daemon, such as `tcp://sandbox-host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` set to a mounted folder with the client certificates. The generated image has no `ssh` client, so `ssh://` hosts do not work there. To use no daemon, set `sandbox: { tasks: { driver: 'vercel' } }` with Vercel credentials.
 
 ### Size
 
-Set the size of the machine that runs every Sandbox Task with `cpu` and `memory` in `sandboxTask`. The two options work the same on every driver.
+Set the size of the machine that runs every Sandbox Task with `cpu` and `memory` in `sandbox.tasks`. The two options work the same on every driver.
 
 ```ts fragment
-sandboxTask: { driver: 'cloudflare', cpu: 1, memory: 4096 }
+sandbox: { tasks: { driver: 'cloudflare', cpu: 1, memory: 4096 } }
 ```
 
 | Option | Type | Description |
@@ -217,9 +217,11 @@ export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: {
     host: 'cloudflare',
-    sandboxTask: {
-      driver: 'cloudflare',
-      networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
+    sandbox: {
+      tasks: {
+        driver: 'cloudflare',
+        networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
+      },
     },
   },
 })
@@ -235,9 +237,11 @@ export default defineConfig({
   plugins: [
     vitehub({
       host: 'cloudflare',
-      sandboxTask: {
-        driver: 'cloudflare',
-        networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
+      sandbox: {
+        tasks: {
+          driver: 'cloudflare',
+          networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
+        },
       },
     }),
   ],

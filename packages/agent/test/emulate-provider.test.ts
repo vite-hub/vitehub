@@ -22,7 +22,7 @@ import { skills } from "../src/capabilities/skills.ts"
 import { runAgentForTest } from "../src/test.ts"
 import { createProviderAgentAdapter } from "../src/provider-agent.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
-import { installAgentServerEnv } from "../src/internal/builtin-env.ts"
+import { installChannelServerEnv } from "@vite-hub/channels/server/internal"
 import { codexConfigArg } from "../src/internal/codex-launch-args.ts"
 
 const credentialRead = (what: string) => new Error(`An emulated run read the credential ${what}.`)
@@ -47,7 +47,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  installAgentServerEnv(undefined)
+  installChannelServerEnv(undefined)
   vi.unstubAllEnvs()
   process.env = originalEnv
   providerRuntimes.length = 0
@@ -171,7 +171,7 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
 
   it("reads only VITEHUB_EMULATE_URL when another Server Env value is required and unset", async () => {
     providerRuntime("codex-server-env")
-    installAgentServerEnv({ useServerEnv: () => { throw Object.assign(new Error("ENV_REQUIRED_MISSING: env.server.codex.auth is required."), { code: "ENV_REQUIRED_MISSING" }) } })
+    installChannelServerEnv({ useServerEnv: () => { throw Object.assign(new Error("ENV_REQUIRED_MISSING: env.server.codex.auth is required."), { code: "ENV_REQUIRED_MISSING" }) } })
     await createProviderAgentAdapter({ provider: "codex", model: "gpt-5.5" }).generate(context("codex-server-env") as never)
     expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
   })
