@@ -1,7 +1,7 @@
 import { vercelQueueCapabilities } from "../../src/capabilities.ts"
 import { getVercelQueueTopicName } from "../../src/integrations/vercel.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../../src/internal/runtime/state.ts"
-import { createVercelQueueClient } from "../../src/providers/vercel.ts"
+import { createVercelQueueClient } from "../../src/drivers/vercel.ts"
 import { namedQueueHandle } from "../../src/runtime/client.ts"
 import { handleHostedVercelQueueCallback } from "../../src/runtime/hosted.ts"
 import { defineQueueConformanceSuite } from "./spec.ts"
