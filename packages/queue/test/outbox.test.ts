@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
@@ -23,6 +23,7 @@ interface TestDatabase {
 const pglite = new PGlite()
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const server = url ? postgres(url, { onnotice: () => {} }) : undefined
+beforeAll(() => pglite.waitReady, 30_000)
 afterAll(async () => {
   await pglite.close()
   await server?.end()
