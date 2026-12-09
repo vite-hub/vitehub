@@ -368,7 +368,7 @@ describe("Vercel", () => {
     await expect(configure({ root, nitro: vercel } as UserConfig, "build", { database: true })).rejects.toMatchObject({
       code: "DAEMON_VERCEL_CONFIG_STALE",
       why: expect.stringMatching(/vercel\.json, Dockerfile\.vitehub.*Missing: Dockerfile\.vitehub\..*before the build/),
-      fix: expect.stringContaining("`VITEHUB_HOST=vercel pnpm exec vitehub prepare`"),
+      fix: expect.stringContaining("`VITEHUB_HOST=vercel VITEHUB_HOST_SOURCE=cli pnpm exec vitehub prepare`"),
     })
 
     const config: UserConfig & { nitro?: { plugins?: string[] } } = { root, nitro: vercel } as UserConfig

@@ -81,10 +81,10 @@ function buildCommands(projectRoot: string): { install: string, build: string } 
   return { install: existsSync(join(projectRoot, "package-lock.json")) ? "npm ci" : "npm install", build: "npm run build" }
 }
 
-/** The command that writes the files, for the package manager of the project. It sets the host, so it also works when `vitehub()` sets none. */
+/** The command that writes the files, for the package manager of the project. It selects Vercel even if `vitehub()` sets a different host. */
 export function vercelPrepareCommand(projectRoot: string): string {
   const run = existsSync(join(projectRoot, "pnpm-lock.yaml")) ? "pnpm exec" : existsSync(join(projectRoot, "yarn.lock")) ? "yarn" : existsSync(join(projectRoot, "bun.lock")) ? "bunx" : "npx"
-  return `VITEHUB_HOST=vercel ${run} vitehub prepare`
+  return `VITEHUB_HOST=vercel VITEHUB_HOST_SOURCE=cli ${run} vitehub prepare`
 }
 
 function renderVercelDaemonDockerfile(daemons: readonly VercelDaemonInput[], commands: { install: string, build: string }, buildArgs: readonly string[]): string {

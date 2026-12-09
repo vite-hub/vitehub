@@ -132,7 +132,7 @@ Vercel runs a Daemon in a container that stays on, next to the Functions of the 
 ### Set up
 
 1. Add a Database. The container and the Functions share the Daemon records and Leases only through it. Without a Database, the build fails with [`DAEMON_VERCEL_DATABASE_REQUIRED`](/docs/daemon/diagnostics/daemon_vercel_database_required). Use a Database that every container reaches: a [Postgres Database](/docs/database/postgres#define-a-postgres-database) with `dialect: 'postgresql'` and `connection: { url: process.env.DATABASE_URL }`, or a remote libSQL in `TURSO_DATABASE_URL`. The default Database is SQLite and skips a Postgres `DATABASE_URL`. A local SQLite file is not shared.
-2. Run `vitehub prepare`. If `vitehub()` sets no `host`, run `VITEHUB_HOST=vercel vitehub prepare`. The command writes these files in the project root:
+2. Run `VITEHUB_HOST=vercel VITEHUB_HOST_SOURCE=cli pnpm exec vitehub prepare`. For Yarn, Bun, or npm, replace `pnpm exec` with `yarn`, `bunx`, or `npx`. This selects Vercel even if `vitehub()` sets a different `host`. The command writes these files in the project root:
    - `vercel.json`: one entry in `daemons` for each Daemon. ViteHub keeps the other keys and the `daemons` entries that it did not write.
    - `Dockerfile.vitehub`: a stage that builds the app, a stage that runs it with `ca-certificates`, and one stage for each Daemon.
    - `Dockerfile.vitehub.dockerignore`.
@@ -142,7 +142,7 @@ The image runs the Vercel bundle on Node.js 24. Set `engines.node` to `24.x` in 
 
 ViteHub declares Docker build arguments for environment-backed `env.public` and `env.define` values that are not marked secret. Set those values in Vercel's project environment. The Dockerfile records only the names, in the build stage, and does not forward server secrets as build arguments.
 
-Run `vitehub prepare` again after you add, remove, or rename a Daemon, or change its `memory`, `shutdownTimeout`, or `instances`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run `vitehub prepare` to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). The build does not write them, because Vercel reads `vercel.json` and builds the image from the repository before and apart from this build. The error names the missing files and the exact command, such as `VITEHUB_HOST=vercel pnpm exec vitehub prepare`. `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
+Run the prepare command above again after you add, remove, or rename a Daemon, or change its `memory`, `shutdownTimeout`, or `instances`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run the same command to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). The build does not write them, because Vercel reads `vercel.json` and builds the image from the repository before and apart from this build. The error names the missing files and the exact command to run. `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
 
 Each entry in `daemons` looks like this:
 
