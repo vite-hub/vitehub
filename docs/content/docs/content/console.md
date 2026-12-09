@@ -37,6 +37,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Edit fields | Property rows under the title, from the collection's [JSON Schema](/docs/content/configure#fields). Empty optional fields fold behind **Show N more**. JSON and YAML documents have no body, so their rows fill the page and show every field. |
 | Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/content/configure#define-collections). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
 | Edit SEO | A [`seo()` field](/docs/content/seo#seo-fields) adds an **SEO** group with counters, fallbacks, previews, and **Hide from search**. See [SEO](/docs/content/seo#console). |
+| See the fields | **Fields** in the header of a collection, and on each row of **Settings**, opens a read-only list of the fields with their type, the title field, the path, and the format. Change the `fields` of the collection in code to change the form. |
 | Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
 | See the file | **Source** (<kbd>⌘</kbd> <kbd>/</kbd>) shows the stored file, with read-only frontmatter and an editable body. |
 | Save | Drafts save one second after typing stops. <kbd>⌘</kbd> <kbd>S</kbd> saves at once. A new document saves on **Create**, because its id names the file. |
@@ -90,11 +91,13 @@ The editor reports every 15 seconds, or 60 while hidden. After 15 minutes withou
 
 ## Preview the page
 
-Select the **Open the preview in a new tab** button in the editor header. A new tab opens the page of the document on your app, with its saved draft. The rest of the page shows published content. Edits that are not saved yet do not show, so wait for the draft to save first.
+When the Console and your app share an origin, select **Preview the page** in the editor header. It opens a side preview with **Draft** and **Published** views. In **Draft**, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) to select it in the editor. The collection needs a `url` on the app origin.
 
-The button needs `url` on the collection, so the document has a page. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
+A Console that shows an app on another origin, such as an `account` Console, has no side preview. Select **Open the preview in a new tab** in the editor header instead. This opens the document's page on your app with its saved draft. The rest of the page shows published content. Wait for the draft to save before you open the preview.
 
-The side browser with **Draft** and **Published** views, and click to edit, needed the Console that the app served, which is removed.
+The new-tab button also needs `url` on the collection. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
+
+The editor does not show either preview button for a new document or a translation.
 
 ## Translations
 

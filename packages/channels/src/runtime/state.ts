@@ -1,13 +1,14 @@
-import discoveredRegistry, { enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
+import discoveredRegistry, { adapters as discoveredAdapters, enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
 import { isPlainObject } from "@vite-hub/internal/object"
-import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
+import { unavailableCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { createChannel, runChannelHandler } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"
 
+import { blueskyCapabilities, stripeCapabilities, webhookCapabilities } from "../capabilities.ts"
 import type { ChannelCapabilities } from "../capabilities.ts"
 import type { CreateChannelOptions } from "../client.ts"
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions } from "../types.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, KnownChannelAdapter } from "../types.ts"
 import type { ChannelDefinitionClient, ChannelDefinitionName, ChannelRegistryDefinition } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -15,23 +16,27 @@ let registryOverride: { agentChannel?: AgentChannelLoader, options: CreateChanne
 let channels = new Map<string, Promise<ChannelClient<unknown, unknown, unknown, unknown>>>()
 const loaded = new Map<string, ChannelClient<unknown, unknown, unknown, unknown>>()
 
-const notLoaded = "The Channel has not loaded yet. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
+const notLoaded = "ViteHub cannot read the adapter of this Channel before it loads. Call `loadCapabilities()` to read the flags of its adapter without calling an operation."
 
-const unloadedCapabilities: ChannelCapabilities = defineDriverCapabilities("unknown", {
+const unloadedCapabilities: ChannelCapabilities = unavailableCapabilities({
   send: false,
   pull: false,
   thread: false,
   update: false,
   delete: false,
   react: false,
-}, {
-  send: notLoaded,
-  pull: notLoaded,
-  thread: notLoaded,
-  update: notLoaded,
-  delete: notLoaded,
-  react: notLoaded,
-})
+}, notLoaded)
+
+const knownCapabilities: Readonly<Record<KnownChannelAdapter, ChannelCapabilities>> = {
+  bluesky: blueskyCapabilities,
+  stripe: stripeCapabilities,
+  webhook: webhookCapabilities,
+}
+
+function peekCapabilities(name: string): ChannelCapabilities | undefined {
+  const known = registryOverride ? undefined : Object.hasOwn(discoveredAdapters, name) ? discoveredAdapters[name] : undefined
+  return known ? knownCapabilities[known] : undefined
+}
 
 /**
  * Replaces the discovered Channels, and the Channels that Agents define inline, for tests and custom hosts. `options`
@@ -146,10 +151,10 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
   return {
     name,
     get capabilities() {
-      return loaded.get(name)?.capabilities ?? unloadedCapabilities
+      return loaded.get(name)?.capabilities ?? peekCapabilities(name) ?? unloadedCapabilities
     },
     get capabilitiesLoaded() {
-      return loaded.has(name)
+      return loaded.has(name) || peekCapabilities(name) !== undefined
     },
     async loadCapabilities() {
       try {

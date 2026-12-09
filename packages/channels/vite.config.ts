@@ -16,6 +16,7 @@ export default defineConfig({
       "src/index.ts",
       "src/runtime/empty-registry.ts",
       "src/server.ts",
+      "src/server/internal.ts",
       "src/simulator.ts",
       "src/vite.ts",
     ],

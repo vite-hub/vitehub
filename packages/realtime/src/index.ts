@@ -44,3 +44,5 @@ export type {
   RealtimeWorkspaceChange,
   RealtimeWorkspaceDocumentOptions,
 } from "./types.ts"
+export { useRealtime } from "./room.ts"
+export type { RealtimeHandle, RealtimeRoomNotifyOptions, RealtimeRoomOptions, RealtimeRoomRequestOptions, RealtimeServerRoom } from "./room.ts"

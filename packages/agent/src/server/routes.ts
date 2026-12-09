@@ -54,7 +54,7 @@ import { registerAgentWorkflowRetry } from "../internal/workflow-retry.ts"
 import { loadConfiguredAgentWorkflowCapabilities } from "../internal/workflow-runtime-loaders.ts"
 import { portableWorkflowCapabilityMask } from "../internal/workflow-portability.ts"
 import { hasParsedAgentMessageMeta, parsedAgentMessageMetaState, restoreParsedAgentMessageMeta, withParsedAgentMessageMeta } from "../internal/message-meta.ts"
-import { createAgentWebhookQueue, hasAgentWebhookQueue, webhookQueueStopGraceMs } from "../internal/webhook-queue.ts"
+import { createWebhookQueue, hasWebhookQueue, webhookQueueStopGraceMs } from "@vite-hub/channels/server/internal"
 import { channelTaskDebounceKey, registerChannelTaskQueue } from "../channel-tasks.ts"
 import { agentChannelOptions } from "../internal/agent-definition-options.ts"
 import { bindAgentChannelTriggerQueue, bindAgentChannelWebhookState, channelHandlerTriggerName } from "../internal/channel-delivery-handlers.ts"
@@ -85,8 +85,9 @@ import {
   routeAgentInvocationName,
 } from "./channel-history.ts"
 import type { AgentChannelConversation, AgentChannelInfo, AgentChannelThread, UserHistory } from "./channel-history.ts"
-import { acknowledgeWebhookAdmission, drainDeferredWebhookAdmissions, openWebhookInbox, replayWebhookInbox, resolveWebhookAckTimeoutMs, webhookDeliveryHeader, webhookInboxId } from "./webhook-inbox.ts"
-import type { WebhookInbox } from "./webhook-inbox.ts"
+import { drainDeferredWebhookAdmissions } from "@vite-hub/channels/server"
+import { acknowledgeWebhookAdmission, openWebhookInbox, replayWebhookInbox, resolveWebhookAckTimeoutMs, webhookDeliveryHeader, webhookInboxId } from "@vite-hub/channels/server/internal"
+import type { WebhookInbox } from "@vite-hub/channels/server/internal"
 import {
   agentChannelDeliveryMessageIdentity,
   agentChannelDeliveryPayloadFingerprints,
@@ -117,11 +118,11 @@ import { channelDeliveryError, recordChannelDeliveryEvidence, settleChannelDeliv
 import { getAgentCapabilities, getAgentChatOptions, getChannelChatOptions, webhookRegistrationPathMatches, findAgentWebhookRegistration, resolveChatAdapterName, chatRegistrationOrigin, stateResolverOwnsScope, resolveChatState } from "./chat-state.ts"
 import { channelTranscriptParticipantsKey, channelTranscriptAdmissionKey, createTranscriptRecorder, transcriptRecorders, recordTranscriptsOfThread } from "./chat-transcripts.ts"
 import { type AgentChatQueuedFinishExtension, collectAgentOutput, createManualDeliveryProgressUpdater, startChatTypingRefresh, streamAgentOutputToChatText, streamAgentOutputToChatReplies, postDiscordSplitContent, postChatStream, postChatReply, postChatMessage, deleteManualDeliveryPlaceholder, type ManualChatDeliveryState, cloudflareChatInvocationTimeoutMs, postChatErrorFallback, createChatFinishExtension, settleChatFinishDeliveryCallbacks, deliverPrimaryChatReply, flushChatFinishExtensionMessages, skipChatFinishExtensionMessages, withChatFinishExtension, withAgentInvokerRunAnnotation, type ChatTypingRefresh, enforceChatInvocationTimeout } from "./chat-delivery.ts"
-import { createAgentWebhookTriggerInput, defaultWebhookConcurrencyTtlMs, webhookScopeComponent, resolveWebhookStateBackendId, resolveAgentWebhookState, webhookOwnershipKey, defaultWebhookQueueRetryMs, positiveWebhookConcurrencyLimit, cloneWebhookResponse, webhookReceipt, persistedWebhookRequest, isJsonSafe, persistedWebhookInvocation, type WebhookActiveInvocationScope, steerQueuedWebhookDelivery, positiveWebhookDuration, hasActiveWorkflowRuntime, startWebhookLockHeartbeat, executeQueuedWebhookDelivery, resolveChatAdapters, queuedTriggerDelivery, createQueuedChannelDispatch } from "./webhook-queue.ts"
+import { createAgentWebhookTriggerInput, defaultWebhookConcurrencyTtlMs, webhookScopeComponent, resolveWebhookStateBackendId, resolveAgentWebhookState, webhookOwnershipKey, defaultWebhookQueueRetryMs, positiveWebhookConcurrencyLimit, cloneWebhookResponse, webhookReceipt, persistedWebhookRequest, isJsonSafe, persistedWebhookInvocation, type AgentWebhookQueueState, type WebhookActiveInvocationScope, steerQueuedWebhookDelivery, positiveWebhookDuration, hasActiveWorkflowRuntime, startWebhookLockHeartbeat, executeQueuedWebhookDelivery, resolveChatAdapters, queuedTriggerDelivery, createQueuedChannelDispatch } from "./webhook-queue.ts"
 
 const defaultChatInvocationTimeoutMs = 28_000
 import type { Adapter, ChatConfig, Lock, Message as ChatSdkMessage, MessageContext, QueueEntry, StateAdapter, Thread, WebhookOptions } from "chat"
-import type { AgentWebhookQueue, AgentWebhookQueueDelivery, AgentWebhookQueueRegistration, AgentWebhookQueueStateAdapter } from "../internal/webhook-queue.ts"
+import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal"
 import type { AgentInvocations } from "../invocations.ts"
 import type { AgentChannelDeliveryTracker, AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -3196,7 +3197,7 @@ async function recoverInterruptedWebhookAgentInvocations(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
   before: number,
-  queues: { owns: (scope: string) => boolean, state: AgentWebhookQueueStateAdapter }[],
+  queues: { owns: (scope: string) => boolean, state: AgentWebhookQueueState }[],
   options: { waitForBlocked?: boolean, canRecover?: () => boolean, discoveredJournalNames?: readonly string[], recoverSharedJournal?: boolean } = {},
 ): Promise<void> {
   if (options.canRecover?.() === false || !isRuntimeRecord(agent)) return
@@ -3264,13 +3265,13 @@ async function channelTaskTarget(
   const match = registrations.find(candidate => candidate.trigger.id === trigger.id) ?? registrations[0]
   if (!match) throw agentDiagnostics.AGENT_CHANNEL_WEBHOOK_MISSING({ channel, target: "task", name: task })
   const webhookState = await resolveAgentWebhookState(context, match.registration, handlerOptions)
-  if (!webhookState || !hasAgentWebhookQueue(webhookState.state)) {
+  if (!webhookState || !hasWebhookQueue(webhookState.state)) {
     throw agentDiagnostics.AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED({ channel, action: "queue tasks" })
   }
   return { registration: match.registration, trigger, webhookState: { keyPrefix: webhookState.keyPrefix, state: webhookState.state } }
 }
 
-async function settleSupersededChannelDeliveries(state: AgentWebhookQueueStateAdapter, scope: string, fallback: AgentWebhookQueueDelivery[] = []): Promise<void> {
+async function settleSupersededChannelDeliveries(state: AgentWebhookQueueState, scope: string, fallback: WebhookQueueDelivery[] = []): Promise<void> {
   const pending = await state.pendingWebhookDeliverySettlements?.(scope) ?? fallback
   for (const delivery of pending) {
     if (!delivery.channelDeliveryId) continue
@@ -3288,7 +3289,7 @@ async function settleSupersededChannelDeliveries(state: AgentWebhookQueueStateAd
 function createChannelTaskQueue(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   handlerOptions: AgentChannelWebhookRouteOptions,
-  webhookQueue: AgentWebhookQueue<AgentChannelWebhookRouteOptions>,
+  webhookQueue: WebhookQueue<AgentChannelWebhookRouteOptions, StateAdapter>,
 ): ChannelTaskQueue {
   const agentName = routeAgentIdentity(handlerOptions)?.name || "agent"
   const withContext = async <T>(run: (context: ViteAgentRouteRuntimeContext) => Promise<T>): Promise<T> => {
@@ -3359,7 +3360,7 @@ function createChannelTaskQueue(
       const match = registrations.find(candidate => candidate.trigger.id === triggerId) ?? registrations[0]
       if (!match) throw agentDiagnostics.AGENT_CHANNEL_WEBHOOK_MISSING({ channel, target: "trigger", name: triggerName })
       const webhookState = await resolveAgentWebhookState(context, match.registration, handlerOptions)
-      if (!webhookState || !hasAgentWebhookQueue(webhookState.state)) {
+      if (!webhookState || !hasWebhookQueue(webhookState.state)) {
         throw agentDiagnostics.AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED({ channel, action: "queue triggers" })
       }
       const queueState = { keyPrefix: webhookState.keyPrefix, state: webhookState.state }
@@ -3440,7 +3441,7 @@ async function simulatedChannelPageResponse(
 
 export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRouteRuntimeContext>): AgentChannelWebhookRouteHandler {
   const activeInvocationScope: WebhookActiveInvocationScope = { owner: "webhook" }
-  const webhookQueue = createAgentWebhookQueue<AgentChannelWebhookRouteOptions>({
+  const webhookQueue = createWebhookQueue<AgentChannelWebhookRouteOptions, StateAdapter>({
     execute: async ({ backendId, delivery, lifecycleSignal, options, state }): Promise<number | undefined> =>
       await executeQueuedWebhookDelivery(agent, state, activeInvocationScope, backendId, delivery, options, lifecycleSignal, webhookQueue),
     settleSuperseded: async ({ scope, state }) => await settleSupersededChannelDeliveries(state, scope),
@@ -3448,7 +3449,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     resolveWaitUntil: async options => await resolveRuntimeWaitUntil(options.waitUntil),
     retryMs: defaultWebhookQueueRetryMs,
   })
-  const registerQueue = (backendId: string, scope: string, state: AgentWebhookQueueStateAdapter, options: AgentChannelWebhookRouteOptions) =>
+  const registerQueue = (backendId: string, scope: string, state: AgentWebhookQueueState, options: AgentChannelWebhookRouteOptions) =>
     webhookQueue.register({ backendId, options, scope, state })
 
   const handler: AgentChannelWebhookRouteHandler = async (request, webhook, handlerOptions = {}) => {
@@ -3602,7 +3603,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             state: channelState.state,
           })
           if (webhookDeliveryState) bindAgentChannelWebhookState(request, registration.channelId)
-          if (webhookDeliveryState && hasAgentWebhookQueue(webhookDeliveryState.state)) {
+          if (webhookDeliveryState && hasWebhookQueue(webhookDeliveryState.state)) {
             bindAgentChannelTriggerQueue(
               request,
               registration.channelId,
@@ -3682,7 +3683,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               )
             }
             const concurrencyLimit = positiveWebhookConcurrencyLimit(invocation.webhook.concurrencyLimit)!
-            if (!hasAgentWebhookQueue(webhookState.state)) {
+            if (!hasWebhookQueue(webhookState.state)) {
               return await terminalChannelDeliveryResponse(
                 channelDelivery,
                 createJsonErrorResponse(503, "Persistent webhook concurrency requires a queue-capable Agent state provider."),
@@ -4306,7 +4307,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         if (webhookState) {
           await webhookState.state.connect()
           connectedStates.add(webhookState.state)
-          if (hasAgentWebhookQueue(webhookState.state)) await resolveWebhookStateBackendId(webhookState.state)
+          if (hasWebhookQueue(webhookState.state)) await resolveWebhookStateBackendId(webhookState.state)
         }
         const chatOptions = getChannelChatOptions(agent, registration.channelId, getAgentChatOptions(agent))
         const chatState = await resolveChatState(chatOptions, context, registration, handlerOptions)
@@ -4366,13 +4367,13 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         await state.connect()
         trackedStates.add(state)
       }
-      const registrations: AgentWebhookQueueRegistration<AgentChannelWebhookRouteOptions>[] = []
+      const registrations: WebhookQueueRegistration<AgentChannelWebhookRouteOptions, StateAdapter>[] = []
       const inboxes: { keyPrefix: string; state: StateAdapter }[] = []
       for (const { registration } of await agentWebhookRegistrations(agent, context)) {
         const webhookState = await resolveAgentWebhookState(context, registration, handlerOptions)
         if (sharedState && webhookState) trackedStates.add(webhookState.state)
         if (webhookState && isDurableAgentState(webhookState.state)) inboxes.push(webhookState)
-        if (webhookState && hasAgentWebhookQueue(webhookState.state)) {
+        if (webhookState && hasWebhookQueue(webhookState.state)) {
           registrations.push({
             backendId: await resolveWebhookStateBackendId(webhookState.state),
             options: handlerOptions,
@@ -4382,7 +4383,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         }
       }
       const recoveryQueues = [
-        ...[...trackedStates].filter(hasAgentWebhookQueue).map(state => ({ owns: (scope: string) => scope.startsWith(agentScopePrefix), state })),
+        ...[...trackedStates].filter(hasWebhookQueue).map(state => ({ owns: (scope: string) => scope.startsWith(agentScopePrefix), state })),
         ...registrations.map(({ scope, state }) => ({ owns: (candidate: string) => candidate === scope, state })),
       ]
       if (recoveryBefore !== undefined) {
