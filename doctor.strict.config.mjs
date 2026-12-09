@@ -14,7 +14,6 @@ export default {
     "h3/strict",
     "nuxt/strict",
     "design-system/recommended",
-    "vitehub/recommended",
   ],
   exclude: [
     "docs/**",
@@ -22,5 +21,12 @@ export default {
     "packages/docs/playground/**",
     "playground/docs/**",
     "templates/nuxt/**",
+  ],
+  overrides: [
+    ...changedLines.overrides,
+    {
+      files: ["fixtures/tutorials/**", "packages/*/examples/**", "playground/**"],
+      extends: ["vitehub/recommended"],
+    },
   ],
 };

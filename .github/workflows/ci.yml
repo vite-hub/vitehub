@@ -173,6 +173,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
+      - name: Build the vite-hub Doctor rules
+        run: vp run --cache -t vite-hub#build
       - name: Check changed lines
         env:
           VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
