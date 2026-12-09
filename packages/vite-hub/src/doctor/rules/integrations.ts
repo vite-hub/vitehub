@@ -10,6 +10,7 @@ import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isN
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, handleFieldVisitors, renamedMethodVisitors, resultFieldVisitors, tupleResultVisitors, workspaceOptionCall } from "./renames.ts"
+import { requireCallerVisitors } from "./require-caller.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -638,9 +639,11 @@ export const noRemovedApis: DoctorRule = createRule({
     const context = contextFieldVisitors(ctx, r)
     const tuples = tupleResultVisitors(ctx, r)
     const handles = handleFieldVisitors(ctx, r)
+    const callers = requireCallerVisitors(ctx, r)
     return {
       AwaitExpression(node) {
         tuples.AwaitExpression?.(node)
+        callers.AwaitExpression?.(node)
       },
       MemberExpression(node) {
         fields.MemberExpression?.(node)
