@@ -63,7 +63,7 @@ export function defineRateLimitConformanceSuite(host: RateLimitConformanceHost):
       const limiter = host.create({ limit: 2, window: "1m" })
       const [, first] = await limiter.consume({ key: "user" })
       expect(first).toMatchObject({ remaining: 1, used: 1 })
-      expect(first?.resetAt).toBeGreaterThan(0)
+      expect(first?.resetAt).toBeInstanceOf(Date)
       await limiter.consume({ key: "user" })
       const [error] = await limiter.consume({ key: "user" })
       expect(error?.code).toBe("RATE_LIMIT_LIMITED")
