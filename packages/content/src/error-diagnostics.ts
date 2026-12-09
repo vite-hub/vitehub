@@ -308,6 +308,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Call `content.history(path, { limit })` with an app path such as `/docs/guide`, an options object, and a whole `limit` from 1 to 100.",
       why: ({ problem }: { problem: string }) => `[vitehub] content.history() ${problem}`,
     },
+    CONTENT_INFER_NO_MATCH: {
+      fix: "Pass a glob such as `'posts/**/*.md'`, relative to the folder you run the command in, that matches at least one file. Quote it, so the shell does not expand it.",
+      why: ({ pattern }: { pattern: string }) => `[vitehub] vitehub content infer found no file for ${JSON.stringify(pattern)}.`,
+    },
     CONTENT_LIVE_DOCUMENT_HELD: {
       why: ({ holder }: { holder: string }) => `${holder} is editing this document alone. Live edits save once they stop or someone takes over.`,
       fix: "Wait until the person that the message names stops editing, or take over their edit lease. Then open the live document again.",

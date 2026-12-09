@@ -61,7 +61,7 @@ type ContentCliOption =
 type ContentCliCommandName =
   | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
   | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
-  | "check"
+  | "check" | "infer"
 
 interface ContentCliCommand {
   description: string
@@ -89,6 +89,7 @@ interface ParsedContentArgs {
   message?: string
   overrideLease: boolean
   pageUrl?: string
+  pattern?: string
   post: boolean
   pr?: number
   ref?: ContentRef
@@ -147,6 +148,7 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Serve one full commit SHA of a github() Source until unpin, for example to roll back. The commit must parse and pass the check.", name: "pin", options: [], positionals: ["sha", "source?"] },
   { description: "Remove the pin of a github() Source and move its head to the latest valid commit of its branch.", name: "unpin", options: [], positionals: ["source?"] },
   { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
+  { description: "Read the frontmatter of existing files and print the documents() call that describes them, with each field's type and whether it is optional. --json also lists the files that disagree on a type. It writes no file and needs no running app.", name: "infer", options: [], positionals: ["pattern"] },
 ]
 
 const optionUsage: Record<ContentCliOption, string> = {
@@ -224,7 +226,7 @@ function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdou
     "The command runs the content.* operation of the running app, so it reads and writes the same Workspace Store",
     "as the app. Without --url it calls the dev server. With --url it calls a deployed app; set",
     "VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to sign the calls.",
-    ...command.name === "check" ? ["With --dir, check reads a folder instead and needs no running app."] : [],
+    ...command.name === "check" ? ["With --dir, check reads a folder instead and needs no running app."] : command.name === "infer" ? ["infer reads files of the working folder and needs no running app."] : [],
     "",
     "Options:",
     ...command.options.map(option => optionHelp[option]),
@@ -352,6 +354,7 @@ function parseArgs(command: ContentCliCommand, args: readonly string[], env: Nod
     else if (name === "sha") parsed.sha = value
     else if (name === "action") parsed.action = value
     else if (name === "to") parsed.to = value
+    else if (name === "pattern") parsed.pattern = value
     else parsed.id = value
   })
   if (parsed.ids && parsed.collection === undefined) throw usageError("--id requires --collection.")
@@ -597,6 +600,29 @@ async function runLocalCheck(parsed: ParsedContentArgs, context: ContentCliConte
       ...(parsed.titleTemplate === undefined ? {} : { titleTemplate: parsed.titleTemplate }),
     })
     return writeCheck(result, parsed, context)
+  }
+  catch (error) {
+    return writeFailure(parsed, context, failureOf(error))
+  }
+}
+
+async function runInfer(parsed: ParsedContentArgs, context: ContentCliContext): Promise<number> {
+  const { inferCollection } = await import("./infer.ts")
+  try {
+    const result = await inferCollection(parsed.pattern!, context.cwd)
+    if (parsed.json) {
+      context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      return 0
+    }
+    context.stdout.write(`${result.block}\n`)
+    const conflicts = result.fields.filter(field => field.conflicts)
+    context.stderr.write([
+      `Read ${plural(result.files, "file")} of ${result.path}.`,
+      ...conflicts.map(field => `${field.name} is ${field.type} in most files, but ${Object.entries(field.conflicts!).map(([type, files]) => `${type} in ${files.join(", ")}`).join("; ")}.`),
+      ...result.skipped.map(entry => `Skipped ${entry.file}: ${entry.reason}`),
+      "",
+    ].join("\n"))
+    return 0
   }
   catch (error) {
     return writeFailure(parsed, context, failureOf(error))
@@ -1077,6 +1103,7 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     return 0
   }
   if (command.name === "check" && parsed.dir !== undefined) return await runLocalCheck(parsed, context)
+  if (command.name === "infer") return await runInfer(parsed, context)
   const roots = parsed.url ? undefined : projectRoots(context.rootDir)
   if (!parsed.url) {
     const found = findViteHubDevServerUrl(roots ?? [], context.env)
