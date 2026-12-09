@@ -2067,7 +2067,9 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.cmsVite) plugins.push(ownerModules.cmsVite.hubCms({
     imports: {
       blobDatabase: "vite-hub/workspace/blob-database",
+      blobDatabasePostgres: "vite-hub/workspace/blob-database/postgres",
       contentDatabase: "vite-hub/content/database",
+      contentDatabasePostgres: "vite-hub/content/database/postgres",
       database: "@vite-hub/database/runtime/registry",
       workspace: "vite-hub/workspace",
     },
