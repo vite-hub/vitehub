@@ -283,6 +283,17 @@ npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && 
 - **First deploy.** You can turn on `migrateOnDeploy` before the D1 database exists. `vitehub deploy` creates the database first, then the build adds the migration steps.
 - `vitehub deploy` runs this shape only, never prompts, and stops if a migration fails. Without the option, it stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending).
 - `nitro deploy --prebuilt` and [Workers Builds](/docs/frameworks-hosts/cloudflare#workers-builds) ignore `nitro.json`. Put the migrate steps first yourself.
+
+### Postgres on Cloudflare and Vercel
+
+With `migrateOnDeploy: true`, a deploy build applies the pending Postgres migrations after it compiles, before the host gets the code. It uses the migrator and the lock of `vitehub database migrate`. A deploy build is:
+
+- the build of `vitehub deploy`, except `--preview` and `--temporary`. It sets `VITEHUB_MIGRATE_ON_DEPLOY=1`.
+- a Vercel build with `VERCEL_ENV=production`. Preview builds apply none.
+
+The migration URL is `connection.url` or the PG* variables of the build environment, as for `vitehub database migrate`. A Worker reads Postgres through Hyperdrive, so give the build a direct URL. Without one, the build stops with [`DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING`](/docs/database/diagnostics/database_migrate_on_deploy_url_missing) before any migration. A failed migration stops the build with `DATABASE_MIGRATION_FAILED`, so nothing deploys. Set `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1` to accept a migration that loses data.
+
+Other builds apply none. For Workers Builds or `vitehub deploy --no-build`, run `vitehub database migrate` before the deploy.
 - Wrangler records files in `d1_migrations`, which `migrate` reads too.
 - Old code serves the new tables until the deploy ends, so keep migrations backward compatible.
 - A declined Wrangler prompt exits with success, so a chained deploy still runs.

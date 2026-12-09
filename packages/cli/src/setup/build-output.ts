@@ -13,14 +13,17 @@ import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { DeployHost } from "./deploy/host.ts"
 import type { SetupProject } from "./project.ts"
 
-/** Runs the build script for `host`. VITEHUB_HOST_SOURCE=cli makes `host` win over a `host` literal in vitehub(). */
-export async function build(project: SetupProject, host: DeployHost, context: ViteHubCliContext): Promise<void> {
+/**
+ * Runs the build script for `host`. VITEHUB_HOST_SOURCE=cli makes `host` win over a `host` literal in vitehub().
+ * `migrate` sets VITEHUB_MIGRATE_ON_DEPLOY=1, so `database.migrateOnDeploy` applies the Postgres migrations after the build.
+ */
+export async function build(project: SetupProject, host: DeployHost, context: ViteHubCliContext, { migrate = false }: { migrate?: boolean } = {}): Promise<void> {
   const command = `${project.packageManager} run build`
   const manifest: unknown = existsSync(join(project.root, "package.json")) ? JSON.parse(await readFile(join(project.root, "package.json"), "utf8")) : undefined
   if (!isRecord(manifest) || !isRecord(manifest.scripts) || typeof manifest.scripts.build !== "string") {
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_BUILD_FAILED({ command, framework: project.framework }), setupExitCodes.error)
   }
-  const env = { ...context.env, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli", VITEHUB_LINK_ROOT: project.root }
+  const env = { ...context.env, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli", VITEHUB_LINK_ROOT: project.root, ...migrate ? { VITEHUB_MIGRATE_ON_DEPLOY: "1" } : {} }
   const result = await context.spawn(project.packageManager, ["run", "build"], { cwd: project.root, env, stdout: "stderr" })
   if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_BUILD_FAILED({ command, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)
 }

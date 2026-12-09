@@ -316,7 +316,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
 
   const checkouts = args.push && !args.preview ? await prepareDeployCheckouts(project.root, context) : undefined
   if (!link && !args.temporary) writeSeparateResourcesNote(context, host, links)
-  if (args.build) await build(project, host, context)
+  if (args.build) await build(project, host, context, { migrate: !args.preview && !args.temporary })
   const output = await readBuildOutput(project.root, host)
   const projectName = link?.project.name ?? output.identityName
   if (!args.temporary && savedLink && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)

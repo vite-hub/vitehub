@@ -1,13 +1,18 @@
 import { getHostingProvider } from "@vite-hub/internal/hosting"
-import { join, relative } from "pathe"
+import { join, relative, resolve } from "pathe"
 
+import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { readPostgresEnvKey } from "../runtime/postgres-env.ts"
 
-import type { ResolvedDBViteConfig } from "../types.ts"
+import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../types.ts"
 
 /** The Nitro surface that `migrateOnDeploy` reads and changes. */
 export interface MigrateOnDeployNitro {
-  hooks: { hook: (name: "build:before", callback: () => void) => void }
+  hooks: {
+    hook(name: "build:before", callback: () => void): void
+    hook(name: "compiled", callback: () => Promise<void>): void
+  }
   options: { commands?: Record<string, unknown>, dev?: boolean, output: { dir?: string, serverDir: string }, preset?: string }
 }
 
@@ -19,17 +24,45 @@ export interface MigrateOnDeployTarget {
   missingD1Ids?: readonly string[]
 }
 
-function assertMigrateOnDeploySupported(config: ResolvedDBViteConfig | undefined): void {
+function postgresDatabases(config: ResolvedDBViteConfig | undefined): ResolvedDrizzleDatabaseConfig[] {
+  return config ? config.databaseNames.map(name => config.databases[name]!).filter(database => database.dialect === "postgresql") : []
+}
+
+function assertMigrateOnDeploySupported(config: ResolvedDBViteConfig | undefined, provider: "cloudflare" | "vercel"): void {
   if (!config) return
   for (const name of config.databaseNames) {
     const database = config.databases[name]!
     const problem = database.dialect === "postgresql"
-      ? "It is a Postgres database."
-      : !database.cloudflare
-          ? "It has no D1 binding."
-          : database.cloudflare.http ? "It uses Cloudflare D1 over HTTP." : undefined
+      ? database.driver === "pglite" ? "It runs on PGlite, which has no server to migrate." : undefined
+      : provider === "vercel"
+        ? "A Vercel build migrates only Postgres databases."
+        : !database.cloudflare
+            ? "It has no D1 binding."
+            : database.cloudflare.http ? "It uses Cloudflare D1 over HTTP." : undefined
     if (problem) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED({ database: name, problem })
   }
+}
+
+function isDeployBuild(env: NodeJS.ProcessEnv): boolean {
+  return env.VITEHUB_MIGRATE_ON_DEPLOY === "1" || (env.VERCEL === "1" && env.VERCEL_ENV === "production")
+}
+
+/**
+ * Applies the pending migrations of the Postgres databases after a deploy build, with the migrator and lock of
+ * `vitehub database migrate`. The migration URL is `connection.url` or the PG* variables of the build environment.
+ */
+export async function migratePostgresOnDeploy(config: ResolvedDBViteConfig | undefined, env: NodeJS.ProcessEnv = process.env, log: (message: string) => void = console.info): Promise<void> {
+  const databases = postgresDatabases(config)
+  if (!config || !databases.length || !isDeployBuild(env)) return
+  const missing = databases.filter(database => !resolveConfigValue(database.connection?.url, env)?.trim() && !readPostgresEnvKey(env)).map(database => database.name)
+  if (missing.length) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING({ databases: missing })
+  const { migratePostgresDatabases } = await import("./migration-plan.ts")
+  const error = await migratePostgresDatabases(
+    databases.map(database => ({ ...database, migrationsDir: resolve(config.rootDir, database.migrationsDir) })),
+    { allowDataLoss: env.VITEHUB_DATABASE_ALLOW_DATA_LOSS === "1", env, projectRoot: config.rootDir },
+    log,
+  )
+  if (error) throw error
 }
 
 function withD1MigrationsBeforeDeploy(deploy: string, bindings: readonly string[], config: string): string {
@@ -54,11 +87,13 @@ export function installMigrateOnDeploy(nitro: MigrateOnDeployNitro, target: () =
     if (dev || preset === "nitro-prerender") return
     const resolved = target()
     if (!resolved) return
-    if (getHostingProvider(preset) !== "cloudflare") {
+    const provider = getHostingProvider(preset)
+    if (provider !== "cloudflare" && provider !== "vercel") {
       throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED({ problem: `The build targets ${preset ?? "an unknown host"}.` })
     }
     const { bindings, config, discovery, missingD1Ids } = resolved
-    assertMigrateOnDeploySupported(config)
+    assertMigrateOnDeploySupported(config, provider)
+    if (provider === "vercel" || config?.databaseNames.every(name => config.databases[name]!.dialect === "postgresql")) return
     const deploy = commands?.deploy
     if (deploy === written) return
     if (!commands || typeof deploy !== "string" || !output.dir) {
@@ -76,5 +111,10 @@ export function installMigrateOnDeploy(nitro: MigrateOnDeployNitro, target: () =
     commands.deploy = written
   }
   nitro.hooks.hook("build:before", update)
+  nitro.hooks.hook("compiled", async () => {
+    if (nitro.options.dev || nitro.options.preset === "nitro-prerender") return
+    const resolved = target()
+    if (resolved) await migratePostgresOnDeploy(resolved.config)
+  })
   return update
 }

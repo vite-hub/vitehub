@@ -553,11 +553,13 @@ describe("vitehub deploy on Deno", () => {
   })
 })
 
-function recordBuilds(): { spawn: ViteHubCliSpawn, hosts: [string | undefined, string | undefined][] } {
+function recordBuilds(): { spawn: ViteHubCliSpawn, hosts: [string | undefined, string | undefined][], migrate: (string | undefined)[] } {
   const hosts: [string | undefined, string | undefined][] = []
+  const migrate: (string | undefined)[] = []
   const spawn: ViteHubCliSpawn = async (_command, _args, options) => {
     const host = options?.env?.VITEHUB_HOST
     hosts.push([host, options?.env?.VITEHUB_HOST_SOURCE])
+    migrate.push(options?.env?.VITEHUB_MIGRATE_ON_DEPLOY)
     if (host === "cloudflare" || host === "vercel" || host === "netlify" || host === "deno") {
       for (const [file, content] of Object.entries(buildOutput(host))) {
         await mkdir(dirname(join(options!.cwd!, file)), { recursive: true })
@@ -566,7 +568,7 @@ function recordBuilds(): { spawn: ViteHubCliSpawn, hosts: [string | undefined, s
     }
     return { exitCode: 0 }
   }
-  return { hosts, spawn }
+  return { hosts, migrate, spawn }
 }
 
 const twoTargets = (fields: Record<string, unknown>) => JSON.stringify({
@@ -593,6 +595,14 @@ describe("vitehub deploy --host", () => {
     expect(result.json).toMatchObject({ host: "vercel", url: "https://my-app.vercel.app" })
     expect(result.stderr).not.toContain("separate on each host")
     expect(JSON.parse(await readFile(join(root, ".vitehub/link.json"), "utf8"))).toEqual(JSON.parse(twoTargets({ default: "cloudflare" })))
+  })
+
+  it("marks the build of a production deploy so that migrateOnDeploy applies Postgres migrations", async () => {
+    const root = await builtProject("cloudflare", { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
+    const builds = recordBuilds()
+    expect((await deploy(["--host", "vercel", "--yes"], root, (await fakeHosts({ ...cloudflareEnv, ...vercelEnv })).env, { spawn: builds.spawn })).exitCode).toBe(0)
+    expect((await deploy(["--host", "vercel", "--yes", "--preview"], root, (await fakeHosts({ ...cloudflareEnv, ...vercelEnv })).env, { spawn: builds.spawn })).exitCode).toBe(0)
+    expect(builds.migrate).toEqual(["1", undefined])
   })
 
   it("uses the default target without --host", async () => {
