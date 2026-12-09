@@ -65,7 +65,7 @@ Jobs runs without any key. The Setup page checks the Sandbox, GitHub, Email and 
 
 Jobs does not limit how many reviews run at once. The Queue retries a failed start, and its handler returns as soon as the Workflow run starts, so `concurrency` on `defineQueue` does not limit runs. ViteHub has no Workflow option for this yet. The host sets the only limit, on Sandboxes:
 
-- Cloudflare runs at most 12 Containers at once. Set `sandboxTask: { maxInstances: 3 }` in `nuxt.config.ts` to change it.
+- Cloudflare runs at most 12 Containers at once. Set `sandbox: { tasks: { maxInstances: 3 } }` in `nuxt.config.ts` to change it.
 - Vercel limits concurrent Sandboxes per plan.
 - Docker starts one container per run, so the Docker host is the limit.
 

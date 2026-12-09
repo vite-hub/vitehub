@@ -37,6 +37,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Edit fields | Property rows under the title, from the collection's [JSON Schema](/docs/content/configure#fields). Empty optional fields fold behind **Show N more**. JSON and YAML documents have no body, so their rows fill the page and show every field. |
 | Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/content/configure#define-collections). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
 | Edit SEO | A [`seo()` field](/docs/content/seo#seo-fields) adds an **SEO** group with counters, fallbacks, previews, and **Hide from search**. See [SEO](/docs/content/seo#console). |
+| See the fields | **Fields** in the header of a collection, and on each row of **Settings**, opens a read-only list of the fields with their type, the title field, the path, and the format. Change the `fields` of the collection in code to change the form. |
 | Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
 | See the file | **Source** (<kbd>⌘</kbd> <kbd>/</kbd>) shows the stored file, with read-only frontmatter and an editable body. |
 | Save | Drafts save one second after typing stops. <kbd>⌘</kbd> <kbd>S</kbd> saves at once. A new document saves on **Create**, because its id names the file. |
@@ -47,7 +48,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 
 ## Fields as properties
 
-Each field is a row built from its JSON Schema:
+Each field is a row built from its JSON Schema. The row label is the field name in sentence case, such as **Published at** for `publishedAt`. The words id, url, seo, faq, api, cta, and og stay in capitals, so `seoTitle` reads **SEO title**. A `title` in the JSON Schema replaces the label.
 
 | Schema | Input |
 | --- | --- |

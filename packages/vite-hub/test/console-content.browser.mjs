@@ -548,3 +548,70 @@ test("A schema date field opens a compact calendar that takes the focus", { time
     await browser.close();
   }
 });
+
+async function openSchemaFields(browser, { properties, required = [], data = {}, width = 1280 }) {
+  const schema = collections[0].schema;
+  const restore = { properties: schema.properties, required: schema.required };
+  schema.properties = { ...schema.properties, ...properties };
+  schema.required = [...schema.required, ...required];
+  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  const controls = await fixture(page);
+  Object.assign(controls.documents[0].data, data);
+  await page.goto(`${origin}/_vitehub/content/en/weather`);
+  await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+  Object.assign(schema, restore);
+  return { controls, page };
+}
+
+test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { page } = await openSchemaFields(browser, {
+      properties: { seoTitle: { type: "string" }, ogImage: { type: "string" }, canonicalUrl: { type: "string", title: "Canonical address" } },
+      data: { seoTitle: "July in Thailand", ogImage: "/og/weather.png", canonicalUrl: "https://example.com/weather" },
+    });
+    const labels = await page.locator("label[for^='field-']").allInnerTexts();
+    for (const label of ["SEO title", "OG image", "Canonical address"]) assert.ok(labels.includes(label), `${label} in ${labels.join(", ")}`);
+  } finally {
+    await browser.close();
+  }
+});
+
+async function captureMatrix(page, name, selectors = []) {
+  for (const scheme of ["light", "dark"])
+    for (const width of [1280, 390]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      await page.waitForTimeout(300);
+      await capture(page, `${name}-${scheme}-${width}`, selectors);
+    }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+test("A collection header opens a read-only list of its fields", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByText("July in Thailand").first().waitFor();
+    await captureMatrix(page, "fields-closed");
+    await page.getByRole("button", { name: "Fields of English" }).click();
+    const list = page.getByRole("list", { name: "Fields of English" });
+    await list.waitFor();
+    const rows = (await list.locator("li").allInnerTexts()).map((row) => row.replace(/\s+/g, " "));
+    assert.deepEqual(rows, ["Title title Text", "Description description Text, optional"]);
+    const popover = page.locator(".console-popover");
+    assert.ok((await popover.innerText()).includes("Defined in code. Change the fields of this collection to change this form."));
+    assert.ok((await popover.innerText()).includes("content/en/**/*.md"));
+    await captureMatrix(page, "fields");
+    await page.keyboard.press("Escape");
+    await list.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

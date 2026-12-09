@@ -12,7 +12,7 @@ Many people and Agents can open one document. Content stores a session per edito
 
 ## Add the sessions table
 
-Sessions live in the Workspace history Database, so they work on every host with the Blob + Database Store on libSQL, Turso, or Cloudflare D1. A Workspace that keeps its history in Postgres has no sessions and fails with `CONTENT_R0012`. Add `contentSessionsSchema` next to `workspaceHistorySchema`:
+Sessions live in the Workspace history Database, so they work on every host with the Blob + Database Store on libSQL, Turso, Cloudflare D1, or Postgres. Add `contentSessionsSchema` next to `workspaceHistorySchema`. On Postgres, import both from the `/postgres` paths: `vite-hub/content/database/postgres` and `vite-hub/workspace/blob-database/postgres`.
 
 ```ts [server/databases/content/index.ts]
 import { defineDatabase } from 'vite-hub/database'

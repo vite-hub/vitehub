@@ -72,6 +72,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/connections/agent", { "drizzle-orm": "both" }],
   ["@vite-hub/content/collections", { "@vite-hub/workspace": "runtime" }],
   ["@vite-hub/content/database", { "drizzle-orm": "both" }],
+  ["@vite-hub/content/database/postgres", { "drizzle-orm": "both" }],
   ["@vite-hub/daemon/database", { "drizzle-orm": "both" }],
   ["@vite-hub/docs/assistant", { "@vite-hub/agent": "both", "@vite-hub/gateways": "runtime" }],
   ["@vite-hub/content/editor", { ...contentEditorPeers, "@vite-hub/realtime": "declaration" }],

@@ -58,7 +58,7 @@ const configResolvedNotReplayed: Record<string, string> = {
 const features: ViteHubOptions = {
   agent: true, auth: true, blob: true, browser: true, cache: true, channels: true, comments: true, connections: true,
   console: { auth: false }, database: true, email: { driver: "log" }, env: {}, i18n: { locales: ["en", "es"] }, kv: true,
-  logs: true, mcp: { auth: false }, observability: true, queue: true, rateLimit: true, realtime: true, sandboxTask: true,
+  logs: true, mcp: { auth: false }, observability: true, queue: true, rateLimit: true, realtime: true, sandbox: { tasks: true },
   schedule: true, seo: { sitemap: true }, workflow: true, workspace: true,
 }
 

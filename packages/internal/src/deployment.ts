@@ -143,8 +143,10 @@ const serviceOptions = {
   queue: "queue",
   rateLimit: "rateLimit",
   realtime: "realtime",
-  sandbox: "sandboxTask",
+  sandbox: "sandbox",
 } as const satisfies Record<DeploymentService, string>
+
+const stopOptions: Partial<Record<DeploymentService, string>> = { sandbox: "sandbox: { tasks: false }" }
 
 /** The hosts whose Deployment Plan provides `service`, such as `["cloudflare", "vercel"]` for `sandbox`. */
 export function hostsProviding(service: DeploymentService): ViteHubHost[] {
@@ -160,7 +162,7 @@ export function assertDeploymentService(plan: DeploymentPlan, service: Deploymen
   if (policy.supported) return
   const option = serviceOptions[service]
   const hosts = new Intl.ListFormat("en", { type: "disjunction" }).format(hostsProviding(service).map(host => JSON.stringify(host)))
-  const stopFix = importSource ? `remove the \`${importSource}\` import` : `set \`${option}: false\``
+  const stopFix = importSource ? `remove the \`${importSource}\` import` : `set \`${stopOptions[service] ?? `${option}: false`}\``
   const hostFix = `Build for ${hosts}, or ${stopFix}.`
   throw internalErrorDiagnostics.INTERNAL_R0002({
     message: `[vitehub] The ${JSON.stringify(plan.host)} host cannot provide \`${option}\`. ${policy.reason}`,

@@ -81,7 +81,7 @@ export function createSourceContext(
   options: { abortSignal?: AbortSignal, selectedWorkspaceScope?: WorkspaceSelectedScope } = {},
 ): SourceContext {
   return {
-    abortSignal: options.abortSignal,
+    signal: options.abortSignal,
     mountPath: source?.mountPath,
     rootDir: definition.rootDir || process.cwd(),
     selectedWorkspaceScope: options.selectedWorkspaceScope,

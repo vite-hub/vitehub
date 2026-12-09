@@ -47,6 +47,7 @@ try {
       ],
     },
     entry: [
+      "src/capabilities.ts",
       "src/client.ts",
       "src/drizzle.ts",
       "src/index.ts",

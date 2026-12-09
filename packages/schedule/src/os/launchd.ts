@@ -219,7 +219,7 @@ export function createLaunchdDriver(host: OsHost, scope: OsScheduleScope): OsDri
   return {
     async install(spec) {
       if (!spec.catchUp) return [osScheduleErrors.SCHEDULE_OS_OPTION_UNSUPPORTED({ platform: "darwin", option: "catchUp", reason: "launchd always runs a time that the Mac missed while it slept, once it wakes. Remove `catchUp: false`." }), undefined]
-      if (spec.randomDelaySeconds) return [osScheduleErrors.SCHEDULE_OS_OPTION_UNSUPPORTED({ platform: "darwin", option: "randomDelaySeconds", reason: "launchd has no random delay. Remove the option, or set it to 0." }), undefined]
+      if (spec.randomDelaySeconds) return [osScheduleErrors.SCHEDULE_OS_OPTION_UNSUPPORTED({ platform: "darwin", option: "randomDelay", reason: "launchd has no random delay. Remove the option, or set it to 0." }), undefined]
       const [zoneError, fields] = machineFieldsOrError("darwin", spec, host)
       if (zoneError) return [zoneError, undefined]
       const intervals = launchdIntervals(fields)
