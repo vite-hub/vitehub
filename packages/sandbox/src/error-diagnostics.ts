@@ -165,11 +165,7 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_DOCKER_UNAVAILABLE: {
       why: ({ detail }: { detail: string }) => `[vitehub] The container Sandbox cannot reach a Docker daemon: ${detail}`,
-      fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon over TLS (`tcp://host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`). For Sandbox Tasks, `sandboxTask: { driver: \"vercel\" }` uses Vercel Sandbox instead.",
-    },
-    SANDBOX_EXEC_STDIN_UNSUPPORTED: {
-      why: "[vitehub] This Sandbox runtime cannot forward `stdin` to `exec()`.",
-      fix: "Remove `stdin` from the `exec()` options and pass the input in a file or an argument, or use an input-capable runtime such as `trusted-host`, `container`, `vercel`, or the built-in Cloudflare runtime.",
+      fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon over TLS (`tcp://host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`). For Sandbox Tasks, `sandbox: { tasks: { driver: \"vercel\" } }` uses Vercel Sandbox instead.",
     },
     SANDBOX_NETWORK_POLICY_INVALID: {
       why: ({ problem }: { problem: string }) => `[vitehub] Invalid Sandbox networkPolicy. ${problem}`,

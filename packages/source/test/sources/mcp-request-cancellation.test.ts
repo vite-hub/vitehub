@@ -25,14 +25,14 @@ it.each(["request", "context"] as const)("interrupts server initialization when 
   const source = mcpResources({
     request: { signal: controller.signal },
     server: async (ctx) => {
-      factorySignal = ctx.abortSignal
+      factorySignal = ctx.signal
       markStarted()
       await ready
       return { listResources, async readResource() { return { contents: [] } } }
     },
   })
   const reason = new Error("Request canceled")
-  const operation = source.getKeys({ rootDir: process.cwd(), abortSignal: contextController.signal })
+  const operation = source.getKeys({ rootDir: process.cwd(), signal: contextController.signal })
   const rejection = expect(operation).rejects.toBe(reason)
   await started
   const canceled = origin === "request" ? controller : contextController

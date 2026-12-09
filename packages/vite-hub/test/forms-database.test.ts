@@ -39,3 +39,20 @@ it("collects Forms and Auth tables once with the built-in CMS plugin present", a
     { name: "forms", dialect: "postgresql", definition: { export: "formsPostgresSchema" } },
   ])
 })
+
+it("gives Forms tables the dialect of an inline database option", async () => {
+  const projects = join(import.meta.dirname, "..", ".vitest-tmp")
+  await mkdir(projects, { recursive: true })
+  const root = await mkdtemp(join(projects, "forms-inline-dialect-"))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  await mkdir(join(root, "server", "forms"), { recursive: true })
+  await writeFile(join(root, "package.json"), '{"name":"forms-inline-dialect-test","type":"module"}\n')
+  await writeFile(join(root, "server", "forms", "contact.ts"), "export default defineForm({ schema })\n")
+
+  const config = await resolveConfig({ configFile: false, root, plugins: [hubForms({ database: true })] }, "serve")
+  const context = { projectRoot: root, root, rootDir: root }
+
+  expect((await collectDatabaseContributions(config.plugins, context)).tables).toMatchObject([{ name: "forms", dialect: "sqlite" }])
+  expect((await collectDatabaseContributions(config.plugins, { ...context, database: { dialect: "postgresql" } })).tables)
+    .toMatchObject([{ name: "forms", dialect: "postgresql", definition: { export: "formsPostgresSchema" } }])
+})
