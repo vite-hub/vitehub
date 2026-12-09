@@ -202,6 +202,7 @@ the same behavior.
 | `vite-hub/workspace/lineage` | `derivedFrom` helpers: `lineageDigest()`, `readDerivedFrom()`, and `staleDerivedFiles()`. |
 | `vite-hub/workspace/blob-database` | Content-addressed Workspace history Store and Database schema. Requires `drizzle-orm`. |
 | `vite-hub/workspace/blob-database/postgres` | Postgres Database schema of the Workspace history Store. Requires `drizzle-orm`. |
+| `vite-hub/content/database/postgres` | Postgres Database schema of the Content sessions table. Requires `drizzle-orm`. |
 | `vite-hub/workspace/loader` and `vite-hub/workspace/server` | Workspace loader and manual server extension APIs. |
 
 ViteHub adapters use `vite-hub/*` imports. You install their optional third-party providers and SDKs yourself. Provider Output, build plugins, and provider modules not listed here stay in their own packages.
@@ -250,7 +251,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |
-| `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds. |
+| `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandbox: { tasks } })` adds. |
 | `@vite-hub/daemon/vite` | The plugin that `vitehub()` adds. It finds the files of `server/daemons/` and `*.daemon.ts`, and writes the Nitro plugin that runs the Daemons. |
 | `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds. |
 | `@vite-hub/webhooks/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/webhooks/`, contributes the `vitehub-webhooks` Queue and the deliveries table, and writes the webhook name types. |
