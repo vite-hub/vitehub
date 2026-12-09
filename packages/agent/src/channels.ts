@@ -294,6 +294,7 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
  */
 export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeConfig>(definition: ChannelDefinition): AgentChannelDefinition<TRuntimeConfig> {
   const { adapter, on = {}, ...extensions } = definition
+  // SAFETY: agentChatChannel() builds chat Channels that read no runtime config, so they fit every TRuntimeConfig.
   const chatChannel = agentChatChannel(adapter) as AgentChannelDefinition<TRuntimeConfig> | undefined
   const handlers: Record<string, ChannelHandler> = {}
   const triggers: Record<string, AgentChannelTriggerDefinition<TRuntimeConfig, any, any>> = {}

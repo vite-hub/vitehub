@@ -393,11 +393,13 @@ export function withChatSend<TChannel extends object, TMessage = ChatMessage>(ch
 }
 
 function connectorAdapter<TOptions>(input: TOptions | ChatConnectorAdapter | undefined, fromOptions: (options: TOptions | undefined) => Promise<Adapter>): () => MaybePromise<Adapter> {
-  return () => input === undefined || (isRecord(input) && !isChatAdapter(input)) ? fromOptions(input as TOptions | undefined)
-    // SAFETY: A function input is the `() => MaybePromise<Adapter>` member of ChatConnectorAdapter.
-    : typeof input === "function" ? (input as () => MaybePromise<Adapter>)()
-      // SAFETY: The checks above leave only an adapter.
-      : input as Adapter
+  if (isChatAdapter(input)) return () => input
+  if (isChatAdapterFactory(input)) return input
+  return () => fromOptions(input)
+}
+
+function isChatAdapterFactory(value: unknown): value is () => MaybePromise<Adapter> {
+  return typeof value === "function"
 }
 
 function decodeTeamsThread(adapter: Adapter, threadId: string): Record<string, unknown> & { conversationId: string } {
