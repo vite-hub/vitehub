@@ -396,7 +396,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const [pathError, normalizedPathname] = checkRequestPathname(pathname)
       if (pathError) return [pathError, undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
-      return blobResult("get", store, async () => await driver.url?.(normalizedPathname) ?? null)
+      return blobResult("get", store, async () => await driver.url?.(normalizedPathname) ?? await options.url?.(normalizedPathname) ?? null)
     },
     async head(pathname: string) {
       const [pathError, normalizedPathname] = checkRequestPathname(pathname)
