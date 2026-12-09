@@ -182,7 +182,13 @@ describe("vitehub rate-limit", () => {
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer vhk_secret")
   })
 
-  it("prints a live counter with whitespace in its window", async () => {
+  it("prints a live counter with whitespace in its window", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+      setRateLimitRuntimeConfig({ driver: "memory" })
+    })
+    vi.setSystemTime(resetAt - 30_000)
     setRateLimitRuntimeConfig({ driver: "memory" })
     const request = new Request("https://example.com/login")
     const window = " 1 minute"
