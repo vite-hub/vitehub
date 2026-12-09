@@ -161,7 +161,7 @@ function fieldKind(schema: Record<string, unknown>): ConsoleSchemaFieldKind {
   return "json"
 }
 
-const shortKinds = new Set<ConsoleSchemaFieldKind>(["boolean", "color", "date", "date-time", "enum", "integer", "number", "reference", "string"])
+const boundedWidthKinds = new Set<ConsoleSchemaFieldKind>(["boolean", "color", "date", "date-time", "enum", "integer", "number", "reference"])
 
 function describeField(name: string, value: unknown, required: boolean, label?: string): ConsoleSchemaField {
   const property = nonNullSchema(record(value) ?? {})
@@ -190,7 +190,7 @@ function describeField(name: string, value: unknown, required: boolean, label?: 
     if (src && text("alt")) field.image = { alt: "alt", src: src.name }
   }
   if (kind === "list") field.item = describeField(name, property.items, true, "Item")
-  if (shortKinds.has(kind) && (kind !== "enum" || consoleEnumControl(field) === "select")) field.short = true
+  if (boundedWidthKinds.has(kind) && (kind !== "enum" || consoleEnumControl(field) === "select")) field.short = true
   return field
 }
 

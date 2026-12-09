@@ -239,7 +239,7 @@ export function resultFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisito
       if (!row) return
       ctx.report(diagnostics.VHUB0033({
         why: `The result of \`${row.use}()\` (${row.calls.map(call => `\`${call}()\``).join(", ")}) no longer has \`${row.from}\`.`,
-        fix: `Read \`${row.to}\` instead of \`${row.from}\`.`,
+        fix: row.fix ?? `Read \`${row.to}\` instead of \`${row.from}\`.`,
       }), { range: ctx.range(node.property) })
     },
   }

@@ -1,6 +1,6 @@
 import type { Result } from "@vite-hub/runtime"
 
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueOptions, QueueSendBatchItem, QueueSendBatchResult } from "@vite-hub/queue"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueOptions, QueueSendBatchItem, QueueSendBatchResult, QueueSendStatus } from "@vite-hub/queue"
 import type { CloudflareQueueErrorCode } from "@vite-hub/queue/cloudflare"
 import type { VercelQueueSendResult } from "@vite-hub/queue/vercel"
 
@@ -27,5 +27,6 @@ export async function enqueue(queue: QueueHandle<{ email: string }>): Promise<vo
     void (error.code === "QUEUE_DISABLED")
     return
   }
-  sent.status satisfies "queued"
+  sent.status satisfies QueueSendStatus
+  sent.status satisfies "queued" | "duplicate" | "accepted"
 }

@@ -46,6 +46,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ error, status }: { error: string, status: number }) => `Discord thread title update failed: ${status}${error ? ` ${error}` : ""}.`,
       fix: "Check that the Discord bot token can manage threads in the channel. The message shows the Discord status and error. A retry helps only for 429 or 5xx.",
     },
+    CHANNEL_FIREHOSE_HANDLER_FAILED: {
+      why: ({ channel }: { channel: string }) => `The \`onEvents\` handler of the firehose of Channel "${channel}" threw.`,
+      fix: "Read `error.cause` for the handler error. The Channel did not keep the cursor of the batch, so the next `firehose()` reads the batch again. Throw the error from the Daemon to restart it with backoff.",
+    },
     CHANNEL_FORGE_BASE_URL_INVALID: {
       why: () => "Forge baseUrl must be an instance URL without credentials, query, or fragment.",
       fix: "Set the Forge baseUrl to the instance URL, such as `https://gitlab.example.com`, without credentials, query, or fragment.",
@@ -105,6 +109,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
     CHANNEL_GMAIL_RESPONSE_INVALID: {
       why: ({ issues, request }: { issues: string, request: string }) => `Gmail ${request} returned an unexpected response: ${issues}`,
       fix: "Check the Gmail API scopes of the OAuth client or the Connection grant, then run again.",
+    },
+    CHANNEL_INVALID_FIREHOSE: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Pass at least one collection name in `collections`, and a positive integer as `batchSize`.",
     },
     CHANNEL_INVALID_MESSAGE: {
       why: ({ detail }: { detail: string }) => detail,

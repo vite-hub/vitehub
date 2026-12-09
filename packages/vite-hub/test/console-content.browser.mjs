@@ -28,7 +28,7 @@ const collections = ["en", "es", "th"].map((name, index) => ({
 }));
 
 async function fixture(page, collectionDefinitions = collections) {
-  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [] };
+  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [] };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
     collection: "en",
@@ -153,6 +153,20 @@ async function fixture(page, collectionDefinitions = collections) {
             change: "update",
           })),
         };
+      } else if (action === "rename") {
+        assert.ok(document);
+        if (documents.some((doc) => doc.id === query.to))
+          return route.fulfill({
+            status: 409,
+            json: {
+              t: "s",
+              i,
+              e: { status: 409, code: "CONTENT_RENAME_TARGET_EXISTS", message: "This id is already taken." },
+            },
+          });
+        controls.renames.push(query);
+        Object.assign(document, { id: query.to, path: `content/en/${query.to}.md`, pendingRename: true, state: "draft" });
+        value = document;
       } else if (action === "revisions") value = { revisions: [] };
       else value = null;
     } else return route.continue();
@@ -577,6 +591,76 @@ test("A schema date field opens a compact calendar that takes the focus", { time
   }
 });
 
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("My first post");
+    assert.equal(await hint.innerText(), "content/en/my-first-post.md");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    await page.locator("#field-id").fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The File row renames a document with Enter, cancels with Esc, and names a taken id", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    const file = page.getByRole("button", { name: "content/en/weather.md" });
+    const input = page.getByRole("textbox", { name: "File", exact: true });
+    await file.click();
+    assert.equal(await input.inputValue(), "weather");
+    assert.equal(await input.evaluate((element) => element === document.activeElement), true, "the input takes the focus");
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. Links to the old name will stop working.",
+    );
+    await input.fill("changed-my-mind");
+    await page.keyboard.press("Escape");
+    await file.waitFor();
+    assert.equal(controls.renames.length, 0, "Esc renames nothing");
+
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("July rain in Thailand");
+    await file.click();
+    await input.fill("document-1");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#field-file-error").innerText(), "Already taken");
+    assert.equal(controls.renames.length, 0);
+
+    await input.fill("rainy-season");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`${origin}/_vitehub/content/en/rainy-season`);
+    await page.getByRole("button", { name: "content/en/rainy-season.md" }).waitFor();
+    assert.equal(controls.renames.length, 1);
+    const saved = controls.saves.at(-1);
+    assert.equal(saved?.data.title, "July rain in Thailand", "the pending edit saves first");
+    assert.deepEqual(
+      { id: controls.renames[0].id, to: controls.renames[0].to, ifDigest: controls.renames[0].ifDigest },
+      { id: "weather", to: "rainy-season", ifDigest: `saved-${controls.saves.length}` },
+    );
+    await page.getByRole("button", { name: "Review rename in collection" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Publish", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Review rename in collection" }).click();
+    await page.waitForURL(`${origin}/_vitehub/content/en`);
+    assert.equal(controls.publishes.length, 0, "reviewing the rename does not publish either side");
+  } finally {
+    await browser.close();
+  }
+});
+
 async function openSchemaFields(browser, { properties, required = [], data = {}, documents = [], width = 1280, hasTouch = false, state = "published" }) {
   const schema = collections[0].schema;
   const restore = { properties: schema.properties, required: schema.required };
@@ -608,6 +692,38 @@ test("Schema field labels keep acronyms", { timeout: 120_000 }, async () => {
     });
     const labels = await page.locator("label[for^='field-']").allInnerTexts();
     for (const label of ["SEO title", "OG image", "Canonical address"]) assert.ok(labels.includes(label), `${label} in ${labels.join(", ")}`);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A new document shows its file path while the title is typed", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await fixture(page);
+    await page.goto(`${origin}/_vitehub/content/en`);
+    await page.getByRole("button", { name: "New" }).first().click();
+    const hint = page.locator("#field-id-hint");
+    await hint.waitFor();
+    assert.equal(await hint.innerText(), "content/en/hello-world.md");
+    await capture(page, "new-file-path-empty", ["#field-id-hint"]);
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("How to plan and publish your first product launch with a small team");
+    const id = page.locator("#field-id");
+    const slug = "how-to-plan-and-publish-your-first-product-launch-with-a-small-team";
+    assert.equal(await id.inputValue(), slug);
+    assert.equal(await hint.innerText(), `content/en/${slug}.md`);
+    assert.equal(await id.getAttribute("aria-describedby"), "field-id-hint");
+    const inputBox = await id.boundingBox();
+    const hintBox = await hint.boundingBox();
+    assert.ok(inputBox && hintBox && hintBox.y >= inputBox.y + inputBox.height, "The path must sit below the ID input");
+    await capture(page, "new-file-path-title", ["#field-id-hint"]);
+    const longId = "a".repeat(120);
+    await id.fill(longId);
+    assert.equal(await hint.innerText(), `content/en/${longId}.md`);
+    assert.ok(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth), "A long path must wrap within its row");
+    await id.fill("custom");
+    assert.equal(await hint.innerText(), "content/en/custom.md");
   } finally {
     await browser.close();
   }
@@ -1097,7 +1213,7 @@ test("Short fields that follow each other share a row when the form is wide", { 
     },
   };
   const names = ["description", "date", "summary", "featured", "accent", "publishedAt", "category", "stage", "price"];
-  const pairs = [["description", "date"], ["featured", "accent"], ["publishedAt", "category"]];
+  const pairs = [["featured", "accent"], ["publishedAt", "category"]];
   try {
     for (const width of [1280, 1024, 390]) {
       const { page } = await openSchemaFields(browser, { ...fields, width });
@@ -1115,7 +1231,7 @@ test("Short fields that follow each other share a row when the form is wide", { 
       assert.deepEqual(layout.order, names.map((name) => `field-${name}`), "the rows follow the field order");
       for (const name of names) assert.ok(rows[name].overflow <= 0.5, `${name} at ${width}px overflows its row by ${rows[name].overflow}px`);
       const full = (name) => assert.ok(rows[name].width >= form - 1, `${name} at ${width}px is ${rows[name].width}px of ${form}px`);
-      for (const name of ["summary", "stage", "price"]) full(name);
+      for (const name of ["description", "date", "summary", "stage", "price"]) full(name);
       if (width === 1280) assert.ok(form >= 672, `the form is ${form}px at 1280px`);
       if (form >= 672) {
         for (const [first, second] of pairs) {
@@ -1194,8 +1310,9 @@ test("A reference field picks, searches, and opens documents, and warns about a 
     assert.equal(await trigger.innerText(), "Ada Lovelace");
     assert.match(await row("author").getByRole("link", { name: "Open Ada Lovelace" }).getAttribute("href"), /\/content\/authors\/ada$/);
     const top = async (name) => (await row(name).boundingBox()).y;
-    assert.equal(await top("author"), await top("description"), "a single reference shares a row with the short field before it");
-    assert.equal(await top("reviewer"), await top("date"), "a single reference shares a row with the short field before it");
+    assert.ok(await top("author") > await top("description"), "a plain string takes its own row");
+    assert.equal(await top("author"), await top("date"), "a single reference shares a row with the next short field");
+    assert.ok(await top("reviewer") > await top("author"), "a third short field starts a new row");
     assert.ok(await top("related") > await top("reviewer"), "a list of references takes its own row");
 
     await row("reviewer").getByText("Missing", { exact: true }).waitFor();

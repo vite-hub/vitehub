@@ -65,8 +65,7 @@ export default defineConfig({
       },
       "doctor:strict": {
         cache: false,
-        command:
-          "node node_modules/vite-doctor/dist/cli.mjs . --config doctor.strict.config.mjs --no-cache --max-warnings 0 --baseline doctor-baseline.json --new-only",
+        command: "node scripts/doctor-strict.mjs",
       },
       formal: {
         cache: false,

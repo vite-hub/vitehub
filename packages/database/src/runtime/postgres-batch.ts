@@ -1,6 +1,8 @@
 import { is } from "drizzle-orm"
 import { PgAsyncRaw } from "drizzle-orm/pg-core"
 
+import { runBatchWithCommitHooks } from "./after-commit.ts"
+
 import type { AnyRelations } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import type { PostgresDrizzle } from "./postgres-database.ts"
@@ -11,7 +13,7 @@ import type { PostgresDrizzle } from "./postgres-database.ts"
  */
 export async function runPostgresBatch<TRelations extends AnyRelations>(db: PostgresDrizzle<TRelations>, queries: readonly BatchItem<"pg">[]): Promise<unknown[]> {
   if (!queries.length) return []
-  return await db.transaction(async (tx) => {
+  return await runBatchWithCommitHooks(queries, () => db.transaction(async (tx) => {
     const session: object = Reflect.get(tx, "session")
     const results: unknown[] = []
     for (const query of queries) {
@@ -25,7 +27,7 @@ export async function runPostgresBatch<TRelations extends AnyRelations>(db: Post
       results.push(await Object.assign(copy, query, { session }))
     }
     return results
-  })
+  }))
 }
 
 /** Adds `batch()` to a plain Drizzle Postgres database, so it matches the runtime database that `useDatabase()` returns. */
