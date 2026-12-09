@@ -200,7 +200,7 @@ export default defineChannel({
 
 A post without a mention facet is skipped before the adapter reads the Connection, so a Daemon can give it every firehose post. While the Connection has no account, firehose mentions are `ignored` too, and the adapter warns once with the fix: `vitehub connections set-key <name>`. After you set the key, the adapter can still ignore firehose mentions for up to 30 seconds. It does not replay the events it ignored.
 
-`pull()` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. The Channel keeps the cursor in the app Database with the built-in Database integration, and moves it only after every event went through `receive()`. The first pull starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay` (default `"1h"`). `pull({ cursor })` overrides the kept cursor for one call. If 10 pages do not cover the overlap, the pull fails without advancing the cursor.
+`pull()` reads mention notifications with a five-minute overlap before the checkpoint and gives each to `receive()` for dedupe. The Channel keeps the cursor in the app Database with the built-in Database integration, and moves it only after every event went through `receive()`. The first pull starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay` (default `"1h"`). `pull({ cursor })` overrides the kept cursor for one call. Each pull reads at most 10 pages and gives its events oldest first. If more pages remain, the next pull continues at the saved page. After it drains the backlog, it scans again from the newest notifications under the old overlap to pick up late mentions before advancing the checkpoint.
 
 ```ts fragment
 const [error, pulled] = await useChannel("bluesky").pull();
@@ -209,6 +209,20 @@ const [error, pulled] = await useChannel("bluesky").pull();
 Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.
 
 `github()`, `gitlab()` and `forgejo()` from `@vite-hub/channels/adapters` connect a Forge. Channels owns the adapters: it keeps the options behind a brand, gives `channelCapabilities` with every flag `false`, loads the optional peer `@vite-hub/forge` on the first Forge request, and holds the webhook sync of `vitehub channels sync` for `gitlab()` and `forgejo()` with `sync.repositories`. Sync failures throw `CHANNEL_FORGE_SYNC_*` codes, and a bad `baseUrl` throws `CHANNEL_FORGE_BASE_URL_INVALID`. With `vite-hub/agent` installed, they take the Agent options such as `pullRequest`, `app` and `activity` through the empty interfaces `GitHubAdapterExtensionOptions`, `GitLabAdapterExtensionOptions`, `ForgejoAdapterExtensionOptions` and `ForgeAdapterDefinitions`, and an Agent that lists the Channel starts Invocations from pull request events.
+
+`firehose({ collections, onEvents, signal })` reads the live Jetstream stream in a Daemon. It gives batches of commit events to `onEvents`, keeps the cursor of a batch only after the handler resolves, and reconnects from that cursor with backoff when the connection drops. It returns `CHANNEL_FIREHOSE_HANDLER_FAILED` when the handler throws, and `[undefined, { channel, cursor }]` when `signal` aborts.
+
+```ts fragment
+// server/daemons/posts.ts
+export default defineDaemon({
+  run: async ({ signal }) => {
+    const [error] = await useChannel("bluesky").firehose({ collections: ["app.bsky.feed.post"], onEvents: savePosts, signal });
+    if (error) throw error;
+  },
+});
+```
+
+Any adapter can define `firehose({ collections, cursor, signal })`, an async iterable of `{ cursor, event }` for one connection. An item `{ cursor }` without `event` is a start position that the Channel keeps before the first batch.
 
 ## Draw a chat page for a demo
 
