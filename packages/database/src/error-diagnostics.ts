@@ -165,8 +165,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Await every `tx.$query()`, `afterCommit(tx, ...)`, and transactional send inside the `db.transaction()` callback, and do not keep `tx` after it.",
     },
     DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
-      why: "The driver client of this database or transaction has no `query` or `unsafe` function, so `db.$query()` and `tx.$query()` cannot run on it.",
-      fix: "Use a ViteHub Postgres Database on postgres.js, node-postgres, drizzle-postgres, or PGlite.",
+      why: "This database or transaction has no driver session that can run `db.$query()` or `tx.$query()`.",
+      fix: "Get `db` from `useDatabase()` or use the `tx` passed to a ViteHub `db.transaction()` callback.",
     },
     DATABASE_WRITE_INSIDE_TRANSACTION: {
       why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,

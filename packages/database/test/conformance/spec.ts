@@ -5,6 +5,7 @@ import { defineCapabilityConformance } from "../../../internal/test-utils/confor
 import { inspectCapabilities } from "../../../runtime/src/capabilities.ts"
 import { readDatabaseCapabilities } from "../../src/runtime/capabilities.ts"
 import { chunkParameters } from "../../src/runtime/chunk-parameters.ts"
+import { isDatabaseTransaction } from "../../src/runtime/transaction.ts"
 import { postgresSchema, sqliteSchema } from "./host.ts"
 
 import type { DatabaseConformanceHost, PostgresConformanceDatabase, SqliteConformanceDatabase } from "./host.ts"
@@ -28,6 +29,15 @@ interface NotesKit {
   insertInChunks: (notes: Note[]) => Promise<void>
   batchRead: (note: Note) => Promise<readonly [Note[], Note[], number]>
   transaction: (run: (insert: (note: Note) => Promise<void>) => Promise<void>) => Promise<void>
+  parameter: (index: number) => string
+  query: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>
+  inTransaction: <T>(run: (tx: QueryTransaction) => Promise<T>) => Promise<T>
+  root: object
+}
+
+interface QueryTransaction {
+  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
+  transaction: <T>(run: (tx: QueryTransaction) => Promise<T>) => Promise<T>
 }
 
 function sqliteKit(db: SqliteConformanceDatabase): NotesKit {
@@ -57,6 +67,10 @@ function sqliteKit(db: SqliteConformanceDatabase): NotesKit {
       if (first) await db.batch([first, ...rest])
     },
     async transaction(run) { await db.transaction(async tx => await run(async note => void await tx.insert(notes).values(note))) },
+    parameter: () => "?",
+    query: async (text, params) => await db.$query(text, params),
+    inTransaction: async run => await db.transaction(async tx => await run(tx)),
+    root: db,
   }
 }
 
@@ -87,6 +101,10 @@ function postgresKit(db: PostgresConformanceDatabase): NotesKit {
       if (first) await db.batch([first, ...rest])
     },
     async transaction(run) { await db.transaction(async tx => await run(async note => void await tx.insert(notes).values(note))) },
+    parameter: index => `$${index}`,
+    query: async (text, params) => await db.$query(text, params),
+    inTransaction: async run => await db.transaction(async tx => await run(tx)),
+    root: db,
   }
 }
 
@@ -184,6 +202,50 @@ export function defineDatabaseConformanceSuite(host: DatabaseConformanceHost): v
         throw new Error("stop")
       })).rejects.toThrow("stop")
       expect(await kit.titles()).toEqual([])
+    }, TEST_TIMEOUT)
+
+    it("runs db.$query() with the positional parameters of the dialect and returns rows as objects", async () => {
+      const p = kit.parameter
+      expect(await kit.query(`insert into vitehub_conformance_notes (id, title) values (${p(1)}, ${p(2)}), (${p(3)}, ${p(4)}) returning id, title`, [1, "first", 2, "second"]))
+        .toEqual([{ id: 1, title: "first" }, { id: 2, title: "second" }])
+      expect(await kit.query(`select title from vitehub_conformance_notes where id = ${p(1)}`, [2])).toEqual([{ title: "second" }])
+      expect(await kit.query(`update vitehub_conformance_notes set title = ${p(1)} where id = ${p(2)}`, ["renamed", 1])).toEqual([])
+      expect(await kit.titles()).toEqual(["renamed", "second"])
+      expect(isDatabaseTransaction(kit.root)).toBe(false)
+    }, TEST_TIMEOUT)
+
+    it.runIf(host.capabilities.transaction)("runs tx.$query() in db.transaction() and its savepoints, and rolls it back with the transaction", async () => {
+      const p = kit.parameter
+      const insert = `insert into vitehub_conformance_notes (id, title) values (${p(1)}, ${p(2)})`
+      await expect(kit.inTransaction(async (tx) => {
+        await tx.$query(insert, [1, "lost"])
+        throw new Error("stop")
+      })).rejects.toThrow("stop")
+      expect(await kit.titles()).toEqual([])
+
+      const kept = await kit.inTransaction(async (tx) => {
+        expect(isDatabaseTransaction(tx, host.dialect)).toBe(true)
+        expect(isDatabaseTransaction(tx, host.dialect === "sqlite" ? "postgresql" : "sqlite")).toBe(false)
+        await tx.$query(insert, [1, "first"])
+        await tx.transaction(async nested => await nested.$query(insert, [2, "second"]))
+        await expect(tx.transaction(async (nested) => {
+          await nested.$query(insert, [3, "lost"])
+          throw new Error("stop")
+        })).rejects.toThrow("stop")
+        return tx
+      })
+      expect(await kit.titles()).toEqual(["first", "second"])
+      await expect(kept.$query("select 1 as one", [])).rejects.toMatchObject({ code: "DATABASE_TRANSACTION_ENDED" })
+    }, TEST_TIMEOUT)
+
+    it.runIf(host.dialect === "sqlite" && host.capabilities.transaction)("does not retry a SQLite transaction on a Postgres error from its callback", async () => {
+      const failure = Object.assign(new Error("could not serialize access"), { code: "40001" })
+      let attempts = 0
+      await expect(kit.inTransaction(async () => {
+        attempts++
+        throw failure
+      })).rejects.toBe(failure)
+      expect(attempts).toBe(1)
     }, TEST_TIMEOUT)
 
     it.runIf(!host.capabilities.transaction)("rejects db.transaction() with DATABASE_OPERATION_UNSUPPORTED before the callback runs", async () => {
