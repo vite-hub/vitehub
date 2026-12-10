@@ -682,17 +682,46 @@ describe("contributed tables at build time", () => {
     const baseline = await kitGenerate(config, "baseline")
     const d1 = resolveDBViteConfig({ driver: "cloudflare" }, rootDir, { contributions: { tables: contributions(historyContribution) } })!
     await writeProjectFile(rootDir, `${migrationsPath}/d1-migrations.json`, JSON.stringify({ [baseline]: "0001_baseline.sql" }))
-    const flat = await writeProjectFile(rootDir, `${migrationsPath}/0000_legacy.sql`, "SELECT 1;\n")
+    const flat = await writeProjectFile(rootDir, `${migrationsPath}/0000_legacy.sql`, "CREATE TABLE history_refs (workspace text);\nCREATE TABLE history_revisions (id integer);\n")
     expect((await failure(assertContributedTablesGenerated(d1))).why).toContain("the table \"history_refs\"")
     await rename(flat, join(rootDir, migrationsPath, "0002_custom.sql"))
     await expect(assertContributedTablesGenerated(d1)).resolves.toBeUndefined()
   }, 60_000)
 
-  it("does not check a Database whose newest migration has no snapshot", async () => {
+  it("fails while hand-written SQL migrations create no table that a package added", async () => {
     const rootDir = await createProject()
     const config = await generate(rootDir)
-    await writeProjectFile(rootDir, "server/databases/default/migrations/0001_history.sql", "CREATE TABLE history_refs (workspace text PRIMARY KEY, head text);\n")
+    await writeProjectFile(rootDir, `${migrationsPath}/0001_history.sql`, "CREATE TABLE history_refs (workspace text PRIMARY KEY, head text);\n-- CREATE TABLE history_revisions (id integer);\n")
+    expect(await failure(assertContributedTablesGenerated(config))).toMatchObject({
+      code: "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED",
+      fix: expect.stringContaining("vitehub database generate"),
+      why: expect.stringMatching(/the table "history_revisions" from "history" \(history-tables\/schema#historySchema from plugin "history-owner\/vite"\)/),
+    })
+    await writeProjectFile(rootDir, `${migrationsPath}/0002_revisions.sql`, "create table if not exists `History_Revisions` (id integer);\n")
     await expect(assertContributedTablesGenerated(config)).resolves.toBeUndefined()
+  })
+
+  it("fails while hand-written Postgres migrations lack a table that a package added to the implicit Database", async () => {
+    const rootDir = await createProject({})
+    await writeProjectFile(rootDir, "vendor/submissions.ts", [
+      "import { pgTable, text } from 'drizzle-orm/pg-core'",
+      "export default { formSubmissions: pgTable('vitehub_form_submissions', { id: text('id').primaryKey() }) }",
+    ].join("\n"))
+    const tables = contributions({ definition: { module: join(rootDir, "vendor/submissions.ts") }, dialect: "postgresql", name: "forms", plugin: "vitehub:forms" })
+    const config = resolveDBViteConfig({ dialect: "postgresql" }, rootDir, { contributions: { tables }, implicitDefault: true })!
+    await writeProjectFile(rootDir, `${migrationsPath}/0001_init/migration.sql`, "CREATE TABLE \"Users\" (id text PRIMARY KEY);\n")
+    expect(await failure(assertContributedTablesGenerated(config))).toMatchObject({
+      code: "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED",
+      why: expect.stringContaining("the table \"vitehub_form_submissions\" from \"forms\""),
+    })
+    for (const sql of ["CREATE TABLE \"VITEHUB_FORM_SUBMISSIONS\" (id text);", "CREATE TABLE other.vitehub_form_submissions (id text);"]) {
+      await writeProjectFile(rootDir, `${migrationsPath}/0002_forms/migration.sql`, `${sql}\n`)
+      expect((await failure(assertContributedTablesGenerated(config))).code).toBe("DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED")
+    }
+    for (const sql of ["CREATE TABLE IF NOT EXISTS Vitehub_Form_Submissions (id text);", "CREATE UNLOGGED TABLE \"public\".\"vitehub_form_submissions\" (id text);"]) {
+      await writeProjectFile(rootDir, `${migrationsPath}/0002_forms/migration.sql`, `${sql}\n`)
+      await expect(assertContributedTablesGenerated(config)).resolves.toBeUndefined()
+    }
   })
 
   it("fails while a contributed SQL migration is not in the migrations folder", async () => {

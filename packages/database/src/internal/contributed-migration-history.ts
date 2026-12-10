@@ -85,6 +85,34 @@ function sqliteTables(snapshots: readonly Record<string, unknown>[]): MigratedTa
   return applied
 }
 
+const identifier = String.raw`(?:"(?:[^"]|"")+"|\x60[^\x60]+\x60|\[[^\]]+\]|[\w$]+)`
+const createTable = new RegExp(String.raw`\bcreate\s+(?:(?:global\s+|local\s+)?(?:temp|temporary|unlogged)\s+)?table\s+(?:if\s+not\s+exists\s+)?(${identifier})(?:\s*\.\s*(${identifier}))?`, "gi")
+
+function sqlName(token: string, postgres: boolean): string {
+  if (token.startsWith("\"")) return token.slice(1, -1).replaceAll("\"\"", "\"")
+  if (token.startsWith("`") || token.startsWith("[")) return token.slice(1, -1)
+  return postgres ? token.toLowerCase() : token
+}
+
+/**
+ * Tables that a `CREATE TABLE` statement in a migration SQL file names, for a folder without generated schema history.
+ * An unqualified Postgres name has the key of the schema `*`, because the search path decides its schema.
+ */
+export function readCreatedTables(migrationsDir: string, postgres: boolean): Set<string> {
+  const created = new Set<string>()
+  const entries = existsSync(migrationsDir) ? readdirSync(migrationsDir, { withFileTypes: true }) : []
+  for (const entry of entries) {
+    const file = entry.isDirectory() ? join(migrationsDir, entry.name, "migration.sql") : entry.name.endsWith(".sql") ? join(migrationsDir, entry.name) : undefined
+    if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) continue
+    const sql = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, " ")
+    for (const [, first, second] of sql.matchAll(createTable)) {
+      const table = sqlName(second ?? first!, postgres)
+      created.add(migrationTableKey(table, postgres ? second ? sqlName(first!, true) : "*" : undefined))
+    }
+  }
+  return created
+}
+
 /** Reads generated schema history only. Custom SQL with no corresponding DDL changes leaves the schema unknown. */
 export async function readMigratedTables(history: MigrationHistory, contributed: ReadonlySet<string>, postgres: boolean): Promise<MigratedTables | undefined> {
   const tags = history.order.filter(tag => tag === undefined || !contributed.has(tag))
