@@ -28,7 +28,7 @@ function proseWords(source: string): number {
     .replace(/^::agent-only\s*\n[\s\S]*?^::\s*$/gm, "")
     .replace(/^\s*```[\s\S]*?^\s*```\s*$/gm, "")
     .split("\n")
-    .filter((line) => !line.trim().startsWith(":") && !/^\s*\|?\s*:?-+/.test(line))
+    .filter((line) => !line.trim().startsWith(":") && !/^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(line))
     .join("\n")
     .replace(/`[^`]*`/g, "")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -153,6 +153,8 @@ describe("landing template v2", () => {
   it("counts prose without code, frontmatter, or agent-only text", () => {
     const long = v2Fixture.replace("## Limits", `${"More words here. ".repeat(40)}\n\n## Limits`);
     expect(landingContract(long)).toEqual([expect.stringMatching(/^the prose has 90 to 180 words, not \d+$/)]);
+    const list = v2Fixture.replace("## Limits", `${"- A list item counts.\n".repeat(40)}\n## Limits`);
+    expect(landingContract(list)).toEqual([expect.stringMatching(/^the prose has 90 to 180 words, not \d+$/)]);
     const code = v2Fixture.replace("## Limits", `\`\`\`ts\n${"const value = 1\n".repeat(80)}\`\`\`\n\n## Limits`);
     expect(landingContract(code)).toEqual([]);
   });
