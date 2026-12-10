@@ -1,5 +1,7 @@
 /** The files that the Console serves for apps of one ViteHub version: the page tools pill parts and the hosted Comments embed. */
 export interface ConsoleAssets {
+  /** Set to false when the host handles compression. */
+  compress?: boolean
   /** The page tools pill parts, by file name, such as `page-tool.js` and `account.js`, with a hash of each content. */
   page: Record<string, { hash: string, source: string }>
   /**
@@ -120,8 +122,8 @@ function matchesNoneMatch(header: string | null, etag: string): boolean {
   })
 }
 
-function serveScript(request: Request, entry: CachedAsset, cacheControl: string): Response {
-  const wanted = preferredEncoding(request.headers.get("accept-encoding"))
+function serveScript(request: Request, entry: CachedAsset, cacheControl: string, compressAtOrigin: boolean): Response {
+  const wanted = compressAtOrigin ? preferredEncoding(request.headers.get("accept-encoding")) : undefined
   const compressed = wanted ? compress(entry, wanted) : null
   const encoding = compressed ? wanted : undefined
   const payload = compressed ?? entry.raw
@@ -163,7 +165,7 @@ export function serveConsolePageAsset(request: Request, assets: ConsoleAssets): 
   if (!match || !asset) return notFound("The Console has no such page tools file.")
   const [, version, hash, file] = match
   if (version === assets.version && hash === asset.hash) {
-    return serveScript(request, cachedAsset(assets, `page:${file}`, asset.source, asset.hash), immutable)
+    return serveScript(request, cachedAsset(assets, `page:${file}`, asset.source, asset.hash), immutable, assets.compress !== false)
   }
   return new Response(null, {
     headers: {
@@ -186,5 +188,5 @@ export function serveHostedComments(request: Request, assets: ConsoleAssets): Re
   const path = new URL(request.url).pathname.slice(1)
   const source = Object.hasOwn(assets.hostedComments, path) ? assets.hostedComments[path] : undefined
   if (source === undefined) return notFound("The Console has no such hosted Comments file.")
-  return serveScript(request, cachedAsset(assets, `hosted:${path}`, source), shortCache)
+  return serveScript(request, cachedAsset(assets, `hosted:${path}`, source), shortCache, assets.compress !== false)
 }

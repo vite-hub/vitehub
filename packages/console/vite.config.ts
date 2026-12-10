@@ -19,6 +19,11 @@ const fromViteHub = createRequire(resolve(import.meta.dirname, "../vite-hub/pack
 const fontFiles = (name: string) => resolve(fromViteHub.resolve(`@fontsource-variable/${name}/package.json`), "../files")
 const pageModule = "#console-page"
 const assetsModule = "#console-assets"
+const publicAssets = [
+  { baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 },
+  { baseURL: "/fonts/geist", dir: fontFiles("geist"), maxAge: 604_800 },
+  { baseURL: "/fonts/geist-mono", dir: fontFiles("geist-mono"), maxAge: 604_800 },
+]
 
 function database() {
   if (host === "node") return selfHostedDatabase(dataDir)
@@ -70,15 +75,12 @@ export default defineConfig({
     {
       name: "vitehub-console-assets",
       resolveId: id => id === assetsModule ? `\0${assetsModule}` : undefined,
-      load: id => id === `\0${assetsModule}` ? `export default ${JSON.stringify(readConsoleAssets())}` : undefined,
+      load: id => id === `\0${assetsModule}` ? `export default ${JSON.stringify({ ...readConsoleAssets(), compress: host !== "cloudflare" })}` : undefined,
     },
     nitro({
       compressPublicAssets: host === "node" ? { brotli: true, gzip: true } : false,
-      publicAssets: [
-        { baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 },
-        { baseURL: "/fonts/geist", dir: fontFiles("geist"), maxAge: 604_800 },
-        { baseURL: "/fonts/geist-mono", dir: fontFiles("geist-mono"), maxAge: 604_800 },
-      ],
+      publicAssets,
+      routeRules: host === "node" ? Object.fromEntries(publicAssets.map(({ baseURL }) => [`${baseURL}/**`, { headers: { vary: "Accept-Encoding" } }])) : {},
     }),
   ],
 })
