@@ -110,7 +110,7 @@ export default defineEnv({
 });
 ```
 
-`appEnv.useServerEnv().maxPerHour` is a `number`, and `accessToken` is a `SecretEnv<string>`. The types come from the declarations, and the call reads the host variables at each call without a generated module, so it works in plain Node tests too. `vitehub env example` writes `.env.example` from the same declarations, and `vitehub env example --check` fails when the file lacks one. See [Declare Env once](https://vitehub.dev/docs/env/declare-once).
+`appEnv.useServerEnv().maxPerHour` is a `number`, and `accessToken` is a `SecretEnv<string>`. The types come from the declarations, and the call reads the host variables at each call without a generated module, so it works in plain Node tests too. `vitehub env example` writes `.env.example` from the same declarations, and `vitehub env example --check` fails when the file lacks one. The variables that ViteHub and its primitives read, such as `VITEHUB_SECRET`, come from their own declarations: the file lists them under `# ViteHub variables`, and `--check` never reports them as not declared. Do not copy them into `defineEnv()`. See [Declare Env once](https://vitehub.dev/docs/env/declare-once).
 
 If an env-backed declaration uses `env.schemaFrom()`, use the generated `useServerEnv()` for the whole definition instead.
 

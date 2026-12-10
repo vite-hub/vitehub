@@ -13,6 +13,7 @@ import { isPasskeyEmail } from "./accounts.ts"
 import { consoleMemberApps } from "./member-apps.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
+import type { BetterAuthPlugin } from "better-auth"
 import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 
 const { invitation, member, organization, session, user } = authSqliteSchema
@@ -71,7 +72,7 @@ export async function acceptConsoleInvitation(db: InvitationDatabase, invitation
 }
 
 /** Keep the standard organization routes, with atomic invitation acceptance on the Console route. */
-export function consoleOrganization(options: { database: () => InvitationDatabase }) {
+export function consoleOrganization(options: { database: () => InvitationDatabase }): BetterAuthPlugin {
   const plugin = organizationPlugin({ creatorRole: "owner" })
   return {
     ...plugin,
