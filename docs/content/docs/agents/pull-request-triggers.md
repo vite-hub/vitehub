@@ -17,7 +17,8 @@ A `reconcile.triggers` entry always starts the Agent. To run your own code inste
 
 ```ts [server/agents/reviewer.ts]
 import { codexDriver, defineAgent } from 'vite-hub/agent'
-import { github, githubPullRequestTrigger } from 'vite-hub/channels/adapters'
+import { githubPullRequestTrigger } from 'vite-hub/agent/channels'
+import { github } from 'vite-hub/channels/adapters'
 import { ignored } from 'vite-hub/channels'
 
 export default defineAgent({
