@@ -1,10 +1,10 @@
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
-import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
+import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { invariant } from "@vite-hub/internal/invariant"
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { findPackageJSON } from "node:module"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -160,7 +160,7 @@ type NuxtLike = {
     }) => Promise<void> | void): void
     (name: "close" | "nitro:config", callback: ((config: Record<string, unknown>) => Promise<void>) | (() => Promise<void>)): void
     (name: "listen", callback: (server: unknown, listener: { url: string }) => void): void
-    (name: "build:before" | "modules:done" | "nitro:build:before" | "ready", callback: () => void): void
+    (name: "build:before" | "modules:done" | "nitro:build:before" | "ready", callback: () => Promise<void> | void): void
     (name: "prepare:types", callback: (context: NuxtPrepareTypesContext) => void): void
     (name: "imports:context", callback: (context: NuxtVueImportContext) => Promise<void>): void
   }
@@ -929,7 +929,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ;(nuxt.options.vite as Record<string, unknown>)[VITEHUB_AGENT_JOURNAL_STORE] = { d1: d1Binding }
     const libsql = defaultJournalNeedsLibsql({ build: true, databaseUrl: agentJournal?.databaseUrl, host: plan.host })
     await writeAgentInvocationsNitroPlugin({ build: !nuxt.options.dev, database: Boolean(options.database), d1Binding, default: agentJournal, libsql, projectRoot, stateUrl: agentJournalStateUrl(options) })
-    return cloudflareAgentJournalHint(plan.host, d1Binding, agentJournal?.databaseUrl)
+    return hasAgentDefinitions(projectRoot, definitions.serverDirs) ? cloudflareAgentJournalHint(plan.host, d1Binding, agentJournal?.databaseUrl) : undefined
   }
   const nitro = (nuxt.options.nitro ??= {})
   const nitroPreset = plan.host === "deno" ? "deno-server" : plan.nitroPreset
@@ -1333,7 +1333,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     __VITEHUB_APP_BASE_URL__: JSON.stringify(nuxt.options.app?.baseURL || "/"),
     ...consoleUrlDefine,
   }
-  viteConfig[VITEHUB_GENERATED_ROOT] = join(nuxt.options.buildDir, "vitehub")
+  const generatedRoot = join(nuxt.options.buildDir, "vitehub")
+  viteConfig[VITEHUB_GENERATED_ROOT] = generatedRoot
   viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT] = true
   viteConfig[VITEHUB_NUXT_HINTS] = true
   const hints: ViteHubHintsConfig = { root: projectRoot, [VITEHUB_PROJECT_ROOT]: projectRoot, command: nuxt.options.dev ? "serve" : "build" }
@@ -1387,6 +1388,18 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   })
   const nitro3ExternalLists = new WeakMap<object, readonly unknown[]>()
+  let generatedFiles: Array<{ path: string, contents: Buffer }> | undefined
+  const restoreGeneratedFiles = async (replacedByCache: boolean) => {
+    if (!generatedFiles) return
+    if (replacedByCache) await rm(generatedRoot, { force: true, recursive: true })
+    for (const { path, contents } of generatedFiles) {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, contents)
+    }
+    generatedFiles = undefined
+  }
+  nuxt.hook?.("build:before", () => restoreGeneratedFiles(false))
+  nuxt.hook?.("nitro:build:before", () => restoreGeneratedFiles(true))
   nuxt.hook?.("nitro:config", async (config) => {
     if (consoleUrl !== undefined) config.replace = { ...isRecord(config.replace) ? config.replace : {}, ...consoleUrlDefine }
     const previousExternalList = nitro3ExternalLists.get(config)
@@ -1489,7 +1502,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       await installNitroViteImports(config, rootDir)
     }
     normalizeGeneratedNitroPlugins(config, projectRoot)
-    installNitroBuildPlugins(config, [join(projectRoot, ".vitehub"), join(nuxt.options.buildDir, "vitehub")], nuxt.options.dev === true && plan.host === "cloudflare", consoleSections, !nuxt.options.dev, () => nuxt.options.dev ? consoleDocumentEditorSectionIds.length > 0 : consoleDocumentEditors, nuxt.options.dev === true)
+    installNitroBuildPlugins(config, [join(projectRoot, ".vitehub"), generatedRoot], nuxt.options.dev === true && plan.host === "cloudflare", consoleSections, !nuxt.options.dev, () => nuxt.options.dev ? consoleDocumentEditorSectionIds.length > 0 : consoleDocumentEditors, nuxt.options.dev === true)
     if (nuxt.options.dev && plan.host === "cloudflare") {
       await writeCloudflareDevShims(nuxt.options.buildDir, (config.alias ??= {}) as Record<string, string>)
     }
@@ -1520,6 +1533,16 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     if (!hasUpstashStore(kv)) alias[upstashDriverSpecifier] ??= disabledUpstashDriver
     if (!hasRedisStore(kv)) alias[redisDriverSpecifier] ??= disabledRedisDriver
+    if (!nuxt.options.dev) {
+      const entries = await readdir(generatedRoot, { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return []
+        throw error
+      })
+      generatedFiles = await Promise.all(entries.filter(entry => entry.isFile()).map(async (entry) => {
+        const path = join(entry.parentPath, entry.name)
+        return { path, contents: await readFile(path) }
+      }))
+    }
   })
   if (options.agent) {
     addNuxtVueImports(nuxt, "vite-hub/agent/vue", agentVueComposables)

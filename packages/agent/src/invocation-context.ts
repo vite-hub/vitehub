@@ -4,6 +4,8 @@ import { agentDiagnostics } from "./agent-diagnostics.ts"
 export const agentInvocationWorkflowBinding = Symbol.for("vitehub.agent.invocationWorkflowBinding")
 export const agentInvocationRunId = Symbol.for("vitehub.agent.invocationRunId")
 export const agentInvocationConfigurationUpdatedContextKey = "agent.inspection.configurationUpdated"
+/** The journaled Invocation whose Console page shows the capability inspection state of this run. */
+export const agentInspectedInvocationContextKey = "agent.inspection.invocation"
 
 function isCallbackContextValue(id: string): boolean {
   return id !== "invoker"

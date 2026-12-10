@@ -39,6 +39,24 @@ describe("vitehub/no-removed-apis: channels", () => {
     expect(text).toContain("vite-hub/channels/adapters")
   })
 
+  it("reports the Agent helpers that left the Channels adapters entry", async () => {
+    const files = {
+      "server/agents/support.ts": lines(
+        "import { github, githubPullRequestTrigger, webChat, type AgentChannelOptions } from \"vite-hub/channels/adapters\"",
+        "import { defineChannelTrigger, gmailClient } from \"@vite-hub/channels/adapters\"",
+        "export const options: AgentChannelOptions | undefined = undefined",
+        "export default [github(), githubPullRequestTrigger, webChat(), defineChannelTrigger, gmailClient]",
+      ),
+    }
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    for (const name of ["`githubPullRequestTrigger()`", "`webChat()`", "`AgentChannelOptions`", "`gmailClient()`"]) {
+      expect(text).toContain(`${name} no longer exists in \`vite-hub/channels/adapters\``)
+    }
+    expect(text).toContain("Import `webChat` from `vite-hub/agent/channels`.")
+    expect(text).toContain("Import `defineChannelTrigger` from `vite-hub/channels`.")
+    expect(text).not.toContain("`github()` no longer exists")
+  })
+
   it("ignores an app function that shares a name with a removed adapter export", async () => {
     const files = {
       "server/utils/webhook.ts": "export const webhook = () => 1",

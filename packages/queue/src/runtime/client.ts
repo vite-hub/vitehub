@@ -27,7 +27,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
 import type { QueueOutboxSender } from "./outbox.ts"
-import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueueOutbox, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob, VercelQueueDriverOptions } from "../types.ts"
+import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NamedQueueHandle, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueueOutbox, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -363,9 +363,12 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
 /**
  * Returns the handle of a discovered Queue Definition: `send()`, `sendBatch()`, `defer()`, `jobs`, and `capabilities`. It
  * loads the driver on the first send. Config errors, for example an unknown name, reject that call.
+ * If the name is a union, dispatch accepts only payloads that fit every possible Queue.
+ * Check the handle's `name` to dispatch a payload that fits only one member of a union of names.
  */
-export function useQueue<TName extends QueueName>(name: TName): QueueHandle<QueuePayload<TName>> {
-  return namedQueueHandle(name)
+export function useQueue<TName extends QueueName>(name: TName): NamedQueueHandle<TName> {
+  // SAFETY: The handle keeps the exact name passed in, and each dispatch method accepts unknown payloads for that same name.
+  return namedQueueHandle(name) as NamedQueueHandle<TName>
 }
 
 function outboxResult<T>(run: (store: NonNullable<ReturnType<typeof queueOutboxStore>>) => Promise<T>): Promise<Result<T, "QUEUE_OUTBOX_UNAVAILABLE">> {

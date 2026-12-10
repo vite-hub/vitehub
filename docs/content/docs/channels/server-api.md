@@ -194,6 +194,15 @@ export default defineChannel({
 })
 ```
 
+```ts [server/agents/prefect.ts]
+import { defineAgent } from 'vite-hub/agent'
+
+export default defineAgent({
+  channels: ['prefect'],
+  driver: { model: 'openai/gpt-5.1-mini' },
+})
+```
+
 Next to `on` handlers, a trigger must set `webhooks: []`, because the handlers receive the webhook. It then runs through `context.dispatch()` and `context.pull()`.
 
 ## Start a trigger from code
@@ -324,7 +333,7 @@ await useChannel('bluesky').receive(event)
 
 After a long stop, `pull()` reads at most `maxReplay` back, `"1h"` by default, such as `bluesky({ connection: 'bluesky', maxReplay: '6h' })`. Mentions older than that are skipped.
 
-The Channel moves the cursor only after every event of the pull went through `receive()`. If a handler fails, the next pull reads the same events again. A `cursor` option overrides the kept cursor for one call and the Channel does not keep it. Pass a cursor returned by `pull()` unchanged, or pass an ISO timestamp to set a manual checkpoint. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Try a larger `limit` (up to 100 per page).
+The Channel moves the cursor only after every event of the pull went through `receive()`. If a handler fails, the next pull reads the same events again. A `cursor` option overrides the kept cursor for one call and the Channel does not keep it. Pass a cursor returned by `pull()` unchanged, or pass an ISO timestamp to set a manual checkpoint. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. One pull reads at most 10 pages of `limit` notifications (up to 100 per page). When the backlog is longer, the cursor keeps the next page. After a continued scan drains the backlog, the next pull starts at the newest notifications and scans under the old overlap again to pick up late mentions before advancing the checkpoint. Events are oldest first within each pull, not across pulls.
 
 ```ts [server/schedules/mentions.ts] fragment
 const [error] = await useChannel('bluesky').pull()
@@ -332,6 +341,39 @@ if (error) throw error
 ```
 
 The Connection actor needs `read` and `write` access to `bsky.notification.listNotifications`, `atproto.repo.createRecord`, `atproto.repo.uploadBlob`, and `atproto.identity.resolveHandle`. Pass `actor` to `bluesky()` for a Schedule or Queue actor.
+
+### Read the Bluesky firehose in a Daemon
+
+`firehose()` reads the live [Jetstream](https://github.com/bluesky-social/jetstream) stream of the record collections that you name, and gives the events to `onEvents` in batches. Run it in a Daemon and pass the Daemon's `signal`:
+
+```ts [server/daemons/posts.ts] fragment
+import { defineDaemon } from 'vite-hub/daemon'
+import { useChannel } from 'vite-hub/channels'
+
+export default defineDaemon({
+  run: async ({ signal }) => {
+    const [error] = await useChannel('bluesky').firehose({
+      collections: ['app.bsky.feed.post'],
+      onEvents: async (events) => {
+        await savePosts(events)
+      },
+      signal,
+    })
+    if (error) throw error
+  },
+})
+```
+
+Each event is a Jetstream commit: `{ did, time_us, kind: 'commit', commit: { operation, collection, rkey, cid, record } }`. Pass one to `receive()` to run the `mention` handler for posts that mention the account.
+
+- A batch has at most `batchSize` events (default `100`) and waits at most `batchWait` (default `"1s"`) for more.
+- The Channel keeps the cursor of a batch only after `onEvents` resolves, in the same store as the `pull()` cursor. With the built-in Database integration, a restart or a deploy continues at that cursor.
+- When the connection drops, `firehose()` reconnects from the kept cursor, with a backoff from 1 second up to 30 seconds. Events that a batch took do not come again. The cursor names the events of its Jetstream time that a batch took, so a commit that two batches split is not lost.
+- When `onEvents` throws, `firehose()` returns `CHANNEL_FIREHOSE_HANDLER_FAILED` and keeps the cursor of the last batch that passed. Throw the error, and the Daemon restarts with backoff and reads the batch again.
+- The first run keeps its start time as the cursor before it reads, so a first batch that fails comes again. After a long stop, it reads at most `maxReplay` back.
+- When `signal` aborts, it returns `[undefined, { channel, cursor }]`. Events that no batch took yet come again on the next run.
+
+`bluesky({ jetstream })` sets another Jetstream subscribe URL. The default is `wss://jetstream2.us-east.bsky.network/subscribe`. Jetstream is public, so `firehose()` does not use the Connection. It needs a server that keeps a WebSocket open: the Node and Docker Daemon, or the Vercel Daemon.
 
 ## Send through a chat adapter
 
@@ -549,7 +591,7 @@ The page uses no logo, font, or asset of the chat app and loads nothing from the
 
 ## Errors
 
-`send()`, `receive()`, `pull()`, and the `message(id)` methods return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
+`send()`, `receive()`, `pull()`, `firehose()`, and the `message(id)` methods return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
 
 ### CHANNEL_DEFINITION_FAILED
 
@@ -586,6 +628,10 @@ if (flags.send) {
 ```
 
 `channel.capabilities` reports flags on the first read if the default export is an object literal or a direct `defineChannel()` call with an object literal, and its adapter is a direct call to `webhook()`, `stripe()`, or `bluesky()`. If the build cannot tell which adapter the Channel uses, each flag is `false` with a reason until the Channel loads. `channel.capabilitiesLoaded` is `false` while the flags are that placeholder. `loadCapabilities()` loads the Channel and returns the adapter's flags.
+
+### CHANNEL_FIREHOSE_HANDLER_FAILED
+
+The `onEvents` handler of `firehose()` threw. `error.cause` keeps the reason. The Channel did not keep the cursor of that batch, so the next `firehose()` reads it again. Throw the error from the Daemon to restart it with backoff.
 
 ### CHANNEL_PULL_FAILED
 

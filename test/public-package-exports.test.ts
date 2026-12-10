@@ -126,7 +126,6 @@ describe("public package export contracts", () => {
       ["vite-hub", "vite"],
       ["vite-hub/blob", "@vite-hub/blob"],
       ["vite-hub/browser", "@vite-hub/browser"],
-      ["vite-hub/channels/adapters", "@vite-hub/agent"],
       ["vite-hub/choices/testing", "@vite-hub/choices"],
       ["vite-hub/console/ui", "vue"],
       ["vite-hub/connections", "@vite-hub/connections"],
