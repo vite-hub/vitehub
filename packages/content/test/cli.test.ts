@@ -206,6 +206,16 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     })
   })
 
+  it("prints the default sort of a collection", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), date: z.string() }, sort: { field: "date", direction: "desc" } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const { run } = cli(content)
+
+    expect((await run("schema", "posts")).stdout).toContain("  Sorted by: date desc\n")
+    expect(JSON.parse((await run("schema", "posts", "--json")).stdout)).toMatchObject({ sort: { field: "date", direction: "desc" } })
+  })
+
   it("prints the fields and the JSON Schema of a collection", async () => {
     const { content } = await setup()
     const { run } = cli(content)
