@@ -377,7 +377,7 @@ Each event is a Jetstream commit: `{ did, time_us, kind: 'commit', commit: { ope
 
 ### Read the kept cursors
 
-`vitehub channels cursors` shows the cursors that `firehose()` and `pull()` kept, so you can see where a Daemon or a Schedule will continue after a restart. It lists each Channel of `server/channels` with its driver, whether its adapter has `firehose()` and `pull()`, and the firehose cursor and pull cursor, or `-` when it kept none. Pass a name to read one Channel.
+`vitehub channels cursors` shows the cursors that `firehose()` and `pull()` kept. It lists each Channel of `server/channels` with its driver, whether its adapter has `firehose()` and `pull()`, and the visible firehose and pull cursors. Pass a name to read one Channel.
 
 ```bash
 pnpm vitehub channels cursors ticks
@@ -388,7 +388,7 @@ CHANNEL  DRIVER  FIREHOSE  PULL  FIREHOSE CURSOR  PULL CURSOR
 ticks    ticker  yes       yes   2                page-7
 ```
 
-- It reads the store that the Channel uses, so it needs no Agent. Without the Database integration, the cursors live in the memory of the server that answers, so use the dev server or `--url`.
+- It reads the store that the Channel uses, so it needs no Agent. With the Database integration, `-` means no cursor was kept. Without a cursor store, `?` means this runtime has no cursor and cannot tell whether another runtime kept one. For example, Vite SSR and Nitro RPC can each have their own memory even at the same dev server URL. The operation includes `cursorScope` (`store` or `runtime`) so JSON consumers can make the same distinction.
 - It shows the cursor, not the time when the Channel saved it. The store keeps no time.
 - It does not list a Channel that an Agent defines inline. `channels status` and `channels deliveries` of the [Agent package](/docs/agents/channel-conversations) cover those.
 - The operation is `channels.cursors` with the optional input `name`. The Console and MCP run it too.

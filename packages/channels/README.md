@@ -226,7 +226,7 @@ Any adapter can define `firehose({ collections, cursor, signal })`, an async ite
 
 ## Inspect the kept cursors
 
-`vitehub channels cursors [name]` shows, for each Channel of `server/channels`, its driver, whether its adapter has `firehose()` and `pull()`, and the firehose cursor and pull cursor that the Channel kept, or `-` for none. Pass a name to read one Channel. It reads the store that `useChannel()` uses, so it works without `@vite-hub/agent`, on the dev server, and on a deployed app with `--url`. It shows the cursors only, not when they were saved: the store keeps no time. A Channel that an Agent defines inline is not listed. `channels.cursors` is the same read operation for the Console and MCP.
+`vitehub channels cursors [name]` shows the driver, supported methods, and visible firehose and pull cursors of Channels in `server/channels`. It reads the store that `useChannel()` uses, so it works without `@vite-hub/agent`, on the dev server, and on a deployed app with `--url`. Without a cursor store, `?` means the runtime answering the request has no cursor and another runtime may have kept one, even at the same URL. It shows the cursors only, not when they were saved. Inline Agent Channels are excluded. `channels.cursors` is the same read operation for the Console and MCP.
 
 ```sh
 pnpm vitehub channels cursors

@@ -1,4 +1,5 @@
-import { defineOperation, table } from "@vite-hub/internal/operations"
+import { table } from "@vite-hub/internal/operations"
+import { defineOperation } from "@vite-hub/runtime/operations"
 import * as v from "valibot"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
@@ -12,15 +13,22 @@ export interface ChannelCursorsResult {
 export function formatChannelCursors({ channels }: ChannelCursorsResult): string {
   if (channels.length === 0) return "No Channels.\n"
   const yes = (flag: boolean) => flag ? "yes" : "no"
-  return `${table([
+  const cursor = (value: string | undefined, supported: boolean, local: boolean) => value ?? (supported && local ? "?" : "-")
+  const rows = table([
     ["CHANNEL", "DRIVER", "FIREHOSE", "PULL", "FIREHOSE CURSOR", "PULL CURSOR"],
-    ...channels.map(({ channel, cursors, driver, firehose, pull }) => [channel, driver, yes(firehose), yes(pull), cursors.firehose ?? "-", cursors.pull ?? "-"]),
-  ])}\n`
+    ...channels.map(({ channel, cursorScope, cursors, driver, firehose, pull }) => {
+      const local = cursorScope === "runtime"
+      return [channel, driver, yes(firehose), yes(pull), cursor(cursors.firehose, firehose, local), cursor(cursors.pull, pull, local)]
+    }),
+  ])
+  const hasUnknown = channels.some(({ cursorScope, cursors, firehose, pull }) => cursorScope === "runtime"
+    && ((firehose && cursors.firehose === undefined) || (pull && cursors.pull === undefined)))
+  return `${rows}\n${hasUnknown ? "? = No cursor in this runtime; another runtime may have kept one.\n" : ""}`
 }
 
 const cursors = defineOperation<{ name?: string }, ChannelCursorsResult>({
   cli: { format: formatChannelCursors, positional: ["name"] },
-  description: "Show the cursors that the Channels of `server/channels` keep: the driver, whether its adapter has `firehose()` and `pull()`, and the kept firehose cursor and pull cursor, or none. Pass `name` to read one Channel. It reads the store that `useChannel()` uses, so it works without an Agent. A Channel that only an Agent defines inline is not listed.",
+  description: "Show the driver, supported methods, and kept firehose and pull cursors of the Channels of `server/channels`. Pass `name` to read one Channel. No Agent is needed. A `runtime` cursor scope means the operation can only see cursors in its own runtime; an absent cursor may have been kept elsewhere.",
   input: v.object({ name: v.optional(v.pipe(v.string(), v.minLength(1))) }),
   kind: "read",
   name: "channels.cursors",

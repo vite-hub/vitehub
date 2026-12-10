@@ -166,19 +166,26 @@ function resolveCachedChannel(name: string): Promise<RuntimeClient> {
 /** One Channel with its driver, the operations of its adapter, and the cursors that its store keeps. */
 export interface ChannelCursorInfo {
   channel: string
+  cursorScope: "runtime" | "store"
   cursors: ChannelKeptCursors
   driver: string
   firehose: boolean
   pull: boolean
 }
 
-/** Reads the cursors that the store of each discovered Channel keeps, or of the one Channel `name`. A Channel without a kept cursor has no key. */
+/** Reads the visible cursors of each discovered Channel, or of the one discovered Channel `name`. */
 export async function inspectChannelCursors(name?: string): Promise<ChannelCursorInfo[]> {
-  const names = name === undefined ? Object.keys(getRuntime().registry).sort() : [name]
+  const runtime = getRuntime()
+  if (name !== undefined && !Object.hasOwn(runtime.registry, name)) {
+    throw channelsErrorDiagnostics.CHANNELS_R0002({ message: `[vitehub] No Channel Definition was discovered for "${name}".` })
+  }
+  const names = name === undefined ? Object.keys(runtime.registry).sort() : [name]
+  const cursorScope = runtime.options.store?.cursors ? "store" : "runtime"
   return await Promise.all(names.map(async (channel) => {
     const client = await resolveCachedChannel(channel)
     return {
       channel,
+      cursorScope,
       cursors: await readChannelCursors(client),
       driver: inspectCapabilities(client.capabilities)?.driver ?? "unknown",
       firehose: client.capabilities.firehose,

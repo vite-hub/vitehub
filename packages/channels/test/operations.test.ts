@@ -62,8 +62,8 @@ describe("channels.cursors", () => {
 
     expect(await read({})).toEqual({
       channels: [
-        { channel: "plain", cursors: {}, driver: "plain", firehose: false, pull: false },
-        { channel: "ticks", cursors: {}, driver: "ticker", firehose: true, pull: true },
+        { channel: "plain", cursorScope: "store", cursors: {}, driver: "plain", firehose: false, pull: false },
+        { channel: "ticks", cursorScope: "store", cursors: {}, driver: "ticker", firehose: true, pull: true },
       ],
     })
 
@@ -72,7 +72,7 @@ describe("channels.cursors", () => {
     expect(pullError).toBeUndefined()
 
     expect(await read({ name: "ticks" })).toEqual({
-      channels: [{ channel: "ticks", cursors: { firehose: "2", pull: "page-7" }, driver: "ticker", firehose: true, pull: true }],
+      channels: [{ channel: "ticks", cursorScope: "store", cursors: { firehose: "2", pull: "page-7" }, driver: "ticker", firehose: true, pull: true }],
     })
     expect(Object.fromEntries(store.values)).toEqual({ 'channel-firehose:["ticks"]': "2", 'channel-cursor:["ticks"]': "page-7" })
   })
@@ -80,11 +80,13 @@ describe("channels.cursors", () => {
   it("reads the in-memory cursor of a Channel without a cursor store", async () => {
     setChannelRuntimeRegistry({ ticks: async () => defineChannel({ adapter: ticker }) })
     await keepFirehoseCursor("ticks")
-    expect((await read({ name: "ticks" })).channels[0]).toMatchObject({ cursors: { firehose: "2" } })
+    const result = await read({ name: "ticks" })
+    expect(result.channels[0]).toMatchObject({ cursorScope: "runtime", cursors: { firehose: "2" } })
+    expect(formatChannelCursors(result)).toContain("2                ?\n? = No cursor in this runtime")
   })
 
   it("prints a table for the CLI and fails for a Channel that does not exist", async () => {
-    setChannelRuntimeRegistry({ ticks: async () => defineChannel({ adapter: ticker }) }, undefined, { store: cursorStore() })
+    setChannelRuntimeRegistry({ ticks: async () => defineChannel({ adapter: ticker }) }, async name => name === "inline" ? ticker : undefined, { store: cursorStore() })
     await keepFirehoseCursor("ticks")
 
     expect(formatChannelCursors(await read({}))).toBe([
@@ -95,5 +97,7 @@ describe("channels.cursors", () => {
     expect(formatChannelCursors({ channels: [] })).toBe("No Channels.\n")
 
     expect(await runOperation(registry, "channels.cursors", { name: "missing" }, context)).toMatchObject({ ok: false })
+    expect(await useChannel<string>("inline").pull()).toMatchObject([undefined, { cursor: "page-7" }])
+    expect(await runOperation(registry, "channels.cursors", { name: "inline" }, context)).toMatchObject({ ok: false })
   })
 })

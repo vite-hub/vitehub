@@ -249,11 +249,11 @@ export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteIn
       databaseImport = hasPlugin(config.plugins, databaseVitePluginName) || hasViteConfigPlugin(env, databaseVitePluginName) ? input.databaseImport ?? "@vite-hub/database" : undefined
       queueImport = hasPlugin(config.plugins, queueVitePluginName) || hasViteConfigPlugin(env, queueVitePluginName) ? input.queueImport ?? "@vite-hub/queue" : undefined
       if (hasNitroConfigContext(config)) {
-        const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: options.projectRoot })
-        const nitroDefinitions = discoverChannelDefinitions({ rootDir: root, serverDirs })
+        projectRoot = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: options.projectRoot })
+        definitions = discoverChannelDefinitions({ rootDir: projectRoot, serverDirs })
         // SAFETY: Nitro extends Vite's config with this optional record; configureNitroChannels produces the replacement.
-        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions, agentChannels, databaseImport, queueImport, input.serverImport ?? "@vite-hub/channels/server", serverDirs)
-        nitroRegistryFile = resolve(root, ".vitehub", "nitro", "channels", "registry.ts")
+        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, projectRoot, definitions, agentChannels, databaseImport, queueImport, input.serverImport ?? "@vite-hub/channels/server", serverDirs)
+        nitroRegistryFile = resolve(projectRoot, ".vitehub", "nitro", "channels", "registry.ts")
       }
       return { ssr: { noExternal: noExternalAddition(config.ssr?.noExternal) } }
     },
