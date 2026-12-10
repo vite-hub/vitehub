@@ -74,10 +74,12 @@ describe("parser option", () => {
   it("parses the page route and search with the app's Comark plugins and the site's repository", async () => {
     getItem.mockImplementation(async key => `${await readFixture(key)}\nFixed in #12.\n`)
     const response = await app.fetch(new Request("https://docs.example.com/api/_docs/page/docs/kv.json"))
+    expect(response.headers.get("cache-control")).toBe("public, max-age=300, stale-while-revalidate=86400")
     const { nodes } = (await response.json()).document
     expect(nodes).toContainEqual(["p", {}, "Added by the app plugin"])
     expect(JSON.stringify(nodes)).toContain("https://github.com/vite-hub/vitehub/issues/12")
     const index = await app.fetch(new Request("https://docs.example.com/api/_docs/search.json"))
+    expect(index.headers.get("cache-control")).toBe("public, max-age=300, stale-while-revalidate=86400")
     expect(await index.json()).toContainEqual(expect.objectContaining({ id: expect.stringMatching(/^\/docs\/kv/), content: expect.stringContaining("Added by the app plugin") }))
   })
 })

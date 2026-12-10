@@ -10,6 +10,8 @@ import { docsPageResponse } from "../../page.ts"
 
 import type { DocsPageResponse } from "../../page.ts"
 
+const publishedCacheControl = "public, max-age=300, stale-while-revalidate=86400"
+
 /** `/api/_docs/page/docs/kv.json` is the page at `/docs/kv`. The `.json` suffix lets static hosts store every page beside its folder. */
 const handler: EventHandler<EventHandlerRequest, Promise<DocsPageResponse>> = defineHandler(async (event) => {
   const path = `/${(getRouterParam(event, "_") ?? "").replace(/\.json$/, "")}`
@@ -26,7 +28,9 @@ const handler: EventHandler<EventHandlerRequest, Promise<DocsPageResponse>> = de
   const document = await readDocsPage(found.page)
   if (document === null) throw HTTPError.status(404, "Page not found")
   const credits = found.page.credits ? await parseDocsDocument(found.page.credits) : null
-  return docsPageResponse(manifest, found, document, credits)
+  const response = docsPageResponse(manifest, found, document, credits)
+  if (!import.meta.dev) event.res.headers.set("cache-control", content?.preview.active() ? "private, no-store" : publishedCacheControl)
+  return response
 })
 
 export default handler

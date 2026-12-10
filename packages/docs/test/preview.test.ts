@@ -115,7 +115,7 @@ describe("page route with Content drafts", () => {
     const { status, cacheControl, body } = await request("/docs/kv")
 
     expect(status).toBe(200)
-    expect(cacheControl).toBeNull()
+    expect(cacheControl).toBe("public, max-age=300, stale-while-revalidate=86400")
     expect(body.page.sourceTitle).not.toBe("KV draft")
     expect(text(body)).not.toContain("The edited text.")
     expect(getItem).toHaveBeenCalledWith("docs/kv/index.md")
@@ -141,8 +141,16 @@ describe("page route with Content drafts", () => {
     expect(text((await request("/docs/kv")).body)).toContain("The edited text.")
 
     const other = await request("/docs/kv/api")
-    expect(other.cacheControl).toBeNull()
+    expect(other.cacheControl).toBe("public, max-age=300, stale-while-revalidate=86400")
     expect(getItem).toHaveBeenCalledWith("docs/kv/api.md")
+  })
+
+  it("keeps published pages uncached during an active preview session", async () => {
+    state.active = true
+    const other = await request("/docs/kv/api")
+    expect(other.status).toBe(200)
+    expect(other.cacheControl).toBe("private, no-store")
+    expect(other.body.page.path).toBe("/docs/kv/api")
   })
 
   it("previews a new page that exists only as a draft", async () => {

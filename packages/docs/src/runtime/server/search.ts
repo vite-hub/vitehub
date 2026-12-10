@@ -23,13 +23,17 @@ async function buildIndex(): Promise<DocsSearchSection[]> {
   return docsPanelSearchSections(manifest, sections.filter(record => listed.has(record.id.split("#")[0] ?? record.id)))
 }
 
+const publishedCacheControl = "public, max-age=300, stale-while-revalidate=86400"
+
 let indexed: Promise<DocsSearchSection[]> | undefined
-const handler: EventHandler<EventHandlerRequest, Promise<DocsSearchSection[]>> = defineHandler(() => {
+const handler: EventHandler<EventHandlerRequest, Promise<DocsSearchSection[]>> = defineHandler(async (event) => {
   if (import.meta.dev) return buildIndex()
-  return indexed ??= buildIndex().catch((error) => {
+  const sections = await (indexed ??= buildIndex().catch((error) => {
     indexed = undefined
     throw error
-  })
+  }))
+  event.res.headers.set("cache-control", publishedCacheControl)
+  return sections
 })
 
 export default handler

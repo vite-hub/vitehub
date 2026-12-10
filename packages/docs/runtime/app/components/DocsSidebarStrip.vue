@@ -1,5 +1,8 @@
 <script setup lang="ts">
-const { site } = useDocsConfig()
+import { prefetchDocsSearch } from "../utils/docs-search"
+
+const { appBase, site } = useDocsConfig()
+const prefetchSearch = () => prefetchDocsSearch(appBase)
 const brandLink = useDocsBrandLink()
 const brandLabel = site.badge ? `${site.name} ${site.badge.label}` : site.name
 const { toggle, focusMounted } = useDocsSidebarToggle()
@@ -26,6 +29,8 @@ onMounted(focusMounted)
       class="vh-docs-strip-button"
       data-focus-inset
       :ui="{ base: 'h-10 w-full justify-center rounded-none border-0 border-b border-default bg-transparent text-dimmed hover:bg-elevated/50 hover:text-highlighted' }"
+      @pointerenter="prefetchSearch"
+      @focus="prefetchSearch"
     />
     <DocsAsideFooter stacked class="mt-auto" />
   </nav>

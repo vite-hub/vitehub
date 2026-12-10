@@ -34,6 +34,7 @@ function loadComponent(name: string, globals: Record<string, unknown> = {}) {
     "#components": { NuxtLink: "a" },
     "#docs/primitive-rail": primitiveRail,
     "#docs/navigation": { docsRailEntries: () => [], docsStartPage: () => null },
+    "../utils/docs-search": { prefetchDocsSearch: () => {} },
   }
   runInNewContext(outputText, { ...vue, ...globals, exports, require: (id: string) => imports[id] })
   return exports.default!
