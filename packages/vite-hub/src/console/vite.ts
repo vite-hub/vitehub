@@ -9,7 +9,7 @@ import { parseConsoleOrigin } from "@vite-hub/runtime/internal/console"
 
 import type { ResolvedAuthViteConfig } from "@vite-hub/auth"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
-import type { DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
+import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { OperationContributingPlugin, OperationContributionEntry } from "@vite-hub/internal/operations"
 import { normalizePath } from "vite"
 import type { Environment, Plugin, ResolvedConfig, ViteDevServer } from "vite"
@@ -203,15 +203,6 @@ function configureConsoleNitroRoutes(
   return kit
 }
 
-/**
- * The variables that a deployed Console reads: a `VITEHUB_CONSOLE_KEY_<NAME>` public key for each linked Console.
- * Without `console`, it reads none.
- */
-export function consoleDeploymentEnv(configured: ConsoleOptions | undefined): DeploymentEnvEntry[] {
-  if (!configured) return []
-  return [{ names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }]
-}
-
 /** Reject a production build that takes Console calls without a signature. */
 export function assertConsoleProductionAuth(configured: ConsoleOptions): void {
   if (configured.auth !== false) return
@@ -330,8 +321,12 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     if (configured) sections = [...sections, "queues"]
   }
 
+  const deploymentEnv: DeploymentEnvContribution = () => options.console
+    ? [{ names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }]
+    : []
   const plugin: Plugin & { vitehub: NonNullable<ViteHubCliContributingPlugin["vitehub"]> & NonNullable<OperationContributingPlugin["vitehub"]> } = {
     name: "vite-hub/console",
+    api: { deploymentEnv },
     nitro: {
       setup(nitro) {
         if (nitro.options.dev) addViteHubDevPeerDevHandler(nitro.options.devHandlers)

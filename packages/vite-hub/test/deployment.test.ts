@@ -6,6 +6,7 @@ import { resolveConfig } from "vite"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { getDeploymentHost } from "@vite-hub/internal/build/vite"
+import { collectDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 
 import { detectHost } from "../src/deployment.ts"
 import { vitehub } from "../src/index.ts"
@@ -27,6 +28,21 @@ const hostVariables = [
 
 afterEach(() => {
   vi.unstubAllEnvs()
+})
+
+it.each([true, false, undefined])("exposes Console deployment variables in resolved Vite plugins with console: %s", async (console) => {
+  for (const variable of hostVariables) vi.stubEnv(variable, "")
+  const root = await mkdtemp(join(tmpdir(), "vitehub-console-env-"))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  const config = await resolveConfig({
+    configFile: false,
+    root,
+    plugins: [vitehub({ blob: false, console, env: false, queue: false, rateLimit: false })],
+  }, "serve")
+  const entries = collectDeploymentEnv(config.plugins, { host: "node" }).filter(entry => entry.owners?.includes("console"))
+  expect(entries).toEqual(console ? [
+    { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] },
+  ] : [])
 })
 
 describe("detectHost", () => {
