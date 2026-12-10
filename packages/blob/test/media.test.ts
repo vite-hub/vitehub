@@ -323,6 +323,57 @@ describe("media records on the fs driver", () => {
     expect(stuck.items).toEqual([])
     expect(stuck.cursor).toBeNull()
   })
+
+  it("caps empty page scans per media.list() call and returns a continuation cursor", async () => {
+    const visibleBytes = await photo(10, 10)
+    await storage.media.put("visible.jpg", visibleBytes)
+    const visibleObject = {
+      contentType: "image/jpeg",
+      etag: "visible-etag",
+      metadata: {},
+      pathname: "visible.jpg",
+      size: visibleBytes.byteLength,
+      uploadedAt: new Date(0),
+    }
+    const hiddenObject = (index: number) => ({
+      contentType: "application/json",
+      etag: `hidden-etag-${index}`,
+      metadata: {},
+      pathname: `_vitehub/media/records/hidden-${index}.json`,
+      size: 2,
+      uploadedAt: new Date(0),
+    })
+
+    const requestedCursors: Array<string | null | undefined> = []
+    vi.spyOn(driver, "list").mockImplementation(async (options) => {
+      requestedCursors.push(options?.cursor)
+      const index = options?.cursor ? Number(options.cursor.slice(1)) : 0
+      if (index < 12) {
+        return {
+          cursor: `p${index + 1}`,
+          folders: [],
+          items: [hiddenObject(index)],
+        }
+      }
+      return {
+        cursor: null,
+        folders: [],
+        items: [visibleObject],
+      }
+    })
+
+    const first = ok(await storage.media.list({ folded: false, limit: 1 }))
+    expect(requestedCursors).toHaveLength(10)
+    expect(first.items).toEqual([])
+    expect(first.folders).toEqual([])
+    expect(first.cursor).toBe("p10")
+
+    const resumed = ok(await storage.media.list({ cursor: first.cursor!, folded: false, limit: 1 }))
+    expect(requestedCursors).toHaveLength(13)
+    expect(requestedCursors[10]).toBe("p10")
+    expect(resumed.items.map(item => item.pathname)).toEqual(["visible.jpg"])
+    expect(resumed.cursor).toBeNull()
+  })
 })
 
 describe("image variants on the fs driver", () => {

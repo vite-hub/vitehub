@@ -39,6 +39,7 @@ export const mediaHashesPrefix = "_vitehub/media/hashes/"
 /** Empty object that keeps an otherwise empty folder visible. */
 export const mediaFolderMarker = ".keep"
 
+const maxMediaListPages = 10
 const transformableTypes = new Set(["image/avif", "image/jpeg", "image/png", "image/webp"])
 const formatExtensions = new Map([["avif", ".avif"], ["gif", ".gif"], ["jpeg", ".jpg"], ["png", ".png"], ["svg", ".svg"], ["webp", ".webp"]])
 
@@ -610,12 +611,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       let folders: string[] = []
       let nextCursor: string | null = null
 
-      while (true) {
+      for (let pageCount = 0; pageCount < maxMediaListPages; pageCount++) {
         const page = unwrap(await context.storage.list({ folded, limit, prefix, ...(cursor ? { cursor } : {}) }))
         objects = page.items.filter(object => !isReservedPath(object.pathname) && baseName(object.pathname) !== mediaFolderMarker)
         folders = page.folders.filter(folder => !isReservedPath(folder))
         nextCursor = page.cursor
-        if (objects.length > 0 || folders.length > 0 || !nextCursor || nextCursor === cursor) break
+        if (objects.length > 0 || folders.length > 0 || !nextCursor || nextCursor === cursor || pageCount + 1 >= maxMediaListPages) break
         cursor = nextCursor
       }
 
