@@ -309,8 +309,8 @@ A job in the outbox is sent at least once:
 - When the send to the driver fails, or the process stops after the commit and before the send, the job stays `pending`. The next sweep sends it. It waits 30 seconds, then twice as long after each failed send, at most one hour.
 - After 10 failed sends the job is `failed`, and the sweep stops. `useQueueOutbox().retry(id)` or `vitehub queue outbox retry <id>` makes it pending again.
 - The outbox passes an idempotency key to the driver: the `idempotencyKey` of the send, or the outbox ID. Cloudflare, Vercel, Postgres, and local drop a second copy of a job. Netlify has no idempotency key, so a job sent again can run twice there.
-- A second send with the same `idempotencyKey` and queue returns the `outboxId` of the first job and saves nothing.
-- The key stays taken while its outbox row exists. The outbox does not support `dedupeFor`; `stage()` and sends that use the outbox reject it with `QUEUE_OPERATION_UNSUPPORTED`.
+- A second send with the same `idempotencyKey` and queue returns the `outboxId` of the first job, with `status: 'duplicate'`, and saves nothing.
+- The key stays taken while its outbox row exists: until the job is sent, and then for 7 days. A send with `transaction` takes `dedupeFor` with the same checks as a send without one, such as `QUEUE_DEDUPE_NEEDS_KEY`. The outbox then holds the key for that window, also when it is longer than 7 days, and frees it when the window ends, even when it is shorter than 7 days. It passes the rest of the window to the driver. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED`.
 - The outbox accepts only JSON values. Payloads that would change when stored as JSON and the Cloudflare `bytes` and `v8` content types return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` before the outbox saves the job.
 - The sweep runs after an outbox send, at most once a minute in each process. An app that sends few jobs can also run it from a Schedule:
 
@@ -327,7 +327,7 @@ export default defineSchedule({
 })
 ```
 
-`useQueueOutbox().list({ queue, state })` and `vitehub queue outbox list` show the jobs: `pending`, `failed` with their last error, and `sent`. The sweep deletes sent jobs after 7 days. Without a Default Database, the outbox calls return `QUEUE_OUTBOX_UNAVAILABLE`.
+`useQueueOutbox().list({ queue, state })` and `vitehub queue outbox list` show the jobs: `pending`, `failed` with their last error, and `sent`. The sweep deletes sent jobs after 7 days, or after their `dedupeFor` window when that ends later. Without a Default Database, the outbox calls return `QUEUE_OUTBOX_UNAVAILABLE`.
 
 Cloudflare D1 has no `db.transaction()`. Its atomic unit is `db.batch()`. Put the statement from `useQueue(name).stage()` in the batch:
 

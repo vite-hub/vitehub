@@ -402,7 +402,8 @@ export interface QueueEnqueueOptions {
    * How long `idempotencyKey` stays taken after the send, even when the job has run, such as `"24h"`. A send with
    * the same key in that time sends nothing. The driver may return the accepted job's ID. A missing or empty
    * `idempotencyKey` returns `QUEUE_DEDUPE_NEEDS_KEY`.
-   * Without it, a key lasts as long as the driver keeps it: see the Queue hosts page. The outbox rejects this option.
+   * Without it, a key lasts as long as the driver keeps it: see the Queue hosts page. A send with `transaction` takes
+   * it too: the outbox holds the key for the window and passes the rest of it to the driver. `stage()` rejects it.
    */
   dedupeFor?: Duration
   idempotencyKey?: string

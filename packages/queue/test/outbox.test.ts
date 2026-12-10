@@ -168,14 +168,39 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
     expect(await useQueueOutbox().list()).toEqual([undefined, []])
   })
 
-  it("rejects custom dedupe windows before saving to the outbox", async () => {
-    const options = { dedupeFor: "1h", idempotencyKey: "audit" } as const
+  it("holds the key for dedupeFor and frees it when the window ends", async () => {
+    const options = { dedupeFor: "1m", idempotencyKey: "audit-1" } as const
+    const sendOnce = async () => await db.transaction(async tx => (await audit.send({ order: 1 }, { ...options, transaction: tx }))[1])
+    const first = await sendOnce()
+    expect(first).toMatchObject({ status: "queued" })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]?.[2]).toMatchObject({ idempotencyKey: "audit-1" })
+
+    expect(await sendOnce()).toEqual({ outboxId: first?.outboxId, status: "duplicate" })
+    expect(send).toHaveBeenCalledTimes(1)
+
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
+    const third = await sendOnce()
+    clock.mockRestore()
+    expect(third).toMatchObject({ status: "queued" })
+    expect(third?.outboxId).not.toBe(first?.outboxId)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it("checks dedupeFor as a plain send does, before it saves the job", async () => {
     await db.transaction(async (tx) => {
-      expect(await audit.send({}, { ...options, transaction: tx })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+      expect(await audit.send({}, { dedupeFor: "1h", transaction: tx })).toMatchObject([{ code: "QUEUE_DEDUPE_NEEDS_KEY" }, undefined])
+      expect(await audit.send({}, { dedupeFor: "25h", idempotencyKey: "audit", retention: "48h", transaction: tx })).toMatchObject([{ code: "QUEUE_DEDUPE_WINDOW_TOO_LONG" }, undefined])
+      expect(await audit.send({}, { dedupeFor: "soon" as never, idempotencyKey: "audit", transaction: tx })).toMatchObject([{ code: "RUNTIME_DURATION_INVALID" }, undefined])
     })
-    expect(await audit.stage({}, options)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
     expect(await useQueueOutbox().list()).toEqual([undefined, []])
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it("does not take dedupeFor in stage()", async () => {
+    expect(await audit.stage({}, { dedupeFor: "1h", idempotencyKey: "audit" })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
   })
 })
 

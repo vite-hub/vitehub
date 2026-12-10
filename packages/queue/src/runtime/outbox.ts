@@ -15,7 +15,7 @@ import { toResultError } from "@vite-hub/runtime"
 
 import { readQueueTimes } from "../duration.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
-import { unsupportedQueueOperation } from "../errors.ts"
+import { queueDedupeError, unsupportedQueueOperation } from "../errors.ts"
 import { getQueueRuntimeOutbox } from "../internal/runtime/state.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -61,15 +61,17 @@ function isJsonPayload(value: unknown, ancestors: Set<object>): boolean {
   }
 }
 
-function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown, options: QueueEnqueueOptions): Result<QueueOutboxMessage, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
-  if (options.dedupeFor !== undefined) {
-    const reason = "The Queue outbox does not support `dedupeFor`. It holds the `idempotencyKey` as long as the outbox row exists."
+function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown, options: QueueEnqueueOptions, takesDedupe: boolean): Result<QueueOutboxMessage, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
+  if (options.dedupeFor !== undefined && !takesDedupe) {
+    const reason = "`stage()` does not support `dedupeFor`. It holds the `idempotencyKey` as long as the outbox row exists."
     const error = unsupportedQueueOperation(sender.capabilities(), "idempotency", reason)
-    error.fix = "Remove `dedupeFor` to use the outbox, or send directly to the driver without an outbox."
+    error.fix = "Remove `dedupeFor` to use `stage()`, or send inside `db.transaction()` with `send(payload, { transaction: tx })`."
     return [error, undefined]
   }
   const [timeError, times] = readQueueTimes(options)
   if (timeError) return [timeError, undefined]
+  const dedupeError = queueDedupeError(options, times, sender.driver())
+  if (dedupeError) return [dedupeError, undefined]
   const invalid = () => toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED())
   if (options.contentType === "bytes" || options.contentType === "v8") return [invalid(), undefined]
   let snapshot: unknown
@@ -82,6 +84,7 @@ function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown
   }
   const stored = {
     ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
+    ...(times.dedupeSeconds === undefined ? {} : { dedupeUntil: Date.now() + times.dedupeSeconds * 1000 }),
     ...(times.delaySeconds ? { deliverAt: Date.now() + times.delaySeconds * 1000 } : {}),
     ...(options.region === undefined ? {} : { region: options.region }),
     ...(options.retention === undefined ? {} : { retention: options.retention }),
@@ -95,10 +98,11 @@ function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown
 }
 
 function sendOptions(entry: QueueOutboxEntry, capabilities: QueueCapabilities, now: number): QueueEnqueueOptions {
-  const { contentType, deliverAt, region, retention } = entry.options ?? {}
+  const { contentType, dedupeUntil, deliverAt, region, retention } = entry.options ?? {}
   return {
     // SAFETY: `outboxMessage()` stored these values from a `QueueEnqueueOptions`.
     ...(contentType === undefined ? {} : { contentType: contentType as QueueEnqueueOptions["contentType"] }),
+    ...(capabilities.idempotency && typeof dedupeUntil === "number" && dedupeUntil > now ? { dedupeFor: `${Math.ceil((dedupeUntil - now) / 1000)}s` as const } : {}),
     ...(typeof deliverAt === "number" && deliverAt > now ? { delay: new Date(deliverAt) } : {}),
     ...(capabilities.idempotency ? { idempotencyKey: entry.idempotencyKey } : {}),
     ...(typeof region === "string" ? { region } : {}),
@@ -129,7 +133,7 @@ async function sendAfterCommit(store: QueueOutboxStore, sender: QueueOutboxSende
   if (Date.now() - lastSweep >= sweepIntervalMs) await sweepQueueOutbox(store, sender)
 }
 
-/** Sends the due outbox jobs, `limit` at most, and deletes sent jobs older than 7 days. */
+/** Sends the due outbox jobs, `limit` at most, and deletes sent jobs older than 7 days, unless their `dedupeFor` window is still open. */
 export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOutboxSender, limit = 50): Promise<QueueOutboxSweepResult> {
   lastSweep = Date.now()
   const result: QueueOutboxSweepResult = { failed: 0, pending: 0, pruned: 0, sent: 0 }
@@ -143,11 +147,11 @@ export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOut
 
 /** Saves one job in the outbox inside `transaction`. The commit sends it. */
 export async function sendInTransaction(store: QueueOutboxStore, sender: QueueOutboxSender, name: string, payload: unknown, options: QueueEnqueueOptions & { transaction: object }): Promise<Result<QueueSendResult, QueueErrorCode>> {
-  const [error, message] = outboxMessage(sender, name, payload, options)
+  const [error, message] = outboxMessage(sender, name, payload, options, true)
   if (error) return [error, undefined]
   try {
-    const { id } = await store.stage(options.transaction, message, outboxId => sendAfterCommit(store, sender, outboxId))
-    return [undefined, { outboxId: id, status: "queued" }]
+    const { duplicate, id } = await store.stage(options.transaction, message, outboxId => sendAfterCommit(store, sender, outboxId))
+    return [undefined, { outboxId: id, status: duplicate ? "duplicate" : "queued" }]
   }
   catch (cause) {
     const mismatch = transactionError(cause)
@@ -158,7 +162,7 @@ export async function sendInTransaction(store: QueueOutboxStore, sender: QueueOu
 
 /** A `db.batch()` statement that saves one job in the outbox. The commit of the batch sends it. */
 export async function stageForBatch(store: QueueOutboxStore, sender: QueueOutboxSender, name: string, payload: unknown, options: QueueEnqueueOptions): Promise<Result<{ outboxId: string, statement: object }, QueueErrorCode>> {
-  const [error, message] = outboxMessage(sender, name, payload, options)
+  const [error, message] = outboxMessage(sender, name, payload, options, false)
   if (error) return [error, undefined]
   try {
     const { id, statement } = await store.statement(message, outboxId => sendAfterCommit(store, sender, outboxId))

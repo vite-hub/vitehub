@@ -6,7 +6,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import pg from "pg"
 import postgres from "postgres"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
-import { afterAll, describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 
 import { afterCommit, joinTransaction } from "../src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
@@ -161,6 +161,33 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(committed).toEqual([first.id])
     const other = await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", payload: 3, topic: "other" }, () => {}))
     expect(other.duplicate).toBe(false)
+  })
+
+  it("holds a sent key until its dedupeUntil, then lets a new message replace it", async () => {
+    const db = await open()
+    await reset(db)
+    const outbox = createOutbox(db as never)
+    const now = Date.now()
+    const stage = async (payload: number, dedupeUntil?: number) => await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", ...(dedupeUntil === undefined ? {} : { options: { dedupeUntil } }), payload, topic: "jobs" }, () => {}))
+    const first = await stage(1, now + 60_000)
+    await outbox.settle((await outbox.claim({ id: first.id }))[0]!)
+    expect(await outbox.prune(now + 1_000)).toBe(0)
+    expect(await stage(2)).toEqual({ duplicate: true, id: first.id })
+
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
+    try {
+      expect(await outbox.prune(now + 1_000)).toBe(1)
+      const second = await stage(3, now + 120_000)
+      expect(second.duplicate).toBe(false)
+      expect(second.id).not.toBe(first.id)
+      expect(await outbox.list()).toEqual([expect.objectContaining({ id: second.id, payload: 3, state: "pending" })])
+      await outbox.settle((await outbox.claim({ id: second.id }))[0]!)
+      clock.mockReturnValue(now + 121_000)
+      expect((await stage(4)).duplicate).toBe(false)
+    }
+    finally {
+      clock.mockRestore()
+    }
   })
 
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
