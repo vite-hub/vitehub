@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url"
 import { setResolvedFeatureOptions, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createLogger, resolveConfig } from "vite"
 import type { DurabilityContribution, DurabilityPluginMetadata } from "@vite-hub/internal/durability"
+import type { DBVitePluginAPI } from "@vite-hub/database/vite"
 import type { Plugin } from "vite"
 import { describe, expect, it, vi } from "vitest"
 import { defaultDatabaseD1Binding, agentJournalStateUrl, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
@@ -13,10 +14,10 @@ import { vitehub } from "../src/index.ts"
 import type { ViteHubOptions } from "../src/index.ts"
 import { hostManagedAuthorize, productionConsole } from "./support/console-authorize.ts"
 
-async function generatedJournalPlugin(options: ViteHubOptions, command: "build" | "serve", files: Record<string, string> = {}, extra: Plugin[] = []): Promise<{ durability: readonly DurabilityContribution[], info: string[], plugin: string }> {
+async function generatedJournalPlugin(options: ViteHubOptions, command: "build" | "serve", files: Record<string, string> = {}, extra: Plugin[] = [], discoverableAgent = true): Promise<{ durability: readonly DurabilityContribution[], info: string[], plugin: string, tables: string[] }> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-storage-journal-"))
   try {
-    for (const [file, contents] of Object.entries(files)) {
+    for (const [file, contents] of Object.entries({ ...(discoverableAgent ? { "server/agents/support.ts": "export default {}\n" } : {}), ...files })) {
       await mkdir(dirname(join(root, file)), { recursive: true })
       await writeFile(join(root, file), contents)
     }
@@ -34,7 +35,9 @@ async function generatedJournalPlugin(options: ViteHubOptions, command: "build" 
       await Reflect.apply("handler" in configResolved ? configResolved.handler : configResolved, {}, [{ root, logger: { info: (message: string) => info.push(message), warn: vi.fn() } }])
     }
     const durability = (plugin && "vitehub" in plugin ? (plugin.vitehub as DurabilityPluginMetadata).durability?.() : undefined) ?? []
-    return { durability, info, plugin: await readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8") }
+    const database = owners.find((owner): owner is Plugin<DBVitePluginAPI> => owner.name === "@vite-hub/database/vite")
+    const tables = database?.api?.getConfig()?.tableContributionsByDatabase.default?.map(table => table.name) ?? []
+    return { durability, info, plugin: await readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8"), tables }
   }
   finally {
     await rm(root, { force: true, recursive: true })
@@ -264,7 +267,20 @@ describe("Default Agent journal on a Node Postgres Database", () => {
     for (const journal of [implicit, moved]) {
       expect(journal.plugin).toContain('database: "default"')
       expect(journal.durability[0]).toMatchObject({ input: { database: "default", defaultJournal: true, store: "database" } })
+      expect(journal.tables).toEqual(expect.arrayContaining(["agent-invocations", "agent-default-journal"]))
     }
+  })
+
+  it.each(["database", { store: "database" }] as const)("adds Postgres tables for an inline Agent with journal %j", async (invocations) => {
+    const { plugin, tables } = await generatedJournalPlugin({ ...node, agent: { invocations } }, "build", {
+      ...postgres,
+      "server/routes/support.ts": `import { defineAgent, runAgent } from "vite-hub/agent"
+const agent = defineAgent({ name: "support", driver: { run: () => "done" } })
+export default () => runAgent(agent, { prompt: "Help" })
+`,
+    }, [], false)
+    expect(plugin).toContain(`default: ${JSON.stringify(invocations)}`)
+    expect(tables).toEqual(["agent-invocations"])
   })
 
   it.each([

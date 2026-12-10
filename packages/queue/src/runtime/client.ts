@@ -363,9 +363,11 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
 /**
  * Returns the handle of a discovered Queue Definition: `send()`, `sendBatch()`, `defer()`, `jobs`, and `capabilities`. It
  * loads the driver on the first send. Config errors, for example an unknown name, reject that call.
+ * If the name is a union, dispatch accepts only payloads that fit every possible Queue.
  */
-export function useQueue<TName extends QueueName>(name: TName): QueueHandle<QueuePayload<TName>> {
-  return namedQueueHandle(name)
+export function useQueue<TName extends QueueName>(name: TName): TName extends QueueName ? QueueHandle<QueuePayload<TName>> : never {
+  // SAFETY: The handle always dispatches to `name`, and its runtime methods can receive any payload for that Queue.
+  return namedQueueHandle(name) as TName extends QueueName ? QueueHandle<QueuePayload<TName>> : never
 }
 
 function outboxResult<T>(run: (store: NonNullable<ReturnType<typeof queueOutboxStore>>) => Promise<T>): Promise<Result<T, "QUEUE_OUTBOX_UNAVAILABLE">> {

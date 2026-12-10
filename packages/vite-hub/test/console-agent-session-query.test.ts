@@ -129,3 +129,48 @@ it("restores desktop surfaces, visibility, and maximization through the URL and 
   }
   finally { wrapper.unmount() }
 })
+
+it("lists the MCP servers that the session ran without and links each one to reconnect", async () => {
+  localStorage.clear()
+  const timestamp = "2026-11-07T10:00:00.000Z"
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/agents/:agent/invocations/:invocation", name: "vitehub-console-invocation", component: { render: () => null } },
+      { path: "/connections", name: "vitehub-console-connections", component: { render: () => null } },
+    ],
+  })
+  await router.push("/agents/bot/invocations/run")
+  const invocation = {
+    id: "run", createdAt: timestamp, updatedAt: timestamp, traceId: "trace", status: "completed", observations: [],
+    configuration: {
+      capabilities: [{
+        id: "mcp",
+        inspection: {
+          label: "MCP",
+          state: {
+            servers: [
+              { connectionName: "portal:acme", kind: "credential", name: "portal_acme", status: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)" },
+              { kind: "availability", name: "search", status: "Unavailable (HTTP 503)" },
+              { name: "healthy", status: "Resolved" },
+            ],
+          },
+        },
+      }],
+    },
+  } satisfies AgentInvocationView
+  const wrapper = mount(Session, {
+    props: { loading: false, title: "Session", invocation },
+    global: { plugins: [router], stubs: { AgentInvocation: true, UIcon: true } },
+  })
+  try {
+    const alert = wrapper.get('[data-slot="root"]')
+    expect(alert.text()).toContain("This session ran without the tools of 2 MCP servers")
+    expect(alert.findAll("li").map(item => item.findAll("span, a").map(part => part.text()))).toEqual([
+      ["portal_acme", "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)", "Reconnect"],
+      ["search", "Unavailable (HTTP 503)"],
+    ])
+    expect(alert.get("a").attributes("href")).toBe("/connections?q=portal:acme")
+  }
+  finally { wrapper.unmount() }
+})

@@ -58,7 +58,7 @@ const { messages, status, sendMessage, stop } = useChat(agent)
 
 ```ts [server/agents/support.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
-import { webChat } from 'vite-hub/channels/adapters'
+import { webChat } from 'vite-hub/agent/channels'
 
 export default defineAgent({
   channels: {
@@ -92,7 +92,7 @@ A browser can reconnect to an active response. Set `resume: true` in `useChat()`
 
 ```ts [server/agents/support.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
-import { webChat } from 'vite-hub/channels/adapters'
+import { webChat } from 'vite-hub/agent/channels'
 
 export default defineAgent({
   channels: {
