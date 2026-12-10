@@ -62,6 +62,11 @@
       "import": "./dist/client.js",
       "default": "./dist/client.js"
     },
+    "./client/notices": {
+      "types": "./dist/client/notices.d.ts",
+      "import": "./dist/client/notices.js",
+      "default": "./dist/client/notices.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",

@@ -1,7 +1,7 @@
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import type { RealtimePerson } from "./types.ts"
-import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
+import { realtimePresenceDiagnostics } from "./presence-diagnostics.ts"
 
 export type RealtimeIdentity = Omit<RealtimePerson, "clientId">
 
@@ -18,7 +18,7 @@ function isString(value: unknown): value is string {
 
 export function createRealtimeIdentity(user: Record<string, unknown> & { id: string }): RealtimeIdentity {
   if (!isString(user.id) || !user.id || user.id.length > 256) {
-    throw realtimeErrorDiagnostics.REALTIME_INVALID_USER()
+    throw realtimePresenceDiagnostics.REALTIME_INVALID_USER()
   }
   let hash = 0
   for (let index = 0; index < user.id.length; index++) hash = Math.imul(31, hash) + user.id.charCodeAt(index) | 0

@@ -113,9 +113,9 @@ function serve(origin: string, projectId: string): void {
     if (!room || !token) return
     const current = { room, token, leave: () => {} }
     notices = current
-    const realtime = await import("@vite-hub/realtime/client").catch(() => undefined)
+    const realtime = await import("@vite-hub/realtime/client/notices").catch(() => undefined)
     if (!realtime || notices !== current) return
-    const joined = realtime.connectRealtimeRoom(hostedCommentsNoticeDefinition, room, { baseURL: "/", params: { token } })
+    const joined = realtime.connectRealtimeNotices(hostedCommentsNoticeDefinition, room, { baseURL: "/", params: { token } })
     joined.onNotice(noticed)
     current.leave = () => joined.destroy()
   }

@@ -16,7 +16,8 @@ import { applyRealtimeAwarenessUpdate, applyRealtimeSyncMessage, assertRealtimeR
 import { workspaceDocument as packagedWorkspaceDocument } from "../dist/server.js"
 import { realtimeMarkdownEditor } from "../src/editor.ts"
 import { resolveRealtimeApplicationPath } from "../src/application-path.ts"
-import { decodeWorkspaceChange, encodeWorkspaceChange, messageAwareness, readAwarenessClientIds } from "../src/protocol.ts"
+import { readAwarenessClientIds } from "../src/awareness.ts"
+import { decodeWorkspaceChange, encodeWorkspaceChange, messageAwareness } from "../src/protocol.ts"
 import type { RealtimeAuthorizeContext } from "../src/types.ts"
 import { createMemoryAdapter, createStubEditor, createTestServer, nativeSqlCarrier, settle } from "./harness.ts"
 
