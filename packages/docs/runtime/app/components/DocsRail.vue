@@ -3,6 +3,8 @@ import { PrimitiveRail, PrimitiveRailGroup, PrimitiveRailItem, resolvePrimitiveI
 import { NuxtLink } from "#components"
 import { docsPanelOf, docsRailEntries, docsRailTarget, docsStartPage, normalizeDocsPath } from "#docs/navigation"
 
+import { prefetchDocsSearch } from "../utils/docs-search"
+
 import type { ComponentPublicInstance } from "vue"
 import type { DocsAppPage, DocsRailEntry, DocsSection } from "@vite-hub/docs"
 
@@ -12,7 +14,8 @@ defineProps<{
   toggle?: "show" | "hide"
 }>()
 
-const { categories, railExclude, groups: docsGroups, site, start } = useDocsConfig()
+const { appBase, categories, railExclude, groups: docsGroups, site, start } = useDocsConfig()
+const prefetchSearch = () => prefetchDocsSearch(appBase)
 const { toggle: toggleSidebar, focusMounted } = useDocsSidebarToggle()
 const search = reactive(useContentSearch())
 onMounted(focusMounted)
@@ -110,7 +113,7 @@ onBeforeUnmount(() => {
         </PrimitiveRailItem>
       </DocsRailTooltip>
       <DocsRailTooltip v-if="toggle === 'show'" text="Search docs" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150" :suspended="expanded">
-        <PrimitiveRailItem as="button" type="button" label="Search docs" @click="search.open = true">
+        <PrimitiveRailItem as="button" type="button" label="Search docs" @click="search.open = true" @pointerenter="prefetchSearch" @focus="prefetchSearch">
           <UIcon name="i-lucide-search" class="size-4" />
         </PrimitiveRailItem>
       </DocsRailTooltip>
