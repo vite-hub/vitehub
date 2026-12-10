@@ -181,11 +181,11 @@ async function sendQueueJob(name: string, payload: unknown, options?: QueueEnque
   return await sendInTransaction(store, queueOutboxSender, name, value, { ...options, transaction })
 }
 
-/** The driver clients and capabilities that the outbox sends with. */
+/** The driver clients, capabilities, and host rules the outbox uses. */
 export const queueOutboxSender: QueueOutboxSender = {
   capabilities: () => activeQueueCapabilities(),
   client: name => loadQueueClient(name),
-  driver: () => activeQueueRules().driver,
+  context: activeQueueRules,
 }
 
 async function stageForNamedQueue(name: string, payload: unknown, options: QueueDeferOptions = {}): Promise<Result<QueueStagedJob, QueueErrorCode | "QUEUE_OUTBOX_UNAVAILABLE">> {

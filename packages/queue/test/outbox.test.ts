@@ -9,10 +9,12 @@ import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
 import { defineQueue } from "../src/definition.ts"
 import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
+import { createLocalQueueClient, localQueueDeliveryRules } from "../src/drivers/local.ts"
 import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeOutbox, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { namedQueueHandle, useQueueOutbox } from "../src/runtime/client.ts"
 
+import type { LocalQueueEngine } from "../src/drivers/local.ts"
 import type { QueueTransaction } from "../src/types.ts"
 
 interface TestDatabase {
@@ -168,14 +170,87 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
     expect(await useQueueOutbox().list()).toEqual([undefined, []])
   })
 
-  it("rejects custom dedupe windows before saving to the outbox", async () => {
-    const options = { dedupeFor: "1h", idempotencyKey: "audit" } as const
-    await db.transaction(async (tx) => {
-      expect(await audit.send({}, { ...options, transaction: tx })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+  it("holds the key for dedupeFor and frees it when the window ends", async () => {
+    const options = { dedupeFor: "1m", idempotencyKey: "audit-1" } as const
+    const sendOnce = async () => await db.transaction(async tx => (await audit.send({ order: 1 }, { ...options, transaction: tx }))[1])
+    const first = await sendOnce()
+    expect(first).toMatchObject({ status: "queued" })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]?.[2]).toMatchObject({ idempotencyKey: first?.outboxId })
+
+    expect(await sendOnce()).toEqual({ outboxId: first?.outboxId, status: "duplicate" })
+    expect(send).toHaveBeenCalledTimes(1)
+
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
+    const third = await sendOnce()
+    clock.mockRestore()
+    expect(third).toMatchObject({ status: "queued" })
+    expect(third?.outboxId).not.toBe(first?.outboxId)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1]?.[2]).toMatchObject({ idempotencyKey: third?.outboxId })
+  })
+
+  it("retries a published row with the same provider key after expiry", async () => {
+    const published = new Set<string>()
+    send.mockImplementation(async (_topic, _payload, options) => {
+      const key = options?.idempotencyKey ?? ""
+      if (published.has(key)) return { messageId: "provider-id" }
+      published.add(key)
+      if (published.size === 1) throw new Error("response lost")
+      return { messageId: "replacement-id" }
     })
-    expect(await audit.stage({}, options)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+    const options = { dedupeFor: "1m", idempotencyKey: "audit-1" } as const
+    const stage = async () => await db.transaction(async tx => (await audit.send({}, { ...options, transaction: tx }))[1])
+    const first = await stage()
+    expect(await useQueueOutbox().list()).toMatchObject([undefined, [{ id: first?.outboxId, state: "pending" }]])
+    clock.mockReturnValue(now + 61_000)
+    expect(await useQueueOutbox().sweep()).toMatchObject([undefined, { sent: 1 }])
+    expect(published.size).toBe(1)
+
+    const replacement = await stage()
+    expect(replacement).toMatchObject({ status: "queued" })
+    expect(published.size).toBe(2)
+    expect(send.mock.calls[1]?.[2]?.idempotencyKey).toBe(send.mock.calls[0]?.[2]?.idempotencyKey)
+  })
+
+  it("checks dedupeFor as a plain send does, before it saves the job", async () => {
+    await db.transaction(async (tx) => {
+      expect(await audit.send({}, { dedupeFor: "1h", transaction: tx })).toMatchObject([{ code: "QUEUE_DEDUPE_NEEDS_KEY" }, undefined])
+      expect(await audit.send({}, { dedupeFor: "25h", idempotencyKey: "audit", retention: "48h", transaction: tx })).toMatchObject([{ code: "QUEUE_DEDUPE_WINDOW_TOO_LONG" }, undefined])
+      expect(await audit.send({}, { dedupeFor: "soon" as never, idempotencyKey: "audit", transaction: tx })).toMatchObject([{ code: "RUNTIME_DURATION_INVALID" }, undefined])
+    })
     expect(await useQueueOutbox().list()).toEqual([undefined, []])
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it("applies Vercel dedupe limits with a local driver before staging", async () => {
+    const enqueue = vi.fn<LocalQueueEngine["enqueue"]>(async (_name, jobs) => jobs.map(job => job.id))
+    const engine = { enqueue, rules: localQueueDeliveryRules.vercel } as unknown as LocalQueueEngine
+    setQueueRuntimeConfig({ driver: "local", rules: "vercel" }, async () => createLocalQueueClient(engine, "audit"))
+    const options = { dedupeFor: "25h", idempotencyKey: "audit" } as const
+    const rejected = [{ code: "QUEUE_DEDUPE_WINDOW_TOO_LONG" }, undefined]
+    expect(await audit.send({}, options)).toMatchObject(rejected)
+    await db.transaction(async (tx) => {
+      expect(await audit.send({}, { ...options, transaction: tx })).toMatchObject(rejected)
+    })
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
+    expect(enqueue).not.toHaveBeenCalled()
+
+    const fractional = { dedupeFor: "1500ms", idempotencyKey: "audit", retention: "1200ms" } as const
+    expect(await audit.send({}, fractional)).toMatchObject([undefined, { status: "queued" }])
+    await db.transaction(async (tx) => {
+      expect(await audit.send({}, { ...fractional, transaction: tx })).toMatchObject([undefined, { status: "queued" }])
+    })
+    expect(enqueue).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not take dedupeFor in stage()", async () => {
+    expect(await audit.stage({}, { dedupeFor: "1h", idempotencyKey: "audit" })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    expect(await useQueueOutbox().list()).toEqual([undefined, []])
   })
 })
 
