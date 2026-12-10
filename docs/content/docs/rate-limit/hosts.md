@@ -18,7 +18,7 @@ This table lists what each driver supports. `useRateLimit(name).capabilities` re
 | `peek` | Yes | Yes | Yes | No. The binding has only `limit()`, which consumes a token. |
 | `refund` | Yes | Yes | Yes | No. The binding cannot give back a request. |
 | `reset` | Yes | Yes | Yes | No. The binding cannot delete a counter. |
-| `sliding-window` | Yes. Exact. | Yes. An estimate from two counters. | No. It keeps one fixed window for each window length. | No. The binding counts its own windows and has no sliding option. |
+| `sliding-window` | Yes. Exact. | Yes. An estimate from two counters. | Yes. Exact. | No. The binding counts its own windows and has no sliding option. |
 | `token-bucket` | Yes | No. KV has only an atomic `increment`, so two requests could spend the same token. | No. It keeps no token count. | No. The binding counts its own windows and has no token bucket. |
 
 ## Inspect generated guarantees
@@ -44,7 +44,7 @@ The manifest records `enforcement`, counter `scope`, `rejectedAttempts`, and sup
         "peek": true,
         "refund": true,
         "reset": true,
-        "sliding-window": false,
+        "sliding-window": true,
         "token-bucket": false
       }
     }
@@ -154,7 +154,7 @@ The build adds the `VITEHUB_RATE_LIMIT` Durable Object binding, a SQLite migrati
 
 The exact count has a cost. Each object lives in one Cloudflare location, so every check is a round trip from the Worker to that location, and a user far from it waits longer. One object also handles a limited number of requests each second. A hot key, such as the IP address of a shared NAT or a large office, sends all of its checks to one object and can reach that cap. For a hot key, or when each check must be fast, use `driver: 'kv'` or `driver: 'cloudflare-binding'`; the binding trades exact counts for local checks.
 
-The Durable Object counts like the [`kv` driver](/docs/rate-limit/limits-and-errors#kv-limits): fixed windows, and a rejected request counts toward the window, so a client that keeps retrying stays limited. ViteHub sets the namespace to the deployment name and ignores `rateLimit.namespace`. The deployment name comes from `name`, `WRANGLER_CI_OVERRIDE_NAME`, the `package.json` name, or the project directory, in that order.
+The Durable Object counts fixed windows by default and supports exact sliding windows with `algorithm: 'sliding-window'`. Rejected requests count in `used` but do not hold a slot, like the [`kv` driver](/docs/rate-limit/limits-and-errors#kv-limits). ViteHub sets the namespace to the deployment name and ignores `rateLimit.namespace`. The deployment name comes from `name`, `WRANGLER_CI_OVERRIDE_NAME`, the `package.json` name, or the project directory, in that order.
 
 ### Use the Workers Rate Limiting binding
 

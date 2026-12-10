@@ -123,12 +123,13 @@ const driverCapabilities: Record<ResolvedRateLimitDriver, RateLimitCapabilities>
 }
 
 function assertDriverAlgorithms(declarations: RateLimitDeclaration[], driver: ResolvedRateLimitDriver): void {
-  const capabilities = driverCapabilities[driver]
   for (const declaration of declarations) {
+    const effective = driver === "cloudflare-binding" && !usesCloudflareBinding(declaration) ? "durable-object" : driver
+    const capabilities = driverCapabilities[effective]
     const { algorithm } = normalizeRateLimitPolicy(declaration.policy)
     if (capabilities[algorithm]) continue
     const reason = inspectCapabilities(capabilities)?.reasons[algorithm]
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_ALGORITHM_UNSUPPORTED({ message: `[vitehub] Rate Limit "${declaration.name}" counts with the ${algorithm} algorithm, but the ${driver} driver cannot.${reason ? ` ${reason}` : ""}` })
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_ALGORITHM_UNSUPPORTED({ message: `[vitehub] Rate Limit "${declaration.name}" counts with the ${algorithm} algorithm, but the ${effective} driver cannot.${reason ? ` ${reason}` : ""}` })
   }
 }
 
