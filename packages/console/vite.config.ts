@@ -73,6 +73,7 @@ export default defineConfig({
       load: id => id === `\0${assetsModule}` ? `export default ${JSON.stringify(readConsoleAssets())}` : undefined,
     },
     nitro({
+      compressPublicAssets: host === "node" ? { brotli: true, gzip: true } : false,
       publicAssets: [
         { baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 },
         { baseURL: "/fonts/geist", dir: fontFiles("geist"), maxAge: 604_800 },
