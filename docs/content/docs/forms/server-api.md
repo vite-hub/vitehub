@@ -47,7 +47,7 @@ export default defineForm({
 | `origins` | `readonly string[]` | app origin | Extra origins allowed to post an HTML `<form>`. [Accept posts from another site](/docs/forms/protect#accept-posts-from-another-site) |
 | `store` | `boolean` | `true` | Stores submissions in the Database; `false` requires `notify` or `onSubmit`. [Store messages](/docs/forms/configure#store-messages) |
 | `notify.email` | `{ to: string \| readonly string[], from?: string, subject?: string \| ((data) => string), replyTo?: keyof TData }` | none | Sends an email alert for each submission. [Send an email for each message](/docs/forms/configure#send-an-email-for-each-message) |
-| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| JSON object`, or a promise of that result | none | Runs after validation and before storage. A returned `Response` skips storage. A returned JSON object goes to the client next to the `id`. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
+| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| JSON object`, or a promise of that result | none | Runs after validation, after the store reserves the submission, and before storage. A returned `Response` skips storage. A returned JSON object goes to the client next to the `id`. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
 
 ### `authorize` context
 
@@ -131,7 +131,7 @@ To show a message under a field, return `Response.json({ message, issues: [{ mes
 
 `submitForm()`, `useFormAction()`, `AutoForm`, and `useFormSubmit()` send a UUID in `Idempotency-Key` and reuse it when retrying the same values. The route saves the message with that key as its `id`. Pass `idempotencyKey` to `submitForm()` to pick your own key.
 
-With both a store and `onSubmit`, the store reserves the key before `onSubmit` runs, even across servers sharing one store. Pending reservations stay out of the inbox.
+With both a store and `onSubmit`, the store reserves the submission before `onSubmit` runs, with or without a key, so a store failure answers before `onSubmit` has side effects. With a key, the reservation holds across servers sharing one store. Pending reservations stay out of the inbox.
 
 | State | What a retry with the same `Idempotency-Key` gets |
 | --- | --- |

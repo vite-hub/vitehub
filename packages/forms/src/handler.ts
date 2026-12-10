@@ -142,7 +142,7 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     if (message) prepared.message = message
     return true
   }
-  const beforeInsert = key && store && options.onSubmit ? prepare : undefined
+  const beforeInsert = store && options.onSubmit ? prepare : undefined
   if (!beforeInsert) {
     await prepare()
     if (prepared.answer) return prepared.answer
