@@ -1,3 +1,5 @@
+import { featureIds, featureSupport } from "@vite-hub/internal/features";
+import type { FeatureHost, FeatureId } from "@vite-hub/internal/features";
 import type { DemoConfig, DemoSpec, DemoStep } from "./types";
 
 export type * from "./types";
@@ -127,11 +129,28 @@ export function demoItems(spec: DemoSpec): { id: string; lines: number[] }[] {
 
 export type HostStatus = "default" | "needs configuration" | "not supported";
 
-export function demoHosts(spec: DemoSpec): { host: string; provider: string; status: HostStatus }[] {
-  const example = spec.label.split(" · ")[0]!.toLowerCase();
-  const isExample = (host: string) => host.toLowerCase().split(/,\s*/).includes(example);
+const demoFeatures: Partial<Record<LandingDemoName, FeatureId>> = { agents: "agent", "rate-limit": "rateLimit", workflows: "workflow" };
+const hostStatus = { native: "default", explicit: "needs configuration", unsupported: "not supported" } as const;
+
+function featureOf(name: LandingDemoName): FeatureId | undefined {
+  return demoFeatures[name] ?? featureIds.find((id) => id === name);
+}
+
+const demoHostIds = ["cloudflare", "vercel", "netlify", "deno", "node"] as const satisfies readonly FeatureHost[];
+
+function featureHostOf(host: string) {
+  const first = host.toLowerCase().split(/,\s*/)[0];
+  return demoHostIds.find((id) => id === first);
+}
+
+export function demoHosts(name: LandingDemoName, spec: DemoSpec): { host: string; provider: string; status?: HostStatus }[] {
+  const feature = featureOf(name);
+  const statusOf = (host: string) => {
+    const target = featureHostOf(host);
+    return feature && target ? hostStatus[featureSupport(feature, target).level] : undefined;
+  };
   return [
-    ...spec.hosts.map(([host, provider]) => ({ host, provider: provider ?? "", status: isExample(host) ? "default" as const : "needs configuration" as const })),
+    ...spec.hosts.map(([host, provider]) => ({ host, provider: provider ?? "", status: statusOf(host) })),
     ...spec.off.map((host) => ({ host, provider: "", status: "not supported" as const })),
   ];
 }

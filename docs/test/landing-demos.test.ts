@@ -98,10 +98,11 @@ describe("landing demos", () => {
     for (const item of items) for (const line of item.lines) expect(at[line], `${key}: ${item.id} line ${line}`).toBeDefined();
   });
 
-  it.each(keys)("%s: names a status for every host", (key) => {
-    const hosts = demoHosts(landingDemos[key]);
+  it.each(keys)("%s: lists every host once, with no status that the catalog does not give", (key) => {
+    const hosts = demoHosts(key, landingDemos[key]);
     expect(hosts).toHaveLength(landingDemos[key].hosts.length + landingDemos[key].off.length);
-    expect(hosts.filter((host) => host.status === "default").length).toBeLessThanOrEqual(1);
+    expect(new Set(hosts.map((host) => host.host)).size).toBe(hosts.length);
+    for (const host of landingDemos[key].off) expect(hosts.find((row) => row.host === host)?.status).toBe("not supported");
   });
 
   it.each(keys)("%s: patches only items of its result", (key) => {
@@ -127,8 +128,16 @@ describe("landing demo final state", () => {
   });
 
   it("marks the host of the example as the default and the off hosts as not supported", () => {
-    expect(demoHosts(landingDemos.kv)[0]).toEqual({ host: "Node, Docker", provider: "fs-lite, Redis, or Postgres", status: "default" });
-    expect(demoHosts(landingDemos.queue).filter((host) => host.status === "not supported").map((host) => host.host)).toEqual(["Netlify", "Deno"]);
+    expect(demoHosts("kv", landingDemos.kv).map((host) => [host.host, host.status])).toEqual([
+      ["Node, Docker", "default"],
+      ["Cloudflare", "default"],
+      ["Vercel", "default"],
+      ["Netlify", "needs configuration"],
+      ["Deno", "default"],
+    ]);
+    expect(demoHosts("database", landingDemos.database).find((host) => host.host === "Vercel")?.status).toBe("needs configuration");
+    expect(demoHosts("queue", landingDemos.queue).filter((host) => host.status === "not supported").map((host) => host.host)).toEqual(["Netlify", "Deno"]);
+    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === undefined)).toBe(true);
   });
 });
 

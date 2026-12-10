@@ -118,7 +118,7 @@ const option = (id: string) => ({
   onClick: () => select(id),
 });
 
-const hosts = demoHosts(spec);
+const hosts = demoHosts(name, spec);
 </script>
 
 <template>
@@ -206,7 +206,7 @@ const hosts = demoHosts(spec);
         <li v-for="row in hosts" :key="row.host" :class="{ 'is-off': row.status === 'not supported' }">
           <span class="vh-demo-host">{{ row.host }}</span>
           <span class="vh-demo-provider">{{ row.provider }}</span>
-          <UBadge :label="row.status" class="vh-demo-host-status" />
+          <UBadge v-if="row.status" :label="row.status" class="vh-demo-host-status" />
         </li>
       </ul>
     </div>
@@ -333,7 +333,7 @@ const hosts = demoHosts(spec);
 }
 
 .vh-demo-ln.is-hot {
-  background: var(--vh-line-mark);
+  background-image: linear-gradient(var(--vh-line-mark), var(--vh-line-mark));
   box-shadow: inset 2px 0 0 var(--ui-text-highlighted);
 }
 
@@ -636,6 +636,11 @@ const hosts = demoHosts(spec);
 
 .vh-demo-hosts .is-off .vh-demo-host {
   color: var(--ui-text-dimmed);
+}
+
+.vh-demo-host-status {
+  grid-column: 3;
+  justify-self: end;
 }
 
 @container (max-width: 30rem) {
