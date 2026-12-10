@@ -106,6 +106,8 @@ export interface ConsoleDocumentCollection {
   paths?: readonly string[]
   schema: Record<string, unknown>
   titleField?: string
+  /** The order that the list starts with. */
+  sort?: { field: string, direction: "asc" | "desc" }
   /** Comark components that bodies may use, for the body editor's insert menu. */
   components?: readonly ConsoleDocumentComponent[]
   /** `singleton` for one document at a fixed path, which the editor opens without a list. */
@@ -447,6 +449,8 @@ export function parseConsoleDocumentCollections(value: unknown): ConsoleDocument
     if (Array.isArray(collection.locales) && collection.locales.length && collection.locales.every(text)) parsed.locales = [...collection.locales]
     if (text(collection.titleField)) parsed.titleField = collection.titleField
     if (text(collection.singularLabel) && collection.singularLabel.trim()) parsed.singularLabel = collection.singularLabel
+    const sort = record(collection.sort)
+    if (text(sort?.field) && sort.field && (sort.direction === "asc" || sort.direction === "desc")) parsed.sort = { field: sort.field, direction: sort.direction }
     const components = parseConsoleDocumentComponents(collection.components)
     if (components.length) parsed.components = components
     if (collection.format === "markdown" || collection.format === "json" || collection.format === "yaml") parsed.format = collection.format

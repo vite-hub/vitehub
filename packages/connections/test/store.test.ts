@@ -71,7 +71,7 @@ describe("approval execution leases", () => {
     try {
       const db = drizzleD1(await worker.getD1Database("DB"))
       const store = createDatabaseConnectionStore({ db, encryptionKeys: [new Uint8Array(32).fill(9)] })
-      await store.approvals.create({ id: "d1", name: "mail", actor: "agent:test", action: "mail.write", input: {}, status: "pending", createdAt: "2026-09-30T00:00:00.000Z" })
+      await store.approvals.create({ id: "d1", name: "mail", actor: "agent:test", action: "mail.write", input: {}, status: "pending", createdAt: new Date("2026-09-30T00:00:00.000Z") })
       expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(false)
       expect(await store.approvals.transition("d1", "pending", "approved", { executionExpiresAt: "2026-09-30T00:05:00.000Z" })).toMatchObject({ status: "approved" })
       expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(true)
@@ -105,7 +105,7 @@ describe("approval execution leases", () => {
         action: "mail.write",
         input: {},
         status: "pending",
-        createdAt: "2026-09-30T00:00:00.000Z",
+        createdAt: new Date("2026-09-30T00:00:00.000Z"),
       })
       await store.approvals.transition("a1", "pending", "approved", {
         decidedAt: "2026-09-30T00:00:00.000Z",
@@ -115,7 +115,7 @@ describe("approval execution leases", () => {
       await store.approvals.recover("2026-09-30T00:06:00.000Z")
       expect(await store.approvals.get("a1")).toMatchObject({
         status: "approved",
-        decidedAt: "2026-09-30T00:00:00.000Z",
+        decidedAt: new Date("2026-09-30T00:00:00.000Z"),
       })
       await store.approvals.recover("2026-09-30T00:10:00.000Z")
       expect(await store.approvals.get("a1")).toMatchObject({
@@ -179,10 +179,10 @@ it.each(["pending", "executed"] as const)("paginates %s approvals without skippi
         action: "mail.write",
         input: {},
         status,
-        createdAt: "2026-09-30T00:00:00.000Z",
+        createdAt: new Date("2026-09-30T00:00:00.000Z"),
       })
     }
-    await store.approvals.create({ id: "other-connection", name: "calendar", actor: "agent:test", action: "calendar.write", input: {}, status, createdAt: "2026-09-30T00:00:00.000Z" })
+    await store.approvals.create({ id: "other-connection", name: "calendar", actor: "agent:test", action: "calendar.write", input: {}, status, createdAt: new Date("2026-09-30T00:00:00.000Z") })
     const first = await store.approvals.list({ name: "mail", status })
     expect(first.approvals.map(approval => approval.id)).toEqual(Array.from({ length: 100 }, (_, index) => `approval-${204 - index}`))
     expect(first.nextCursor).toBe("approval-105")

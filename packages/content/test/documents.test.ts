@@ -571,6 +571,25 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect((await content.revisions({ ref: "published" })).revisions).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ content: expect.objectContaining({ action: "publish" }) }) })])
   })
 
+  it("lists in the default sort of the collection until a call gives its own", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields, sort: { field: "date", direction: "desc" } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("a", { data: { title: "A", date: "2026-01-02" }, body: "" })
+    await posts.save("b", { data: { title: "B", date: "2026-03-01" }, body: "" })
+    await posts.save("c", { data: { title: "C", date: "2026-02-01" }, body: "" })
+    await content.publish()
+
+    expect((await posts.list()).items.map(item => item.id)).toEqual(["b", "c", "a"])
+    expect((await posts.list({ sort: { field: "title" } })).items.map(item => item.id)).toEqual(["a", "b", "c"])
+  })
+
+  it("rejects a default sort that names an unknown field", () => {
+    expect(() => documents({ path: "posts/**/*.md", fields, sort: { field: "missing" as "title" } })).toThrow(expect.objectContaining({ code: "CONTENT_DOCUMENTS_SORT_INVALID" }))
+    expect(() => documents({ path: "posts/**/*.md", fields, sort: { field: "date", direction: "up" as "asc" } })).toThrow(expect.objectContaining({ code: "CONTENT_DOCUMENTS_SORT_INVALID" }))
+  })
+
   it("lists with filters, search, sort, facets, totals, and cursors", async () => {
     const { content, posts } = await setup()
     await posts.save("vue-one", { data: { title: "Vue One", date: "2026-01-02", tags: ["vue"] }, body: "Signals" })
@@ -638,12 +657,12 @@ describe("document collections", { timeout: 30_000 }, () => {
     const foreign = await facade.history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "posts/third.md": "---\ntitle: Third\ndate: 2026-01-01\n---\n" } } })
 
     const draft = { first: edited.revision, second: second.revision, third: foreign.id }
-    const createdAt = async (id: string) => (await (await facade.history.open(id)).revision).createdAt
-    const expected = { first: await createdAt(draft.first), second: await createdAt(draft.second), third: foreign.createdAt }
+    const createdAt = async (id: string) => (await (await facade.history.open(id)).revision).createdAt.toISOString()
+    const expected = { first: await createdAt(draft.first), second: await createdAt(draft.second), third: foreign.createdAt.toISOString() }
     expect(edited.updatedAt).toBe(expected.first)
     expect(first.updatedAt).not.toBe(edited.updatedAt)
     expect(updatedAt(await posts.list({ ref: "draft" }))).toEqual(expected)
-    expect(updatedAt(await posts.list())).toEqual({ first: published!.createdAt })
+    expect(updatedAt(await posts.list())).toEqual({ first: published!.createdAt.toISOString() })
     expect((await posts.get("second", { ref: "draft" }))?.updatedAt).toBe(expected.second)
 
     const other = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields }) }, logger: false })

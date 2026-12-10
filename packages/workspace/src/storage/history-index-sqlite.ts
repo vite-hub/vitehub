@@ -9,7 +9,7 @@ import type { HistoryIndex } from "./history-index.ts"
 const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata } = workspaceHistorySchema
 
 /** A SQLite, libSQL, or D1 Drizzle database with the tables of `workspaceHistorySchema`. */
-export type SqliteHistoryDatabase = RuntimeDrizzleDatabase<Record<string, unknown>>
+export type SqliteHistoryDatabase = Pick<RuntimeDrizzleDatabase<Record<string, unknown>>, "all" | "batch" | "delete" | "insert" | "run" | "select" | "update" | "values">
 
 function activeObject(workspace: string, digest: string | ReturnType<typeof sql>) {
   return sql`${objects.workspace} = ${workspace} and ${objects.size} >= 0

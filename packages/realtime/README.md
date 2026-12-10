@@ -11,6 +11,8 @@
 
 Realtime is for collaborative documents, presence, explicit Workspace checkpoints, and requests from the server to one browser in a room. It is not a general-purpose WebSocket or event-broadcasting API.
 
+The save status has `savedAt` as a `Date`, or `null` before the first save. Over JSON it is an ISO string.
+
 ## Install
 
 ```sh

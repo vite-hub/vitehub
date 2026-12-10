@@ -137,6 +137,7 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "toResponse",
     "toResultError",
     "unknownExecutionAuthority",
+    "withRetryable",
   ],
   "@vite-hub/workspace": [
     "createWorkspace",

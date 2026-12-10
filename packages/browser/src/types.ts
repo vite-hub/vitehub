@@ -136,8 +136,9 @@ export type BrowserIsolation = "process" | "provider" | "trusted-host"
 /**
  * How a driver enforces `network: "public"`. With `"connections"`, ViteHub starts the browser behind its egress proxy
  * and checks the address of every connection: page loads, subresources, WebSockets, workers, and new windows. With
- * `"requests"`, ViteHub checks the URL of each request that it can intercept over CDP, but the browser resolves names
- * and opens connections itself, so DNS rebinding, WebSockets, service workers, and new windows are not checked.
+ * `"requests"`, ViteHub checks the URL of each request that it can intercept over CDP, in the page, its frames, its
+ * workers, and the windows that it opens, and it does not let a service worker start. The browser resolves names and
+ * opens connections itself, and CDP cannot pause a WebSocket handshake, so DNS rebinding and WebSockets are not checked.
  */
 export type BrowserNetworkEnforcement = "connections" | "requests"
 

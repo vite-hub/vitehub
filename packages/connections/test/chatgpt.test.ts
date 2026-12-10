@@ -151,7 +151,7 @@ describe("ChatGPT plan Connections", () => {
     expect(test.fake.state.refreshes).toBe(1)
     const after = await test.store.secrets.read("connection/chatgpt")
     expect(after?.revision).not.toBe(before?.revision)
-    expect((await test.runtime.inspect("chatgpt")).expiresAt).toBe(new Date(test.clock.now + 3_600_000).toISOString())
+    expect((await test.runtime.inspect("chatgpt")).expiresAt).toEqual(new Date(test.clock.now + 3_600_000))
     const refresh = test.fake.calls.find(call => call.parameters.get("grant_type") === "refresh_token")
     expect(refresh?.parameters.get("client_id")).toBe("oaiapp_test_1")
     expect(refresh?.parameters.has("scope")).toBe(false)

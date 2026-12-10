@@ -125,12 +125,12 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
   codes: {
     // Runtime errors. A Drizzle query rejects with them, because Drizzle owns the query API.
     DATABASE_AFTER_COMMIT_NO_TRANSACTION: {
-      why: "`afterCommit()` got a value that is not the `tx` of a ViteHub `db.transaction()` callback, so it cannot know when the data commits.",
-      fix: "Call `afterCommit(tx, hook)` inside `db.transaction(async (tx) => ...)` of a ViteHub Database, with that `tx`. On Cloudflare D1, which has no interactive transaction, put the work in one `db.batch([...])`.",
+      why: "The value is not the `tx` of a ViteHub `db.transaction()` callback.",
+      fix: "Pass `tx` from inside `db.transaction(async (tx) => ...)` of a ViteHub Database. On Cloudflare D1, use `db.batch([...])` for operations that support it.",
     },
     DATABASE_AFTER_COMMIT_WRONG_DATABASE: {
-      why: "The transaction belongs to a different Database than the outbox. ViteHub saved nothing.",
-      fix: "Pass a transaction from the Database that owns this outbox.",
+      why: "The transaction belongs to a different Database than the one the operation writes to. ViteHub saved nothing for this operation.",
+      fix: "Pass a transaction from the Database that owns the data. Daemon state and the Queue outbox use the Default Database.",
     },
     DATABASE_CHUNK_INVALID_COUNT: {
       why: ({ min, name, value }: { min: number, name: string, value: number }) => `chunkParameters() needs \`${name}\` to be an integer of ${min} or more, not ${value}.`,
@@ -165,8 +165,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Await every `tx.$query()`, `afterCommit(tx, ...)`, and transactional send inside the `db.transaction()` callback, and do not keep `tx` after it.",
     },
     DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
-      why: "The driver client of this database or transaction has no `query` or `unsafe` function, so `db.$query()` and `tx.$query()` cannot run on it.",
-      fix: "Use a ViteHub Postgres Database on postgres.js, node-postgres, drizzle-postgres, or PGlite.",
+      why: "This database or transaction has no driver session that can run `db.$query()` or `tx.$query()`.",
+      fix: "Get `db` from `useDatabase()` or use the `tx` passed to a ViteHub `db.transaction()` callback.",
     },
     DATABASE_WRITE_INSIDE_TRANSACTION: {
       why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,

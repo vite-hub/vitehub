@@ -1,8 +1,40 @@
 import { defineNuxtConfig } from "nuxt/config";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { docsIcons } from "./app/utils/docs-sidebar-icons.ts";
 import { capabilityReferences, expandCapabilityTools } from "./modules/vitehub-docs/capability-references.ts";
 import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown.ts";
+
+async function docsWorkerFirst(publicDir: string) {
+  const rules = new Set(["/", "/*/", "/examples", "!/_nuxt/*", "!/robots.txt"]);
+  const staticDirs = new Set(["_nuxt", "images", "og", "examples"]);
+  const assetFirstPrefixes = ["/api/_docs/", "/images/", "/og/", "/examples/"];
+  const compactWorkerRule = (path: string) => {
+    for (let length = 2; length <= path.length; length++) {
+      const prefix = path.slice(0, length);
+      if (!assetFirstPrefixes.some(assetPrefix => assetPrefix.startsWith(prefix))) return `${prefix}*`;
+    }
+    return path;
+  };
+  const keepWorker = (path: string, directory: boolean) => {
+    rules.add(compactWorkerRule(path));
+    if (directory) rules.add(compactWorkerRule(`${path}/`));
+    else if (path.endsWith(".html")) rules.add(compactWorkerRule(path.slice(0, -5)));
+  };
+
+  for (const entry of await readdir(publicDir, { withFileTypes: true })) {
+    if (staticDirs.has(entry.name) || entry.name === "robots.txt") continue;
+    if (entry.name === "api" && entry.isDirectory()) {
+      for (const child of await readdir(join(publicDir, "api"), { withFileTypes: true })) {
+        if (child.name !== "_docs") keepWorker(`/api/${child.name}`, child.isDirectory());
+      }
+    } else {
+      keepWorker(`/${entry.name}`, entry.isDirectory());
+    }
+  }
+  return [...rules].sort();
+}
 
 export default defineNuxtConfig({
   modules: ["./modules/diagnostics", "@vite-hub/docs/nuxt", "./modules/vitehub-docs", "nuxt-schema-org", "vite-hub/nuxt"],
@@ -215,6 +247,14 @@ export default defineNuxtConfig({
   },
   devtools: {
     enabled: false,
+  },
+  hooks: {
+    "nitro:init"(nitro) {
+      nitro.hooks.hook("prerender:done", async () => {
+        const assets = nitro.options.cloudflare?.wrangler?.assets;
+        if (assets) assets.run_worker_first = await docsWorkerFirst(nitro.options.output.publicDir);
+      });
+    },
   },
   nitro: {
     preset: "cloudflare_module",

@@ -28,7 +28,7 @@ const collections = ["en", "es", "th"].map((name, index) => ({
 }));
 
 async function fixture(page, collectionDefinitions = collections) {
-  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [] };
+  const controls = { delay: {}, hold: {}, fail: {}, reads: [], saves: [], publishes: [], renames: [], lists: [], usedIn: {} };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
     collection: "en",
@@ -96,6 +96,7 @@ async function fixture(page, collectionDefinitions = collections) {
           totals: states(),
         };
       else if (action === "list") {
+        controls.lists.push(query.sort);
         const offset = Number(query.cursor ?? 0);
         const end = offset + (query.limit ?? 20);
         const items = documents.filter(
@@ -105,6 +106,11 @@ async function fixture(page, collectionDefinitions = collections) {
             (!query.search || (doc.searchText ?? doc.data.title).toLowerCase().includes(query.search.toLowerCase())) &&
             (!query.state || doc.state === query.state),
         );
+        if (query.sort) {
+          const { field, direction } = query.sort;
+          const valueOf = (doc) => field === "id" ? doc.id : String(doc.data[field] ?? "");
+          items.sort((left, right) => valueOf(left).localeCompare(valueOf(right)) * (direction === "desc" ? -1 : 1));
+        }
         value = {
           items: items.slice(offset, end).map((doc) => ({ ...doc, title: doc.data.title })),
           changes: documents
@@ -117,8 +123,10 @@ async function fixture(page, collectionDefinitions = collections) {
         };
       } else if (action === "get" && document?.denied) {
         return route.fulfill({ status: 403, json: { t: "s", i, e: { status: 403, message: "Read denied." } } });
-      } else if (action === "get") value = document ?? null;
-      else if (action === "raw")
+      } else if (action === "get") {
+        controls.reads.push(query);
+        value = document && controls.usedIn[document.id] ? { ...document, usedIn: controls.usedIn[document.id] } : (document ?? null);
+      } else if (action === "raw")
         value = document
           ? { ...document, text: `---\ntitle: ${document.data.title}\n---\n\n${document.body}` }
           : null;
@@ -661,6 +669,62 @@ test("The File row renames a document with Enter, cancels with Esc, and names a 
   }
 });
 
+test("The rename hint and the delete dialog name the documents that link here", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page, collections.map(collection => collection.name === "en" ? { ...collection, locales: ["en", "es"] } : collection));
+    controls.usedIn.weather = [
+      { collection: "en", id: "document-1", title: "Document 1" },
+      { collection: "en", id: "document-2", title: "Document 2" },
+      { collection: "en", id: "document-2", title: "Documento 2", locale: "es" },
+    ];
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    await page.getByRole("button", { name: "content/en/weather.md" }).click();
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. 2 documents link here. They keep the old name until you change them.",
+    );
+    await page.keyboard.press("Escape");
+    await capture(page, "links-rename-hint", ["#field-file-hint"]);
+
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.getByText("2 documents link here. Deleting this version may change which language the links open or make the target unavailable.").waitFor();
+    const links = dialog.getByRole("list", { name: "Documents that link here" }).getByRole("link");
+    assert.deepEqual(await links.allInnerTexts(), ["Document 1", "Document 2", "Documento 2 · Spanish"]);
+    assert.equal(await links.first().getAttribute("href"), "/_vitehub/content/en/document-1");
+    await capture(page, "links-delete-dialog", ["[role=alertdialog]"]);
+    await links.nth(1).click();
+    await page.waitForURL(`${origin}/_vitehub/content/en/document-2`);
+    await dialog.waitFor({ state: "hidden" });
+
+    await page.getByRole("button", { name: "content/en/document-2.md" }).click();
+    assert.equal(
+      await page.locator("#field-file-hint").innerText(),
+      "Enter to rename, Esc to cancel. Links to the old name will stop working.",
+    );
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await dialog.getByText(/is removed from the draft/).waitFor();
+    assert.equal(await dialog.getByRole("list").count(), 0, "a document without links lists none");
+    await page.goto(`${origin}/_vitehub/content/en/weather?locale=es`);
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await dialog.getByText(/Deleting this version may change which language/).waitFor();
+    await dialog.getByRole("link", { name: "Documento 2 · Spanish" }).click();
+    await page.waitForURL(`${origin}/_vitehub/content/en/document-2?locale=es`);
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    assert.ok(controls.reads.some(query => query.id === "document-2" && query.locale === "es"));
+  } finally {
+    await browser.close();
+  }
+});
+
 async function openSchemaFields(browser, { properties, required = [], data = {}, documents = [], width = 1280, hasTouch = false, state = "published" }) {
   const schema = collections[0].schema;
   const restore = { properties: schema.properties, required: schema.required };
@@ -848,6 +912,40 @@ test("A collection header opens a read-only list of its fields", { timeout: 120_
     await captureMatrix(page, "fields");
     await page.keyboard.press("Escape");
     await list.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A collection with a default sort opens its list in that order", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const sortField = "title:sort";
+    const controls = await fixture(page, collections.map(collection => collection.name === "es" ? {
+      ...collection,
+      sort: { field: sortField, direction: "desc" },
+      schema: {
+        ...collection.schema,
+        properties: { ...collection.schema.properties, [sortField]: { type: "string" } },
+      },
+    } : collection));
+    for (const document of controls.documents) {
+      document.collection = "es";
+      document.path = `content/es/${document.id}.md`;
+      document.data[sortField] = document.data.title;
+    }
+    await page.goto(`${origin}/_vitehub/content/es`);
+    await page.getByText("July in Thailand").first().waitFor();
+    assert.deepEqual(controls.lists[0], { field: sortField, direction: "desc" });
+    const titles = await page.locator("tbody td > a > span:first-child > span:first-child").allInnerTexts();
+    assert.deepEqual(titles.slice(0, 3), ["July in Thailand", "Document 8", "Document 7"]);
+    await page.getByRole("button", { name: "Fields of Español" }).click();
+    assert.ok((await page.locator(".console-popover").innerText()).includes("Sorted by"));
+    assert.ok((await page.locator(".console-popover").innerText()).includes(`${sortField} desc`));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

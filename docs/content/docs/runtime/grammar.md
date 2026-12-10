@@ -74,7 +74,7 @@ vitehub inspect capabilities --json
 
 ## The unsupported error
 
-A call that the driver cannot run returns `<PRIMITIVE>_OPERATION_UNSUPPORTED` in the `[error, data]` tuple. It does not throw. The data is `{ operation, driver, reason }`, and the status is `501`.
+When a method reports that its driver does not support the operation, it returns `<PRIMITIVE>_OPERATION_UNSUPPORTED` in the `[error, data]` tuple. It does not throw. The error data is `{ operation, driver, reason }`, and the status is `501`. A capability can also describe how a supported call behaves. For example, a Shell command that tries to write to a read-only Workspace can report a nonzero exit code instead.
 
 ```ts [server/api/pause.post.ts] fragment
 const [error] = await useWorkflow('reminder').pause(id)
@@ -90,3 +90,71 @@ A runtime operation returns `[error, data]`. Only a request guard named `require
 Use `check*` when you want to handle the failure. Use `require*` to stop the request at once.
 
 The page of a Browser Session is the other exception. `session.page` and its locators throw, as Playwright does, because a Browser Definition runs many page steps in a row. `browser.open()`, `browser.content()`, and the Browser Client methods return the tuple. `useBrowser(name).run()` turns an error that `run` throws into `BROWSER_RUN_FAILED`.
+
+## Instants
+
+Workflow's `createdAt` and Schedule's `scheduledAt` are `Date` values when present. Over HTTP, a `Date` becomes an ISO string in JSON. Other `At` fields can use different types: Rate Limit's `resetAt` is a Unix timestamp in milliseconds, and Queue's `enqueuedAt` is an ISO string when present.
+
+```ts [server/api/runs.get.ts] fragment
+const [error, run] = await useWorkflow('reminder').get(id)
+if (error) throw error
+const waitedMs = run.createdAt === undefined ? undefined : Date.now() - run.createdAt.getTime()
+```
+
+A span of time that you pass in is a [duration](#durations). A span that you read back ends in `Ms` and is a number of milliseconds. `retryAfter` stays in seconds, because it is the value of the HTTP `Retry-After` header.
+
+## Files
+
+Sandbox and Workspace handles expose file methods on `fs`. Both have `readFile`, `stat`, `exists`, and `list`. Both also have `writeFile`, `appendFile`, `mkdir`, `rm`, `rename`, and `copyFile`, but Workspace exposes these methods only in write mode. Each returns `[error, data]`. Shell runs commands against the filesystem from its Workspace or driver. It does not expose an `fs` property.
+
+```ts [server/api/report.get.ts] fragment
+const [error, text] = await useSandbox().fs.readFile('report.json')
+if (error) throw error
+```
+
+## Retryable
+
+`error.retryable` is `true` when the same call can work later, and `false` when a retry cannot help. It is missing when the driver does not say. Read it on the error, not in `error.data`.
+
+```ts [server/api/send.post.ts] fragment
+const [error] = await email.send(message)
+if (error?.retryable) console.warn('Try again later', error.code)
+```
+
+## Run
+
+A Definition names its function `run`. This holds for Queue, Workflow, Schedule, Browser, and Sandbox Task. A Definition has no `handler` key.
+
+```ts [server/queues/welcome.ts] fragment
+export default defineQueue<{ userId: string }>({
+  run: async ({ payload }) => { await sendWelcome(payload.userId) },
+})
+```
+
+## Handles
+
+A handle is `use<Primitive>(name)`. The name is the name of the Definition file, so `useQueue('welcome')` reads `server/queues/welcome.ts`. The same shape works for Workflow, Schedule, Channels, Realtime, Browser, Workspace, Source, and Sandbox Task. `useSandbox(id?)` takes an optional Sandbox id. KV and Blob export the ready handles `kv` and `blob`.
+
+## Drivers
+
+A driver is the code that runs a primitive on one host. The word is `driver` in options, in `capabilities`, and in `error.data`. It was `provider` in earlier releases. The `hosts` page of each primitive lists its drivers. See [Hosts for every primitive](/docs/runtime/hosts).
+
+## Disabled primitives
+
+A primitive that you did not turn on, or that has no driver, fails at the call. Some primitives throw, and some return the error in the tuple.
+
+| Primitive | A call on a disabled primitive | Code |
+| --- | --- | --- |
+| KV | Throws | `KV_DISABLED` |
+| Blob | `blob.list()` returns the error in the tuple | `BLOB_OPERATION_FAILED` with cause `BLOB_DISABLED` |
+| Database | Throws when you read a property of the handle | `DATABASE_DISABLED` |
+| Queue | Throws | `QUEUE_DISABLED` |
+| Workflow | Throws | `WORKFLOW_DISABLED` |
+| Email | Throws | `EMAIL_NOT_CONFIGURED` |
+| Sandbox | `useSandbox()` throws if it cannot resolve a driver | `SANDBOX_DRIVER_MISSING` |
+| Browser | `useBrowser(name).run()` returns the error in the tuple | `BROWSER_UNAVAILABLE` |
+| Browser | `browser.content()` returns the error in the tuple | `BROWSER_CONTENT_FAILED` with cause `BROWSER_UNAVAILABLE` |
+| Realtime | Returns the error in the tuple | `REALTIME_UNAVAILABLE` |
+| Rate Limit | Returns the error in the tuple | `RATE_LIMIT_UNAVAILABLE` |
+
+A throw means the config must change, so fix the app or the deployment. Do not catch it to retry.

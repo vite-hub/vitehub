@@ -1,7 +1,8 @@
 import definition, { emailPreview, renderEmailTemplate } from "#vitehub/email/definition"
+import { withRetryable } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
-import { createEmailClient, markRetryable, sendError } from "../client.ts"
+import { createEmailClient, sendError } from "../client.ts"
 import { unresolvedEmailCapabilities } from "../driver-capabilities.ts"
 import { emailErrorDiagnostics } from "../error-diagnostics.ts"
 import { isEmailProviderError } from "../provider.ts"
@@ -35,7 +36,7 @@ async function renderTemplate(message: TemplateSend): Promise<EmailResult<EmailM
     rendered = await renderEmailTemplate(entry.source, data, entry.name)
   }
   catch (cause) {
-    return [markRetryable(emailErrorDiagnostics.EMAIL_TEMPLATE_RENDER_FAILED({ cause, template }), false), undefined]
+    return [withRetryable(emailErrorDiagnostics.EMAIL_TEMPLATE_RENDER_FAILED({ cause, template }), false), undefined]
   }
   const resolvedSubject = subject ?? rendered.subject
   if (resolvedSubject === undefined) throw emailErrorDiagnostics.EMAIL_TEMPLATE_SUBJECT_REQUIRED({ template })
@@ -108,7 +109,7 @@ export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean 
       }
       catch (error) {
         if (!emailErrorDiagnostics.EMAIL_TEMPLATE_NOT_FOUND.is(error) && !emailErrorDiagnostics.EMAIL_TEMPLATE_SUBJECT_REQUIRED.is(error)) throw error
-        errors.push({ error: markRetryable(emailErrorDiagnostics.EMAIL_INVALID_MESSAGE({ cause: error, driver: "email" }), false), index })
+        errors.push({ error: withRetryable(emailErrorDiagnostics.EMAIL_INVALID_MESSAGE({ cause: error, driver: "email" }), false), index })
       }
     }
     const result = await client.sendBatch(messages, remaining())

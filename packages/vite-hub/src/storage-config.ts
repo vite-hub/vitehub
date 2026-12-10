@@ -74,10 +74,9 @@ export function agentJournalStateUrl(options: ViteHubOptions): string | undefine
 }
 
 /** True when the app has Database Definitions and every one of them uses PostgreSQL. */
-export function usesOnlyPostgresDatabases(rootDir: string, serverDirs: string[] | undefined): boolean {
-  const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = requireOptionalOwner(ownerModules.databaseConfig, "database")
-  const definitions = discoverDatabaseDefinitions(rootDir, { serverDirs })
-  return definitions.length > 0 && definitions.every(definition => readDatabaseDefinitionDialect(definition.handler) === "postgresql")
+export function usesOnlyPostgresDatabases(rootDir: string, serverDirs: string[] | undefined, database: DatabaseOptions | undefined): boolean {
+  const databases = [...requireOptionalOwner(ownerModules.databaseConfig, "database").discoverAppDatabases(rootDir, { database, serverDirs }).values()]
+  return databases.length > 0 && databases.every(entry => entry.dialect === "postgresql")
 }
 
 type CloudflareDatabaseOptions = Exclude<DatabaseOptions, false> & { defaultD1?: { name: string, externalBindings: string[] } }

@@ -19,6 +19,7 @@ Start with Browser Definitions, one file per browser task. Use Browser actions f
 | `cloudflareBrowser` from `vite-hub/browser/drivers/cloudflare` | Low-level Cloudflare Browser Run driver. |
 | `localBrowser` from `vite-hub/browser/drivers/local` | Low-level local Chromium driver for trusted Node hosts. |
 | `cdpBrowser` from `vite-hub/browser/drivers/cdp` | Low-level driver for a remote Chromium over CDP. Attach with the `cdp()` controller. |
+| `startBrowserSidecar` from `vite-hub/browser/sidecar` | Runs Chromium behind the ViteHub egress proxy in its own container, for `cdpBrowser({ egress: 'vitehub-sidecar' })`. See [Run Chromium in a sidecar container](/docs/browser/hosts#run-chromium-in-a-sidecar-container). |
 | `playwright`, `cdp` from `vite-hub/browser/controllers/playwright` and `vite-hub/browser/controllers/cdp` | Attach Playwright or CDP to a low-level session. |
 | `hubBrowser` from `@vite-hub/browser/vite` | The plugin that `vitehub({ browser })` adds, for `vitehub()` and library authors. |
 

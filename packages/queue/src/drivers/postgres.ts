@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { hostname } from "node:os"
 
+import { isDatabaseTransaction } from "@vite-hub/database/runtime/transaction"
 import { invariant } from "@vite-hub/internal/invariant"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -132,15 +133,15 @@ function compile(fragment: SqlFragment, params: unknown[]): string {
   })
 }
 
-const iso = (date: string) => new Date(date).toISOString()
+const instant = (date: string) => new Date(date)
 
 function toJobSummary(row: JobRow): LocalQueueJob {
   return {
     attempts: row.attempts,
-    availableAt: iso(row.run_at),
-    enqueuedAt: iso(row.created_at),
+    availableAt: instant(row.run_at),
+    enqueuedAt: instant(row.created_at),
     ...(row.last_error ? { error: row.last_error } : {}),
-    ...(row.failed_at ? { failedAt: iso(row.failed_at) } : {}),
+    ...(row.failed_at ? { failedAt: instant(row.failed_at) } : {}),
     id: row.message_id,
     queue: row.queue,
     state: row.status === "running" && !row.locked ? "pending" : row.status,
@@ -382,7 +383,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: iso(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
+      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: instant(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
     }
     catch (error) {
       failure = { error }
@@ -436,7 +437,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   function transactionQuery(transaction: QueueTransaction) {
     const query = transaction.$query
-    if (typeof query !== "function" || typeof transaction.rollback !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    if (!isDatabaseTransaction(transaction, "postgresql") || typeof query !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
     return async (text: string, params: readonly unknown[]) => {
       try {
         return await query.call(transaction, text, params)

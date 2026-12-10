@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -246,6 +246,11 @@
       "types": "./dist/browser/drivers/local.d.ts",
       "import": "./dist/browser/drivers/local.js",
       "default": "./dist/browser/drivers/local.js"
+    },
+    "./browser/sidecar": {
+      "types": "./dist/browser/sidecar.d.ts",
+      "import": "./dist/browser/sidecar.js",
+      "default": "./dist/browser/sidecar.js"
     },
     "./bundle": {
       "types": "./dist/bundle.d.ts",

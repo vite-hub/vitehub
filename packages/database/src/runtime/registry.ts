@@ -9,6 +9,8 @@ import { createUseDatabase } from "./use-database.ts"
 import type { DatabaseD1Binding } from "./agent.ts"
 import type { DatabaseCapabilities } from "./capabilities.ts"
 import type { AnyRelations } from "drizzle-orm"
+import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
+import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 import type { DatabaseMigrationStatus } from "./migration-status.ts"
 import type { DatabaseDialect, MergeDatabaseRelations, RuntimeDrizzleDatabase, RuntimePostgresDatabase, SchemaRelations } from "../types.ts"
 
@@ -98,7 +100,7 @@ export const schema = deferred(() => virtualSchema) as DefaultDatabaseEntry["sch
 
 /**
  * The `tx` of `db.transaction()` on a Database, by name: `DatabaseTransaction` for the default Database, or
- * `DatabaseTransaction<"analytics">`. On Postgres it has `tx.$query()`.
+ * `DatabaseTransaction<"analytics">`. It has `tx.$query()`.
  */
 export type DatabaseTransaction<Name extends keyof RuntimeDatabaseLookup = "default"> = Parameters<Parameters<RuntimeDatabaseLookup[Name]["db"]["transaction"]>[0]>[0]
 
@@ -108,15 +110,16 @@ type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
   ? "default"
   : true extends IsUnion<keyof RuntimeDatabaseRegistry> ? never : keyof RuntimeDatabaseRegistry
 
-type SeedDatabase<TDatabase> = TDatabase extends { readonly $client: unknown }
-  ? Omit<TDatabase, "$client" | "$query"> & { readonly $client: unknown }
-  : TDatabase
+type SeedDatabase<TDatabase extends { _: { relations: AnyRelations } }> = TDatabase extends { readonly $client: unknown }
+  ? Omit<TDatabase, "$client" | "$query" | "transaction"> & Pick<PgAsyncDatabase<PgQueryResultHKT, TDatabase["_"]["relations"]>, "transaction"> & { readonly $client: unknown }
+  : Omit<TDatabase, "$query" | "transaction"> & Pick<SQLiteAsyncDatabase<"async", unknown, TDatabase["_"]["relations"]>, "transaction">
 
 /**
  * The default export of a seed file, which `vitehub seed` runs. Name the database for its tables:
  * `export default (async ({ db, schema }) => { ... }) satisfies DatabaseSeed<"analytics">`.
  * A Postgres seed's raw client is `unknown` because the seed target, not the server driver, selects it.
- * `db.$query()` is only on the server database. Use `db.execute()` in a Postgres seed.
+ * `db.$query()` is only on the server database. Use `db.execute()` in a Postgres seed, and `db.run()` or `db.all()` in
+ * a SQLite seed.
  */
 export type DatabaseSeed<Name extends keyof RuntimeDatabaseLookup = "default"> = (
   context: { db: SeedDatabase<RuntimeDatabaseLookup[Name]["db"]>, schema: RuntimeDatabaseLookup[Name]["schema"] },

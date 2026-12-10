@@ -2,8 +2,9 @@ export { defineDatabase } from "./definition.ts"
 export { chunkParameters } from "./runtime/chunk-parameters.ts"
 export { withIdempotency } from "./idempotency.ts"
 export { useLeases } from "./leases.ts"
-export { afterCommit, useOutbox } from "./outbox.ts"
+export { afterCommit, joinTransaction, useOutbox } from "./outbox.ts"
 export { useDatabaseRateLimit } from "./rate-limit.ts"
+export { isDatabaseTransaction } from "./runtime/transaction.ts"
 export { db, ensureMigrations, schema, useDatabase } from "@vite-hub/database/runtime/registry"
 export type { DatabaseMigrationStatus, MigrationStatusEntry } from "./runtime/migration-status.ts"
 export type { ChunkParametersOptions } from "./runtime/chunk-parameters.ts"
@@ -44,4 +45,5 @@ export type {
   RuntimeEnvDeclarationLike,
   RuntimePostgresDatabase,
   SchemaRelations,
+  SqliteTransaction,
 } from "./types.ts"

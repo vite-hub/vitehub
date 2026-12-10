@@ -69,6 +69,14 @@ export function openTransactionRoot(tx: unknown): object {
   return openState(tx).root
 }
 
+/**
+ * Throws unless `tx` is the `tx` of an open `transaction()` callback on `db`, or of a transaction nested in it. A
+ * primitive that writes in the transaction of the caller, such as Daemon state, calls it before it writes.
+ */
+export function joinTransaction<Database extends object>(db: Database, tx: unknown): void {
+  if (openTransactionRoot(tx) !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
+}
+
 async function runHooks(hooks: readonly CommitHook[]): Promise<void> {
   const results = await Promise.allSettled(hooks.map(async hook => await hook()))
   for (const result of results) {
@@ -101,19 +109,6 @@ export async function runTransactionWithCommitHooks<T>(owner: TransactionOwner, 
   if (parent) parent.hooks.push(...state.hooks)
   else await runHooks(state.hooks)
   return result
-}
-
-/** Wraps a Drizzle `transaction` method so that each call tracks commit hooks, also in nested transactions. */
-export function withCommitHooks(transaction: (...args: never[]) => unknown) {
-  return function (this: TransactionOwner, callback: (tx: TransactionOwner) => unknown, ...options: unknown[]): Promise<unknown> {
-    return runTransactionWithCommitHooks(this, mark => Promise.resolve(Reflect.apply(transaction, this, [async (tx: TransactionOwner) => {
-      mark(tx)
-      const nested: unknown = Reflect.get(tx, "transaction")
-      // SAFETY: `nested` is the Drizzle `transaction` method of `tx`, which has the shape of the outer one.
-      if (typeof nested === "function") Object.defineProperty(tx, "transaction", { configurable: true, writable: true, value: withCommitHooks(nested as (...args: never[]) => unknown) })
-      return await callback(tx)
-    }, ...options])))
-  }
 }
 
 const batchHooksKey: unique symbol = Symbol.for("vitehub.database.batch-after-commit")

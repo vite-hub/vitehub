@@ -392,6 +392,8 @@ export interface ViteHubConsoleDocumentCollection {
   schema: Record<string, unknown>
   /** String field that names a document in lists, for example `title`. Lists use the id without it. */
   titleField?: string
+  /** The order that the list starts with. Documents without a sort in the request use it. */
+  sort?: { field: string, direction: "asc" | "desc" }
   /** Comark components that bodies may use. The editor offers them in its insert menu. */
   components?: readonly ViteHubConsoleDocumentComponent[]
   /**
@@ -581,6 +583,19 @@ export interface ViteHubConsoleDocument {
   source?: { path: string, digest: string }
   /** The state of each translation of the document, by locale, in a collection with `locales`. */
   translations?: Record<string, ViteHubConsoleDocumentTranslationState>
+  /**
+   * The draft documents the user may read that refer to this one, such as posts whose `author` names it. Only `get` of
+   * a draft sets it, and only when another document refers to this one. A rename or delete does not change them.
+   */
+  usedIn?: ViteHubConsoleDocumentLink[]
+}
+
+/** A stored version of a document that refers to another document. */
+export interface ViteHubConsoleDocumentLink {
+  collection: string
+  id: string
+  locale?: string
+  title: string
 }
 
 /** One stored file as written, without parsing or validation, so any version can be shown and compared. */

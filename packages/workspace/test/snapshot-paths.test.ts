@@ -37,7 +37,7 @@ describe.each(["memory", "local"] as const)("%s Workspace snapshot paths", (prov
 
 describe("shared Workspace snapshot paths", () => {
   it.each(["__proto__", "constructor", "toString"])("preserves %s and ignores inherited entries in caller snapshots", async (path) => {
-    const empty = { id: "empty", createdAt: new Date(0).toISOString(), entries: {} }
+    const empty = { id: "empty", createdAt: new Date(0), entries: {} }
     const snapshot = await createSnapshotFromEntries([{ path, type: "file", digest: "first", size: 5 }])
     expect(Object.keys(snapshot.entries)).toEqual([path])
     expect(diffSnapshots(empty, snapshot).entries.map(({ path, type }) => ({ path, type }))).toEqual([{ path, type: "added" }])

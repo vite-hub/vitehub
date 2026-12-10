@@ -291,8 +291,8 @@ export type ResolvedQueueOptions =
 export interface QueueJob<TPayload = unknown> {
   /** Delivery count of this job, from 1. */
   attempts: number
-  /** When the job was sent, as an ISO time. Missing when the host does not tell: Netlify. */
-  enqueuedAt?: string
+  /** When the job was sent. Missing when the host does not tell: Netlify. */
+  enqueuedAt?: Date
   /** Message ID of this job. */
   id: string
   /** Delivery metadata of the provider, when it gives some. */
@@ -419,8 +419,9 @@ export interface QueueEnqueueOptions {
 }
 
 /**
- * A live Drizzle transaction of a ViteHub Database, the `tx` of `db.transaction()`. A Drizzle Database is not a
- * transaction: it has no `rollback()`. Postgres transactions also have `$query()`.
+ * A live Drizzle transaction of a ViteHub Database, the `tx` of `db.transaction()`. The root `db` is not a transaction.
+ * The Postgres driver also requires `isDatabaseTransaction(tx, "postgresql")`; a SQLite `tx` can stage an outbox send
+ * for other drivers, but cannot write to the Postgres jobs table.
  */
 export interface QueueTransaction {
   $query?: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
@@ -729,13 +730,21 @@ export interface QueueJobs {
 export interface QueueRegistry {}
 
 export type QueueName = Extract<keyof QueueRegistry, string>
-/** The payload of a Queue. For a union of names, it is the union of their payloads. */
-export type QueuePayload<TName extends QueueName> = TName extends QueueName
-  ? QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
+type QueuePayloadMap = {
+  [TName in QueueName]: QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
     ? TInput
     : QueueRegistry[TName] extends { run: (job: infer TJob) => unknown }
       ? TJob extends QueueJob<infer TPayload> ? TPayload : never
       : never
+}
+
+/**
+ * Looks up the payload of a Queue, including for a generic name. A union of names gives the union of their payloads.
+ */
+export type QueuePayload<TName extends QueueName> = QueuePayloadMap[TName]
+
+export type NamedQueueHandle<TName extends QueueName> = TName extends QueueName
+  ? QueueHandle<QueuePayload<TName>> & { readonly name: TName }
   : never
 
 export interface QueueDefinitionRegistry {
@@ -794,18 +803,18 @@ export interface LocalQueueStatus {
   queues: Record<string, { dead: number, pending: number, running: number }>
 }
 
-/** One stored job, as `vitehub queue jobs list` shows it. Times are ISO strings. */
+/** One stored job, as `vitehub queue jobs list` shows it. Times are `Date` values. Over JSON they are ISO strings. */
 export interface LocalQueueJob {
   attempts: number
   /** When a pending job runs next. */
-  availableAt: string
-  enqueuedAt: string
+  availableAt: Date
+  enqueuedAt: Date
   /** The last delivery error. A pending job has one after a failed attempt. */
   error?: QueueDeliveryErrorDetails
   /** When the job expires, for Vercel rules. */
-  expiresAt?: string
+  expiresAt?: Date
   /** When the job became dead. */
-  failedAt?: string
+  failedAt?: Date
   /** The message ID that `runQueue()` returned. */
   id: string
   queue: string

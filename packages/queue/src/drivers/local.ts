@@ -232,16 +232,16 @@ class JobMap extends Map<string, StoredJob> {
   }
 }
 
-const isoTime = (time: number) => new Date(time).toISOString()
+const instant = (time: number) => new Date(time)
 
 function toJobSummary(job: StoredJob, running: boolean): LocalQueueJob {
   return {
     attempts: job.attempts,
-    availableAt: isoTime(job.availableAt),
-    enqueuedAt: isoTime(job.enqueuedAt),
+    availableAt: instant(job.availableAt),
+    enqueuedAt: instant(job.enqueuedAt),
     ...(job.error ? { error: job.error } : {}),
-    ...(job.expiresAt === undefined ? {} : { expiresAt: isoTime(job.expiresAt) }),
-    ...(job.failedAt === undefined ? {} : { failedAt: isoTime(job.failedAt) }),
+    ...(job.expiresAt === undefined ? {} : { expiresAt: instant(job.expiresAt) }),
+    ...(job.failedAt === undefined ? {} : { failedAt: instant(job.failedAt) }),
     id: job.id,
     queue: job.queue,
     state: running ? "running" : job.state === "dead" ? "dead" : "pending",
@@ -414,7 +414,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         const limit = Number(definition.concurrency ?? 1)
         concurrency.set(job.queue, Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1)
         schedule()
-        retryLater = await runQueueJob(definition, { attempts: job.attempts, enqueuedAt: isoTime(job.enqueuedAt), id: job.id, payload: payload.payload }, job.queue)
+        retryLater = await runQueueJob(definition, { attempts: job.attempts, enqueuedAt: instant(job.enqueuedAt), id: job.id, payload: payload.payload }, job.queue)
         handled = !retryLater
       }
       catch (error) {

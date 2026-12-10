@@ -13,4 +13,9 @@ export const connectionsRenames: readonly RenameRow[] = [
   { kind: "renamed-option", module: "connections/bluesky", call: "bluesky", from: "requests.timeoutMs", to: "requests.timeout" },
   { kind: "renamed-option", module: "connections/vite", call: "hubConnections", from: "activityRetention.maxAgeMs", to: "activityRetention.maxAge" },
   { kind: "tuple-result", module: "connections", use: "useConnection", receiver: "", methods: ["status"] },
+  { kind: "note", module: "connections", was: "`ConnectionInspection.connectedAt` is an ISO string", now: "`ConnectionInspection.connectedAt` is a `Date`. Over JSON it is still an ISO string." },
+  { kind: "note", module: "connections", was: "`ConnectionInspection.refreshedAt` is an ISO string", now: "`ConnectionInspection.refreshedAt` is a `Date`. Over JSON it is still an ISO string." },
+  { kind: "note", module: "connections", was: "`ConnectionInspection.expiresAt` is an ISO string", now: "`ConnectionInspection.expiresAt` is a `Date`. Over JSON it is still an ISO string." },
+  { kind: "note", module: "connections", was: "`ConnectionApproval.createdAt` is an ISO string", now: "`ConnectionApproval.createdAt` is a `Date`. Over JSON it is still an ISO string." },
+  { kind: "note", module: "connections", was: "`ConnectionApproval.decidedAt` is an ISO string", now: "`ConnectionApproval.decidedAt` is a `Date`. Over JSON it is still an ISO string." },
 ]

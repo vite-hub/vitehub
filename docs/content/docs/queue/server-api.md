@@ -42,7 +42,7 @@ export default defineQueue<{ email: string }>({
 | `payload` | `TPayload` | The payload you sent. |
 | `id` | `string` | The message id. When `useQueue(name).send()` returns a `messageId`, it matches the job's `id`. On Cloudflare, ViteHub wraps the body of a `json` or `v8` message with the id, and the consumer unwraps it. A message that a `text` or `bytes` send made, or one that another producer sent, gets the id that Cloudflare assigns. |
 | `attempts` | `number` | Number of delivery attempts. |
-| `enqueuedAt` | `string \| undefined` | When the job was sent, as an ISO time. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
+| `enqueuedAt` | `Date \| undefined` | When the job was sent. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
 | `retry` | `(options: { delay: Duration \| Date }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
 | `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
@@ -302,6 +302,8 @@ The driver decides how:
 | Postgres | The job goes into the jobs table in the transaction, and a worker runs it after the commit. The `NOTIFY` that wakes the workers runs on the connection of `tx`. The transaction must reach the jobs table: the Default Database, or the database of `QUEUE_POSTGRES_URL`. |
 | Cloudflare, Vercel, Netlify, local, and `vite dev` | The job goes into the outbox of the Default Database in the transaction. After the commit, `await db.transaction()` sends it to the driver, then resolves. The result has `outboxId` and no `messageId`. |
 
+The Postgres driver accepts transactions from postgres.js and node-postgres. It checks `isDatabaseTransaction(tx, 'postgresql')`, so passing a SQLite transaction returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`. For this driver, the delay starts at the send, not at the start of the transaction.
+
 The outbox is the table `vitehub_outbox` in the Default Database. The first send creates it in the transaction. A transaction from another Database returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Without a Default Database, `capabilities.transaction` is `false` on every driver except Postgres, and `send()` returns `QUEUE_OPERATION_UNSUPPORTED`.
 
 A job in the outbox is sent at least once:
@@ -505,7 +507,7 @@ An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `ope
 
 ### `useQueue(name).jobs`
 
-Reads and changes the stored jobs of one queue. Each call returns `[error, data]`.
+Reads and changes the stored jobs of one queue. Each call returns `[error, data]`. `enqueuedAt`, `availableAt`, `expiresAt` and `failedAt` of a stored job are `Date` values. Over JSON, such as in the CLI with `--json`, they are ISO strings.
 
 ```ts [examples/queue-jobs.ts]
 import { useQueue } from 'vite-hub/queue'
@@ -548,9 +550,11 @@ const [sendError] = await queue.send({ email: 'ada@example.com' })
 if (sendError) throw sendError
 ```
 
-`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. `QueuePayload<'detect' | 'capture'>` is the union of those Queues' payload types. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
+`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. The lookup also works with a generic name. `QueuePayload<'detect' | 'capture'>` is the union of those Queues' payload types. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
 
-`useQueue(topic)` binds to one runtime name. If `topic` is a union, `send()`, `sendBatch()`, `defer()`, and `stage()` accept only payloads that fit every possible Queue. For a Queue-specific payload, narrow `topic` first and call `useQueue(topic)` in that branch. A Queue with a `schema` also validates its payload at runtime.
+When the name can refer to more than one queue, `send()`, `defer()`, `stage()`, and each item in `sendBatch()` require a payload that fits every possible queue. Check the handle's `name` before you send a payload for just one queue.
+
+`useQueue(topic)` binds to one runtime name. You can also narrow `topic` before you call `useQueue(topic)`. A Queue with a `schema` validates its payload at runtime.
 
 ::note
 The payload and the options are separate arguments: `useQueue(name).send(payload, options)` and `client.send(payload, options)`. An object such as `{ payload, delay }` in the payload argument is sent whole as the payload.

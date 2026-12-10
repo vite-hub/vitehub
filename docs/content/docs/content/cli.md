@@ -1,6 +1,6 @@
 ---
 title: Content CLI
-description: List, read, edit, rename, delete, restore, publish, and schedule Content documents with pinned digests. Infer collection fields and import drafts from files.
+description: List, read, edit, rename, delete, restore, publish, and schedule Content documents with pinned digests. Check field issues, infer fields, and import drafts.
 navigation.title: CLI
 navigation.order: 13
 icon: i-lucide-terminal-square
@@ -62,7 +62,7 @@ pnpm vitehub content schema posts
 pnpm vitehub content schema posts --json
 ```
 
-`schema` prints one line for each field of the collection, with its type, whether it is required, its default, and its description. Then it prints the collection: kind, format, paths, page URL pattern, title field, and locales. It reads the collection from the running app, so it works with `--url` on a deployed app. It needs `read-draft` access to the collection and, for a singleton, to its document.
+`schema` prints one line for each field of the collection, with its type, whether it is required, its default, and its description. Then it prints the collection: kind, format, paths, page URL pattern, title field, default sort, and locales. It reads the collection from the running app, so it works with `--url` on a deployed app. It needs `read-draft` access to the collection and, for a singleton, to its document.
 
 ```txt [Output]
 title        string    required
@@ -78,7 +78,7 @@ posts  documents  markdown
   Title field: title
 ```
 
-A [reference](/docs/content/configure#references) field ends with `references <collection>`. `--json` prints `{ name, label, kind, format, path, paths, titleField?, url?, locales?, fields, schema }`, and a reference field has `references`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
+A [reference](/docs/content/configure#references) field ends with `references <collection>`. `--json` prints `{ name, label, kind, format, path, paths, titleField?, sort?, url?, locales?, fields, schema }`, and a reference field has `references`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
 
 ## List and show
 

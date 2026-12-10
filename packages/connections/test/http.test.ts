@@ -219,7 +219,7 @@ describe("createConnectionsHandler", () => {
   it("pages pending approvals above the history limit", async () => {
     const test = createTestRuntime()
     for (let index = 0; index < 101; index++) {
-      await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date().toISOString(), id: `approval-${index}`, input: {}, name: "mail", status: "pending" })
+      await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date(), id: `approval-${index}`, input: {}, name: "mail", status: "pending" })
     }
     const handler = createConnectionsHandler({ actor: () => "user:local", runtime: () => test.runtime })
     const response = await handler.fetch(post({ action: "approvals", name: "mail", status: "pending" }))
@@ -237,7 +237,7 @@ describe("createConnectionsHandler", () => {
 
   it("serves Console approval summaries and counts", async () => {
     const test = createTestRuntime()
-    await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:test", createdAt: new Date().toISOString(), id: "summary-1", input: { to: "ada@example.com" }, name: "mail", status: "pending" })
+    await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:test", createdAt: new Date(), id: "summary-1", input: { to: "ada@example.com" }, name: "mail", status: "pending" })
     const handler = createConnectionsHandler({ actor: () => "user:local", runtime: () => test.runtime })
     const page = await handler.fetch(post({ action: "approval-summaries", name: "mail", status: "pending" }))
     expect(await page.json()).toEqual({ approvals: [{ action: "mail.messages.modify", actor: "agent:test", createdAt: expect.any(String), id: "summary-1", name: "mail", status: "pending" }] })
@@ -252,7 +252,7 @@ describe("createConnectionsHandler", () => {
       fetch: test.provider.fetch,
       store: test.store,
     })
-    await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:test", createdAt: new Date().toISOString(), id: "proto-1", input: {}, name: "__proto__", status: "pending" })
+    await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:test", createdAt: new Date(), id: "proto-1", input: {}, name: "__proto__", status: "pending" })
     const handler = createConnectionsHandler({ actor: () => "user:local", runtime: () => runtime })
 
     const counts = await handler.fetch(post({ action: "approval-counts" }))
@@ -266,7 +266,7 @@ describe("createConnectionsHandler", () => {
       approvals: [{
         action: "mail.messages.modify",
         actor: "agent:test",
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(),
         id: "same-approval",
         input: {},
         name: "mail",
@@ -320,7 +320,7 @@ describe("createConnectionsHandler", () => {
         approvals: [{
           action: "mail.messages.modify",
           actor: "agent:test",
-          createdAt: new Date().toISOString(),
+          createdAt: new Date(),
           id: `approval-${index}`,
           input: {},
           name: "mail",
@@ -353,7 +353,7 @@ describe("createConnectionsHandler", () => {
         approvals: [{
           action: "mail.messages.modify",
           actor: "agent:test",
-          createdAt: new Date().toISOString(),
+          createdAt: new Date(),
           id: String(index),
           input: {},
           name: "mail",

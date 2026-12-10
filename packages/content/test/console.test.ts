@@ -9,12 +9,12 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
-import { documents, singleton } from "../src/collections.ts"
+import { documents, optional, reference, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { contentConsoleSection, findContentPublishRunner } from "../src/vite.ts"
@@ -127,6 +127,18 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(await actions.collections(anonymous)).toEqual([])
   })
 
+  it("returns the default sort of a collection", async () => {
+    const sorted = defineContent({
+      workspace: await historyWorkspace(),
+      collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), date: z.coerce.date() }, sort: { field: "date", direction: "desc" } }) },
+      authorize: roles,
+      logger: false,
+    })
+    cleanup.push(() => sorted.dispose())
+    const [posts] = await createContentConsoleActions({ default: sorted }).collections(writer)
+    expect(posts!.sort).toEqual({ field: "date", direction: "desc" })
+  })
+
   it("checks content.can() with the user before each action", async () => {
     const { actions } = await setup()
     await expect(failure(actions.save(hello, reader))).resolves.toMatchObject({ status: 403, code: "CONTENT_FORBIDDEN" })
@@ -237,6 +249,46 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await expect(actions.get({ collection: "posts", id: "hello" }, reader)).resolves.toBeNull()
     const history = await actions.revisions({ collection: "posts", id: "hi" }, reader)
     expect(history.revisions.map(revision => [revision.action, revision.renamedFrom])).toEqual([["rename", "hello"], ["save", undefined]])
+  })
+
+  it("names the readable documents that link to a draft, with their titles", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: {
+        authors: documents({ path: "authors/*.md", fields: { name: z.string().min(1) } }),
+        posts: documents({ path: "posts/*.md", fields: { title: z.string().min(1), author: reference("authors"), related: optional(reference("posts", { many: true })) } }),
+        news: documents({ path: "news/{locale}/*.md", locales: ["en", "es", "fr"], fields: { title: z.string(), author: reference("authors") } }),
+        private: documents({ path: "private/*.md", fields: { title: z.string(), author: reference("authors") } }),
+      },
+      authorize: ({ action, collection, id }) => action !== "read-draft"
+        || (id !== "secret" && id !== "First" && (collection !== "private" || id !== undefined)),
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    await actions.save({ collection: "authors", id: "ada", data: { name: "Ada" }, body: "", ifDigest: null }, editor)
+    await actions.save({ collection: "authors", id: "alan", data: { name: "Alan" }, body: "", ifDigest: null }, editor)
+    for (const [id, title, related] of [["first", "First post", []], ["second", "Second post", ["first"]], ["secret", "Secret post", []]] as const) {
+      await actions.save({ collection: "posts", id, data: { title, author: "ada", related }, body: "", ifDigest: null }, editor)
+    }
+    await content.collection("posts").save("First", { data: { title: "Private title", author: "alan" } })
+    await content.collection("private").save("one", { data: { title: "Hidden collection", author: "ada" } })
+    await content.collection("news").save("story", { data: { title: "Source title", author: "alan" } })
+    await content.collection("news").save("story", { data: { title: "Título", author: "ada" } }, { locale: "es" })
+    await content.collection("news").save("only-es", { data: { title: "Solo", author: "ada" } }, { locale: "es" })
+
+    const ada = await actions.get({ collection: "authors", id: "ada" }, editor)
+    expect(ada?.usedIn).toEqual(expect.arrayContaining([
+      { collection: "posts", id: "first", title: "First post" },
+      { collection: "posts", id: "second", title: "Second post" },
+      { collection: "news", id: "story", locale: "es", title: "Título" },
+      { collection: "news", id: "only-es", locale: "es", title: "Solo" },
+    ]))
+    expect(ada?.usedIn).toHaveLength(4)
+    expect((await actions.get({ collection: "posts", id: "first" }, editor))?.usedIn).toEqual([{ collection: "posts", id: "second", title: "Second post" }])
+    expect((await actions.get({ collection: "authors", id: "alan" }, editor))?.usedIn).toEqual([{ collection: "news", id: "story", locale: "en", title: "Source title" }])
+    expect(await actions.get({ collection: "private", id: "one" }, editor)).not.toBeNull()
+    expect(await actions.save({ collection: "authors", id: "ada", data: { name: "Ada L." }, body: "", ifDigest: ada!.digest }, editor)).not.toHaveProperty("usedIn")
   })
 
   it("opens and restores pre-rename history at the new id without bypassing read permissions", async () => {
