@@ -57,6 +57,7 @@ function renderNodes(nodes: ComarkNode[], inPre = false): ComarkNode[] {
   })
 }
 const nodes = computed(() => renderNodes(props.document.nodes))
+useDocsComarkCss(nodes, overrides, blocks)
 </script>
 
 <template>

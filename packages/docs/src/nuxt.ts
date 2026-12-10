@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -44,6 +43,7 @@ import { docsAppPath, docsIndexedPages, docsManifestPages, docsPageIcon, docsPag
 import { docsContentSource, docsReportDetails, docsReportUrl } from "./agent-copy.ts"
 import { docsMount, replacesDocsPage } from "./page.ts"
 import { docsRedirectError, docsRedirectProblems, docsRedirects, docsServerRoutes, type DocsRouteRule, type DocsServerRoute } from "./redirects.ts"
+import { comarkStylesheets, extractDocsContentClasses, kitStylesheet } from "./docs-styles.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
 import { docsSeoError, docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoPage, type DocsSeoPage } from "./seo-audit.ts"
 import { docsAppConfigUi, docsThemeAdditions, docsThemeScope, docsUi, type DocsThemeUi } from "./theme.ts"
@@ -324,7 +324,7 @@ interface DocsNuxtOptions {
   runtimeConfig: { public: { mdc?: unknown } }
   agentDiscovery?: AgentDiscoveryOptions
   linkChecker?: { excludeLinks?: Array<string | RegExp> }
-  fonts?: { families?: Array<{ name: string, global?: boolean }> }
+  fonts?: { families?: Array<{ name: string, global?: boolean, weights?: Array<string | number>, styles?: Array<"normal" | "italic" | "oblique">, subsets?: string[] }> }
 }
 
 export interface DocsNuxtModule {
@@ -407,14 +407,22 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     nuxt.options.alias["#docs/shell"] = addTemplate({ filename: "docs/shell.mjs", write: true, getContents: () => `export const ownsApp = ${ownsApp}\nexport const articleLayout = ${JSON.stringify(articleLayout)}\n` }).dst
     addTemplate({ filename: "docs/shell.d.mts", write: true, getContents: () => `export declare const ownsApp: boolean\nexport declare const articleLayout: ${JSON.stringify(articleLayout)}\n` })
     const stylesDir = join(nuxt.options.buildDir, "docs/styles")
-    const { css: comarkCss, names: comarkCssNames } = comarkStylesheet()
-    const comarkCssFile = `comark-${createHash("sha256").update(comarkCss).digest("hex").slice(0, 10)}.css`
-    function writeComarkCss() {
+    const comarkCss = comarkStylesheets(import.meta.url)
+    const kitCss = kitStylesheet(dependency("@vite-hub/kit/styles/default.scoped.css"))
+    function writeDocsStyles() {
+      rmSync(stylesDir, { force: true, recursive: true })
       mkdirSync(stylesDir, { recursive: true })
-      writeFileSync(join(stylesDir, comarkCssFile), comarkCss)
+      if (comarkCss.base && comarkCss.extra) {
+        writeFileSync(join(stylesDir, comarkCss.base.file), comarkCss.base.css)
+        writeFileSync(join(stylesDir, comarkCss.extra.file), comarkCss.extra.css)
+      }
+      else {
+        writeFileSync(join(stylesDir, comarkCss.file), comarkCss.css)
+      }
+      writeFileSync(join(stylesDir, kitCss.file), kitCss.css)
     }
-    writeComarkCss()
-    nuxt.hook("build:before", writeComarkCss)
+    writeDocsStyles()
+    nuxt.hook("build:before", writeDocsStyles)
     if (config.github && !nuxt.options.dev) config.github.stars = await githubStars(config.github.repo)
     nuxt.options.runtimeConfig.public.docs = config
     addTypeTemplate({ filename: "types/vite-hub-docs.d.ts", getContents: () => docsRuntimeConfigTypes })
@@ -528,7 +536,15 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const fonts = moduleOptions.fonts ??= {}
     const families = fonts.families ??= []
     for (const name of ["Geist", "Geist Mono"]) {
-      if (!families.some(family => family.name === name)) families.push({ name, global: true })
+      if (!families.some(family => family.name === name)) {
+        families.push({
+          name,
+          global: true,
+          weights: ["100 900"],
+          styles: ["normal"],
+          subsets: ["latin"],
+        })
+      }
     }
 
     if (ownsApp) setDocsHead(nuxt.options.app.head, config.site.name)
@@ -604,8 +620,31 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     nuxt.options.alias["#docs/navigation"] = resolver.resolve("./navigation.js")
     nuxt.options.alias["#docs/runnable"] = resolver.resolve("./runnable.js")
     nuxt.options.alias["#docs/primitive-rail"] = resolver.resolve("./primitive-rail.js")
-    nuxt.options.alias["#docs/comark-css"] = addTemplate({ filename: "docs/comark-css.mjs", write: true, getContents: () => `export default ${JSON.stringify(comarkCssFile)}\nexport const names = ${JSON.stringify(comarkCssNames)}\n` }).dst
-    addTemplate({ filename: "docs/comark-css.d.mts", write: true, getContents: () => "declare const file: string\nexport default file\nexport declare const names: string[]\n" })
+    nuxt.options.alias["#docs/comark-css"] = addTemplate({
+      filename: "docs/comark-css.mjs",
+      write: true,
+      getContents: () => [
+        `export default ${JSON.stringify(comarkCss.file)}`,
+        `export const names = ${JSON.stringify(comarkCss.names)}`,
+        `export const base = ${JSON.stringify(comarkCss.base ? { file: comarkCss.base.file, names: comarkCss.base.names } : null)}`,
+        `export const extra = ${JSON.stringify(comarkCss.extra ? { file: comarkCss.extra.file, names: comarkCss.extra.names } : null)}`,
+        "",
+      ].join("\n"),
+    }).dst
+    addTemplate({
+      filename: "docs/comark-css.d.mts",
+      write: true,
+      getContents: () => [
+        "declare const file: string",
+        "export default file",
+        "export declare const names: string[]",
+        "export declare const base: { file: string, names: string[] } | null",
+        "export declare const extra: { file: string, names: string[] } | null",
+        "",
+      ].join("\n"),
+    })
+    nuxt.options.alias["#docs/kit-css"] = addTemplate({ filename: "docs/kit-css.mjs", write: true, getContents: () => `export default ${JSON.stringify(kitCss.file)}\n` }).dst
+    addTemplate({ filename: "docs/kit-css.d.mts", write: true, getContents: () => "declare const file: string\nexport default file\n" })
     const contentEntry = await findContentEntry({ projectRoot: nuxt.options.rootDir, serverDirs: [nuxt.options.serverDir] })
     const contentFile = addTemplate({
       filename: "docs/content.mjs",
@@ -652,6 +691,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       if (resolve(nuxt.options.srcDir, path).startsWith(`${examplesDir}${sep}`)) await updateTemplates({ filter: template => template.filename.startsWith("docs/example") })
     })
 
+    const contentClassesSource = () => `${extractDocsContentClasses(docsManifestPages(manifest).map(readPage)).join("\n")}\n`
+    const contentClasses = addTemplate({ filename: "docs/content-classes.txt", write: true, getContents: () => afterContentRead(contentClassesSource) }).dst
+
     if (nuxt.options.dev) {
       nuxt.options.watch = [...new Set([...(nuxt.options.watch ?? []), examplesDir])]
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -685,6 +727,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           const source = manifestSource()
           if (!existsSync(manifestFile) || readFileSync(manifestFile, "utf8") !== source) writeFileSync(manifestFile, source)
         }
+        const nextClasses = contentClassesSource()
+        if (!existsSync(contentClasses) || readFileSync(contentClasses, "utf8") !== nextClasses) writeFileSync(contentClasses, nextClasses)
         const modules = [...change.files.flatMap(file => [...nitro.moduleGraph.getModulesByFile(file) ?? []]), ...change.list ? [nitro.moduleGraph.getModuleById("#docs/files")] : []]
         for (const module of modules) if (module) nitro.moduleGraph.invalidateModule(module)
         if (change.manifest || modules.length) viteServer.watcher.emit("change", manifestFile)
@@ -776,7 +820,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     }
 
     const designClasses = addTemplate({ filename: "docs/design.json", write: true, getContents: () => JSON.stringify(design, null, 1) }).dst
-    const cssSources = [join(runtime, "app"), designClasses, ...sourceDirs ?? [contentDir]].map(source => `@source "${source}";`).join("\n")
+    const cssSources = [join(runtime, "app"), designClasses, contentClasses].map(source => `@source "${source}";`).join("\n")
     nuxt.hook("app:templates", (app) => {
       const ui = app.templates.find(template => template.filename === "ui.css")
       const getContents = ui?.getContents
@@ -795,7 +839,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         `@layer theme, base, kit, comark, components, utilities;`,
         ...importsNuxtUi(nuxt.options.css, nuxt.options.alias, docsCss.dst) ? [] : [`@import "${stylesheet("tailwindcss")}";`, `@import "${stylesheet("@nuxt/ui")}";`],
         `@import "${scopedTheme?.dst ?? sharedTheme}";`,
-        `@import "${dependency("@vite-hub/kit/styles/default.scoped.css")}" layer(kit);`,
         `@import "${join(runtime, "theme/design.css")}";`,
         "",
       ].join("\n"),
@@ -851,7 +894,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       for (const chunk of Object.values(chunks)) chunk.prefetch = false
     })
     addPlugin({ src: join(runtime, "app/plugins/theme-color.ts"), mode: "all" })
-    addPlugin({ src: join(runtime, "app/plugins/comark-css.ts"), mode: "all" })
     addPlugin({ src: join(runtime, "app/plugins/icon-stroke.ts"), mode: "all" })
     addPlugin({ src: join(runtime, "app/plugins/vitehub-ui.ts"), mode: "all" })
     addRouteMiddleware({ name: "docs-layout", path: join(runtime, "app/middleware/docs-layout.ts"), global: true })
@@ -1191,21 +1233,6 @@ function publicConfig(options: DocsModuleOptions, base: string, appBase: string)
     assistant: options.assistant ? { agent: options.assistant === true ? "docs" : options.assistant.agent ?? "docs" } : false,
     ogImage: options.ogImage === false ? false : { component: options.ogImage?.component ?? "DocsPage" },
   }
-}
-
-function comarkStylesheet(): { css: string, names: string[] } {
-  const layers = "@layer theme, base, kit, comark, components, utilities;"
-  const require = createRequire(import.meta.url)
-  let ui: string
-  try {
-    ui = require.resolve("comark-ui/package.json")
-  }
-  catch {
-    return { css: layers, names: [] }
-  }
-  const { dependencies = {} } = JSON.parse(readFileSync(ui, "utf8")) as { dependencies?: Record<string, string> }
-  const names = Object.keys(dependencies).filter(name => name.startsWith("comark-") && name !== "comark-time").map(name => name.slice("comark-".length))
-  return { css: `${layers}\n${readFileSync(require.resolve("comark-ui/style.css"), "utf8")}`, names: [...names, "mermaid", "issues"] }
 }
 
 async function githubStars(repo: string): Promise<number | null> {

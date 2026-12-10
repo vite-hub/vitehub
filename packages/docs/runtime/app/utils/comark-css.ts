@@ -1,0 +1,114 @@
+import { camelize, capitalize } from "vue"
+
+import type { Node as ComarkNode } from "comark"
+
+export interface DocsComarkCssAsset {
+  file: string
+  names: string[]
+}
+
+export interface DocsComarkCssManifest {
+  file: string
+  names: string[]
+  base: DocsComarkCssAsset | null
+  extra: DocsComarkCssAsset | null
+}
+
+export interface DocsComarkCssTiers {
+  base: boolean
+  extra: boolean
+}
+
+const headingTags = new Set(["H1", "H2", "H3", "H4", "H5", "H6"])
+
+const coreComarkComponents = new Set([
+  "Pre",
+  "LinksStyles",
+  "GithubCallout",
+  "Note",
+  "Tip",
+  "Important",
+  "Warning",
+  "Caution",
+  "Callout",
+  "Tabs",
+  "TabsItem",
+  "Card",
+  "CardTitle",
+  "CardGroup",
+  "Columns",
+  "Column",
+  "Accordion",
+  "Disclosure",
+  "DisclosureSummary",
+  "Steps",
+  "Step",
+  "Icon",
+])
+
+function componentKey(tag: string): string {
+  return capitalize(camelize(tag))
+}
+
+export function comarkCssTiers(
+  nodes: readonly ComarkNode[],
+  overrides: Readonly<Record<string, unknown>>,
+  comarkBlocks: Readonly<Record<string, unknown>>,
+): DocsComarkCssTiers {
+  let base = false
+  let extra = false
+  const visit = (list: readonly ComarkNode[]) => {
+    for (const node of list) {
+      if (base && extra) return
+      if (typeof node === "string" || node[0] === null) continue
+      const [tag, attributes, ...children] = node
+      if (tag === "comark-html") {
+        extra = true
+      }
+      else {
+        const key = componentKey(tag)
+        if (!Object.hasOwn(overrides, key) || !overrides[key]) {
+          if (headingTags.has(key)) {
+            if (attributes.anchor) base = true
+          }
+          else if (coreComarkComponents.has(key)) {
+            base = true
+          }
+          else if (key !== "MotionRuntime" && Object.hasOwn(comarkBlocks, key)) {
+            extra = true
+          }
+        }
+      }
+      if (children.length) visit(children)
+    }
+  }
+  visit(nodes)
+  return { base, extra }
+}
+
+function stylesheetLink(key: string, baseUrl: string, asset: DocsComarkCssAsset): Record<string, string> {
+  const marks = Object.fromEntries(asset.names.map(name => [`data-comark-${name}`, ""]))
+  return {
+    key,
+    rel: "stylesheet",
+    href: `${baseUrl}_docs/${asset.file}`,
+    tagPriority: "low",
+    ...marks,
+  }
+}
+
+export function comarkCssLinks(
+  baseUrl: string,
+  manifest: DocsComarkCssManifest,
+  tiers: DocsComarkCssTiers,
+): Array<Record<string, string>> {
+  if (!tiers.base && !tiers.extra) return []
+  const normalizedBase = baseUrl.replace(/\/*$/, "/")
+  if (manifest.base && manifest.extra) {
+    const links: Array<Record<string, string>> = []
+    if (tiers.base) links.push(stylesheetLink("vh-docs-comark-base", normalizedBase, manifest.base))
+    if (tiers.extra) links.push(stylesheetLink("vh-docs-comark-extra", normalizedBase, manifest.extra))
+    return links
+  }
+  return [stylesheetLink("vh-docs-comark", normalizedBase, { file: manifest.file, names: manifest.names })]
+}

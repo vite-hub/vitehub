@@ -26,6 +26,7 @@ function renderer(content: Record<string, () => Promise<{ default: vue.Component
   runInNewContext(outputText, {
     ...vue,
     exports,
+    useDocsComarkCss: () => {},
     require: (id: string) => {
       if (id === "vue") return vue
       if (id === "@vite-hub/ui") return viteHubUI
