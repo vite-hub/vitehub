@@ -128,3 +128,37 @@ it("keeps a key with an escaped colon apart from a key with a colon", () => with
   expect((await storage.getKeys()).sort()).toEqual(["a%3Ab", "a:b"])
   expect((await readdir(base)).filter(name => !name.startsWith(".unstorage-tmp-vitehub-")).sort()).toEqual(["key-a%253Ab", "key-a%3Ab"])
 }))
+
+it("stores long keys under a hashed file name and cleans up the key record on delete and expiry", () => withStore(async (storage, base) => {
+  const long = `long:${"x".repeat(500)}`
+  const digest = createHash("sha256").update(long).digest("hex")
+  const keysDir = join(base, ".unstorage-tmp-vitehub-flat-v1", "keys")
+
+  await storage.setItem(long, "value", { metadata: { size: "long" } })
+  expect((await readdir(base)).filter(name => !name.startsWith(".unstorage-tmp-vitehub-"))).toEqual([`hash-${digest}`])
+  expect(await readdir(keysDir)).toEqual([digest])
+  await expect(storage.getItem(long)).resolves.toBe("value")
+  await expect(storage.hasItem(long)).resolves.toBe(true)
+  await expect(storage.getKeys()).resolves.toEqual([long])
+  await expect(storage.listKeys({ limit: 10, prefix: "long:" })).resolves.toEqual({
+    details: new Map([[long, { metadata: { size: "long" } }]]),
+    keys: [long],
+  })
+
+  await storage.removeItem(long)
+  expect((await readdir(base)).filter(name => !name.startsWith(".unstorage-tmp-vitehub-"))).toEqual([])
+  expect(await readdir(keysDir)).toEqual([])
+
+  const now = Date.now()
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+  try {
+    await storage.setItem(long, "expiring", { ttl: 10 })
+    expect(await readdir(keysDir)).toEqual([digest])
+    clock.mockReturnValue(now + 10_001)
+    await expect(storage.getItem(long)).resolves.toBeNull()
+    expect(await readdir(keysDir)).toEqual([])
+  }
+  finally {
+    clock.mockRestore()
+  }
+}))

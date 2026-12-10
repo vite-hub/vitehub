@@ -7,7 +7,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import type { KVCapabilities } from "../capabilities.ts"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { kvInvalidKeyError, kvResult } from "../errors.ts"
+import { kvInvalidKeyError, kvKeyLimitCodes, kvResult } from "../errors.ts"
 import type { KVLock, KVLockAcquisition, KVLockErrorCode, KVLockOptions } from "../types.ts"
 import type { RuntimeStorage } from "./hosted-storage.ts"
 import { ttlSeconds } from "./ttl.ts"
@@ -63,7 +63,7 @@ export function createKVLock(store: string, readCapabilities: () => KVCapabiliti
         await sleep(Math.min(left, delay / 2 + Math.random() * delay / 2))
         delay = Math.min(delay * 2, maxRetryMs)
       }
-    })
+    }, kvKeyLimitCodes)
   }
 
   return {

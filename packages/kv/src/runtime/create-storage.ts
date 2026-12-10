@@ -2,7 +2,7 @@ import { createStorage, normalizeKey } from "unstorage"
 import type { Driver, StorageValue, TransactionOptions } from "unstorage"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { assertKVTextValue } from "../errors.ts"
+import { assertKVKeyLength, assertKVTextValue } from "../errors.ts"
 import { mapWithLimit, setItemsOneByOne } from "./batch.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 
@@ -21,11 +21,56 @@ const removeBatchSize = 100
 
 /** Gives `clear(prefix)` the text-prefix meaning of `list({ prefix })`, and adds the batch methods. */
 export function createKVStorage(driver: Driver & { validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void> }) {
-  const { setItem } = driver
+  const { getItem, getItemRaw, getItems, getMeta, hasItem, removeItem, setItem, setItemRaw, setItems } = driver
+  driver.getItem = (key, options) => {
+    assertKVKeyLength(key)
+    return getItem.call(driver, key, options)
+  }
+  if (getItemRaw) {
+    driver.getItemRaw = (key, options) => {
+      assertKVKeyLength(key)
+      return getItemRaw.call(driver, key, options)
+    }
+  }
+  if (getItems) {
+    driver.getItems = (items, options) => {
+      for (const item of items) assertKVKeyLength(item.key)
+      return getItems.call(driver, items, options)
+    }
+  }
+  if (getMeta) {
+    driver.getMeta = (key, options) => {
+      assertKVKeyLength(key)
+      return getMeta.call(driver, key, options)
+    }
+  }
+  driver.hasItem = (key, options) => {
+    assertKVKeyLength(key)
+    return hasItem.call(driver, key, options)
+  }
+  if (removeItem) {
+    driver.removeItem = (key, options) => {
+      assertKVKeyLength(key)
+      return removeItem.call(driver, key, options)
+    }
+  }
   if (setItem) {
     driver.setItem = (key, text, options) => {
+      assertKVKeyLength(key)
       assertKVTextValue(text, "set")
-      return setItem(key, text, options)
+      return setItem.call(driver, key, text, options)
+    }
+  }
+  if (setItemRaw) {
+    driver.setItemRaw = (key, value, options) => {
+      assertKVKeyLength(key)
+      return setItemRaw.call(driver, key, value, options)
+    }
+  }
+  if (setItems) {
+    driver.setItems = (items, options) => {
+      for (const item of items) assertKVKeyLength(item.key)
+      return setItems.call(driver, items, options)
     }
   }
   const storage = createStorage({ driver })
@@ -44,6 +89,7 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
     async getMany(keys, options = {}) {
       if (!Array.isArray(keys)) throw kvErrorDiagnostics.KV_INVALID_BATCH({ operation: "getMany" })
       if (keys.length === 0) return []
+      for (const key of keys) assertKVKeyLength(normalizeKey(key))
       if (!driver.getItems || isRawType(options.type)) return mapWithLimit(keys, key => storage.getItem(key, options))
       const entries = await storage.getItems(keys, options)
       if (entries.length !== keys.length) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "The batch read returned another number of values than keys." })
@@ -54,6 +100,7 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
       const latest = new Map<string, StorageValue | undefined>()
       for (const { key, value } of entries) {
         const normalized = normalizeKey(key)
+        assertKVKeyLength(normalized)
         latest.delete(normalized)
         latest.set(normalized, value)
       }

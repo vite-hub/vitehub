@@ -62,7 +62,7 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass the wait as a duration, for example `kv.lock('jobs:report', { ttl: \"1m\", wait: \"5s\" })`, or omit `wait` to return at once.",
     },
     KV_KEY_TOO_LONG: {
-      why: ({ bytes, limit }: { bytes: number, limit: number }) => `The key is ${bytes} bytes in UTF-8. Cloudflare KV accepts keys of at most ${limit} bytes.`,
+      why: ({ bytes, limit }: { bytes: number, limit: number }) => `The key is ${bytes} bytes in UTF-8. KV accepts keys of at most ${limit} bytes.`,
       fix: "Use a shorter key. To keep a long identifier, store a hash of it as the key.",
     },
     KV_VALUE_TOO_LARGE: {

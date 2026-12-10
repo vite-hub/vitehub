@@ -172,7 +172,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
   }
 
   async function getAndDelete(key: string, options?: { type?: "text" }) {
-    return atomic("getAndDelete", key, async storage => driverMethod(storage.getAndDeleteItem, "getAndDelete")(key, options))
+    return atomic("getAndDelete", key, async storage => driverMethod(storage.getAndDeleteItem, "getAndDelete")(key, options), kvKeyLimitCodes)
   }
 
   const handle: KVStorage = {
@@ -186,7 +186,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     },
     async delete(key) { return keyed("delete", [key], async storage => storage.removeItem(key), kvKeyLimitCodes) },
     async deleteIfEquals(key, expected) {
-      return atomic("deleteIfEquals", key, async storage => driverMethod(storage.deleteIfEqualsItem, "deleteIfEquals")(key, expected), ["KV_INVALID_VALUE"])
+      return atomic("deleteIfEquals", key, async storage => driverMethod(storage.deleteIfEqualsItem, "deleteIfEquals")(key, expected), [...kvKeyLimitCodes, "KV_INVALID_VALUE"])
     },
     // SAFETY: get() returns the schema output or the read type that its options select, which the overloads of KVStorage["get"] state.
     get: get as KVStorage["get"],
@@ -199,7 +199,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return atomic("increment", key, async (storage) => {
         const { by, ttl } = kvIncrementOptions(options)
         return driverMethod(storage.incrementItem, "increment")(key, ttl, by)
-      }, ["KV_INVALID_OPTION", "KV_INVALID_TTL"])
+      }, [...kvKeyLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL"])
     },
     lock(key, options) { return createKVLock(name, () => source.capabilities(name), () => source.storage(name), key, options) },
     async list(options = {}) {
@@ -223,7 +223,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       }, kvSetCodes)
     },
     async setIfAbsent(key, value, options) {
-      return atomic("setIfAbsent", key, async storage => driverMethod(storage.setIfAbsentItem, "setIfAbsent")(key, value, kvWriteOptions("setIfAbsent", options).ttl), ["KV_INVALID_OPTION", "KV_INVALID_TTL", "KV_INVALID_VALUE"])
+      return atomic("setIfAbsent", key, async storage => driverMethod(storage.setIfAbsentItem, "setIfAbsent")(key, value, kvWriteOptions("setIfAbsent", options).ttl), [...kvKeyLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL", "KV_INVALID_VALUE"])
     },
     async ttl(key) {
       const error = kvInvalidKeyError([key])

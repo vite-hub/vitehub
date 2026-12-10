@@ -37,6 +37,24 @@ export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> 
   }
 }
 
+/** Maximum UTF-8 byte length of a normalized KV key on every driver. */
+export const kvMaxKeyBytes = 512
+
+const keyEncoder = /*#__PURE__*/ new TextEncoder()
+
+/** UTF-8 byte length when `value` exceeds `limit` bytes, or `undefined` when it fits. */
+export function kvBytesAbove(value: string, limit: number): number | undefined {
+  if (value.length * 3 <= limit) return
+  const bytes = keyEncoder.encode(value).byteLength
+  return bytes > limit ? bytes : undefined
+}
+
+/** Throws `KV_KEY_TOO_LONG` when a normalized key exceeds 512 UTF-8 bytes. */
+export function assertKVKeyLength(key: string): void {
+  const bytes = kvBytesAbove(key, kvMaxKeyBytes)
+  if (bytes !== undefined) throw kvErrorDiagnostics.KV_KEY_TOO_LONG({ bytes, limit: kvMaxKeyBytes })
+}
+
 /** Throws `KV_INVALID_VALUE` for a literal NUL in serialized write text, not an escaped NUL in JSON. */
 export function assertKVTextValue(value: unknown, operation: "set" | "setIfAbsent" | "setMany"): void {
   if (typeof value === "string" && value.includes("\u0000")) throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "nul" })

@@ -14,15 +14,31 @@ import { createKVContinuations } from "./continuations.ts"
 const layoutName = ".unstorage-tmp-vitehub-flat-v1"
 const layoutRecord = /^\.unstorage-tmp-vitehub-layout-v1(?:-\d+)?$/
 const keyPrefix = "key-"
+const hashPrefix = "hash-"
+const hashedFileName = /^hash-([\da-f]{64})$/
+const maxFileNameBytes = 255
 const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
 const lockRetries = { retries: 100, minTimeout: 20, maxTimeout: 100 }
 
-function fileName(key: string): string {
+function digestKey(key: string): string {
+  return createHash("sha256").update(key).digest("hex")
+}
+
+function plainFileName(key: string): string {
   const name = keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
   return name.endsWith("..") ? `${name.slice(0, -1)}%2E` : name
 }
 
-function keyOf(name: string): string | undefined {
+function isHashedKey(key: string): boolean {
+  return Buffer.byteLength(plainFileName(key), "utf8") > maxFileNameBytes
+}
+
+function fileName(key: string): string {
+  const plain = plainFileName(key)
+  return Buffer.byteLength(plain, "utf8") <= maxFileNameBytes ? plain : `${hashPrefix}${digestKey(key)}`
+}
+
+function keyOfPlain(name: string): string | undefined {
   if (!name.startsWith(keyPrefix)) return
   const key = name.slice(keyPrefix.length).replace(/%(?:25|3A|2E)/g, decodeURIComponent)
   return fileName(key) === name ? key : undefined
@@ -137,9 +153,32 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   const layout = await openLayout(root)
   const expiries = join(layout, "expires")
   const metadataFolder = join(layout, "metadata")
-  const digest = (key: string) => createHash("sha256").update(key).digest("hex")
-  const expiryPath = (key: string) => join(expiries, digest(key))
-  const metadataPath = (key: string) => join(metadataFolder, digest(key))
+  const keysFolder = join(layout, "keys")
+  const expiryPath = (key: string) => join(expiries, digestKey(key))
+  const metadataPath = (key: string) => join(metadataFolder, digestKey(key))
+  const keyRecordPath = (hash: string) => join(keysFolder, hash)
+
+  async function writeKeyRecord(key: string): Promise<void> {
+    if (!isHashedKey(key)) return
+    await mkdir(keysFolder, { recursive: true })
+    const temporary = join(keysFolder, `.tmp-${randomUUID()}`)
+    await writeFile(temporary, key, "utf8")
+    await rename(temporary, keyRecordPath(digestKey(key)))
+  }
+
+  async function readKeyRecord(name: string): Promise<string | undefined> {
+    const match = hashedFileName.exec(name)
+    if (!match) return
+    const key = await readFile(keyRecordPath(match[1]!), "utf8").catch((error: unknown) => {
+      if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
+      throw error
+    })
+    return key !== undefined && fileName(key) === name ? key : undefined
+  }
+
+  async function keyOfEntry(name: string): Promise<string | undefined> {
+    return name.startsWith(hashPrefix) ? await readKeyRecord(name) : keyOfPlain(name)
+  }
 
   async function readMetadata(key: string): Promise<KVMetadata | undefined> {
     const text = await readFile(metadataPath(key), "utf8").catch((error: unknown) => {
@@ -165,6 +204,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   async function forget(key: string): Promise<void> {
     await rm(expiryPath(key), { force: true })
     await rm(metadataPath(key), { force: true })
+    if (isHashedKey(key)) await rm(keyRecordPath(digestKey(key)), { force: true })
   }
 
   async function readExpiry(key: string): Promise<number | undefined> {
@@ -234,7 +274,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
     for await (const entry of entries) {
       if (entry.name === layoutName) continue
-      yield entry.isFile() ? keyOf(entry.name) : undefined
+      yield entry.isFile() ? await keyOfEntry(entry.name) : undefined
     }
   }
 
@@ -272,18 +312,20 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }),
     getMeta: locked(async (key, operationOptions) => await live(key) ? base.getMeta?.(fileName(key), operationOptions) ?? null : null),
     setItem: locked(async (key, value, operationOptions) => {
+      await writeKeyRecord(key)
       await writeExpiry(key, setExpiry(operationOptions))
       await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
       return base.setItem?.(fileName(key), value, operationOptions)
     }),
     setItemRaw: locked(async (key, value, operationOptions) => {
+      await writeKeyRecord(key)
       await writeExpiry(key, setExpiry(operationOptions))
       await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
       return base.setItemRaw?.(fileName(key), value, operationOptions)
     }),
     removeItem: locked(async (key, operationOptions) => {
-      await forget(key)
       await base.removeItem?.(fileName(key), operationOptions)
+      await forget(key)
     }),
     expiryItem: locked(async (key) => {
       if (!await hasLiveItem(key, {})) return undefined
@@ -295,7 +337,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         throw error
       })
       for (const entry of entries) {
-        const key = keyOf(entry)
+        const key = await keyOfEntry(entry)
         if (key !== undefined && key.startsWith(prefix)) {
           await rm(join(root, entry), { force: true, recursive: true })
           await forget(key)
@@ -312,6 +354,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       await writeFile(temporary, value, "utf8")
       try {
         await link(temporary, path)
+        await writeKeyRecord(key)
         await writeExpiry(key, expiresAt)
         return true
       }
@@ -338,7 +381,10 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
       try {
         await writeFile(temporary, String(next))
-        if (text === null) await writeExpiry(key, expiresAt)
+        if (text === null) {
+          await writeKeyRecord(key)
+          await writeExpiry(key, expiresAt)
+        }
         await rename(temporary, join(root, fileName(key)))
       }
       finally {
