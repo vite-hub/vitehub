@@ -1,5 +1,7 @@
 import { defineErrors } from "@vite-hub/runtime"
 
+import { realtimeInvalidUserCode } from "./presence-diagnostics.ts"
+
 export type RealtimeRequestAction = "checkpoint" | "refresh" | "save"
 
 /** The `data` of a `REALTIME_REQUEST_FAILED` error. */
@@ -171,10 +173,7 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Realtime definition sets `history.checkpoint`, but its document adapter has no `checkpoint()` method, so `history.checkpoint()` could never run.",
       fix: "Add `checkpoint(context, { digest, message, user })` to the document adapter, use `document: { workspace }`, or remove `history`.",
     },
-    REALTIME_INVALID_USER: {
-      why: "The realtime identity needs a user `id` that is a non-empty string of at most 256 characters.",
-      fix: "Return a user with an `id` from the Auth session or from `authorize()`.",
-    },
+    ...realtimeInvalidUserCode,
     REALTIME_MISSING_DIGEST: {
       why: ({ operation }: { operation: "checkpoint" | "save" }) => operation === "save"
         ? "Realtime saves need Workspace file digests, and the Workspace Store did not return one."

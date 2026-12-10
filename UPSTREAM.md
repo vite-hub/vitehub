@@ -88,6 +88,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/plugins.ts` | `deploymentNitroModule` (the `nitro.options.commands.deploy` assignment) | [nitro#5147](https://github.com/nitrojs/nitro/issues/5147) | `nitro deploy` works when a parent directory has a Wrangler config. |
 | `packages/daemon/src/vite.ts` | `finalizeDaemonWrangler` | Nitro merges inline migrations before migrations from the Wrangler file. | Nitro can append a generated migration after the existing history in the default and named environments. |
+| `packages/console/vite.config.ts` | Node public asset `routeRules` | Nitro sets `Vary: Accept-Encoding` only if the request accepts a supported compression format. | Nitro sets `Vary: Accept-Encoding` for all representations of a precompressed asset, including identity and 304 responses. |
 
 ### drizzle-team/drizzle-orm
 

@@ -134,6 +134,29 @@ describe("vitehub agent invocations with a deployed Console", () => {
     ])
   })
 
+  it("forwards summaryCursor and reuses cached invocation summaries while tailing", async () => {
+    const observation = (sequence: number, name: string) => ({ name, sequence, timestamp: `2026-10-06T10:00:0${sequence}.000Z`, type: "run" })
+    const replies = [
+      { invocation: summary("ainv_2", "running"), observationCursor: "1-a", observations: [observation(1, "agent.invocation.start")], summaryCursor: "sum-a|2026-10-06T10:00:00.000Z" },
+      { appendObservations: true, invocationUpdatedAt: "2026-10-06T10:00:02.000Z", observationCursor: "2-b", observations: [observation(2, "agent.tool.start")], summaryCursor: "sum-a|2026-10-06T10:00:02.000Z" },
+      { appendObservations: true, invocation: summary("ainv_2", "completed"), observationCursor: "3-c", observations: [observation(3, "agent.invocation.finish")], summaryCursor: "sum-b|2026-10-06T10:00:03.000Z" },
+    ]
+    const host = deployedConsole(() => replies.shift())
+    const result = await run(["tail", "ainv_2", "--url", "https://agent.example.com"], host.fetch)
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.trim().split("\n").map(line => line.split(" ")[2])).toEqual([
+      "agent.invocation.start",
+      "agent.tool.start",
+      "agent.invocation.finish",
+    ])
+    expect(host.calls.map(call => call.input)).toEqual([
+      { id: "ainv_2" },
+      { id: "ainv_2", observationCount: 1, observationCursor: "1-a", summaryCursor: "sum-a|2026-10-06T10:00:00.000Z" },
+      { id: "ainv_2", observationCount: 2, observationCursor: "2-b", summaryCursor: "sum-a|2026-10-06T10:00:02.000Z" },
+    ])
+  })
+
   it.each([
     [401, { message: "Unauthorized", ok: false, status: 401 }, "Console authentication failed with HTTP 401: Unauthorized. Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>"],
     [302, undefined, "Console authentication failed with HTTP 302. Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>"],

@@ -5,7 +5,7 @@ import { embedChangedEvent, embedConnectType } from "../src/embed/protocol.ts"
 
 const { onNotice } = vi.hoisted(() => ({ onNotice: vi.fn<(listener: (body: unknown) => void) => void>() }))
 
-vi.mock("@vite-hub/realtime/client", () => ({ connectRealtimeRoom: () => ({ onNotice, destroy: vi.fn() }) }))
+vi.mock("@vite-hub/realtime/client/notices", () => ({ connectRealtimeNotices: () => ({ onNotice, destroy: vi.fn() }) }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void

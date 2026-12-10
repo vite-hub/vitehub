@@ -6,10 +6,23 @@ import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 
 import type { RealtimeIdentity } from "./presence.ts"
-import { maxAwarenessClients, readAwarenessClientIds } from "./protocol.ts"
+import { maxAwarenessClients } from "./protocol.ts"
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
 
 const maxRoomAwarenessBytes = 8 * 1024 * 1024
+
+export function readAwarenessClientIds(update: Uint8Array): number[] {
+  const decoder = decoding.createDecoder(update)
+  const length = decoding.readVarUint(decoder)
+  if (length > maxAwarenessClients) throw realtimeErrorDiagnostics.REALTIME_TOO_MANY_AWARENESS_CLIENTS({})
+  const clients: number[] = []
+  for (let index = 0; index < length; index++) {
+    clients.push(decoding.readVarUint(decoder))
+    decoding.readVarUint(decoder)
+    decoding.readVarString(decoder)
+  }
+  return clients
+}
 
 /**
  * Records that `peer` owns `clients`. A client that another peer owns is a conflict, unless `transferable` accepts its

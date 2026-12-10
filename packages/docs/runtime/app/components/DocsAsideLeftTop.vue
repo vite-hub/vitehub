@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { docsSidebarGroup } from "#docs/navigation"
 
+import { prefetchDocsSearch } from "../utils/docs-search"
+
 const props = defineProps<{
   brand?: boolean
   search?: boolean
@@ -8,7 +10,8 @@ const props = defineProps<{
   collapsible?: boolean
 }>()
 
-const { groups, site } = useDocsConfig()
+const { appBase, groups, site } = useDocsConfig()
+const prefetchSearch = () => prefetchDocsSearch(appBase)
 const brandLink = useDocsBrandLink()
 const manifest = useDocsManifest()
 const section = useDocsSection()
@@ -52,6 +55,8 @@ onMounted(focusMounted)
         // Touch screens have no keyboard shortcut to show.
         trailing: 'ms-auto flex items-center gap-0.5 pointer-coarse:hidden',
       }"
+      @pointerenter="prefetchSearch"
+      @focus="prefetchSearch"
     />
   </div>
   <p v-if="heading" class="vh-docs-panel-title">{{ heading }}</p>
