@@ -173,11 +173,11 @@ function insertStatement(id: string, message: OutboxMessage, now: number): SQL {
 
 const dedupeUntilKey = "dedupeUntil"
 
-function dedupeEnded(options: unknown, now: number): boolean {
-  if (typeof options !== "string") return false
+function dedupeDeadline(options: unknown): number | undefined {
+  if (typeof options !== "string") return
   const parsed: unknown = JSON.parse(options)
   const until = parsed !== null && typeof parsed === "object" ? Reflect.get(parsed, dedupeUntilKey) : undefined
-  return typeof until === "number" && until <= now
+  if (typeof until === "number" && Number.isFinite(until)) return until
 }
 
 function backoff(attempts: number): number {
@@ -216,7 +216,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, Date.now())} RETURNING id`)).length > 0
       if (!await insert()) {
         const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
-        if (existing?.state !== "sent" || !dedupeEnded(existing.options, Date.now())) return { duplicate: true, id: String(existing?.id) }
+        if (existing?.state !== "sent" || (dedupeDeadline(existing.options) ?? Infinity) > Date.now()) return { duplicate: true, id: String(existing?.id) }
         await queryRows(executor, sql`DELETE FROM ${table} WHERE id = ${existing.id} AND state = 'sent' RETURNING id`)
         if (!await insert()) {
           const [winner] = await queryRows(executor, sql`SELECT id FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
@@ -272,9 +272,10 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
       const plain = await query(sql`DELETE FROM ${table} WHERE state = 'sent' AND sent_at < ${before} AND (options IS NULL OR NOT ${holds}) RETURNING id`)
       const held = await query(sql`SELECT id, options FROM ${table} WHERE state = 'sent' AND sent_at < ${before} AND ${holds}`)
+      const now = Date.now()
       let pruned = plain.length
       for (const row of held) {
-        if (!dedupeEnded(row.options, Date.now())) continue
+        if ((dedupeDeadline(row.options) ?? -Infinity) > now) continue
         pruned += (await query(sql`DELETE FROM ${table} WHERE id = ${row.id} AND state = 'sent' RETURNING id`)).length
       }
       return pruned

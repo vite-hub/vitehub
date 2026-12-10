@@ -5,8 +5,8 @@
  *
  * A job is sent at least once. A send that fails, or a process that dies before it sends, leaves the job pending, and
  * the sweep sends it later: after each outbox send, at most once a minute per process, and from
- * `useQueueOutbox().sweep()` or `vitehub queue outbox sweep`. The outbox passes the idempotency key of each job to the
- * driver, so a driver with `capabilities.idempotency` drops a second copy. After 10 failed sends a job is `failed`
+ * `useQueueOutbox().sweep()` or `vitehub queue outbox sweep`. The driver gets a stable idempotency key for each
+ * row. With `dedupeFor` it gets the row ID, so a replacement row can send after the window ends. After 10 failed sends a job is `failed`
  * until `retry()`.
  */
 import { isPlainRecord, isRecord } from "@vite-hub/internal/object"
@@ -22,11 +22,11 @@ import type { Result, ResultError } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
 import type { QueueClient, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueOutboxEntry, QueueOutboxMessage, QueueOutboxStore, QueueOutboxSweepResult, QueueSendResult } from "../types.ts"
 
-/** What the outbox needs from the Queue client: the driver client of a Queue Definition and its capabilities. */
+/** The driver clients, capabilities, and host rules the outbox uses. */
 export interface QueueOutboxSender {
   capabilities: () => QueueCapabilities
   client: (name: string) => Promise<QueueClient>
-  driver: () => QueueDriver
+  context: () => { driver: QueueDriver, rules: QueueDriver, test: boolean }
 }
 const sweepIntervalMs = 60_000
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
@@ -70,7 +70,13 @@ function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown
   }
   const [timeError, times] = readQueueTimes(options)
   if (timeError) return [timeError, undefined]
-  const dedupeError = queueDedupeError(options, times, sender.driver())
+  const { rules, test } = sender.context()
+  const dedupeError = rules === "vercel" && !test
+    ? queueDedupeError(options, {
+      dedupeSeconds: times.dedupeSeconds === undefined ? undefined : Math.ceil(times.dedupeSeconds),
+      retentionSeconds: times.retentionSeconds === undefined ? undefined : Math.ceil(times.retentionSeconds),
+    }, rules)
+    : queueDedupeError(options, times, rules)
   if (dedupeError) return [dedupeError, undefined]
   const invalid = () => toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED())
   if (options.contentType === "bytes" || options.contentType === "v8") return [invalid(), undefined]
@@ -99,12 +105,13 @@ function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown
 
 function sendOptions(entry: QueueOutboxEntry, capabilities: QueueCapabilities, now: number): QueueEnqueueOptions {
   const { contentType, dedupeUntil, deliverAt, region, retention } = entry.options ?? {}
+  const hasWindow = typeof dedupeUntil === "number"
   return {
     // SAFETY: `outboxMessage()` stored these values from a `QueueEnqueueOptions`.
     ...(contentType === undefined ? {} : { contentType: contentType as QueueEnqueueOptions["contentType"] }),
-    ...(capabilities.idempotency && typeof dedupeUntil === "number" && dedupeUntil > now ? { dedupeFor: `${Math.ceil((dedupeUntil - now) / 1000)}s` as const } : {}),
+    ...(capabilities.idempotency && hasWindow && dedupeUntil > now ? { dedupeFor: `${dedupeUntil - now}ms` as const } : {}),
     ...(typeof deliverAt === "number" && deliverAt > now ? { delay: new Date(deliverAt) } : {}),
-    ...(capabilities.idempotency ? { idempotencyKey: entry.idempotencyKey } : {}),
+    ...(capabilities.idempotency ? { idempotencyKey: hasWindow ? entry.id : entry.idempotencyKey } : {}),
     ...(typeof region === "string" ? { region } : {}),
     // SAFETY: `outboxMessage()` stored the `retention` of the send, a `Duration`.
     ...(retention === undefined ? {} : { retention: retention as QueueEnqueueOptions["retention"] }),
@@ -156,7 +163,7 @@ export async function sendInTransaction(store: QueueOutboxStore, sender: QueueOu
   catch (cause) {
     const mismatch = transactionError(cause)
     if (mismatch) return [mismatch, undefined]
-    return [toResultError(queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause, operation: "send", provider: sender.driver() })), undefined]
+    return [toResultError(queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause, operation: "send", provider: sender.context().driver })), undefined]
   }
 }
 
@@ -169,7 +176,7 @@ export async function stageForBatch(store: QueueOutboxStore, sender: QueueOutbox
     return [undefined, { outboxId: id, statement }]
   }
   catch (cause) {
-    return [toResultError(queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause, operation: "send", provider: sender.driver() })), undefined]
+    return [toResultError(queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause, operation: "send", provider: sender.context().driver })), undefined]
   }
 }
 

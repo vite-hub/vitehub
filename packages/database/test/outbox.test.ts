@@ -190,6 +190,20 @@ describe.each(databases)("outbox on %s", (_, open) => {
     }
   })
 
+  it("prunes sent rows without a valid top-level dedupe deadline", async () => {
+    const db = await open()
+    await reset(db)
+    const outbox = createOutbox(db as never)
+    const now = Date.now()
+    const options = [{ label: "dedupeUntil" }, { nested: { dedupeUntil: now + 60_000 } }, { dedupeUntil: "later" }, { dedupeUntil: now - 1 }, { dedupeUntil: now + 60_000 }]
+    for (const value of options) {
+      const { id } = await db.transaction(tx => outbox.stage(tx, { options: value, payload: {}, topic: "jobs" }, () => {}))
+      await outbox.settle((await outbox.claim({ id }))[0]!, { now })
+    }
+    expect(await outbox.prune(now + 1)).toBe(4)
+    expect(await outbox.list()).toMatchObject([{ options: options.at(-1), state: "sent" }])
+  })
+
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
     const db = await open()
     await reset(db)
