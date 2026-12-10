@@ -918,7 +918,7 @@ describe("vitehub", () => {
       importBase: "vite-hub/email",
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
     })
-    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
+    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
     expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
     expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "node-server" })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith({
