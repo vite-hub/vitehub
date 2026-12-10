@@ -418,7 +418,7 @@ When the record cannot reproduce its input, the result has `available: false` an
 | `input-has-abort-signal` | A caller-provided cancellation signal. |
 | `input-prompt-changed` | A Capability or input hook changed the prompt. |
 
-The journal keeps `input.prompt` only when `metadataContent` or `content: 'content'` includes it. An Invoker Profile (a saved run identity) is resolved again when the new Invocation starts. `invokerProfileId` holds the profile ID from the start observation, even if a resolver changed the identity. Direct identities, structured input, and call options are not replayed. [Channel history replay](/docs/agents/channel-replay#replay-channel-history) is different: it uses Channel item identities and strict claims.
+The journal keeps `input.prompt` only when `metadataContent` or `content: 'content'` includes it. An Invoker Profile (a saved run identity) is resolved again when the new Invocation starts. `invokerProfileId` holds the profile ID from the start observation, even if a resolver changed the identity. Direct identities, structured input, and call options are not replayed. [Channel history replay](/docs/channels/replay#replay-channel-history) is different: it uses Channel item identities and strict claims.
 
 ## Choose what to retain
 
