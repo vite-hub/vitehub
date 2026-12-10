@@ -52,7 +52,7 @@ it.each([true, false])("gives prerendered pages site meta and Schema.org with im
     await writeFile(join(root, "content/docs/index.md"), "---\ntitle: Documentation\nlayout: landing\n---\nWelcome to the docs.\n")
     await writeFile(join(root, "content/docs/license.md"), "---\ntitle: License\n---\nLicense text.\n")
     await writeFile(join(root, "content/docs/guide/index.md"), "---\ntitle: Guide\nlayout: landing\n---\nHello\n")
-    await writeFile(join(root, "content/docs/guide/install.md"), "---\ntitle: Install\ndescription: From zero to a running site.\n---\nInstall\n")
+    await writeFile(join(root, "content/docs/guide/install.md"), "---\ntitle: Install\ndescription: From zero to a running site.\n---\n## Install\n\nInstall\n")
     await writeFile(join(root, "content/docs/guide/own.md"), "---\ntitle: Own\nseo.image: /own.png\n---\nOwn\n")
     await writeFile(join(root, "content/docs/guide/bare.md"), "---\ntitle: Bare\nseo.image: own.png\n---\nBare\n")
     await writeFile(join(root, "content/docs/guide/none.md"), "---\ntitle: None\nseo:\n  image: false\n---\nNone\n")
@@ -100,7 +100,7 @@ it.each([true, false])("gives prerendered pages site meta and Schema.org with im
       expect(image).toBe("https://lumen.example.com/own.png")
       expect(existsSync(join(root, ".output/public/_og"))).toBe(false)
     }
-    const stylesheet = /<link[^>]* href="(\/_docs\/comark-[0-9a-f]{10}\.css)"/.exec(install)?.[1]
+    const stylesheet = /<link[^>]* href="(\/_docs\/comark-(?:base-)?[0-9a-f]{10}\.css)"/.exec(install)?.[1]
     expect(stylesheet).toBeDefined()
     expect(existsSync(join(root, ".output/public", stylesheet!))).toBe(true)
     expect.soft(install).toContain("\"@type\":\"WebSite\"")
@@ -109,6 +109,7 @@ it.each([true, false])("gives prerendered pages site meta and Schema.org with im
     expect(install).toContain("\"@type\":\"BreadcrumbList\"")
 
     const home = await page("index")
+    expect(home).not.toMatch(/\/_docs\/comark-/)
     expect(home).toContain("Read <a")
     expect(home).not.toMatch(/class="[^"]*vh-docs-rail/)
     expect(home).toMatch(/class="vh-docs-header sticky top-0 z-50"/)
