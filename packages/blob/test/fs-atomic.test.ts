@@ -106,20 +106,19 @@ it("retries a read spanning publication and deletes only the observed generation
   expect(await driver.get("file.txt")).toBeNull()
 })
 
-it("reads legacy metadata until the new payload generation is published", async () => {
+it("ignores legacy metadata and reads metadata for a new payload generation", async () => {
   const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
   roots.push(root)
   await mkdir(join(root, ".vitehub", "blob-meta"), { recursive: true })
   await writeFile(join(root, "file.txt"), "legacy")
   await writeFile(join(root, ".vitehub", "blob-meta", `${Buffer.from("file.txt").toString("base64url")}.json`), JSON.stringify({ contentType: "text/plain" }))
   const driver = createDriver({ driver: "fs", base: root })
-  expect((await driver.get("file.txt"))?.type).toBe("text/plain")
+  expect((await driver.get("file.txt"))?.type).toBe("")
   await driver.put("file.txt", "new", { contentType: "text/html" })
   expect((await driver.get("file.txt"))?.type).toBe("text/html")
   await driver.delete("file.txt")
   expect(await sidecarFiles(root)).toEqual([])
 })
-
 
 it("preserves a replacement prepared before concurrent deletion", async () => {
   const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))

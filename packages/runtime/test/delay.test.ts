@@ -20,13 +20,12 @@ describe("parseDelay()", () => {
     expect(parseDelay(date, { now: 1_000 })).toBe(1_000)
   })
 
-  it("rejects a bare number with the fix in its old unit", () => {
-    expect(() => parseDelay(60 as never, { option: "delay", legacyUnit: "s" })).toThrow(expect.objectContaining({
+  it("rejects a bare number with its equivalent duration string", () => {
+    expect(() => parseDelay(60 as never, { option: "delay" })).toThrow(expect.objectContaining({
       code: "RUNTIME_DURATION_INVALID",
-      fix: expect.stringContaining("60 seconds is \"1m\""),
+      fix: expect.stringContaining("60 milliseconds is \"60ms\""),
       why: expect.stringContaining("`delay`"),
     }))
-    expect(() => parseDelay(60 as never, { option: "delay" })).toThrow(expect.objectContaining({ fix: expect.stringContaining("60 milliseconds is \"60ms\"") }))
   })
 
   it("rejects an invalid Date and a time that a Date cannot hold with RUNTIME_DELAY_INVALID", () => {

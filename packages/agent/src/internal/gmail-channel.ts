@@ -115,8 +115,6 @@ function finishedRecord(record: GmailMailboxRecord): GmailMailboxRecord {
 
 function mailboxKeys(keyPrefix: string) {
   return {
-    legacyCursor: `${keyPrefix}history-id`,
-    legacyProgress: `${keyPrefix}sync-progress`,
     lock: `${keyPrefix}sync`,
     mailbox: `${keyPrefix}mailbox`,
     pending: `${keyPrefix}sync-pending`,
@@ -137,15 +135,10 @@ async function readMailboxRecord(
   keys: GmailMailboxKeys,
   mailbox: string | undefined,
   stored?: { record: GmailMailboxRecord | null },
-): Promise<{ legacy: boolean, record: GmailMailboxRecord }> {
+): Promise<GmailMailboxRecord> {
   const record = stored ? stored.record : await state.get<GmailMailboxRecord>(keys.mailbox)
-  if (record) return { legacy: false, record: mailbox && record.mailbox && record.mailbox !== mailbox ? {} : record }
-  const historyId = await state.get<string>(keys.legacyCursor)
-  if (!historyId) return { legacy: false, record: {} }
-  const legacyProgress = await state.get<GmailSyncProgress & { startHistoryId?: string }>(keys.legacyProgress)
-  if (legacyProgress?.startHistoryId !== historyId) return { legacy: true, record: { historyId } }
-  const { startHistoryId: _startHistoryId, ...progress } = legacyProgress
-  return { legacy: true, record: { historyId, progress } }
+  if (!record) return {}
+  return mailbox && record.mailbox && record.mailbox !== mailbox ? {} : record
 }
 
 function cursorCacheKey(keyPrefix: string, mailbox: string | undefined): string {
@@ -409,7 +402,7 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
   if (notification !== undefined) {
     let known = sync.cursors?.get(cacheKey)
     if (known === undefined) {
-      known = (await readMailboxRecord(state, keys, sync.mailbox)).record.historyId
+      known = (await readMailboxRecord(state, keys, sync.mailbox)).historyId
       if (known) sync.cursors?.set(cacheKey, known)
     }
     if (known && !isNewerHistoryId(notification, known)) return { finished: true }
@@ -442,18 +435,12 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
       ownershipLost = true
       return agentDiagnostics.AGENT_GMAIL_LOCK_LOST({ lock: "mailbox" })
     }
-    let legacy = false
     let finishing: { record: GmailMailboxRecord, mutations: readonly AgentStateCacheMutation[] } | undefined
     const recordWrite = (next: GmailMailboxRecord, mutations: readonly AgentStateCacheMutation[]) => {
       const record: GmailMailboxRecord = { ...next, ...(sync.mailbox ? { mailbox: sync.mailbox } : {}) }
-      const compatibility: AgentStateCacheMutation[] = [
-        ...(legacy ? [{ key: keys.legacyProgress, type: "delete" as const }] : []),
-        ...(record.historyId ? [{ key: keys.legacyCursor, type: "set" as const, value: record.historyId }] : []),
-      ]
-      return { mutations: [{ key: keys.mailbox, type: "set" as const, value: record }, ...compatibility, ...mutations], record }
+      return { mutations: [{ key: keys.mailbox, type: "set" as const, value: record }, ...mutations], record }
     }
     const written = (record: GmailMailboxRecord) => {
-      legacy = false
       lease.record = record
       if (record.historyId) sync.cursors?.set(cacheKey, record.historyId)
     }
@@ -484,11 +471,8 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
     let recordRead = false
     let pendingMark: unknown = null
     try {
-      const read = await readMailboxRecord(state, keys, sync.mailbox, stored)
-      legacy = read.legacy
-      lease.record = read.record
+      lease.record = await readMailboxRecord(state, keys, sync.mailbox, stored)
       recordRead = true
-      if (legacy) await lease.write(lease.record)
       do {
         outcome = await syncMailboxOnce(sync, lease, first && !clearPending ? notification : undefined)
       } while (outcome === "resumed" && !pastDeadline())
@@ -513,9 +497,7 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
       if (failure !== undefined) {
         await (async () => {
           if (!recordRead) {
-            const read = await readMailboxRecord(state, keys, sync.mailbox, stored)
-            legacy = read.legacy
-            lease.record = read.record
+            lease.record = await readMailboxRecord(state, keys, sync.mailbox, stored)
           }
           const current = lease.record.health
           await lease.write({ ...finishedRecord(lease.record), health: { error: failure, failingSince: current?.failingSince ?? new Date().toISOString(), failures: (current?.failures ?? 0) + 1 } })

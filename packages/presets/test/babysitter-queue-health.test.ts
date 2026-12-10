@@ -16,8 +16,3 @@ it("distinguishes runnable work, scheduled preparation, suppression, and externa
     { ...summary, status: "waiting", wait: { ...wait, kind: "external" } },
   ], 1000)).toEqual({ working: 0, ready: 1, scheduled: 1, stackBlocked: 1, waiting: 3, suppressed: 1, oldestReadyAgeMs: 900, blockers: { checks: 1, dependency: 0, manual: 1, timed: 1, installCapacity: 1, noProgress: 0 } });
 });
-
-it("reads summaries from older releases without inventing an age or suppression reason", () => {
-  const summary: GitHubInboxSummary = { repository: "acme/app", number: 1, generation: 1, handled: 0, status: "ready", reasons: [], dirty: true, attempts: 0, nextAt: 0 };
-  expect(babysitterQueueHealth([summary], 1000)).toMatchObject({ ready: 1, oldestReadyAgeMs: 0, suppressed: 0 });
-});

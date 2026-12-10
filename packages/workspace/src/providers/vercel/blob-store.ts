@@ -180,29 +180,22 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
   #files: ReturnType<typeof createVercelBlobClient> | undefined
 
   #root: string
-  #legacyRoot: string
 
   constructor(options: VercelBlobWorkspaceStoreOptions, workspaceName: string) {
     this.#options = resolveRuntimeVercelBlobWorkspaceStore(options, typeof process !== "undefined" ? process.env : {})
     this.#root = joinBlobPath(ownedBlobPrefix("workspaces", this.#options.prefix, "Workspace"), workspaceName)
-    const legacyPrefix = this.#options.prefix ?? ".vitehub/workspaces"
-    this.#legacyRoot = joinBlobPath(legacyPrefix, workspaceName)
     provideWorkspaceStoreTarget(this, () => ({
       provider: "vercel",
       hasFileDescendants: async path => {
         const normalized = normalizeSafeWorkspacePath(path)
         const targets = await this.#removalTargets(normalized, true)
-        return [...targets.keys()].some(key => key !== this.#fileKey(normalized) && key !== this.#legacyFileKey(normalized))
+        return [...targets.keys()].some(key => key !== this.#fileKey(normalized))
       },
     }))
   }
 
   #fileKey(path: string, options: { allowEmpty?: boolean } = {}) {
     return joinBlobPath(this.#root, "files", normalizeSafeWorkspacePath(path, { allowEmpty: options.allowEmpty }))
-  }
-
-  #legacyFileKey(path: string, options: { allowEmpty?: boolean } = {}) {
-    return joinBlobPath(this.#legacyRoot, "files", normalizeSafeWorkspacePath(path, { allowEmpty: options.allowEmpty }))
   }
 
   async #client() {
@@ -221,30 +214,17 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     return joinBlobPath(this.#root, ".vitehub/file-attributes", `${normalizeSafeWorkspacePath(path)}.json`)
   }
 
-  #legacyFileAttributesKey(path: string) {
-    return joinBlobPath(this.#legacyRoot, ".vitehub/file-attributes", `${normalizeSafeWorkspacePath(path)}.json`)
-  }
-
   #snapshotKey(id: string) {
     return joinBlobPath(this.#root, ".vitehub/snapshots", `${id}.json`)
-  }
-
-  #legacyMetaKey(key: string) {
-    return joinBlobPath(this.#legacyRoot, ".vitehub/meta", normalizeSafeWorkspacePath(key.endsWith(".json") ? key : `${key}.json`))
   }
 
   async readFile(path: string): Promise<WorkspaceFile | undefined> {
     const normalized = normalizeSafeWorkspacePath(path)
     const pathname = this.#fileKey(normalized)
-    let attributesPath = this.#fileAttributesKey(normalized)
-    let file = await (await this.#client()).download(pathname)
-    if (!file && this.#legacyRoot !== this.#root) {
-      attributesPath = this.#legacyFileAttributesKey(normalized)
-      file = await (await this.#client()).download(this.#legacyFileKey(normalized))
-    }
+    const file = await (await this.#client()).download(pathname)
     if (!file) return undefined
     const bytes = await file.arrayBuffer()
-    const attributes = await this.#readJson(attributesPath) as { mediaType?: unknown, metadata?: unknown } | undefined
+    const attributes = await this.#readJson(this.#fileAttributesKey(normalized)) as { mediaType?: unknown, metadata?: unknown } | undefined
     return {
       content: new Uint8Array(bytes),
       ...(typeof attributes?.mediaType === "string" ? { mediaType: attributes.mediaType } : {}),
@@ -294,22 +274,16 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true })
     const filePrefix = this.#fileKey(normalizedPrefix, { allowEmpty: true })
-    const currentBase = `${this.#fileKey("", { allowEmpty: true })}/`
-    const legacyBase = `${this.#legacyFileKey("", { allowEmpty: true })}/`
-    const files = await this.#listBlobs(normalizedPrefix ? `${filePrefix}/` : currentBase)
-    const legacyFiles = this.#legacyRoot === this.#root ? [] : await this.#listBlobs(normalizedPrefix ? `${this.#legacyFileKey(normalizedPrefix, { allowEmpty: true })}/` : legacyBase)
+    const base = `${this.#fileKey("", { allowEmpty: true })}/`
+    const files = await this.#listBlobs(normalizedPrefix ? `${filePrefix}/` : base)
     const attributeKeys = new Set<string>()
-    if (files.length || legacyFiles.length) {
+    if (files.length) {
       for (const blob of await this.#listBlobs(`${joinBlobPath(this.#root, ".vitehub/file-attributes", normalizedPrefix)}/`)) attributeKeys.add(blob.key)
-      if (this.#legacyRoot !== this.#root) {
-        for (const blob of await this.#listBlobs(`${joinBlobPath(this.#legacyRoot, ".vitehub/file-attributes", normalizedPrefix)}/`)) attributeKeys.add(blob.key)
-      }
     }
     const entries = new Map<string, WorkspaceEntry>()
     const entryAttributes = new Map<string, string>()
 
-    for (const blob of [...legacyFiles, ...files]) {
-      const base = blob.key.startsWith(currentBase) ? currentBase : legacyBase
+    for (const blob of files) {
       const path = normalizeWorkspacePath(blob.key.slice(base.length))
       if (!path) continue
       if (isExcludedWorkspacePath(path, options.exclude)) continue
@@ -322,8 +296,7 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
         continue
       }
 
-      const attributesPath = base === currentBase ? this.#fileAttributesKey(path) : this.#legacyFileAttributesKey(path)
-      entryAttributes.set(path, attributesPath)
+      entryAttributes.set(path, this.#fileAttributesKey(path))
       entries.set(path, {
         mtime: blob.lastModified,
         path,
@@ -448,36 +421,22 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
   async #removalTargets(normalized: string, recursive: boolean): Promise<Map<string, string>> {
     const client = await this.#client()
     const targets = new Map<string, string>()
-    const fileKeys = [this.#fileKey(normalized)]
-    if (this.#legacyRoot !== this.#root) fileKeys.push(this.#legacyFileKey(normalized))
-    for (const key of fileKeys) {
-      const attributesKey = key === this.#fileKey(normalized) ? this.#fileAttributesKey(normalized) : this.#legacyFileAttributesKey(normalized)
-      if (await client.head(key) || await client.head(attributesKey)) targets.set(key, attributesKey)
-    }
+    const fileKey = this.#fileKey(normalized)
+    const attributesKey = this.#fileAttributesKey(normalized)
+    if (await client.head(fileKey) || await client.head(attributesKey)) targets.set(fileKey, attributesKey)
     if (recursive) {
-      const prefixes = [`${this.#fileKey(normalized)}/`]
-      if (this.#legacyRoot !== this.#root) prefixes.push(`${this.#legacyFileKey(normalized)}/`)
-      for (const prefix of prefixes) {
-        for (const blob of await this.#listBlobs(prefix)) {
-          if (!targets.has(blob.key)) {
-            const path = normalizeWorkspacePath(blob.key.slice(prefix.length))
-            const attributesKey = prefix.startsWith(this.#fileKey("", { allowEmpty: true }))
-              ? this.#fileAttributesKey(joinBlobPath(normalized, path))
-              : this.#legacyFileAttributesKey(joinBlobPath(normalized, path))
-            targets.set(blob.key, attributesKey)
-          }
+      const prefix = `${fileKey}/`
+      for (const blob of await this.#listBlobs(prefix)) {
+        if (!targets.has(blob.key)) {
+          const path = normalizeWorkspacePath(blob.key.slice(prefix.length))
+          targets.set(blob.key, this.#fileAttributesKey(joinBlobPath(normalized, path)))
         }
       }
-    }
-
-    if (recursive) {
-      for (const root of new Set([this.#root, this.#legacyRoot])) {
-        const prefix = `${joinBlobPath(root, ".vitehub/file-attributes", normalized)}/`
-        for (const blob of await this.#listBlobs(prefix)) {
-          if (!blob.key.endsWith(".json")) continue
-          const relative = blob.key.slice(prefix.length, -".json".length)
-          targets.set(joinBlobPath(root, "files", normalized, relative), blob.key)
-        }
+      const attributesPrefix = `${joinBlobPath(this.#root, ".vitehub/file-attributes", normalized)}/`
+      for (const blob of await this.#listBlobs(attributesPrefix)) {
+        if (!blob.key.endsWith(".json")) continue
+        const relative = blob.key.slice(attributesPrefix.length, -".json".length)
+        targets.set(joinBlobPath(this.#root, "files", normalized, relative), blob.key)
       }
     }
 
@@ -500,16 +459,15 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
   }
 
   async getMeta(key: string): Promise<unknown> {
-    const file = await this.#readJson(this.#metaKey(key), this.#legacyMetaKey(key))
-    return file
+    return await this.#readJson(this.#metaKey(key))
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
     if (value === undefined) {
       const client = await this.#client()
-      await Promise.all([this.#metaKey(key), this.#legacyMetaKey(key)].map(pathname => client.delete(pathname).catch((error: unknown) => {
+      await client.delete(this.#metaKey(key)).catch((error: unknown) => {
         if (!client.isMissing(error)) throw error
-      })))
+      })
       return
     }
     await (await this.#client()).upload(this.#metaKey(key), JSON.stringify(value), {
@@ -539,9 +497,8 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     return blobs
   }
 
-  async #readJson(pathname: string, fallback?: string): Promise<unknown> {
-    let file = await (await this.#client()).download(pathname)
-    if (!file && fallback) file = await (await this.#client()).download(fallback)
+  async #readJson(pathname: string): Promise<unknown> {
+    const file = await (await this.#client()).download(pathname)
     return file ? JSON.parse(await file.text()) : undefined
   }
 }

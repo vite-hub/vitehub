@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { hubWebContainer, matchesWebContainerRoute, webContainerHeaders, webContainerRouteRules, webContainerVitePlugin } from "../src/vite.ts"
+import { matchesWebContainerRoute, webContainerHeaders, webContainerRouteRules, webContainerVitePlugin } from "../src/vite.ts"
 import type { UserConfig } from "vite"
 
 describe("matchesWebContainerRoute", () => {
@@ -30,15 +30,6 @@ describe("webContainerRouteRules", () => {
       "/tutorial": { headers: webContainerHeaders },
     })
     expect(webContainerRouteRules(["/**"])).toEqual({ "/": { headers: webContainerHeaders }, "/**": { headers: webContainerHeaders } })
-  })
-})
-
-describe("hubWebContainer", () => {
-  it("points to vitehub({ webContainer })", () => {
-    expect(() => hubWebContainer({ routes: ["/playground/**"] })).toThrow(expect.objectContaining({
-      code: "WEB_CONTAINER_PLUGIN_MOVED",
-      fix: expect.stringContaining("vitehub({ webContainer: { routes: [\"/playground/**\"] } })"),
-    }))
   })
 })
 

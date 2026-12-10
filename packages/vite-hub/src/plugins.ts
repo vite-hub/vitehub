@@ -3,7 +3,6 @@ import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cac
 import { existsSync, readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { invariant } from "@vite-hub/internal/invariant"
-import { isPlainObject } from "@vite-hub/internal/object"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -36,7 +35,7 @@ import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPack
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
-import { assertViteHubOptions } from "./option-checks.ts"
+import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
@@ -768,20 +767,6 @@ export function resolveSandboxTaskDriver(sandboxTask: ViteHubSandboxOptions["tas
   return plan.services.sandbox.supported ? plan.services.sandbox.driver : undefined
 }
 
-function queueConfigObject(queue: ViteHubOptions["queue"]): Exclude<QueueOptions, false> | undefined {
-  if (queue === true || queue === false || queue === undefined) return undefined
-  return isPlainObject(queue) ? queue : undefined
-}
-
-function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): void {
-  if ((driver === "local" || driver === "postgres") && host !== "node") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
-  }
-  if ((driver === "netlify" && host !== "netlify") || ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver)) {
-    throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
-  }
-}
-
 type DeploymentIdentitySource = "WRANGLER_CI_OVERRIDE_NAME" | "package.json" | "root" | "vitehub.name"
 
 interface DeploymentIdentity {
@@ -1087,14 +1072,6 @@ function assertNodeScheduleWake(schedule: ViteHubOptions["schedule"]): void {
   if (!schedule || schedule === true) return
   if (schedule.providerOutput !== "nitro" && schedule.providerOutput !== "standalone") return
   throw viteHubErrorDiagnostics.VITE_HUB_R0137({ message: `[vitehub] schedule.providerOutput "${schedule.providerOutput}" writes host cron output, but the "node" host has no cron, so this build would never run its Schedules. Remove providerOutput to run them in the server process, or set providerOutput: false to wake them yourself.` })
-}
-
-function assertNoProviderKey(options: ViteHubOptions): void {
-  for (const [key, feature] of [["queue", options.queue], ["rateLimit", options.rateLimit], ["sandbox.tasks", options.sandbox?.tasks]] as const) {
-    if (!feature || typeof feature !== "object" || Reflect.get(feature, "driver") !== undefined || !Object.hasOwn(feature, "provider")) continue
-    const provider: unknown = Reflect.get(feature, "provider")
-    throw viteHubErrorDiagnostics.VITE_HUB_RENAMED_PROVIDER_KEY({ key, value: JSON.stringify(provider) ?? String(provider) })
-  }
 }
 
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver?: "cloudflare-binding" | "durable-object" | "kv" | "memory", memoryFallback?: true } {
@@ -1580,7 +1557,6 @@ function doctorPlugin(): Plugin {
 
 function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   if (!options || typeof options !== "object") throw viteHubErrorDiagnostics.VITE_HUB_R0085({ message: "vitehub() requires an options object." })
-  assertNoProviderKey(options)
   const host = resolveBuildHost(options.host)
   options = withConnectionsDatabase(withDataDir({ ...options, host, console: options.console === false ? false : resolveConsoleOptions(options.console) }))
   const configuredConsole = resolveConsoleOptions(options.console)

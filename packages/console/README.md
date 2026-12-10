@@ -15,8 +15,6 @@ To run the Console from the published Docker image, follow [Self-host the Consol
 
 Each link has its own variable, so two teams can link the same app, and unlinking one leaves the other.
 
-The migration `0002_sign_project_calls` removes the links that an older Console made with bearer tokens, because they cannot sign. Link those apps again and set the new line.
-
 The project never sees the cookies, `Origin`, or `Authorization` header of the Console page, and the page never sees the private key or the project's cookies. The forward sends only the one Console route of a project, `POST /_vitehub/rpc`. It stops at a redirect, and names Cloudflare Access when Access sent the call to its sign-in page. It refuses a body that is larger than a 9 MiB file as base64, plus 64 KiB.
 
 The forward sends at most 600 calls a minute from one person to one project. Calls from the Console page, an API key, and the ViteHub MCP count together. The next call gets `429` with `CONSOLE_FORWARD_RATE_LIMITED` and a `Retry-After` header, and does not reach the project. The count is in Better Auth's `rate_limit` table, so every server process sees the same count.
@@ -109,11 +107,11 @@ The account tools act on the team that the person opened last in the Console, el
 
 - `link_app` and `unlink_app` need the `owner` or `admin` role. `link_app` returns the variable line that the app must set, such as `VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>`. With `kind: "site"` it registers a site for Hosted Comments, as `POST /api/projects` does, and returns the `<script>` tag of the embed instead.
 - `unlink_app` permanently deletes the app's hosted threads and replies. Pass `deleteHostedComments: true` after the user confirms.
-- `check_app` calls `project.get`, and `list_operations` returns the sections and operations of the app. An app with an older vite-hub refuses the MCP fields of the caller as a malformed header (`CONSOLE_SIGNATURE_INVALID`). `check_app` then calls `project.get` as the Console page does, so the app shows as linked, and the other tools answer `CONSOLE_APP_VITEHUB_OUTDATED` with the version of the app. They do not send the call without the MCP fields, because the app would then run it without its MCP rules.
+- `check_app` calls `project.get`, and `list_operations` returns the sections and operations of the app.
 - The account tools call the app's Operations endpoint through the forward, signed with the key of the link for the person, with `surface: "mcp"` in the signed `x-vitehub-caller`. The Agent's access token never reaches the app. The app applies its MCP rules: it refuses operations with `mcp: false` (such as `documents.action`), runs the others with the `mcp` surface (so `content.save` needs `ifDigest`), and lists only those in `project.get`.
 - `read_operation` runs reads and dry runs, including `content.publish` with `dryRun: true`. The Console signs `readOnly: true`, and the app refuses any call that changes data.
-- `run_operation` runs only `comments.reply`, `comments.resolve`, and `content.save`. It has `destructiveHint: false`, so a client that asks only before destructive tools runs it without asking. An older app that supports signed MCP calls may still require confirmation for `content.save`.
-- `run_destructive_operation` runs changes that require confirmation, including writes such as `kv.set` and `blob.put` and draft saves on older apps that require it. Clients can use `destructiveHint: true` to decide when to prompt. Ask the user before passing `confirm: true`. The Console then signs `confirmed: true`. That input is a caller assertion, not proof of consent. The app refuses changes that require confirmation on the signed MCP surface without signed confirmation.
+- `run_operation` runs only `comments.reply`, `comments.resolve`, and `content.save`. It has `destructiveHint: false`, so a client that asks only before destructive tools runs it without asking.
+- `run_destructive_operation` runs changes that require confirmation, including writes such as `kv.set` and `blob.put`. Clients can use `destructiveHint: true` to decide when to prompt. Ask the user before passing `confirm: true`. The Console then signs `confirmed: true`. That input is a caller assertion, not proof of consent. The app refuses changes that require confirmation on the signed MCP surface without signed confirmation.
 
 ## MCP client
 
@@ -131,7 +129,7 @@ The Console serves the Console tool of the page tools pill (`page-tool.js`) and 
 The contract with an app's page tools loader:
 
 - The app decides who sees the pill. Its session route `<base>/_vitehub/page/tools` reads the app's Site access cookie and gives the Console tool only to a token with the `console` role. Apps on the same origin use separate cookies for each base path. The Console never reads a cookie for these files: browsers block third-party cookies.
-- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar. In an app whose loader is older and has no such menu, it draws its button in the bar.
+- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar.
 - The menu of the pill, with the person who is signed in, is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
 - An app with a Content Security Policy adds the Console origin to `script-src`, for example `script-src 'self' https://console.vitehub.dev`. A policy with `'strict-dynamic'` ignores origins, so the app must then serve the same files itself.
 
@@ -246,19 +244,6 @@ docker build -f packages/console/Dockerfile -t vitehub-console .
 Inside the container, `localhost` refers to the container, not the host. To link an app on the host, use an HTTPS URL the container can reach, such as `https://app.example.com`, with a certificate the container trusts. If the app uses a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. This setting does not allow plain HTTP to the host.
 
 To check an image, run `node scripts/host-smoke.mjs docker <image>` from this folder. It starts the image with only runtime variables and runs the host smoke checks, the env value checks, and a signed link from the Console to itself.
-
-#### Upgrade an existing Compose volume
-
-Older Compose images ran as root. Before starting the new image, stop the old Console, back up its volume, and give the `node` user ownership. Use the same Compose project and the same secrets to keep your data and project links. Run these commands from `packages/console` after pulling the new image with `docker compose pull console` (or building it with `docker compose build console`):
-
-```sh
-docker compose stop console &&
-  (umask 077; set -C; docker compose run --rm --no-deps --pull never -T --user 0:0 \
-    --entrypoint tar console -C /data -cf - . > "$HOME/console-data-backup.tar") &&
-  docker compose run --rm --no-deps --pull never --user 0:0 \
-    --entrypoint chown console -R node:node /data &&
-  docker compose up -d --no-build --pull never
-```
 
 ### VPS without Docker
 

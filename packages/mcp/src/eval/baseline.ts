@@ -54,7 +54,7 @@ export interface McpEvalSize {
   chars: number
   instructionsChars: number
   tools: Record<string, number>
-  /** is-mcp-ok's Claude token estimate for the raw `tools/list` and instructions. Older `size.json` files omit this. */
+  /** is-mcp-ok's Claude token estimate for the raw `tools/list` and instructions. */
   budget?: McpBudget
 }
 

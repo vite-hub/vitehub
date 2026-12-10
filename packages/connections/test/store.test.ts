@@ -87,13 +87,10 @@ describe("approval execution leases", () => {
     }
   }, 30_000)
 
-  it("adds leases to an existing approvals table and only renews active executions", async () => {
+  it("only renews active executions", async () => {
     const client = createClient({ url: ":memory:" })
     try {
       const db = drizzle({ client: client })
-      await db.run(
-        sql`CREATE TABLE vitehub_connection_approvals (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT)`,
-      )
       const store = createDatabaseConnectionStore({
         db,
         encryptionKeys: [new Uint8Array(32).fill(9)],

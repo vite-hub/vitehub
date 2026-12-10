@@ -59,7 +59,7 @@ import type { DocsManifest, DocsPage } from "./types.ts"
 
 export type { DocsThemeScope } from "./theme.ts"
 export type { DocsCommentsOptions } from "./comments-nuxt.ts"
-export type { DocsRunnableExample, DocsRunnableLesson, DocsRunnableOptions } from "./runnable/nuxt.ts"
+export type { DocsRunnableOptions } from "./runnable/nuxt.ts"
 
 export interface DocsSiteOptions {
   /** Name in titles, the rail, and llms.txt. */
@@ -200,8 +200,7 @@ export interface DocsModuleOptions {
   examples?: string
   /**
    * Lessons and playground examples that run in the reader's browser, in a WebContainer. Each one runs an app from the
-   * fixtures folder. The build writes `#build/runnable-tutorials.mjs`, `#build/playground-templates.mjs`,
-   * `#build/learn-facts.mjs`, and a `node_modules` snapshot of each app at `/_tutorials/snapshots/` under the app base.
+   * fixtures folder. The build writes `#build/learn-facts.mjs` and a `node_modules` snapshot of each app at `/_tutorials/snapshots/` under the app base.
    * Each lesson names its page by URL, so the page can come from `dir` or from `sources`.
    */
   runnable?: DocsRunnableOptions

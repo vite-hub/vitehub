@@ -76,12 +76,6 @@ Create a composable that connects a TipTap editor to the room.
 
 ::tabs
 :::tabs-item{label="Nuxt"}
-This example needs ViteHub 0.7.0 or newer to run under `pnpm dev`. If Installation gave you an older version, upgrade it:
-
-```bash pm [commands/upgrade-nuxt]
-pnpm add vite-hub@^0.7.0
-```
-
 ```ts [app/composables/useDocumentEditor.ts]
 import { useEditor } from '@tiptap/vue-3'
 import { useRealtimeTiptap } from 'vite-hub/realtime/vue'

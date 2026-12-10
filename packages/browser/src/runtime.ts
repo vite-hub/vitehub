@@ -67,7 +67,6 @@ function isViewportSize(value: unknown): boolean {
  */
 export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
   if (!isRecord(definition)) throw invalidDefinition("`defineBrowser()` expects one object with `run`.")
-  if (Object.hasOwn(definition, "handler")) throw invalidDefinition("`handler` is now `run`. Rename it.")
   const unknownKey = Object.keys(definition).find(key => !browserDefinitionKeys.has(key))
   if (unknownKey) throw invalidDefinition(`\`defineBrowser()\` does not support the "${unknownKey}" option.`)
   if (!Object.hasOwn(definition, "run") || typeof definition.run !== "function") {

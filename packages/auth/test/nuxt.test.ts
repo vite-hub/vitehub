@@ -110,12 +110,6 @@ describe("Auth Nuxt integration", () => {
     expect(nuxt.options.runtimeConfig).toEqual({ public: { vitehubAuth: false } })
   })
 
-  it("fails for the removed redirects option with its move fix", () => {
-    const nuxt = { options: { rootDir: "/tmp/vitehub-auth-nuxt", vite: { root: "/tmp/vitehub-auth-nuxt" }, runtimeConfig: {} } }
-
-    expect(() => hubAuthNuxt({ env: false, auth: { redirects: { login: "/sign-in" } } } as never, nuxt)).toThrow(expect.objectContaining({ code: "AUTH_REDIRECTS_MOVED" }))
-  })
-
   function guardAccessPages(pages: Record<string, unknown>, routeRules: Record<string, Record<string, unknown>> = {}) {
     const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-pages-"))
     try {

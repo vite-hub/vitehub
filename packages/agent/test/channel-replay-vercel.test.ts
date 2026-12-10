@@ -213,7 +213,7 @@ it("releases the replay claim when reading discovery-default dispatch intent fai
   expect(await replayChannel(test.agent, "mailbox", { runtime: test.runtime })).toMatchObject({ processed: 1 })
   await vi.advanceTimersByTimeAsync(30_001)
   const read = test.invocations.getByRunId.bind(test.invocations)
-  vi.spyOn(test.invocations, "getByRunId").mockImplementationOnce(read).mockImplementationOnce(read).mockRejectedValueOnce(new Error("Dispatch read unavailable"))
+  vi.spyOn(test.invocations, "getByRunId").mockImplementationOnce(read).mockRejectedValueOnce(new Error("Dispatch read unavailable"))
   const release = vi.spyOn(test.store, "release")
   const { agentIdentity: _identity, ...runtime } = test.runtime
   expect(await replayChannel(test.agent, "mailbox", { runtime })).toMatchObject({ failed: 1, processed: 0 })

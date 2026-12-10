@@ -150,21 +150,6 @@ Every Google request, including reads and denied calls, is recorded as activity 
 | `connection` | `string` | `"google"` | Google Connection in `server/connections/`. |
 | `operations` | `Array<"search" \| "read" \| "draft">` | `["search", "read"]` | Tools to expose. `"draft"` adds `gmail_draft`. |
 
-## Migrate from `mode`
-
-> [!WARNING]
-> Breaking change: `gmail()` no longer uses the `gog` CLI, a Workspace, or a bundled Gmail Skill.
-
-| Before | After |
-| --- | --- |
-| `gmail()` | `gmail()` |
-| `gmail({ mode: 'draft' })` | `gmail({ operations: ['search', 'read', 'draft'] })` and a Connection write rule for `gmail.users.drafts.create` |
-| `gog` OAuth client, keyring, and `GOG_KEYRING_PASSWORD` | A Google OAuth client in Server Env and a Connection in `server/connections/` |
-| `gmail_auth` tool | Connect the account with `vitehub connections connect` |
-| `workspace: { mode: 'write' }` for Gmail | Not required |
-
-Remove the `gog` installation and its state directories afterwards.
-
 ## Related pages
 
 - [Connections](/docs/connections)

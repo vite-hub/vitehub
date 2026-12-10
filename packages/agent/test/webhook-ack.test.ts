@@ -110,21 +110,6 @@ async function setup(options: { ackTimeoutMs?: number | false, signature?: "gith
   }
 }
 
-function legacyEntry(n: number, receivedAt: number, attempts: number) {
-  return {
-    attempts,
-    id: `delivery-index-only-${n}`,
-    receivedAt: new Date(receivedAt).toISOString(),
-    request: {
-      body: `{"n":${n}}`,
-      headers: { "content-type": "application/json", "x-github-delivery": `delivery-index-only-${n}`, "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(`{"n":${n}}`).digest("hex")}` },
-      method: "POST",
-      url: "https://example.com/hook",
-    },
-    webhookId: "",
-  }
-}
-
 function logEvents(spy: { mock: { calls: unknown[][] } }): string[] {
   return spy.mock.calls.flatMap(([line]) => {
     if (typeof line !== "string" || !line.startsWith("{")) return []
@@ -216,81 +201,6 @@ describe("webhook acknowledgement after store", () => {
     await stop()
   })
 
-  it("preserves attempts when replay recovers an index-only entry of the legacy list", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { create, inbox, invokes, routeOptions, state, setStatus } = await setup({ ackTimeoutMs: 1_000 })
-    setStatus(503)
-    await state.connect()
-    await state.appendToList(`${scope}inbox`, legacyEntry(10, Date.now() - 2 * 86_400_000, 1))
-    await state.appendToList(`${scope}inbox`, legacyEntry(9, Date.now() - 1_000, 2))
-    const stop = create().resume({ ...routeOptions, recoverInterruptedBefore: Date.now() })
-    await vi.waitFor(() => expect(invokes).toEqual([9]), { timeout: 4_000 })
-    await vi.waitFor(async () => expect(await inbox()).toMatchObject([{ attempts: 3 }]))
-    await stop()
-    expect(invokes).toEqual([9])
-  })
-
-  it("keeps a legacy request newer than the recovery boundary replayable by a later restart", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { create, invokes, routeOptions, state } = await setup({ ackTimeoutMs: 1_000 })
-    await state.connect()
-    const body = `{"n":11}`
-    const receivedAt = Date.now()
-    await state.appendToList(`${scope}inbox`, {
-      attempts: 1, id: "delivery-legacy-late", receivedAt: new Date(receivedAt).toISOString(), webhookId: "",
-      request: { body, method: "POST", url: "https://example.com/hook",
-        headers: { "content-type": "application/json", "x-github-delivery": "delivery-legacy-late", "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } },
-    })
-    const first = create().resume({ ...routeOptions, recoverInterruptedBefore: receivedAt - 1_000 })
-    await new Promise(resolve => setTimeout(resolve, 500))
-    await first()
-    expect(invokes).toEqual([])
-    const second = create().resume({ ...routeOptions, recoverInterruptedBefore: receivedAt + 1_000 })
-    await vi.waitFor(() => expect(invokes).toEqual([11]), { timeout: 4_000 })
-    await second()
-  })
-
-  it("restores a legacy request whose migration stopped after its hourly entry and before its row", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { create, invokes, routeOptions, state } = await setup({ ackTimeoutMs: 1_000 })
-    await state.connect()
-    const body = `{"n":13}`
-    const receivedAt = Date.now() - 1_000
-    await state.appendToList(`${scope}inbox`, {
-      attempts: 1, id: "delivery-legacy-half", receivedAt: new Date(receivedAt).toISOString(), webhookId: "",
-      request: { body, method: "POST", url: "https://example.com/hook",
-        headers: { "content-type": "application/json", "x-github-delivery": "delivery-legacy-half", "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } },
-    })
-    await state.appendToList(`${scope}inbox-index:${Math.floor(Date.now() / 3_600_000)}`, { attempts: 1, id: "delivery-legacy-half" }, { ttlMs: 86_400_000 })
-    const stop = create().resume({ ...routeOptions, recoverInterruptedBefore: Date.now() })
-    await vi.waitFor(() => expect(invokes).toEqual([13]), { timeout: 4_000 })
-    await stop()
-  })
-
-  it("reads the legacy list a page at a time, and only once", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { create, invokes, routeOptions, state } = await setup({ ackTimeoutMs: 1_000 })
-    await state.connect()
-    for (let n = 100; n < 350; n++) await state.appendToList(`${scope}inbox`, legacyEntry(n, Date.now() - 2 * 86_400_000, 1))
-    await state.appendToList(`${scope}inbox`, legacyEntry(99, Date.now() - 1_000, 1))
-    const getList = vi.spyOn(state, "getList")
-    const first = create().resume({ ...routeOptions, recoverInterruptedBefore: Date.now() })
-    await vi.waitFor(() => expect(invokes).toEqual([99]), { timeout: 5_000 })
-    await first()
-    expect(getList.mock.calls.some(([key]) => key === `${scope}inbox`)).toBe(false)
-
-    const getListPage = vi.spyOn(state, "getListPage")
-    const second = create().resume({ ...routeOptions, recoverInterruptedBefore: Date.now() })
-    await vi.waitFor(() => expect(getListPage).toHaveBeenCalled(), { timeout: 5_000 })
-    await second()
-    await expect(getListPage.mock.results[0]!.value).resolves.toEqual([])
-    expect(invokes).toEqual([99])
-  })
-
   it("replays a request that a process whose clock ran 2 s ahead indexed in the next hour", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     vi.spyOn(console, "info").mockImplementation(() => {})
@@ -364,7 +274,7 @@ describe("webhook acknowledgement after store", () => {
     vi.spyOn(console, "info").mockImplementation(() => {})
     const { create, inbox, invokes, routeOptions, state } = await setup({ ackTimeoutMs: 1_000 })
     await state.connect()
-    await state.appendToList(`${scope}inbox`, { id: "delivery-5" })
+    await state.appendToList(`${scope}inbox-index:${Math.floor(Date.now() / 3_600_000)}`, { attempts: 3, id: "delivery-5" }, { ttlMs: 86_400_000 })
     await state.set(`${scope}inbox:delivery-5`, {
       attempts: 3,
       id: "delivery-5",

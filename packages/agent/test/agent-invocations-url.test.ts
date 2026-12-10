@@ -93,13 +93,13 @@ describe("vitehub agent invocations --url is the app URL", () => {
     expect(result.stderr).toContain("did not answer as a ViteHub app")
   })
 
-  it("fails for the removed --server and names --url", async () => {
+  it("rejects the removed --server flag", async () => {
     const app = localApp()
     const result = await run(["cancel", "ainv_1", "--server", "http://localhost:5173"], app.fetch)
 
     expect(result.exitCode).toBe(1)
     expect(app.calls).toEqual([])
-    expect(result.stderr).toContain("--server is now --url")
+    expect(result.stderr).toContain("Unknown option: --server")
   })
 
   it.each([false, true])("cancels through the dev endpoint (discovered: %s)", async discovered => {
