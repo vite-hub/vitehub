@@ -8,6 +8,8 @@
 
 `@vite-hub/workspace` gives agents and server code a file-system context they can read, diff, and, when opened in write mode, update.
 
+Every time that a Workspace returns is a `Date`: `createdAt` of a revision, a snapshot, a checkpoint and a `lastChanged()` entry. Over JSON they are ISO strings.
+
 ## One way in
 
 `useWorkspace(name)` is the only public entry. Each async method returns `[error, data]`, including the methods of the revision that `history.open(id)` returns. Check `error` first.

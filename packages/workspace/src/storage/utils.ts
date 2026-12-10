@@ -37,7 +37,7 @@ export async function createSnapshotFromEntries(entries: WorkspaceEntry[], name?
   }
 
   return {
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(),
     entries: snapshotEntries,
     id: await sha256({ entries: snapshotEntries, name, createdAt: Date.now() }),
     name,

@@ -1,0 +1,41 @@
+---
+title: Hosts for every primitive
+navigation.title: Hosts
+description: Find the hosts page of each primitive, and read which drivers each one supports before you pick a host.
+navigation.order: 8
+navigation.group: Reference
+icon: i-lucide-cloud-cog
+---
+
+Your code does not change from host to host. A driver does the work on each host, and a driver can lack a feature. Each primitive has a `hosts` page, and most of them have a table that a test checks against the drivers. Read the table before you rely on a feature, or read `capabilities` on the handle at run time. See [Capabilities](/docs/runtime/grammar#capabilities).
+
+To see which host runs which driver, read the [support matrix](/docs/frameworks-hosts/support-matrix). To see the flags of every driver from the terminal, run `vitehub inspect capabilities`.
+
+## Server primitives
+
+| Primitive | Page | The table lists |
+| --- | --- | --- |
+| Blob | [Blob hosts](/docs/blob/hosts#what-each-host-can-do) | What each host can do |
+| Browser | [Browser hosts](/docs/browser/hosts#capabilities) | Capabilities of each driver |
+| Channels | [Channels platforms](/docs/channels/hosts#capabilities) | Operations of each adapter |
+| Database | [Database hosts](/docs/database/hosts#capabilities) | Capabilities of each driver |
+| Email | [Email hosts](/docs/email/hosts#what-each-driver-can-do) | What each driver can do |
+| KV | [KV hosts](/docs/kv/hosts#capabilities) | Capabilities of each driver |
+| Queue | [Queue hosts](/docs/queue/hosts#capabilities) | Capabilities of each host |
+| Rate Limit | [Rate Limit hosts](/docs/rate-limit/hosts#compare-the-drivers) | What each driver supports |
+| Realtime | [Realtime hosts](/docs/realtime/hosts#capabilities) | Capabilities of each room driver |
+| Sandbox | [Sandbox hosts](/docs/sandbox/hosts#capabilities) | Capabilities of each driver |
+| Sandbox Task | [Sandbox Task](/docs/sandbox/tasks#reuse-a-sandbox-and-start-warm) | `reuse` and `warmStart` of each driver |
+| Schedule | [Schedule hosts](/docs/schedule/hosts#capabilities) | Capabilities of each host |
+| Shell | [Shell hosts](/docs/shell/hosts#capabilities) | Capabilities of each driver |
+| Source | [Source hosts](/docs/source/hosts#capabilities) | What each loader needs |
+| Workflow | [Workflows hosts](/docs/workflows/hosts#capabilities) | Capabilities of each driver |
+| Workspace | [Workspace hosts](/docs/workspace/hosts#compare-the-stores) | What each Store supports |
+
+## Other products
+
+Auth, CMS, Comments, Daemon, Logs, and Webhooks have a `hosts` page for their host output and setup, and no capability table: [Auth](/docs/auth/hosts), [CMS](/docs/cms/hosts), [Comments](/docs/comments/hosts), [Daemon](/docs/daemon/hosts), [Logs](/docs/logs/hosts), and [Webhooks](/docs/webhooks/hosts).
+
+## Unsupported calls
+
+Methods that reject unsupported operations return `<PRIMITIVE>_OPERATION_UNSUPPORTED` with the reason. Not every `false` flag means a method returns that error. Realtime flags describe facts of the room. On a read-only Workspace mount, Shell can run commands, but commands that try to write can report a nonzero exit code. See [The unsupported error](/docs/runtime/grammar#the-unsupported-error).

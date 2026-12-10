@@ -21,4 +21,5 @@ export const realtimeRenames: readonly RenameRow[] = [
   { kind: "removed-option", module: "realtime/server", call: "refreshRealtimeDocument", name: "durableObjects", fix: "Delete `durableObjects`. `useRealtime(name).room(id)` finds the Durable Object binding of the build." },
   { kind: "tuple-result", module: "realtime", use: "useRealtime", receiver: "room()", methods: ["notify", "people", "refresh", "request"] },
   { kind: "tuple-result", module: "realtime/server", use: "useRealtime", receiver: "room()", methods: ["notify", "people", "refresh", "request"] },
+  { kind: "note", module: "realtime", was: "`savedAt` of the document save status is an ISO string or `null`", now: "`savedAt` is a `Date` or `null`. Over JSON it is still an ISO string." },
 ]

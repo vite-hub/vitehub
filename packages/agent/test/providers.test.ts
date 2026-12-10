@@ -9090,11 +9090,14 @@ describe("server helpers", () => {
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     let draft = true
     let head = "a".repeat(40)
-    let releaseFirst!: () => void
-    const first = new Promise<void>(resolve => { releaseFirst = resolve })
+    const firstStarted = deferred<void>()
+    const first = deferred<void>()
     let calls = 0
     const run = vi.fn(async (_args: { input: AgentRunInput }) => {
-      if (++calls === 1) await first
+      if (++calls === 1) {
+        firstStarted.resolve()
+        await first.promise
+      }
       return "accepted"
     })
     const fetcher = vi.fn(async (input: string | URL | Request) => Response.json(
@@ -9144,14 +9147,16 @@ describe("server helpers", () => {
       method: "POST",
     })
     try {
-      expect((await handler(request(1), "github", { agentName: "review", webhookState: state })).status).toBe(200)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+      const admitted = await handler(request(1), "github", { agentName: "review", webhookState: state })
+      expect(admitted.status).toBe(200)
+      await expect(admitted.json()).resolves.toMatchObject({ accepted: true, queued: true })
+      await firstStarted.promise
       expect((await handler(request(2), "github", { agentName: "review", webhookState: state })).status).toBe(200)
       expect(run).toHaveBeenCalledOnce()
       fetcher.mockClear()
       draft = false
       head = "b".repeat(40)
-      releaseFirst()
+      first.resolve()
       await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2), { timeout: 5_000 })
       await Promise.all(complete.mock.results.map(result => result.value))
       expect(fetcher).toHaveBeenCalledTimes(3)
@@ -9165,7 +9170,7 @@ describe("server helpers", () => {
       await expect(filtered.json()).resolves.toMatchObject({ accepted: false })
       expect(run).toHaveBeenCalledTimes(2)
     } finally {
-      releaseFirst()
+      first.resolve()
       await stop()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })

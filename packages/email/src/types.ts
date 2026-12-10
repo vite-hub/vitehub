@@ -1,4 +1,4 @@
-import type { Duration, Result, ResultError } from "@vite-hub/runtime"
+import type { Duration, Result, ResultError, RetryableError } from "@vite-hub/runtime"
 import type { EmailCapabilities } from "./capabilities.ts"
 
 export type MaybePromise<T> = T | Promise<T>
@@ -215,7 +215,7 @@ export type EmailErrorCode =
  * provider deduplication, reuse the same key and payload within the provider's window (24 hours for Resend). An expired
  * client deadline after delivery starts is not safe to retry automatically, even if the message has a key.
  */
-export type EmailError = ResultError<EmailErrorCode> & { readonly retryable: boolean }
+export type EmailError = RetryableError<ResultError<EmailErrorCode>>
 
 /** What `send()` returns: `[error, data]`. */
 export type EmailResult<TData> =

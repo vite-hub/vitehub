@@ -79,7 +79,7 @@ function revisionEntry(revision: ContentRevision): ContentHistoryEntry {
   const url = revision.metadata?.url
   return {
     id: revision.id,
-    at: revision.createdAt,
+    at: revision.createdAt.toISOString(),
     author: authorOf(revision.metadata),
     message: (revision.message ?? "").split("\n", 1)[0]!.trim(),
     url: typeof url === "string" && url ? url : null,

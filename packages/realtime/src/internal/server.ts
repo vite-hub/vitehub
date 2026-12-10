@@ -1671,7 +1671,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         digest: result.digest,
         error: null,
         issues: readsBack ? result.issues ?? [] : [...result.issues ?? [], codecReadBackIssue],
-        savedAt: new Date().toISOString(),
+        savedAt: new Date(),
         savedBy: user ?? null,
       }
       writeRealtimeStatus(submitted, status, serverOrigin)

@@ -19,7 +19,7 @@ import {
 } from "./build.ts"
 import { createCmsCliContributor } from "./cli.ts"
 
-import type { DatabaseContributionContext, DatabaseContributionFactory } from "@vite-hub/database/vite"
+import type { CollectedDatabaseContributions, DatabaseContributionContext, DatabaseContributionFactory, DBVitePlugin } from "@vite-hub/database/vite"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { WorkspaceContributionContext, WorkspaceContributionFactory } from "@vite-hub/workspace/vite"
@@ -60,7 +60,16 @@ export interface CmsVitePluginOptions {
 
 export interface CmsVitePluginAPI {
   /** The resources that the default store uses, or undefined when `server/content.ts` does not select it. */
-  resolvePlan(input: { projectRoot: string, serverDirs?: readonly string[], databaseRoot?: string, contributedDefinitions?: readonly { name: string }[] }): Promise<CmsStorePlan | undefined>
+  resolvePlan(input: CmsPlanInput): Promise<CmsStorePlan | undefined>
+}
+
+export interface CmsPlanInput {
+  projectRoot: string
+  serverDirs?: readonly string[]
+  databaseRoot?: string
+  databaseServerDirs?: readonly string[]
+  database: DatabaseContributionContext["database"]
+  contributions?: Partial<CollectedDatabaseContributions>
 }
 
 export type CmsVitePlugin = Plugin & {
@@ -107,20 +116,10 @@ function pluginByName(config: ResolvedConfig, name: string): Plugin | undefined 
   return config.plugins.find(plugin => plugin.name === name)
 }
 
-function databaseDiscoveryRoot(plugins: readonly unknown[] | undefined, fallback: string): string {
-  const database = plugins?.find(plugin => Reflect.get(Object(plugin), "name") === databasePluginName)
-  const api = Reflect.get(Object(database), "api")
-  const getProjectRoot = Reflect.get(Object(api), "getProjectRoot")
-  if (typeof getProjectRoot === "function") {
-    const rootDir = Reflect.apply(getProjectRoot, undefined, [])
-    if (typeof rootDir === "string") return rootDir
-  }
-  const getConfig = Reflect.get(Object(api), "getConfig")
-  if (typeof getConfig === "function") {
-    const rootDir = Reflect.get(Object(Reflect.apply(getConfig, database, [])), "rootDir")
-    if (typeof rootDir === "string") return rootDir
-  }
-  return fallback
+function databaseDiscoveryScope(plugins: readonly unknown[] | undefined, viteRoot: string, projectRoot: string, serverDirs: readonly string[] | undefined) {
+  const database = plugins?.find((plugin): plugin is DBVitePlugin => Reflect.get(Object(plugin), "name") === databasePluginName
+    && typeof Reflect.get(Object(Reflect.get(Object(plugin), "api")), "getDiscoveryScope") === "function")
+  return database?.api.getDiscoveryScope(viteRoot) ?? { database: undefined, rootDir: projectRoot, serverDirs: absoluteDirs(projectRoot, serverDirs) }
 }
 
 async function pluginsWithoutCms(plugins: readonly unknown[] | undefined): Promise<object[]> {
@@ -149,18 +148,17 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
   let serverDirs: string[] | undefined
   let resolvedPlugins: readonly unknown[] | undefined
 
-  async function resolvePlan(input: { projectRoot: string, serverDirs?: readonly string[], databaseRoot?: string, contributedDefinitions?: readonly { name: string }[] }): Promise<CmsStorePlan | undefined> {
+  async function resolvePlan(input: CmsPlanInput): Promise<CmsStorePlan | undefined> {
     const root = resolve(input.projectRoot)
     const file = await findContentEntry({ projectRoot: root, serverDirs: input.serverDirs?.slice() })
     if (!file) return
     const usage = await readCmsStoreUsageFile(file, root, parseAst)
     if (!usage) return
-    const { discoverDatabaseDefinitions, resolveDefaultDatabase } = await import("@vite-hub/database/config")
+    const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
     const databaseRoot = resolve(input.databaseRoot ?? root)
-    const names = [
-      ...discoverDatabaseDefinitions(databaseRoot, { serverDirs: absoluteDirs(root, input.serverDirs) }).map(definition => definition.name),
-      ...(input.contributedDefinitions ?? []).map(definition => definition.name),
-    ]
+    const databaseServerDirs = input.databaseRoot === undefined ? input.databaseServerDirs ?? input.serverDirs : input.databaseServerDirs
+    const databases = discoverAppDatabases(databaseRoot, { contributions: input.contributions, database: input.database, serverDirs: absoluteDirs(databaseRoot, databaseServerDirs) })
+    const names = [...databases.keys()]
     return resolveCmsStorePlan(usage, { names, resolveDefault: resolveDefaultDatabase }, root)
   }
 
@@ -198,11 +196,12 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       },
       async workspaces(context: WorkspaceContributionContext) {
         const projectRoot = context.projectRoot
+        const contentServerDirs = context.serverDirs ?? serverDirs
         const otherPlugins = await pluginsWithoutCms(context.plugins)
-        const databaseRoot = databaseDiscoveryRoot(otherPlugins, projectRoot)
+        const scope = databaseDiscoveryScope(otherPlugins, context.root, projectRoot, contentServerDirs)
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-        const contributed = await collectDatabaseContributions(otherPlugins, { root: context.root, rootDir: databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs }, { skipTableFactories: true })
-        const plan = await resolvePlan({ databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs, contributedDefinitions: contributed.definitions })
+        const contributed = await collectDatabaseContributions(otherPlugins, { ...scope, root: context.root, projectRoot }, { skipTableFactories: true })
+        const plan = await resolvePlan({ contributions: contributed, database: scope.database, databaseRoot: scope.rootDir, databaseServerDirs: scope.serverDirs, projectRoot, serverDirs: contentServerDirs })
         const module = resolve(projectRoot, cmsWorkspaceModulePath)
         if (!plan) {
           await rm(module, { force: true })
@@ -213,18 +212,19 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       },
       async databases(context: DatabaseContributionContext) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        const dirs = context.serverDirs ?? serverDirs
+        const contentServerDirs = projectRoot ? serverDirs : context.serverDirs
+        const databaseRoot = context.rootDir ?? root
+        const databaseServerDirs = absoluteDirs(databaseRoot, context.serverDirs)
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-        const contributed = await collectDatabaseContributions(context.plugins ?? resolvedPlugins, { ...context, rootDir: context.rootDir ?? root, projectRoot: context.projectRoot ?? root }, { skipTableFactories: true })
-        const plan = await resolvePlan({ databaseRoot: context.rootDir ?? root, projectRoot: root, serverDirs: dirs, contributedDefinitions: contributed.definitions })
+        const contributed = await collectDatabaseContributions(context.plugins ?? resolvedPlugins, { ...context, rootDir: databaseRoot, projectRoot: context.projectRoot ?? root }, { skipTableFactories: true })
+        const plan = await resolvePlan({ contributions: contributed, database: context.database, databaseRoot, databaseServerDirs, projectRoot: root, serverDirs: contentServerDirs })
         if (!plan) return []
-        const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = await import("@vite-hub/database/config")
-        const target = discoverDatabaseDefinitions(context.rootDir ?? root, {
+        const { discoverAppDatabases } = await import("@vite-hub/database/config")
+        const postgres = discoverAppDatabases(databaseRoot, {
           contributions: contributed,
-          options: context.database,
-          serverDirs: absoluteDirs(root, dirs),
-        }).find(definition => definition.name === plan.database)
-        const postgres = target && readDatabaseDefinitionDialect(target.handler) === "postgresql"
+          database: context.database,
+          serverDirs: databaseServerDirs,
+        }).get(plan.database)?.dialect === "postgresql"
         const historyModule = postgres ? imports.blobDatabasePostgres ?? defaultImports.blobDatabasePostgres : imports.blobDatabase
         const sessionsModule = imports.contentDatabase && (postgres ? imports.contentDatabasePostgres : imports.contentDatabase)
         return [
@@ -254,7 +254,8 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       resolvedPlugins = config.plugins
       projectRoot = viteConfig[VITEHUB_PROJECT_ROOT] ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)
       serverDirs = viteConfig[VITEHUB_SERVER_DIRS]?.slice() ?? serverDirs
-      const plan = await resolvePlan({ databaseRoot: config.root, projectRoot, serverDirs })
+      const scope = databaseDiscoveryScope(config.plugins, config.root, projectRoot, serverDirs)
+      const plan = await resolvePlan({ database: scope.database, databaseRoot: scope.rootDir, databaseServerDirs: scope.serverDirs, projectRoot, serverDirs })
       if (!plan) return
       const missing = [
         pluginByName(config, workspacePluginName) ? undefined : "workspace",
@@ -278,7 +279,8 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       let current: Promise<string> = describePlan()
       async function describePlan(): Promise<string> {
         try {
-          return JSON.stringify(await resolvePlan({ databaseRoot: server.config.root, projectRoot: root!, serverDirs }) ?? null)
+          const scope = databaseDiscoveryScope(server.config.plugins, server.config.root, root!, serverDirs)
+          return JSON.stringify(await resolvePlan({ database: scope.database, databaseRoot: scope.rootDir, databaseServerDirs: scope.serverDirs, projectRoot: root!, serverDirs }) ?? null)
         }
         catch (error) {
           return `error:${error instanceof Error ? error.message : String(error)}`

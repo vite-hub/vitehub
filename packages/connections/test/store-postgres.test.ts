@@ -33,7 +33,7 @@ function event(timestamp = new Date().toISOString()): EnvActivity {
 }
 
 function approval(id: string, name = "mail"): ConnectionApproval {
-  return { action: "messages.send", actor: "agent:test", createdAt: "2026-09-30T00:00:00.000Z", id, input: { to: "a@example.com" }, name, status: "pending" }
+  return { action: "messages.send", actor: "agent:test", createdAt: new Date("2026-09-30T00:00:00.000Z"), id, input: { to: "a@example.com" }, name, status: "pending" }
 }
 
 describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () => {

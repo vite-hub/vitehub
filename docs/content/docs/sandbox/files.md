@@ -6,7 +6,9 @@ navigation.order: 4
 icon: i-lucide-files
 ---
 
-`sandbox.fs` has the file grammar that Workspace and Shell share. Each method returns `[error, data]`. A relative path starts at the working folder of the Sandbox. A path that does not exist returns `SANDBOX_FILE_NOT_FOUND`, and a failed driver returns `SANDBOX_FILE_FAILED`.
+`sandbox.fs` has the file grammar that Workspace shares. Each method returns `[error, data]`. A relative path starts at the working folder of the Sandbox. A path that does not exist returns `SANDBOX_FILE_NOT_FOUND`, and a failed driver returns `SANDBOX_FILE_FAILED`.
+
+`sandbox.open()` returns the driver session in a tuple. Hosts such as Workspace Sessions use this session directly. The session's `fs` methods do not return tuples: `readFile()` returns bytes or `null` if the file is absent, and errors reject the promise.
 
 | Method | Returns |
 | --- | --- |
