@@ -1,7 +1,7 @@
 import "./styles.css";
 import "@vite-hub/ui/styles.css";
 
-import { createViteHubUI } from "@vite-hub/ui";
+import { createViteHubUIWithDeferredMotion } from "@vite-hub/ui";
 import { createApp, watch } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 
@@ -505,14 +505,10 @@ const app = createApp(App, { sectionsBase })
   .provide(consoleAppearanceKey, appearance)
   .provide(consoleAccountViewsKey, accountViews)
   .use(router)
-  .use(createViteHubUI({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" }, motion: !deferSignInMotion }));
+  .use(createViteHubUIWithDeferredMotion({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" }, motion: !deferSignInMotion }));
 if (deferSignInMotion) {
   let stopped = false;
   let uninstall;
-  app.onUnmount(() => {
-    stopped = true;
-    uninstall?.();
-  });
   const stopMotionWatch = watch(() => projects.gate.value.kind, (kind) => {
     if (kind === "account") return;
     stopMotionWatch();
@@ -520,6 +516,11 @@ if (deferSignInMotion) {
       if (stopped) return;
       uninstall = installMotion();
     });
+  });
+  app.onUnmount(() => {
+    stopped = true;
+    stopMotionWatch();
+    uninstall?.();
   });
 }
 if (openedAtOnce) await Promise.race([router.isReady().catch(() => undefined), new Promise(resolve => setTimeout(resolve, 1_000))]);
