@@ -803,9 +803,10 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     nuxt.options.css.unshift(docsCss.dst)
 
     Reflect.apply(nuxt.hook, nuxt, ["icon:clientBundleIcons", (icons: Set<string>) => {
-      const { _generate, nitro, appConfig } = nuxt.options
-      const provider = (appConfig as { icon?: { provider?: unknown } }).icon?.provider
-      const bundleContent = _generate || nitro?.static || provider === "none"
+      const { nitro, appConfig } = nuxt.options
+      const iconConfig: unknown = appConfig.icon
+      const provider = typeof iconConfig === "object" && iconConfig !== null && "provider" in iconConfig ? iconConfig.provider : undefined
+      const bundleContent = nitro?.static || provider === "none"
         || (typeof provider === "object" && provider !== null && "client" in provider && provider.client === "none")
       const pages = bundleContent ? docsManifestPages(manifest) : []
       const names = [

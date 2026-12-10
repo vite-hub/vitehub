@@ -379,8 +379,7 @@ describe("docs Nuxt setup", () => {
     { name: "server provider", options: { appConfig: { icon: { provider: "server" } } }, bundleContent: false },
     { name: "bundle-only provider", options: { appConfig: { icon: { provider: "none" } } }, bundleContent: true },
     { name: "bundle-only client", options: { appConfig: { icon: { provider: { server: "server", client: "none" } } } }, bundleContent: true },
-    { name: "static generation", options: { _generate: true }, bundleContent: true },
-    { name: "static Nitro output", options: { nitro: { static: true } }, bundleContent: true },
+    { name: "static Nitro output with a server provider", options: { nitro: { static: true }, appConfig: { icon: { provider: "server" } } }, bundleContent: true },
   ])("bundles the right icons for $name", async ({ options, bundleContent }) => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
     writeFileSync(join(app.dir, "docs/guide/.navigation.yml"), "title: Guide\nicon: i-lucide-compass\n")

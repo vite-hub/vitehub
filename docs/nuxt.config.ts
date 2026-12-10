@@ -41,7 +41,7 @@ async function docsWorkerFirst(publicDir: string) {
 export default defineNuxtConfig({
   modules: [
     (_options, nuxt) => {
-      if (!nuxt.options._generate && !nuxt.options.nitro.static) return;
+      if (!nuxt.options.nitro.static) return;
       const options = nuxt.options as typeof nuxt.options & { icon?: IconOptions };
       options.icon = {
         ...options.icon,
