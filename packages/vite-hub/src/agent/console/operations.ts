@@ -100,7 +100,7 @@ const invocationsDelete = defineConsoleOperation({
 const invocationsGet = defineConsoleOperation({
   cli: false,
   description: "Read one Agent Invocation with its observations.",
-  input: v.strictObject({ id: v.pipe(text, v.minLength(1)), observationCount: optionalCount, observationCursor: optionalText }),
+  input: v.strictObject({ id: v.pipe(text, v.minLength(1)), observationCount: optionalCount, observationCursor: optionalText, summaryCursor: optionalText }),
   kind: "read",
   name: "invocations.get",
   run: async ({ id, ...query }, context) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "GET", { id, query }, context)),

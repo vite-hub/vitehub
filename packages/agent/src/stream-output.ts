@@ -130,22 +130,189 @@ function createAgentUIMessageStream(options: {
   })
 }
 
+const maxCoalescedDeltas = 8
+const maxCoalescedChars = 512
+const readyReadMicrotaskHops = 12
+const readPending = Symbol("readPending")
+
+interface CoalescableDeltaChunk {
+  delta: string
+  id: string
+  type: "reasoning-delta" | "text-delta"
+}
+
+function asCoalescableDelta(chunk: unknown): CoalescableDeltaChunk | undefined {
+  if (!isRuntimeRecord(chunk)) return undefined
+  if (chunk.type !== "text-delta" && chunk.type !== "reasoning-delta") return undefined
+  if (typeof chunk.id !== "string" || typeof chunk.delta !== "string") return undefined
+  if (Object.keys(chunk).length !== 3) return undefined
+  return { delta: chunk.delta, id: chunk.id, type: chunk.type }
+}
+
+type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<unknown>["read"]>>
+
+async function waitForReadyRead(
+  read: Promise<StreamReadResult>,
+  microtaskHops: number,
+): Promise<StreamReadResult | typeof readPending> {
+  let settled: StreamReadResult | typeof readPending = readPending
+  let failed = false
+  let failure: unknown
+  void read.then(
+    (result) => {
+      settled = result
+    },
+    (error) => {
+      failed = true
+      failure = error
+    },
+  )
+  for (let hop = 0; hop < microtaskHops; hop++) {
+    await Promise.resolve()
+    if (failed) throw failure
+    if (settled !== readPending) return settled
+  }
+  return readPending
+}
+
 /**
  * Encodes UI message parts as SSE frames that end with `[DONE]`. When the parts fail, the body ends with an error frame
  * instead of failing, so the client reads the error and the response always ends.
  */
 export function encodeUIMessageStream(parts: ReadableStream<unknown>): ReadableStream<string> {
   const reader = parts.getReader()
+  const activeTextIds = new Map<string, string>()
+  const activeReasoningIds = new Map<string, string>()
+  const firstDeltaEmitted = new Set<string>()
+  let nextPartId = 0
   let lastPartIsError = false
+  let pendingRead: Promise<StreamReadResult> | undefined
+  let bufferedChunk: unknown
+  let hasBufferedChunk = false
+  let sourceDone = false
+  let hasPendingError = false
+  let pendingError: unknown
+
+  const compactChunk = (chunk: unknown): unknown => {
+    if (!isRuntimeRecord(chunk) || typeof chunk.type !== "string" || typeof chunk.id !== "string") return chunk
+    switch (chunk.type) {
+      case "text-start": {
+        const compactId = String(nextPartId++)
+        activeTextIds.set(chunk.id, compactId)
+        return chunk.id === compactId ? chunk : { ...chunk, id: compactId }
+      }
+      case "text-delta": {
+        const compactId = activeTextIds.get(chunk.id)
+        return compactId !== undefined && compactId !== chunk.id ? { ...chunk, id: compactId } : chunk
+      }
+      case "text-end": {
+        const compactId = activeTextIds.get(chunk.id)
+        activeTextIds.delete(chunk.id)
+        firstDeltaEmitted.delete(`text-delta:${compactId ?? chunk.id}`)
+        return compactId !== undefined && compactId !== chunk.id ? { ...chunk, id: compactId } : chunk
+      }
+      case "reasoning-start": {
+        const compactId = String(nextPartId++)
+        activeReasoningIds.set(chunk.id, compactId)
+        return chunk.id === compactId ? chunk : { ...chunk, id: compactId }
+      }
+      case "reasoning-delta": {
+        const compactId = activeReasoningIds.get(chunk.id)
+        return compactId !== undefined && compactId !== chunk.id ? { ...chunk, id: compactId } : chunk
+      }
+      case "reasoning-end": {
+        const compactId = activeReasoningIds.get(chunk.id)
+        activeReasoningIds.delete(chunk.id)
+        firstDeltaEmitted.delete(`reasoning-delta:${compactId ?? chunk.id}`)
+        return compactId !== undefined && compactId !== chunk.id ? { ...chunk, id: compactId } : chunk
+      }
+      default:
+        return chunk
+    }
+  }
+
   return new ReadableStream<string>({
     async pull(controller) {
+      if (hasPendingError) {
+        const error = pendingError
+        hasPendingError = false
+        pendingError = undefined
+        await reader.cancel(error).catch(() => {})
+        if (!lastPartIsError) controller.enqueue(`data: ${JSON.stringify({ errorText: uiMessageStreamErrorText(error), type: "error" })}\n\n`)
+        controller.enqueue("data: [DONE]\n\n")
+        controller.close()
+        return
+      }
+      if (sourceDone) {
+        controller.enqueue("data: [DONE]\n\n")
+        controller.close()
+        return
+      }
       try {
-        const result = await reader.read()
-        if (!result.done) {
-          controller.enqueue(`data: ${JSON.stringify(result.value)}\n\n`)
-          lastPartIsError = isRuntimeRecord(result.value) && result.value.type === "error"
+        let chunk: unknown
+        if (hasBufferedChunk) {
+          chunk = bufferedChunk
+          bufferedChunk = undefined
+          hasBufferedChunk = false
+        }
+        else {
+          const read = pendingRead ?? reader.read()
+          pendingRead = undefined
+          const result = await read
+          if (result.done) {
+            controller.enqueue("data: [DONE]\n\n")
+            controller.close()
+            return
+          }
+          chunk = compactChunk(result.value)
+        }
+        const delta = asCoalescableDelta(chunk)
+        if (delta) {
+          const partKey = `${delta.type}:${delta.id}`
+          if (!firstDeltaEmitted.has(partKey)) {
+            firstDeltaEmitted.add(partKey)
+            controller.enqueue(`data: ${JSON.stringify(chunk)}\n\n`)
+            lastPartIsError = false
+            return
+          }
+          let combinedDelta = delta.delta
+          let coalesced = 1
+          while (coalesced < maxCoalescedDeltas && combinedDelta.length < maxCoalescedChars) {
+            const nextRead = reader.read()
+            try {
+              const ready = await waitForReadyRead(nextRead, readyReadMicrotaskHops)
+              if (ready === readPending) {
+                pendingRead = nextRead
+                break
+              }
+              if (ready.done) {
+                sourceDone = true
+                break
+              }
+              const nextChunk = compactChunk(ready.value)
+              const nextDelta = asCoalescableDelta(nextChunk)
+              if (nextDelta && nextDelta.type === delta.type && nextDelta.id === delta.id) {
+                combinedDelta += nextDelta.delta
+                coalesced++
+                continue
+              }
+              bufferedChunk = nextChunk
+              hasBufferedChunk = true
+              break
+            }
+            catch (error) {
+              hasPendingError = true
+              pendingError = error
+              break
+            }
+          }
+          controller.enqueue(`data: ${JSON.stringify(coalesced === 1 ? chunk : { type: delta.type, id: delta.id, delta: combinedDelta })}\n\n`)
+          lastPartIsError = false
           return
         }
+        controller.enqueue(`data: ${JSON.stringify(chunk)}\n\n`)
+        lastPartIsError = isRuntimeRecord(chunk) && chunk.type === "error"
+        return
       }
       catch (error) {
         await reader.cancel(error).catch(() => {})
@@ -155,6 +322,9 @@ export function encodeUIMessageStream(parts: ReadableStream<unknown>): ReadableS
       controller.close()
     },
     async cancel(reason) {
+      pendingRead = undefined
+      bufferedChunk = undefined
+      hasBufferedChunk = false
       await reader.cancel(reason)
     },
   })
@@ -647,8 +817,7 @@ async function* uiMessageChunksFromEvents(
       const source = event.messageId ?? event.id
       if (textId && source !== textSource) yield endText()
       if (!textId) {
-        textId = textParts ? `${messageId}:${textParts}` : messageId
-        textParts++
+        textId = String(textParts++)
         textSource = source
         yield { type: "text-start", id: textId }
       }
@@ -730,9 +899,9 @@ export async function finalizeUiMessageStreamOutput(
         execute({ writer }) {
           const messageId = crypto.randomUUID()
           writer.write({ type: "start", messageId })
-          writer.write({ type: "text-start", id: messageId })
-          writer.write({ type: "text-delta", id: messageId, delta: text || "" })
-          writer.write({ type: "text-end", id: messageId })
+          writer.write({ type: "text-start", id: "0" })
+          writer.write({ type: "text-delta", id: "0", delta: text || "" })
+          writer.write({ type: "text-end", id: "0" })
           writer.write({ type: "finish", finishReason: "stop" })
         },
   }), {

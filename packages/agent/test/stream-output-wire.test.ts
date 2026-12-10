@@ -1,0 +1,225 @@
+import { gzipSync } from "node:zlib"
+import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai"
+import { describe, expect, it } from "vitest"
+
+import { createAgentUIMessageStreamResponse, encodeUIMessageStream, finalizeUiMessageStreamOutput, uiMessageStreamFromResponse } from "../src/stream-output.ts"
+
+const realisticTokens = [
+  "The", " build", " finished", " in", " 14", " seconds", " with", " zero", " warnings", ".",
+  " Three", " routes", " updated", " after", " the", " cache", " entry", " expired", " on", " edge",
+  " nodes", ",", " and", " every", " worker", " picked", " up", " the", " fresh", " manifest",
+  " without", " dropping", " active", " connections", ".", " Next", ",", " check", " queue", " depth",
+  " across", " primary", " and", " standby", " shards", " before", " enabling", " traffic", " shift", ".",
+]
+
+function twoHundredTokens(): string[] {
+  return Array.from({ length: 200 }, (_, index) => realisticTokens[index % realisticTokens.length]!)
+}
+
+function parseSseFrames(body: string): unknown[] {
+  return body
+    .split("\n\n")
+    .filter(Boolean)
+    .map(frame => frame.startsWith("data: ") ? frame.slice(6) : frame)
+    .filter(data => data !== "[DONE]")
+    .map(data => JSON.parse(data))
+}
+
+async function collectFinalParts(response: Response & { body: ReadableStream<Uint8Array> }): Promise<UIMessage["parts"]> {
+  let parts: UIMessage["parts"] = []
+  for await (const message of readUIMessageStream({ stream: uiMessageStreamFromResponse(response) as ReadableStream<UIMessageChunk> })) {
+    parts = message.parts
+  }
+  return parts
+}
+
+describe("Agent SSE wire compaction", () => {
+  it("assigns short sequential part IDs in async iterable UI streams", async () => {
+    async function* events() {
+      yield { text: "First ", type: "text-delta" }
+      yield { text: "part.", type: "text-delta" }
+      yield { id: "call-1", input: { query: "status" }, name: "inspect", type: "tool-call" }
+      yield { id: "call-1", name: "inspect", output: "ok", type: "tool-result" }
+      yield { text: "Second part.", type: "text-delta" }
+      yield { type: "finish" }
+    }
+
+    const output = await finalizeUiMessageStreamOutput(events(), false, () => undefined)
+    const chunks: unknown[] = []
+    for await (const chunk of output.value) chunks.push(chunk)
+
+    const textStarts = chunks.filter((chunk): chunk is { id: string, type: "text-start" } =>
+      typeof chunk === "object" && chunk !== null && Reflect.get(chunk, "type") === "text-start")
+    const textDeltas = chunks.filter((chunk): chunk is { delta: string, id: string, type: "text-delta" } =>
+      typeof chunk === "object" && chunk !== null && Reflect.get(chunk, "type") === "text-delta")
+
+    expect(textStarts.map(chunk => chunk.id)).toEqual(["0", "1"])
+    expect(textDeltas.map(chunk => chunk.id)).toEqual(["0", "0", "1"])
+  })
+
+  it("compacts UUID text and reasoning part IDs on the wire without losing AI SDK message parts", async () => {
+    const reasoningId = "550e8400-e29b-41d4-a716-446655440001"
+    const textId = "550e8400-e29b-41d4-a716-446655440002"
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ messageId: "550e8400-e29b-41d4-a716-446655440000", type: "start" })
+        controller.enqueue({ id: reasoningId, type: "reasoning-start" })
+        controller.enqueue({ delta: "Plan ", id: reasoningId, type: "reasoning-delta" })
+        controller.enqueue({ delta: "step ", id: reasoningId, type: "reasoning-delta" })
+        controller.enqueue({ delta: "one.", id: reasoningId, type: "reasoning-delta" })
+        controller.enqueue({ id: reasoningId, type: "reasoning-end" })
+        controller.enqueue({ id: textId, type: "text-start" })
+        controller.enqueue({ delta: "Answer ", id: textId, type: "text-delta" })
+        controller.enqueue({ delta: "ready.", id: textId, type: "text-delta" })
+        controller.enqueue({ id: textId, type: "text-end" })
+        controller.enqueue({ finishReason: "stop", type: "finish" })
+        controller.close()
+      },
+    })
+
+    const response = createAgentUIMessageStreamResponse({ stream })
+    const raw = await response.text()
+    expect(raw).not.toContain(reasoningId)
+    expect(raw).not.toContain(textId)
+
+    const frames = parseSseFrames(raw)
+    expect(frames).toContainEqual({ id: "0", type: "reasoning-start" })
+    expect(frames).toContainEqual({ id: "0", type: "reasoning-end" })
+    expect(frames).toContainEqual({ id: "1", type: "text-start" })
+    expect(frames).toContainEqual({ id: "1", type: "text-end" })
+
+    const replay = new Response(raw, { headers: response.headers }) as Response & { body: ReadableStream<Uint8Array> }
+    const parts = await collectFinalParts(replay)
+    expect(parts).toMatchObject([
+      { id: "0", text: "Plan step one.", type: "reasoning" },
+      { text: "Answer ready.", type: "text" },
+    ])
+  })
+
+  it("flushes the first token immediately and preserves metadata and errors around coalesced deltas", async () => {
+    let releaseAfterFirst!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseAfterFirst = resolve
+    })
+    let step = 0
+    const stream = new ReadableStream<unknown>({
+      async pull(controller) {
+        if (step === 0) controller.enqueue({ id: "part-uuid-1234567890", type: "text-start" })
+        else if (step === 1) controller.enqueue({ delta: "First", id: "part-uuid-1234567890", type: "text-delta" })
+        else if (step === 2) {
+          await gate
+          controller.enqueue({ delta: " second", id: "part-uuid-1234567890", type: "text-delta" })
+          controller.enqueue({ delta: " third", id: "part-uuid-1234567890", type: "text-delta" })
+          controller.enqueue({ delta: " meta", id: "part-uuid-1234567890", providerMetadata: { provider: { k: "v" } }, type: "text-delta" })
+          controller.enqueue({ delta: " fourth", id: "part-uuid-1234567890", type: "text-delta" })
+          controller.enqueue({ id: "part-uuid-1234567890", type: "text-end" })
+          controller.close()
+        }
+        step++
+      },
+    })
+
+    const reader = encodeUIMessageStream(stream).getReader()
+    expect(await reader.read()).toEqual({ done: false, value: 'data: {"id":"0","type":"text-start"}\n\n' })
+    const firstToken = await Promise.race([
+      reader.read(),
+      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
+    ])
+    expect(firstToken).toEqual({ done: false, value: 'data: {"delta":"First","id":"0","type":"text-delta"}\n\n' })
+
+    releaseAfterFirst()
+    const rest: string[] = []
+    for (;;) {
+      const next = await reader.read()
+      if (next.done) break
+      rest.push(next.value)
+    }
+    expect(rest).toEqual([
+      'data: {"type":"text-delta","id":"0","delta":" second third"}\n\n',
+      'data: {"delta":" meta","id":"0","providerMetadata":{"provider":{"k":"v"}},"type":"text-delta"}\n\n',
+      'data: {"delta":" fourth","id":"0","type":"text-delta"}\n\n',
+      'data: {"id":"0","type":"text-end"}\n\n',
+      "data: [DONE]\n\n",
+    ])
+  })
+
+  it("flushes coalesced deltas before reporting a downstream stream error", async () => {
+    let phase = 0
+    const stream = new ReadableStream<unknown>({
+      pull(controller) {
+        if (phase === 0) {
+          controller.enqueue({ id: "550e8400-e29b-41d4-a716-446655440000", type: "text-start" })
+          controller.enqueue({ delta: "A", id: "550e8400-e29b-41d4-a716-446655440000", type: "text-delta" })
+          controller.enqueue({ delta: "B", id: "550e8400-e29b-41d4-a716-446655440000", type: "text-delta" })
+          controller.enqueue({ delta: "C", id: "550e8400-e29b-41d4-a716-446655440000", type: "text-delta" })
+          phase = 1
+          return
+        }
+        controller.error(new Error("Upstream disconnected."))
+      },
+    })
+
+    const body = await createAgentUIMessageStreamResponse({ stream }).text()
+    expect(body.split("\n\n").filter(Boolean)).toEqual([
+      'data: {"id":"0","type":"text-start"}',
+      'data: {"delta":"A","id":"0","type":"text-delta"}',
+      'data: {"type":"text-delta","id":"0","delta":"BC"}',
+      'data: {"errorText":"Upstream disconnected.","type":"error"}',
+      "data: [DONE]",
+    ])
+  })
+
+  it("reduces raw and gzip wire bytes on a 200-token SSE stream", async () => {
+    const tokens = twoHundredTokens()
+    const uuid = "550e8400-e29b-41d4-a716-446655440000"
+    const baselineChunks: UIMessageChunk[] = [
+      { messageId: uuid, type: "start" },
+      { id: uuid, type: "text-start" },
+      ...tokens.map(delta => ({ delta, id: uuid, type: "text-delta" as const })),
+      { id: uuid, type: "text-end" },
+      { finishReason: "stop", type: "finish" },
+    ]
+    const baselineWire = `${baselineChunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`
+    const baselineRaw = Buffer.byteLength(baselineWire, "utf8")
+    const baselineGzip = gzipSync(Buffer.from(baselineWire, "utf8")).byteLength
+
+    const burstResponse = createAgentUIMessageStreamResponse({
+      stream: new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          for (const chunk of baselineChunks) controller.enqueue(chunk)
+          controller.close()
+        },
+      }),
+    })
+    const burstWire = await burstResponse.text()
+    const burstRaw = Buffer.byteLength(burstWire, "utf8")
+    const burstGzip = gzipSync(Buffer.from(burstWire, "utf8")).byteLength
+
+    let pacedIndex = 0
+    const pacedResponse = createAgentUIMessageStreamResponse({
+      stream: new ReadableStream<UIMessageChunk>({
+        async pull(controller) {
+          const chunk = baselineChunks[pacedIndex++]
+          if (!chunk) {
+            controller.close()
+            return
+          }
+          if (chunk.type === "text-delta") await new Promise(resolve => setTimeout(resolve, 0))
+          controller.enqueue(chunk)
+        },
+      }),
+    })
+    const pacedWire = await pacedResponse.text()
+    const pacedRaw = Buffer.byteLength(pacedWire, "utf8")
+    const pacedGzip = gzipSync(Buffer.from(pacedWire, "utf8")).byteLength
+
+    expect(burstRaw).toBeLessThan(baselineRaw * 0.25)
+    expect(burstGzip).toBeLessThan(baselineGzip)
+    expect(pacedRaw).toBeLessThan(baselineRaw * 0.7)
+    expect(pacedGzip).toBeLessThan(baselineGzip)
+
+    const replay = new Response(burstWire, { headers: burstResponse.headers }) as Response & { body: ReadableStream<Uint8Array> }
+    const parts = await collectFinalParts(replay)
+    expect(parts).toEqual([{ state: "done", text: tokens.join(""), type: "text" }])
+  })
+})
