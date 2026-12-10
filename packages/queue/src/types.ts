@@ -729,11 +729,14 @@ export interface QueueJobs {
 export interface QueueRegistry {}
 
 export type QueueName = Extract<keyof QueueRegistry, string>
-export type QueuePayload<TName extends QueueName> = QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
-  ? TInput
-  : QueueRegistry[TName] extends { run: (job: infer TJob) => unknown }
-    ? TJob extends QueueJob<infer TPayload> ? TPayload : never
-    : never
+/** The payload of a Queue. For a union of names, it is the union of their payloads. */
+export type QueuePayload<TName extends QueueName> = TName extends QueueName
+  ? QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
+    ? TInput
+    : QueueRegistry[TName] extends { run: (job: infer TJob) => unknown }
+      ? TJob extends QueueJob<infer TPayload> ? TPayload : never
+      : never
+  : never
 
 export interface QueueDefinitionRegistry {
   [name: string]: () => Promise<{ default?: QueueDefinition } | QueueDefinition>

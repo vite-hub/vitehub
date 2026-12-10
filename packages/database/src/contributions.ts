@@ -76,6 +76,7 @@ export type DatabaseContributionEntry = DatabaseContribution | DatabaseUseContri
  * Definitions are discovered from, and `plugins` lets a factory inspect the contributions of other plugins.
  */
 export interface DatabaseContributionContext extends ContributionContext {
+  appDiscovery?: { projectRoot: string, serverDirs?: readonly string[] }
   /** The `database` option of the app. Without a Definition file, `dialect: "postgresql"` sets the dialect of the default Database. */
   database?: DatabaseBuildOptions
   rootDir: string

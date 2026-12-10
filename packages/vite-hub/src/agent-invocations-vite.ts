@@ -184,6 +184,11 @@ function journalDurabilityInput(setting: AgentInvocationsDefault | undefined, st
   return { store: "file", ...(databaseUrl ? { url: sqliteUrlInput(databaseUrl) } : stateUrl ? { stateUrl } : {}) }
 }
 
+export function hasAgentDefinitions(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
+  const dirs = serverDirs?.map(directory => resolve(projectRoot, directory))
+  return requireOptionalOwner(ownerModules.agentVite, "agent").listAgentDefinitionFiles(projectRoot, dirs).length > 0
+}
+
 /**
  * The Postgres journal tables for the Database that `invocations: 'database'` uses: the Database of
  * `agent.invocations`, else `default`. A Postgres Database gets them from its migrations, because the store does not
@@ -191,12 +196,15 @@ function journalDurabilityInput(setting: AgentInvocationsDefault | undefined, st
  * SQLite, libSQL, and D1 get nothing here: the store creates its table on first use.
  */
 export async function agentInvocationsDatabaseContributions(context: DatabaseContributionContext, setting: AgentInvocationsDefault | undefined, host?: string): Promise<DatabaseContributionEntry[]> {
-  const database = (typeof setting === "object" && "store" in setting && setting.store === "database" ? setting.database : undefined) ?? "default"
+  const explicitDatabase = typeof setting === "object" && setting.store === "database" ? setting : undefined
+  const { projectRoot, serverDirs } = context.appDiscovery ?? context
+  if (setting !== "database" && !explicitDatabase && !hasAgentDefinitions(projectRoot, serverDirs)) return []
+  const database = explicitDatabase?.database ?? "default"
   const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = requireOptionalOwner(ownerModules.databaseConfig, "database")
   const { collectDatabaseContributions } = requireOptionalOwner(ownerModules.databaseVite, "database")
   const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== agentInvocationsPluginName)
   const contributions = await collectDatabaseContributions(plugins, { ...context, plugins })
-  const target = discoverDatabaseDefinitions(context.rootDir, { contributions, serverDirs: context.serverDirs?.slice() }).find(definition => definition.name === database)
+  const target = discoverDatabaseDefinitions(context.rootDir, { contributions, options: context.database, serverDirs: context.serverDirs?.slice() }).find(definition => definition.name === database)
   if (!target || readDatabaseDefinitionDialect(target.handler) !== "postgresql") return []
   const entries: DatabaseContributionEntry[] = [{
     name: "agent-invocations",
@@ -262,12 +270,13 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         const hostStore = viteConfig[VITEHUB_AGENT_JOURNAL_STORE]
         const build = environment?.command === "build" && !setting?.databaseUrl
         const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
+        const agents = hasAgentDefinitions(projectRoot, serverDirs)
         d1Binding = build ? hostStore ? hostStore.d1 : options.resolveD1Binding?.(config, root, serverDirs) : undefined
-        if (build && options.database && options.host === "node") postgresJournalRoot = projectRoot
+        if (build && agents && options.database && options.host === "node") postgresJournalRoot = projectRoot
         if (!postgresJournalRoot) assertAgentInvocationsRetention(setting?.retention, { d1: d1Binding }, setting?.databaseUrl)
         libsql = defaultJournalNeedsLibsql({ build: environment?.command === "build", databaseUrl: setting?.databaseUrl, host: options.host })
         if (isProductionBuild(config, environment)) assertAgentInvocationsUrl(options.host, setting?.databaseUrl)
-        storageWarning = journalStorageWarning({ build: environment?.command === "build", d1Binding, databaseUrl: setting?.databaseUrl, host: options.host })
+        storageWarning = agents ? journalStorageWarning({ build: environment?.command === "build", d1Binding, databaseUrl: setting?.databaseUrl, host: options.host }) : undefined
       }
       else {
         d1Binding = undefined
