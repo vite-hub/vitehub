@@ -214,10 +214,12 @@ describe("docs in an existing app", () => {
 
   it.each([false, true])("builds docs classes in the app's Tailwind build, with mapped sources: %s", async (mapped) => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
+    writeFileSync(join(app.dir, "docs/guide/index.md"), '---\ntitle: Guide\n---\nGuide with [vitehub:agent]\n\n<div class="h-[32rem] max-w-lg">Preview</div>\n')
     writeFileSync(join(app.srcDir, "main.css"), '@import "tailwindcss";\n@import "@nuxt/ui";\n')
     const options = await setupDocs(mapped ? { sources: [app.dir] } : { dir: app.dir }) as Awaited<ReturnType<typeof setupDocs>> & { css: string[], alias: Record<string, string> }
     const docsCss = templates.get("docs/docs.css")!
     expect(docsCss()).toMatch(/@import "\/.+\/tailwindcss\/index\.css";/)
+    expect(docsCss()).not.toContain("default.scoped.css")
     options.alias["~"] = app.srcDir
     options.css.push("~/main.css")
     expect(docsCss()).not.toContain("tailwindcss")
@@ -226,8 +228,10 @@ describe("docs in an existing app", () => {
     await callHook("app:templates", { layouts: {}, templates: [ui] })
     const contents = await ui.getContents()
     expect(contents).toContain('@source "/app/**/*";')
-    expect(contents).toContain(`@source "${app.dir}";`)
+    expect(contents).not.toContain(`@source "${app.dir}";`)
+    expect(contents).toMatch(/@source ".*docs\/content-classes\.txt";/)
     expect(contents).toMatch(/@source ".*runtime\/app";/)
+    expect(await templates.get("docs/content-classes.txt")?.()).toBe("h-[32rem]\nmax-w-lg\n")
   })
 
   it("keeps the docs Tailwind imports when regenerating its own stylesheet", async () => {
@@ -368,11 +372,12 @@ describe("docs Nuxt setup", () => {
   it("writes the comark-ui stylesheet again after a build empties the build directory", async () => {
     const options = await setupDocs({})
     const stylesDir = join(options.buildDir, "docs/styles")
-    const [file] = readdirSync(stylesDir)
-    expect(file).toMatch(/^comark-[0-9a-f]{10}\.css$/)
+    const files = readdirSync(stylesDir).sort()
+    expect(files).toContainEqual(expect.stringMatching(/^comark-[0-9a-f]{10}\.css$/))
+    expect(files).toContainEqual(expect.stringMatching(/^kit-[0-9a-f]{10}\.css$/))
     rmSync(join(options.buildDir, "docs"), { recursive: true, force: true })
     for (const hook of hooks.get("build:before") ?? []) await hook()
-    expect(readdirSync(stylesDir)).toEqual([file])
+    expect(readdirSync(stylesDir).sort()).toEqual(files)
   })
 
   it.each([
@@ -420,10 +425,13 @@ describe("docs Nuxt setup", () => {
     expect(options.experimental.defaults.nuxtLink.prefetchOn).toEqual(prefetchOn)
   })
 
-  it("links the comark-ui stylesheet at runtime, below the base of the running server", async () => {
+  it("links the comark-ui and kit stylesheets at runtime, below the base of the running server", async () => {
     const options = await setupDocs({})
-    const [file] = readdirSync(join(options.buildDir, "docs/styles"))
-    expect(templates.get("docs/comark-css.mjs")?.()).toBe(`export default ${JSON.stringify(file)}\nexport const names = []\n`)
+    const files = readdirSync(join(options.buildDir, "docs/styles"))
+    const file = files.find(name => name.startsWith("comark-"))!
+    const kitFile = files.find(name => name.startsWith("kit-"))!
+    expect(templates.get("docs/comark-css.mjs")?.()).toBe(`export default ${JSON.stringify(file)}\nexport const names = []\nexport const base = null\nexport const extra = null\n`)
+    expect(templates.get("docs/kit-css.mjs")?.()).toBe(`export default ${JSON.stringify(kitFile)}\n`)
     expect(JSON.stringify(options.app.head)).not.toContain("/_docs/")
   })
 
@@ -440,9 +448,9 @@ describe("docs Nuxt setup", () => {
     comarkApp.root = root
     onTestFinished(() => { comarkApp.root = "" })
     const options = await setupDocs({})
-    const [file] = readdirSync(join(options.buildDir, "docs/styles"))
-    expect(readFileSync(join(options.buildDir, "docs/styles", file!), "utf8")).toBe("@layer theme, base, kit, comark, components, utilities;\n.cz{}\n.ctm{}\n.cmm{}")
-    expect(templates.get("docs/comark-css.mjs")?.()).toBe(`export default ${JSON.stringify(file)}\nexport const names = ["zoom","include","mermaid","issues"]\n`)
+    const file = readdirSync(join(options.buildDir, "docs/styles")).find(name => name.startsWith("comark-"))!
+    expect(readFileSync(join(options.buildDir, "docs/styles", file), "utf8")).toBe("@layer theme, base, kit, comark, components, utilities;\n.cz{}\n.ctm{}\n.cmm{}")
+    expect(templates.get("docs/comark-css.mjs")?.()).toBe(`export default ${JSON.stringify(file)}\nexport const names = ["zoom","include","mermaid","issues"]\nexport const base = null\nexport const extra = null\n`)
   })
 
   it("credits ViteHub Docs unless builtWith is false", async () => {
@@ -1036,6 +1044,7 @@ describe("docs Nuxt setup", () => {
     const { server, files, moduleOf } = devServer()
     await callHook("vite:serverCreated", server)
     await callHook("build:before")
+    writeFileSync(join(options.buildDir, "docs/content-classes.txt"), await templates.get("docs/content-classes.txt")!())
     const copy = join(options.buildDir, "docs/agent/docs_0/docs/index.md")
     expect(existsSync(copy)).toBe(true)
     const manifestFile = join(options.buildDir, "docs/manifest.mjs")
@@ -1059,6 +1068,25 @@ describe("docs Nuxt setup", () => {
     expect(existsSync(copy)).toBe(false)
     expect(nuxtCallHook).not.toHaveBeenCalledWith("restart")
     expect(updateTemplates).not.toHaveBeenCalled()
+  })
+
+  it("notifies Vite after regenerating Tailwind's ignored input for mounted content", async () => {
+    vi.useFakeTimers()
+    const content = appWithDocs({ "docs/guide/index.md": "Guide" })
+    const options = await setupDocs({ sources: [content.dir] }, "/", true)
+    const { server } = devServer()
+    await callHook("vite:serverCreated", server)
+    const source = join(options.buildDir, "docs/content-classes.txt")
+    mkdirSync(dirname(source), { recursive: true })
+    writeFileSync(source, await templates.get("docs/content-classes.txt")!())
+    server.watcher.emit.mockImplementation((event, file) => {
+      if (event === "change" && file === source) expect(readFileSync(source, "utf8")).toBe("p-[37px]\n")
+    })
+    writeFileSync(join(content.dir, "docs/guide/index.md"), '---\ntitle: Guide\n---\n\n::div{class="p-[37px]"}\n::\n')
+    watchContent.mock.calls[0]![2]!("change", "docs/guide/index.md")
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.waitFor(() => expect(server.watcher.emit).toHaveBeenCalledWith("change", source))
+    expect(nuxtCallHook).not.toHaveBeenCalledWith("restart")
   })
 
   it("keeps Vite from reloading Nitro for a page, which the docs watcher reloads after the manifest", async () => {

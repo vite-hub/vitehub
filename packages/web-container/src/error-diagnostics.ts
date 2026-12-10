@@ -18,10 +18,6 @@ export const webContainerErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : reason === "replaces-directory" ? `WebContainer path ${path} replaces the directory ${part}.` : `Invalid WebContainer file path: ${path}`,
       fix: "Give each key of `files` a relative path to a file, such as `server/index.js`, without `..`, a leading `/`, or a path that is also a file or folder of another key.",
     },
-    WEB_CONTAINER_PLUGIN_MOVED: {
-      why: "hubWebContainer() moved into vitehub(). It now sets the isolation headers in dev, preview, and production.",
-      fix: "Remove `hubWebContainer()` from `plugins`, and pass its routes to `vitehub({ webContainer: { routes: [\"/playground/**\"] } })`, or to the `vitehub` key of `nuxt.config.ts`. Remove the Nitro `routeRules` that set `webContainerHeaders` and a route middleware that loads a new document across these routes: ViteHub adds both.",
-    },
     WEB_CONTAINER_ROUTES_MISSING: {
       why: "`webContainer` needs at least one route, such as \"/playground/**\".",
       fix: "List the pages that boot a WebContainer in `webContainer.routes` of `vitehub()`, such as `webContainer: { routes: [\"/playground/**\"] }`.",

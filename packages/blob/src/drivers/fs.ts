@@ -357,14 +357,11 @@ async function readMetadata(root: string, path: string, stats: BigIntStats, cont
   if (generation !== undefined) {
     const sidecar: unknown = JSON.parse(generation)
     const recorded = parse(fsBlobGenerationSchema, sidecar)
-    if (recorded.contentHash === undefined || (recorded.size === Number(stats.size) && recorded.contentHash === await contentHash())) {
+    if (recorded.size === Number(stats.size) && recorded.contentHash === await contentHash()) {
       return parse(fsBlobMetadataSchema, sidecar)
     }
   }
-  const copied = await readCopiedMetadata(root, path, stats, contentHash, sidecars)
-  if (copied) return copied
-  const legacy = await readSidecar(sidecars, "meta.json")
-  return legacy === undefined ? {} : parse(fsBlobMetadataSchema, JSON.parse(legacy))
+  return await readCopiedMetadata(root, path, stats, contentHash, sidecars) ?? {}
 }
 
 type AtomicContent = Uint8Array | string | ((temporary: string) => Promise<void>)

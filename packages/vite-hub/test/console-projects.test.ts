@@ -188,7 +188,6 @@ describe("project.get probe", () => {
   })
 
   it.each([
-    [404, { code: "CONSOLE_NOT_FOUND", message: "Console operation not found." }, "unconfigured", "This project runs an older vite-hub."],
     [404, { code: "NOT_FOUND", message: "The app answered 404." }, "unconfigured", "No ViteHub app answers at https://app.example.com."],
     [401, { code: "CONSOLE_SIGNATURE_ORIGIN", message: "The request was signed for another origin." }, "unconfigured", "The request was signed for another origin."],
     [502, { code: "CONSOLE_FORWARD_UNREACHABLE" }, "unreachable", "app.example.com did not answer this Console."],
@@ -244,16 +243,14 @@ describe("project.get probe", () => {
     await expect(probeConsoleProject(target, { fetch: async () => { throw abort } })).rejects.toBe(abort)
   })
 
-  it("blocks another protocol and a vite-hub without project.get", async () => {
+  it("blocks another protocol", async () => {
     const newer = await probeConsoleProject(target, { fetch: json(200, { ok: true, value: { protocol: 2, vitehub: "0.4.0" } }) })
     expect(newer).toEqual({ kind: "protocol", protocol: 2, vitehub: "0.4.0" })
     const context = { host: "app.example.com", url: "https://app.example.com" }
     if (newer.kind !== "protocol") throw new Error("Expected a protocol probe")
     expect(consoleProjectProblem(newer, context).message).toBe("This project runs vite-hub 0.4.0. This Console needs protocol 1. Update vite-hub.")
 
-    const older = await probeConsoleProject(target, { fetch: json(404, { code: "CONSOLE_NOT_FOUND", message: "Console operation not found.", ok: false, status: 404 }) })
-    expect(older).toEqual({ kind: "protocol" })
-    expect(consoleProjectProblem({ kind: "protocol" }, context).message).toBe("This project runs an older vite-hub. This Console needs protocol 1. Update vite-hub.")
+    expect(consoleProjectProblem({ kind: "protocol" }, context).message).toBe("This project answers with another protocol. This Console needs protocol 1. Update vite-hub.")
   })
 
   it("names a URL without a Console and a server error with its fix", async () => {

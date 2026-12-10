@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
-import { isDeepStrictEqual, parseArgs } from "node:util"
+import { parseArgs } from "node:util"
 
 import { createMCPClient, MCPClientError, type ListToolsResult } from "@ai-sdk/mcp"
 import { generateText, type LanguageModel, type LanguageModelUsage, type StopCondition, type ToolSet } from "ai"
@@ -469,41 +469,13 @@ function isSample(value: unknown): value is McpEvalSavedSample {
     && (value.ms === undefined || typeof value.ms === "number") && (value.mcpMs === undefined || Number.isFinite(value.mcpMs))
 }
 
-function matchesLegacySamples(run: McpEvalRun, samples: McpEvalSavedSample[]): boolean {
-  if (!isDeepStrictEqual(sumUsage(samples.map(sample => sample.usage)), run.usage)) return false
-  if (samples.reduce((total, sample) => total + sample.calls.length, 0) !== run.toolCalls) return false
-  const cases = new Map(run.cases.map(testCase => [testCase.id, testCase]))
-  const graded = new Map<string, { samples: number, passed: number }>()
-  for (const sample of samples) {
-    const testCase = cases.get(sample.id)
-    if (!testCase || sample.model !== run.model || sample.kind !== testCase.kind) return false
-    if (sample.error) continue
-    const count = graded.get(sample.id) ?? { samples: 0, passed: 0 }
-    count.samples++
-    if (sample.pass) count.passed++
-    graded.set(sample.id, count)
-  }
-  return run.cases.every(testCase => testCase.samples === (graded.get(testCase.id)?.samples ?? 0)
-    && testCase.passed === (graded.get(testCase.id)?.passed ?? 0))
-}
-
 async function readBaselineScore(base: { path: string, run: McpEvalRun }, budgets: McpEvalBudgets): Promise<McpEvalScore | undefined> {
   const dir = dirname(base.path)
   const path = join(dir, "results.jsonl")
   try {
     const text = await readFile(path, "utf8")
-    if (base.run.resultsHash !== undefined) {
-      if (createHash("sha256").update(text).digest("hex") !== base.run.resultsHash) return undefined
-    }
-    else {
-      const runPath = join(dir, "run.json")
-      if (resolve(base.path) !== resolve(runPath)) {
-        const sibling = await readBaseline(runPath)
-        if (!("run" in sibling) || !isDeepStrictEqual(sibling.run, base.run)) return undefined
-      }
-    }
+    if (createHash("sha256").update(text).digest("hex") !== base.run.resultsHash) return undefined
     const samples = parseSamples(text, path)
-    if (base.run.resultsHash === undefined && !matchesLegacySamples(base.run, samples)) return undefined
     const score = scoreMcpEvalRun(samples, budgets)
     return score.score === undefined ? undefined : score
   }

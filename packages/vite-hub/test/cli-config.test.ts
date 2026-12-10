@@ -460,7 +460,7 @@ describe("ViteHub CLI config loading", () => {
     await mkdir(join(root, "server/agents"), { recursive: true });
     await writeFile(join(root, "server/agents/chat.ts"), `
 import { defineAgent } from "vite-hub/agent"
-import { telegram } from "vite-hub/agent/channels"
+import { telegram } from "vite-hub/channels/adapters"
 export default defineAgent({ driver: { model: "openai/gpt-5.1-mini" }, channels: { telegram: telegram({ mode: "webhook" }) } })
 `);
     await writeFile(join(root, "vite.config.ts"), `

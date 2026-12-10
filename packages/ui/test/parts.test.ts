@@ -222,7 +222,11 @@ describe("shadcn/ui parts", () => {
   });
 
   it("keeps component rules in a layer, so a utility class such as h-96 on Chat wins", () => {
-    const stylesheet = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const raw = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(
+      /^@import "\.\/(styles\/[\w-]+\.css)";$/gm,
+      (_, file: string) => readFileSync(resolve(import.meta.dirname, `../${file}`), "utf8"),
+    );
+    const stylesheet = raw.replace(/\/\*[\s\S]*?\*\//g, "");
     const unlayered = unlayeredRules(stylesheet);
     const restylesNuxtUI = /^\.vh-ws-examples-menu \[data-slot="(group|label|item|itemWrapper|itemTrailing)"\]|^\.vh-typeset(-chat)?[ [>]|^\.vh-image-(overlay|dialog|dialog__action)\b|^(\.dark )?\.vh-primitive-|^\[data-slot="comment-composer"\] \[data-slot="attachment"\]:has\(> \[data-slot="attachment-media"\]\[data-kind="image"\]\) \[data-slot="attachment-actions"\] > button/;
     for (const { body, prelude } of unlayered) {

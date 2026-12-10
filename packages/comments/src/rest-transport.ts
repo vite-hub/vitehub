@@ -66,14 +66,36 @@ export function commentAttachmentUrl(key: string, base = ""): string {
   return `${base.replace(/\/+$/, "")}${commentsRoute}/attachments/${key.split("/").map(part => encodeURIComponent(part)).join("/")}`
 }
 
+const maxRestEtagEntries = 64
+
 /**
  * Requests to the Comments API at `<base>/_vitehub/comments`, with the guest headers and the session cookie. A
  * failure throws a diagnostic with the `code`, `why`, and `fix` of the error object of the answer, and its `status`.
  */
 export function createCommentsRestRequest(options: RestTransportOptions & { route?: string } = {}): CommentsRestRequest {
   const route = options.route ?? `${(options.base ?? "").replace(/\/+$/, "")}${commentsRoute}`
-  return async <T>(path: string, init: RequestInit = {}): Promise<CommentsRestAnswer<T>> => {
+  const etagCache = new Map<string, { etag: string, answer: CommentsRestAnswer<unknown> }>()
+  const readCache = (key: string) => {
+    const cached = etagCache.get(key)
+    if (!cached) return undefined
+    etagCache.delete(key)
+    etagCache.set(key, cached)
+    return cached
+  }
+  const writeCache = (key: string, entry: { etag: string, answer: CommentsRestAnswer<unknown> }) => {
+    etagCache.delete(key)
+    etagCache.set(key, entry)
+    while (etagCache.size > maxRestEtagEntries) {
+      const oldest = etagCache.keys().next().value
+      if (oldest === undefined) break
+      etagCache.delete(oldest)
+    }
+  }
+  const request = async (path: string, init: RequestInit = {}): Promise<CommentsRestAnswer<unknown>> => {
     const send = options.fetch ?? globalThis.fetch
+    const method = (init.method ?? "GET").toUpperCase()
+    const isGet = method === "GET"
+    if (!isGet) etagCache.clear()
     const headers = new Headers(typeof options.headers === "function" ? await options.headers() : options.headers)
     for (const [name, value] of new Headers(init.headers)) headers.set(name, value)
     if (init.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")
@@ -82,12 +104,24 @@ export function createCommentsRestRequest(options: RestTransportOptions & { rout
       headers.set("x-vitehub-comments-guest-id", guest.id)
       headers.set("x-vitehub-comments-guest-name", encodeURIComponent(guest.name))
     }
+    const cacheKey = isGet
+      ? `${path}\0${headers.get("x-vitehub-comments-guest-id") ?? ""}\0${headers.get("authorization") ?? ""}\0${headers.get("x-share-token") ?? ""}`
+      : undefined
+    const cached = cacheKey && !headers.has("if-none-match") ? readCache(cacheKey) : undefined
+    if (cached) headers.set("if-none-match", cached.etag)
     let response: Response
     try {
       response = await send(`${route}${path}`, { ...init, headers, credentials: options.credentials ?? "same-origin", cache: "no-store" })
     }
     catch (cause) {
       throw commentsUnansweredError(0, cause)
+    }
+    if (response.status === 304 && cached && cacheKey) {
+      const nextEtag = response.headers.get("etag") ?? cached.etag
+      writeCache(cacheKey, { etag: nextEtag, answer: cached.answer })
+      const cloned = structuredClone(cached.answer)
+      options.onAnswer?.(cloned)
+      return cloned
     }
     const value: unknown = await response.json().catch(() => undefined)
     const retryAfter = retryAfterOf(response)
@@ -97,18 +131,25 @@ export function createCommentsRestRequest(options: RestTransportOptions & { rout
       throw commentsAnswerError({ code, why, ...(typeof fix === "string" ? { fix } : {}), ...(retryAfter === undefined ? {} : { retryAfter }), status: response.status })
     }
     if (isRecord(value) && "data" in value) {
-      const answer: CommentsRestAnswer<T> = {
-        // SAFETY: each route answers with the data type that its caller names.
-        data: value.data as T,
+      const answer: CommentsRestAnswer<unknown> = {
+        data: value.data,
+        // SAFETY: the Comments API returns comment users in the people array.
         people: Array.isArray(value.people) ? value.people as CommentUser[] : [],
         // SAFETY: a reply answers with the thread that it changed.
         ...(isRecord(value.thread) ? { thread: value.thread as unknown as RestCommentThread } : {}),
+      }
+      if (cacheKey) {
+        const etag = response.headers.get("etag")
+        if (etag) writeCache(cacheKey, { etag, answer: structuredClone(answer) })
+        else etagCache.delete(cacheKey)
       }
       options.onAnswer?.(answer)
       return answer
     }
     throw commentsUnansweredError(response.status, undefined, retryAfter)
   }
+  // SAFETY: each route answers with the data type that its caller names.
+  return request as CommentsRestRequest
 }
 
 function listSearch(query: CommentListQuery): URLSearchParams {

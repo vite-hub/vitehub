@@ -86,7 +86,6 @@ export default defineConfig({
       "src/invocations/index.ts",
       "src/internal/agent-emulator-cli.ts",
       "src/internal/agent-invocations-cli.ts",
-      "src/internal/agent-state-cli.ts",
       "src/internal/default-invocations.ts",
       "src/internal/default-invocations-core.ts",
       "src/internal/default-invocations-libsql.ts",

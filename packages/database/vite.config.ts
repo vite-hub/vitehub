@@ -100,7 +100,6 @@ export default defineConfig({
             types: "./dist/virtual.d.ts",
             import: "./dist/virtual.js",
           },
-          "./runtime/cloudflare-env": "./dist/runtime/state.js",
         });
       },
       inlinedDependencies: false,

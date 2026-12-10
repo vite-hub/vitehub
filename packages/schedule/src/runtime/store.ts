@@ -67,10 +67,6 @@ function scheduleRunAttemptKey(prefix: string, id: string): string {
   return joinKey(prefix, "schedule-run-attempts", id)
 }
 
-function scheduleRunBase(prefix: string): string {
-  return `${joinKey(prefix, "schedule-runs")}/`
-}
-
 const latestPossibleTime = 8_640_000_000_000_000n
 
 function newestFirst(scheduledAt: number): string {
@@ -299,8 +295,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
   const historyIndex = joinKey(prefix, "run-history-index")
   const attemptIndex = joinKey(prefix, "run-attempt-index")
   const newestRuns = joinKey(prefix, "newest-run")
-  const upgradeKey = joinKey(prefix, "indexes-v3")
-  let indexesReady = false
 
   const runKey = (id: string) => scheduleRunKey(prefix, id)
   const attemptKey = (id: string) => scheduleRunAttemptKey(prefix, id)
@@ -340,62 +334,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       const stored = await get<StoredScheduleRunRecord>(runKey(id))
       if (!stored || !isFinished(stored) || stored.expiresAt !== undefined) return
       await writeExpiringRun(stored, Date.now() + retentionMs)
-    })
-  }
-
-  async function upgradeIndexes() {
-    const runs = (await mapInBatches(await store.keys(scheduleRunBase(prefix)), async key => get<StoredScheduleRunRecord>(key)))
-      .filter((run): run is StoredScheduleRunRecord => typeof run?.id === "string" && typeof run.scheduleId === "string")
-    const newest = new Map<string, NewestRun>()
-    for (const run of runs) {
-      if (runSource(run.id) === "started" && run.scheduleId.startsWith("sched_")) {
-        const schedule = await get<{ at?: string }>(joinKey(prefix, "started-schedules", run.scheduleId))
-        if (!schedule || schedule.at !== undefined) run.oneShot = true
-      }
-      if (run.oneShot) continue
-      const key = newestKeyFor(run)
-      const scheduledAt = new Date(run.scheduledAt).getTime()
-      if (run.expiresAt === undefined && scheduledAt >= (newest.get(key)?.scheduledAt ?? -Infinity)) newest.set(key, { id: run.id, scheduledAt })
-    }
-    const attempts = (await mapInBatches(await store.keys(`${joinKey(prefix, "schedule-run-attempts")}/`), key =>
-      Promise.resolve(get<StoredScheduleRunAttemptRecord>(key))))
-      .filter((attempt): attempt is StoredScheduleRunAttemptRecord => typeof attempt?.id === "string" && typeof attempt.runId === "string")
-    const attemptIdsByRun = new Map<string, string[]>()
-    const runIds = new Set(runs.map(run => run.id))
-    for (const attempt of attempts) {
-      const ids = attemptIdsByRun.get(attempt.runId) ?? []
-      ids.push(attempt.id)
-      attemptIdsByRun.set(attempt.runId, ids)
-    }
-    await mapInBatches([...attemptIdsByRun], async ([runId, ids]) => {
-      await store.set(runAttemptsKey(runId), ids, runIds.has(runId) ? undefined : ttlUntil(Date.now() + retentionMs))
-    })
-    await mapInBatches(attempts.filter(attempt => !runIds.has(attempt.runId)), attempt => expireAttempt(attempt.runId, attempt.id, Date.now() + retentionMs))
-    await mapInBatches([...newest], async ([key, candidate]) => store.set(key, candidate))
-    await mapInBatches(runs, async (run) => {
-      if (isFinished(run) && (run.oneShot || newest.get(newestKeyFor(run))?.id !== run.id)) {
-        await writeExpiringRun(run, run.expiresAt ?? Date.now() + retentionMs)
-      }
-      else {
-        await writeHistory(run, undefined)
-        if (run.oneShot) await store.set(runKey(run.id), run)
-      }
-    })
-    const legacyKeys = [
-      ...await store.keys(`${joinKey(prefix, "run-index")}/`),
-      ...await store.keys(`${joinKey(prefix, "attempt-index")}/`),
-      joinKey(prefix, "indexes-v2"),
-    ]
-    await mapInBatches(legacyKeys, async key => store.delete(key))
-    await store.set(upgradeKey, true)
-  }
-
-  async function ensureIndexes() {
-    if (indexesReady) return
-    await withKVKeyLock(upgradeKey, async () => {
-      if (indexesReady) return
-      if (!await store.has(upgradeKey)) await upgradeIndexes()
-      indexesReady = true
     })
   }
 
@@ -447,7 +385,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
 
   return {
     async createAttempt(attempt) {
-      await ensureIndexes()
       const key = attemptKey(attempt.id)
       return await withKVKeyLock(runKey(attempt.runId), () => withKVKeyLock(key, async () => {
         if (await store.has(key)) {
@@ -473,7 +410,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     },
     async createRun(run, runOptions) {
       const oneShot = runOptions?.oneShot
-      await ensureIndexes()
       const key = runKey(run.id)
       const newestKey = newestKeyFor(run)
       return await withKVKeyLock(newestKey, () => withKVKeyLock(key, async () => {
@@ -510,7 +446,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       return run ? cloneScheduleRun(run) : undefined
     },
     async listAttempts(runId) {
-      await ensureIndexes()
       const attempts = await mapInBatches(await listAttemptIds(runId), async (id) => {
         const attempt = await get<StoredScheduleRunAttemptRecord>(attemptKey(id))
         if (attempt?.runId === runId) return cloneScheduleRunAttempt(attempt)
@@ -518,7 +453,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       return attempts.filter(attempt => attempt !== undefined)
     },
     async listRuns(options = {}) {
-      await ensureIndexes()
       if (options.scheduleId !== undefined && options.idPrefix === "srun_static_" && options.limit === 1) {
         const newest = await get<NewestRun>(newestRunKey(options.scheduleId, "static"))
         const run = newest && await get<StoredScheduleRunRecord>(runKey(newest.id))
@@ -528,7 +462,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     },
     async listRunsBatch(options) {
       if (!options.length) return []
-      await ensureIndexes()
       const history = await readHistory()
       const cache: ReadCache = { ids: new Map(), runs: new Map() }
       const results: ScheduleRunRecord[][] = []
@@ -553,7 +486,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       })
     },
     async updateRun(id, patch) {
-      await ensureIndexes()
       const key = runKey(id)
       return await withKVKeyLock(key, async () => {
         const existing = await get<StoredScheduleRunRecord>(key)

@@ -417,33 +417,8 @@ describe("workspace config", () => {
 
 })
 
-describe("renamed Workspace Store drivers", () => {
-  it.each([
-    ["cloudflare-artifacts", "cloudflare"],
-    ["vercel-blob", "vercel"],
-  ])("names the new driver for the former %s", (driver, renamed) => {
-    const expected = expect.objectContaining({
-      code: "WORKSPACE_UNKNOWN_STORE_DRIVER",
-      fix: expect.stringContaining(`store: { driver: "${renamed}" }`),
-      why: expect.stringContaining(`renamed this driver to "${renamed}"`),
-    })
-    expect(() => normalizeWorkspaceOptions({ store: { driver } } as never, { env: {}, rootDir: "/repo" })).toThrow(expected)
-    expect(() => normalizeWorkspaceStoreOptions({ driver, root: "content" } as never)).toThrow(expected)
-  })
-
-  it.each([
-    ["github", "github"],
-    ["cloudflare-artifacts", "cloudflare"],
-  ])("rejects the former provider key %s instead of making a local Store", (provider, driver) => {
-    const expected = expect.objectContaining({
-      code: "WORKSPACE_RENAMED_STORE_PROVIDER_KEY",
-      fix: expect.stringContaining(`store: { driver: "${driver}" }`),
-    })
-    expect(() => normalizeWorkspaceStoreOptions({ provider, root: "/", repository: "acme/wiki" } as never)).toThrow(expected)
-    expect(() => normalizeWorkspaceOptions({ store: { provider } } as never, { env: {}, rootDir: "/repo" })).toThrow(expected)
-  })
-
-  it("keeps the driver list for a name that was never a driver", () => {
+describe("unknown Workspace Store drivers", () => {
+  it("lists the drivers for an unknown driver", () => {
     expect(() => normalizeWorkspaceStoreOptions({ driver: "s3" } as never)).toThrow(expect.objectContaining({
       code: "WORKSPACE_UNKNOWN_STORE_DRIVER",
       fix: expect.stringContaining("\"vercel\""),

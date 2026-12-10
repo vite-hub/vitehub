@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inlineWebCss, scopeStyles } from "../scripts/styles.ts";
+import { inlineWebCss, minifyCss, scopeStyles } from "../scripts/styles.ts";
 
 function scoped(css: string): string {
   const out = scopeStyles(css);
@@ -80,5 +80,17 @@ describe("inlineWebCss", () => {
       '/* a */\n/* @ui-sdk/core/web.css (Apache-2.0), with the patch in vite-hub/vitehub patches/. */\n@layer ui-sdk { a {} }\nb {}',
     );
     expect(() => inlineWebCss("b {}", "")).toThrow("has no @import");
+  });
+});
+
+describe("minifyCss", () => {
+  it("strips comments and whitespace while preserving layers, scoping, and nesting", () => {
+    const css = "/* note */\n@layer ui-sdk {\n  :where(.ui-sdk) [data-slot=\"button\"] {\n    color: var(--ui-foreground);\n    &:hover { opacity: 0.9; }\n  }\n}\n";
+    const minified = minifyCss(css, "test.css");
+    expect(minified).not.toContain("/*");
+    expect(minified).toContain("@layer ui-sdk{");
+    expect(minified).toContain(":where(.ui-sdk)");
+    expect(minified).toContain("&:hover");
+    expect(minified.length).toBeLessThan(css.length);
   });
 });

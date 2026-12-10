@@ -292,15 +292,14 @@ export const pullRequest = {
     const context = githubPullRequestRunContextFromUnknown(invocation.context.get("pullRequest"))
     if (!context) throw agentDiagnostics.AGENT_R0343({ message: "[vitehub] pullRequest.read() requires pull request invocation context." })
     const value = context.pullRequest
-    const legacyHost: unknown = Reflect.get(context, "host")
     return {
       ...(context.trigger.actor.login ? { actor: context.trigger.actor.login } : {}),
       ...value,
       ...(value.base?.ref ? { baseRef: value.base.ref } : {}),
       ...(context.trigger.deliveryId ? { deliveryId: context.trigger.deliveryId } : {}),
       ...(value.source.ref || value.head?.ref ? { headRef: value.source.ref || value.head?.ref } : {}),
-      provider: context.forge?.kind || (isRuntimeRecord(legacyHost) ? legacyHost.kind as "gitlab" | "forgejo" | undefined : undefined) || "github",
-      instance: context.forge?.instance || (isRuntimeRecord(legacyHost) && typeof legacyHost.instance === "string" ? legacyHost.instance : undefined) || githubInstance(value.htmlUrl),
+      provider: context.forge?.kind || "github",
+      instance: context.forge?.instance || githubInstance(value.htmlUrl),
       repository: context.repository.fullName,
       run: context.run,
       trigger: context.trigger,

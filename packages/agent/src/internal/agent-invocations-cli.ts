@@ -674,7 +674,7 @@ async function journalFileTarget(parsed: ParsedArgs, context: AgentInvocationsCl
       throw agentDiagnostics.AGENT_R0505({ message: "cancel needs the running app. Pass --url instead of --database." })
     },
     close: file.close,
-    ...(file.usage ? { usage: file.usage } : {}),
+    usage: file.usage,
     detail: async (id) => {
       const detail = file.get(id)
       if (!detail) throw agentDiagnostics.AGENT_INVOCATION_NOT_FOUND({ id, location: database.label })

@@ -317,7 +317,7 @@ A file name in inline code opens the file. A file code block gets **Show in edit
 
 A WebContainer needs a cross-origin isolated page. The module passes every `learn` page and every `playground` page without `render` to `vite-hub/nuxt` as `webContainer.routes`, so the app needs `vite-hub/nuxt` and `@vite-hub/web-container`. A `render` page stays a plain page.
 
-The frontmatter is the one source for workspace pages. The `runnable` option keeps `lessons` and `examples` for app pages that read `#build/runnable-tutorials.mjs` and `#build/playground-templates.mjs`. Both share one snapshot build, so an example with the dependencies of a lesson mounts the snapshot of that lesson.
+Lessons and examples share one snapshot build, so an example with the dependencies of a lesson mounts the snapshot of that lesson.
 
 ### Landing pages
 

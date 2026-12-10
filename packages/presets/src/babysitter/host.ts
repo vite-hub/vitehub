@@ -1,9 +1,6 @@
-import { checkoutPoolReplacedMessage, cleanCheckoutPoolScript } from "./checkout-pool-cleanup.injected.ts";
-import { execFile } from "node:child_process";
-import { lstat, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { promisify } from "node:util";
 import { channelEnv } from "@vite-hub/channels/server";
 import { defineAgent } from "@vite-hub/agent";
 import type { AgentInput, AgentCallbackContext } from "@vite-hub/agent";
@@ -38,46 +35,6 @@ export function envString(value: unknown): string | undefined {
 
 function normalizePrivateKey(value: string | undefined): string | undefined {
   return value?.replace(/\\n/g, "\n");
-}
-
-/**
- * Remove the persistent checkout pool created by older Babysitter releases.
- *
- * Current GitHub hosts use a disposable checkout for each pass. The old pool
- * retained merged and closed PR workspaces, including installed dependencies,
- * under the owning process host data directory; remove that pool as one unit.
- */
-export async function cleanupLegacyBabysitterCheckouts(dataDir: string): Promise<number> {
-  const root = join(dataDir, "checkouts");
-  const info = await lstat(root, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  });
-  if (!info) return 0;
-  if (!info.isDirectory() || info.isSymbolicLink()) {
-    throw presetsErrorDiagnostics.PRESETS_BABYSITTER_CHECKOUT_POOL_UNSAFE({ root });
-  }
-  const quarantine = await mkdtemp(join(dataDir, ".checkouts-cleanup-"));
-  const claimed = join(quarantine, "checkouts");
-  await rename(root, claimed);
-  const claimedInfo = await lstat(claimed, { bigint: true });
-  if (!claimedInfo.isDirectory() || claimedInfo.dev !== info.dev || claimedInfo.ino !== info.ino) {
-    throw presetsErrorDiagnostics.PRESETS_BABYSITTER_CHECKOUT_POOL_REPLACED({ path: claimed });
-  }
-  const entries = await readdir(claimed, { withFileTypes: true });
-  try {
-    await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", cleanCheckoutPoolScript, String(info.dev), String(info.ino)], { cwd: claimed });
-  } catch (error) {
-    if (isRuntimeRecord(error) && String(error.stderr ?? "").includes(checkoutPoolReplacedMessage)) {
-      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_CHECKOUT_POOL_REPLACED({ path: claimed, cause: error });
-    }
-    throw error;
-  }
-  const remaining = await lstat(claimed, { bigint: true });
-  if (remaining.dev !== info.dev || remaining.ino !== info.ino) {
-    throw presetsErrorDiagnostics.PRESETS_BABYSITTER_CHECKOUT_POOL_REPLACED({ path: claimed });
-  }
-  return entries.length;
 }
 
 /**
@@ -142,7 +99,6 @@ export async function sweepBabysitterWorkspaces(root = tmpdir(), startedAt = per
 export async function createBabysitterProcessHost(context: AgentProcessHostContext): Promise<AgentProcessHostInstance> {
   // SAFETY: the Babysitter preset attaches this contribution only to its own configured definitions.
 const agent = context.agent as AgentInput & { options: { filter: GitHubPullRequestFilter; lifecycle?: import("../babysitter.ts").BabysitterLifecycleOptions; concurrency: number; driver?: string; admission: BabysitterAdmissionOptions; install?: import("../babysitter.ts").BabysitterInstall; capacity?: import("../babysitter.ts").BabysitterOptions["capacity"]; placement?: import("../babysitter.ts").BabysitterPlacement; warmWorkspaces?: boolean | BabysitterWarmWorkspaces } };
-  await cleanupLegacyBabysitterCheckouts(context.dataDir);
   const app = await readGitHubAppEnvironment({}, { webhookSecret: true });
   const credentials = createGitHubAppCredentials(app);
   const repositories = babysitterRepositories(agent.options.filter, signal => credentials.repositories(signal));
@@ -257,8 +213,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
         if (result.updated.length || enrolled || mainRepair || event === "installation" || event === "installation_repositories") host.wake("webhook");
         return Response.json(result, { status: 202 });
       });
-      starting = inbox.importLegacyFile(".vitehub/pull-request-inbox.sqlite")
-        .catch(error => host.error("babysitter.legacy-import.failed", error))
+      starting = Promise.resolve()
         .then(() => closing ? 0 : inbox.releaseLeases())
         .then(released => { if (released) host.event("babysitter.leases.released", { released }) },
           error => host.error("babysitter.leases.release-failed", error))

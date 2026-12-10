@@ -230,9 +230,6 @@ export function installAgentInvocations(options: { database?: () => Promise<Data
     if (!options.journal) {
       throw agentDiagnostics.AGENT_R1031({ message: "[vitehub] The default Agent Invocation journal needs journal options. Run the Agent in the ViteHub server." })
     }
-    if (globalThis.process?.env?.VITEHUB_CONSOLE_DATABASE_URL?.trim()) {
-      throw agentDiagnostics.AGENT_R1032({ message: "[vitehub] VITEHUB_CONSOLE_DATABASE_URL was renamed. Set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL, and VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN for an authenticated libSQL endpoint." })
-    }
     const { d1, database, defaultFileInCwd, libsql, projectRoot, stateUrl } = options.journal
     const key = JSON.stringify({
       d1: d1?.binding,

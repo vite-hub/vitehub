@@ -186,59 +186,6 @@ it.each(["cloudflare-artifacts", "vercel-blob", "github"])("preserves legacy %s 
   await expect(store.readFile("file.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
 })
 
-it("adopts an unscoped hosted cache without contacting an unavailable Source", async () => {
-  const store = createMemoryWorkspaceStore()
-  provideWorkspaceStoreTarget(store, () => ({ provider: "cloudflare-artifacts" }))
-  const getKeys = vi.fn(async () => ["ready.md"])
-  const getItem = vi.fn(async (key: string) => ({ key, content: "cached" }))
-  const definition = {
-    name: "legacy-namespace",
-    sources: {
-      docs: {
-        cache: { maxAge: 3600 },
-        materialize: "startup" as const,
-        getKeys,
-        getItem,
-      },
-    },
-  }
-  await materializeWorkspaceSources(definition, store)
-  const scopedKey = sourceSnapshotMetaKey(definition.name, "docs")
-  const snapshot = await store.getMeta!(scopedKey)
-  await store.setMeta!("source:docs:snapshot", snapshot)
-  await store.setMeta!(scopedKey, undefined)
-  getKeys.mockRejectedValue(new Error("Source unavailable"))
-  getItem.mockRejectedValue(new Error("Source unavailable"))
-
-  await expect(materializeWorkspaceSources(definition, store)).resolves.toMatchObject({
-    sources: [expect.objectContaining({ status: "ready" })],
-  })
-  await expect(store.getMeta!(scopedKey)).resolves.toEqual(snapshot)
-  expect(getKeys).toHaveBeenCalledTimes(1)
-  expect(getItem).toHaveBeenCalledTimes(1)
-  await expect(store.readFile("docs/ready.md")).resolves.toMatchObject({ content: "cached" })
-})
-
-it("does not claim an unscoped snapshot with a different Source configuration", async () => {
-  const store = createMemoryWorkspaceStore()
-  const source = (path: string) => ({
-    fingerprint: { path },
-    materialize: "startup" as const,
-    mount: "",
-    async getKeys() { return [path] },
-    async getItem(key: string) { return { key, content: key } },
-  })
-  const definition = { name: "legacy-other-owner", sources: { docs: source("other.md") } }
-  await materializeWorkspaceSources(definition, store)
-  const scopedKey = sourceSnapshotMetaKey(definition.name, "docs")
-  await store.setMeta!("source:docs:snapshot", await store.getMeta!(scopedKey))
-  await store.setMeta!(scopedKey, undefined)
-
-  await materializeWorkspaceSources({ name: "new-owner", sources: { docs: source("current.md") } }, store)
-  await expect(store.readFile("other.md")).resolves.toMatchObject({ content: "other.md" })
-  await expect(store.readFile("current.md")).resolves.toMatchObject({ content: "current.md" })
-})
-
 it.each([3600, 0])("restores legacy materialization ownership with cache maxAge %i", async (maxAge) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-metadata-migration-"))
   const sidecars = join(root, ".vitehub", "file-metadata")
@@ -435,34 +382,6 @@ it("refreshes keyed items after another Workspace replaces their content", async
   await expect(store.readFile("docs/shared.md")).resolves.toMatchObject({
     content: "first", metadata: { workspaceSourceOwner: "first" },
   })
-})
-
-it.each(["removal", "refresh"])("preserves unowned legacy cached files during %s", async (operation) => {
-  const store = createMemoryWorkspaceStore()
-  const getKeys = vi.fn(async () => ["shared.md"])
-  const source = {
-    materialize: "startup" as const,
-    cache: { maxAge: 3600 },
-    getKeys,
-    async getItem(key: string) { return { key, content: "legacy" } },
-  }
-  const first = { name: "first", sources: { docs: source } }
-  await materializeWorkspaceSources(first, store)
-  await store.setMeta!("source:docs:snapshot", await store.getMeta!(sourceSnapshotMetaKey("first", "docs")))
-  await store.setMeta!(sourceSnapshotMetaKey("first", "docs"), undefined)
-  await store.writeFile("docs/shared.md", { path: "docs/shared.md", content: "legacy", metadata: { source: "docs" } })
-  const second = { name: "second", sources: { docs: source } }
-  getKeys.mockRejectedValueOnce(new Error("Source unavailable during ownership migration"))
-  const adoption = await materializeWorkspaceSources(second, store)
-  expect(adoption.sources[0]?.status).toBe("error")
-  if (operation === "removal") {
-    await materializeWorkspaceSources({ name: "second", sources: {} }, store)
-  }
-  else {
-    getKeys.mockResolvedValue([])
-    await materializeWorkspaceSources({ ...second, sources: { docs: { ...source, cache: { maxAge: 0 } } } }, store)
-  }
-  await expect(store.readFile("docs/shared.md")).resolves.toMatchObject({ content: "legacy" })
 })
 
 it.each(["removal", "refresh"].flatMap(operation => [false, true].map(dropMetadata => ({ operation, dropMetadata }))))("preserves edited startup files during $operation with dropped metadata=$dropMetadata", async ({ operation, dropMetadata }) => {

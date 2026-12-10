@@ -272,59 +272,52 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       );
     `)
     const row = this.sql.exec("SELECT COALESCE(MAX(version), 0) as version FROM _schema_version").one()
-    const version = Number(row.version || 0)
-    if (version < 1) {
-      this.sql.exec(`
-        CREATE TABLE subscriptions (
-          thread_id TEXT PRIMARY KEY
-        );
+    if (Number(row.version || 0) !== 0) return
+    this.sql.exec(`
+      CREATE TABLE subscriptions (
+        thread_id TEXT PRIMARY KEY
+      );
 
-        CREATE TABLE locks (
-          thread_id TEXT PRIMARY KEY,
-          token TEXT NOT NULL,
-          expires_at INTEGER NOT NULL
-        );
+      CREATE TABLE locks (
+        thread_id TEXT PRIMARY KEY,
+        token TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
 
-        CREATE TABLE cache (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL,
-          expires_at INTEGER
-        );
+      CREATE TABLE cache (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        expires_at INTEGER
+      );
 
-        CREATE INDEX idx_locks_expires ON locks(expires_at);
-        CREATE INDEX idx_cache_expires ON cache(expires_at)
-          WHERE expires_at IS NOT NULL;
+      CREATE INDEX idx_locks_expires ON locks(expires_at);
+      CREATE INDEX idx_cache_expires ON cache(expires_at)
+        WHERE expires_at IS NOT NULL;
 
-        INSERT INTO _schema_version (version) VALUES (1);
-      `)
-    }
-    if (version < 2) {
-      this.sql.exec(`
-        CREATE TABLE queue (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          thread_id TEXT NOT NULL,
-          value TEXT NOT NULL,
-          enqueued_at INTEGER NOT NULL,
-          expires_at INTEGER NOT NULL
-        );
+      CREATE TABLE queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread_id TEXT NOT NULL,
+        value TEXT NOT NULL,
+        enqueued_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
 
-        CREATE INDEX idx_queue_thread ON queue(thread_id, id);
-        CREATE INDEX idx_queue_expires ON queue(expires_at);
+      CREATE INDEX idx_queue_thread ON queue(thread_id, id);
+      CREATE INDEX idx_queue_expires ON queue(expires_at);
 
-        CREATE TABLE lists (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          key TEXT NOT NULL,
-          value TEXT NOT NULL,
-          expires_at INTEGER
-        );
+      CREATE TABLE lists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        expires_at INTEGER
+      );
 
-        CREATE INDEX idx_lists_key ON lists(key, id);
-        CREATE INDEX idx_lists_expires ON lists(expires_at)
-          WHERE expires_at IS NOT NULL;
+      CREATE INDEX idx_lists_key ON lists(key, id);
+      CREATE INDEX idx_lists_expires ON lists(expires_at)
+        WHERE expires_at IS NOT NULL;
 
-        INSERT INTO _schema_version (version) VALUES (2);
-      `)
-    }
+      INSERT INTO _schema_version (version) VALUES (2);
+    `)
   }
 
   private nextExpiry(): number | null {

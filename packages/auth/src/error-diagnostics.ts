@@ -106,14 +106,6 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
       why: ({ plugin, file, detail }: { plugin: string, file: string, detail: string }) => `The build cannot read the \`schema\` of the Better Auth plugin "${plugin}" in ${file}: ${detail}. Auth does not run plugin code at build time, so the Database would not have the columns of the plugin.`,
       fix: "Write `schema` as an inline object literal in the plugin, with each field as an inline object, for example `schema: { user: { fields: { customerId: { type: 'string', required: false } } } }`. Then run `vitehub database generate`.",
     },
-    AUTH_REDIRECTS_MOVED: {
-      why: "`vitehub({ auth })` takes only `true` or `false`. The `redirects` option moved to the Auth Definition.",
-      fix: "Remove the object from `auth` in `vitehub()`. In `server/auth.ts`, set `access: { signIn: '/login', afterSignIn: '/' }`: `redirects.login` is now `signIn`, and `redirects.guest` is now `afterSignIn`.",
-    },
-    AUTH_SIGN_IN_CALLBACK_URL_MOVED: {
-      why: "`defineAuth()` access.signIn.callbackURL moved to `access.afterSignIn`.",
-      fix: "Move the value to `access.afterSignIn`, for example `access: { signIn: { provider: 'github' }, afterSignIn: '/dashboard' }`. The page guard also sends signed-in users there from `auth: 'guest'` pages.",
-    },
 
     // Test errors. `signIn()` of `@vite-hub/auth/test` throws them.
     AUTH_TEST_SIGN_IN_STATELESS: {
@@ -153,7 +145,6 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
     AUTH_C0036: withFix("Pass an options object or a callback that returns one to `defineAuth()`, for example `defineAuth({ emailAndPassword: { enabled: true } })`."),
     AUTH_C0037: withFix("Return the option from the Definition callback, for example `defineAuth(({ env }) => ({ secret: env.auth.secret.unseal() }))`."),
     AUTH_C0038: withFix("Set `route: false` to stop the automatic `/api/auth/**` route, or remove `route`. Use `basePath` to move the route."),
-    AUTH_C0039: withFix("Remove `runtime` and pass one callback that returns all options, for example `defineAuth(({ env }) => ({ advanced: { cookiePrefix: 'acme', trustedProxyHeaders: true }, secret: env.auth.secret.unseal() }))`. Keep `authDatabase()` inline in the returned object."),
     AUTH_C0040: withFix("Set `basePath` to a string that starts with `/`, for example `basePath: '/auth'`."),
     AUTH_C0041: withFix("Set `session.onRefresh` to a function, for example `onRefresh: async ({ session }) => {}`, or remove it."),
     AUTH_C0042: withFix("Set `database: authDatabase()` or return a Better Auth `database` or `secondaryStorage` adapter. Or remove `session.onRefresh`."),
@@ -171,7 +162,6 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
     AUTH_C0054: withFix("Call `authDatabase()` inline as `database` in the object of `defineAuth()`, or in the one object that its callback returns. Do not select it in a branch."),
     AUTH_C0055: withFix("Write `additionalFields` inline in `server/auth.ts`, with a literal `type` for each field, for example `user: { additionalFields: { login: { type: 'string', required: false } } }`."),
     AUTH_C0056: withFix("Remove the `modelName` or `fieldName` change. For a plugin that adds a table or a column, import it by name from its package, such as `import { admin } from 'better-auth/plugins'`, and call it in `server/auth.ts` or in a file that `server/auth.ts` imports with a relative path, so that the Auth Vite plugin adds its tables, or add its tables to the Database Definition. Then run `vitehub database generate`."),
-    AUTH_C0057: withFix("Unset `VITEHUB_ADMIN_EMAILS`. List each admin's social account or email in `VITEHUB_ADMINS`, for example `VITEHUB_ADMINS=github:22072217,ada@example.com`."),
     AUTH_C0058: withFix("Write each `VITEHUB_ADMINS` entry as `<provider>:<account id>`, for example `github:22072217`, or as an email, for example `ada@example.com`. Run `gh api users/<login> --jq .id` to get a GitHub account id."),
     AUTH_C0059: withFix("Run `vitehub auth claim` and set `VITEHUB_ADMIN_CLAIM` to the `sha256:` value that it prints. Do not set the code itself."),
     AUTH_R0018: withFix("Set `events: { store: createDatabaseAuthEventStore({ db }) }` in `defineAuth()`."),

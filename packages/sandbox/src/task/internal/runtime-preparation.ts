@@ -62,12 +62,7 @@ function normalizeSandboxTaskOptions(options: SandboxTaskOptions): SandboxTaskCo
     return false
   if (!isPlainObject(options))
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0042({ message: '[vitehub] `sandbox.tasks` must be a plain object.' })
-  if (options.driver === undefined && Object.hasOwn(options, 'provider')) {
-    // SAFETY: An app config without types still passes the former `provider` key.
-    const provider = (options as { provider?: unknown }).provider
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_RENAMED_PROVIDER_KEY({ value: JSON.stringify(provider) ?? String(provider) })
-  }
-  return { ...options } as SandboxTaskConfig
+  return { ...options }
 }
 
 function createSandboxTaskRuntimeConfig(config: SandboxTaskConfig | false, hosting?: string): SandboxTaskRuntimeConfig {

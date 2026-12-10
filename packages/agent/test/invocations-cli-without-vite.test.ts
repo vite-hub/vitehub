@@ -25,7 +25,7 @@ async function staticPackageImports(entry: string): Promise<Set<string>> {
   return packages
 }
 
-it.each(["agent-invocations-cli", "agent-state-cli"])("loads the %s entry without the optional vite peer", async (entry) => {
+it.each(["agent-invocations-cli"])("loads the %s entry without the optional vite peer", async (entry) => {
   const imports = await staticPackageImports(resolve(agentDir, `dist/internal/${entry}.js`))
   expect(imports.size).toBeGreaterThan(0)
   expect([...imports]).not.toContain("vite")

@@ -338,11 +338,6 @@ describe("VITEHUB_ADMINS", () => {
     expect(() => createAuthForRequest(defineAuth({ plugins: [admin()] }), new Request(origin))).toThrow(message)
   })
 
-  it("refuses the removed VITEHUB_ADMIN_EMAILS", () => {
-    vi.stubEnv("VITEHUB_ADMIN_EMAILS", "owner@example.com")
-    expect(() => createAuthForRequest(defineAuth({ plugins: [admin()] }), new Request(origin))).toThrow(/AUTH_C0057|VITEHUB_ADMINS/)
-  })
-
   it("changes nothing when the variable is not set", async () => {
     const auth = createAuthForRequest(defineAuth({ emailAndPassword: { enabled: true }, plugins: [admin()] }), new Request(origin))
     expect((await signUp(auth, "owner@example.com")).role).toBe("user")

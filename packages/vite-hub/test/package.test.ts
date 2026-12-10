@@ -20,8 +20,6 @@ import * as ownerAuthVue from "@vite-hub/auth/vue";
 import * as ownerBlobClient from "@vite-hub/blob/client";
 import * as ownerBlobMedia from "@vite-hub/blob/media";
 import * as ownerBlobVue from "@vite-hub/blob/vue";
-import { setActiveCloudflareEnv as ownerCloudflareEnvSetter } from "@vite-hub/database/runtime/cloudflare-env";
-import { setActiveCloudflareEnv as ownerDatabaseStateSetter } from "@vite-hub/database/runtime/state";
 import * as ownerEnvVite from "@vite-hub/env/vite";
 import * as ownerRateLimit from "@vite-hub/rate-limit";
 import * as ownerWebContainer from "@vite-hub/web-container";
@@ -136,6 +134,10 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/docs/primitive-rail",
   "@vite-hub/docs/runnable",
   "@vite-hub/ui/comment-marks.css",
+  "@vite-hub/ui/styles/chat.css",
+  "@vite-hub/ui/styles/comments.css",
+  "@vite-hub/ui/styles/core.css",
+  "@vite-hub/ui/styles/workspace.css",
   "@vite-hub/ui/diffs",
   "@vite-hub/ui/file-tree",
   "@vite-hub/ui/highlight",
@@ -174,7 +176,6 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/comments/realtime",
   "@vite-hub/comments/runtime/auth",
   "@vite-hub/connections/agent",
-  "@vite-hub/database/runtime/cloudflare-env",
   "@vite-hub/database/runtime/libsql-drizzle",
   "@vite-hub/database/runtime/postgres-connection",
   "@vite-hub/database/runtime/registry",
@@ -296,10 +297,6 @@ describe("framework package contract", () => {
     finally {
       await rm(directory, { recursive: true, force: true });
     }
-  });
-
-  it("keeps the Database environment setter on its owner runtime instance", () => {
-    expect(ownerCloudflareEnvSetter).toBe(ownerDatabaseStateSetter);
   });
 
   it("keeps every source forwarder owned by its matching package export", () => {

@@ -42,7 +42,7 @@ function remoteClient(client: Client) {
   return { client: proxy, counter }
 }
 
-const freshRequests = 6
+const freshRequests = 2
 
 async function measureOpen(client: Client, counter: { requests: number }, tablePrefix?: string) {
   counter.requests = 0
@@ -87,25 +87,9 @@ describe("SQLite Agent Invocation schema setup on a remote database", () => {
 })
 
 const timestamp = "2026-10-05T00:00:00.000Z"
-const record = (id: string, agentName = "review") => JSON.stringify({
-  agentName, createdAt: timestamp, id, observations: [], status: "completed", traceId: `${id}-trace`, updatedAt: timestamp,
-})
-const columnNames = async (client: Client, table: string) => (await client.execute(`PRAGMA table_info(${table})`)).rows.map(row => row.name)
 const fingerprint = async (client: Client) => (await client.execute("SELECT fingerprint FROM vitehub_agent_invocations_schema")).rows[0]?.fingerprint
-const triggerNames = async (client: Client) => (await client.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).rows.map(row => row.name)
 
-async function createFirstReleaseJournal(client: Client) {
-  await client.executeMultiple(`
-    CREATE TABLE vitehub_agent_invocations (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, record TEXT NOT NULL);
-    CREATE TABLE vitehub_agent_invocations_claims (id TEXT PRIMARY KEY, claim_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
-  `)
-  for (let index = 0; index < 150; index++) {
-    await client.execute({ args: [`old-${index}`, "running", record(`old-${index}`, `agent-${index % 3}`)], sql: "INSERT INTO vitehub_agent_invocations (id, status, record) VALUES (?, ?, ?)" })
-  }
-  await client.execute("INSERT INTO vitehub_agent_invocations_claims (id, claim_id, expires_at) VALUES ('old-0', 'worker', 0)")
-}
-
-describe("SQLite Agent Invocation schema migrations", () => {
+describe("SQLite Agent Invocation schema setup", () => {
   let directory: string
   let url: string
   let client: Client
@@ -122,7 +106,7 @@ describe("SQLite Agent Invocation schema migrations", () => {
   it.each([false, true])("opens an unmarked read-only journal only if its schema is current (missing index: %s)", async (missingIndex) => {
     const writer = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     await writer.create({
-      agentName: "review", createdAt: timestamp, id: "legacy", observations: [], status: "completed", traceId: "trace", updatedAt: timestamp,
+      agentName: "review", createdAt: timestamp, id: "done", observations: [], status: "completed", traceId: "trace", updatedAt: timestamp,
     })
     await client.execute("DROP TABLE vitehub_agent_invocations_schema")
     if (missingIndex) await client.execute("DROP INDEX vitehub_agent_invocations_status_sequence")
@@ -133,31 +117,13 @@ describe("SQLite Agent Invocation schema migrations", () => {
       await expect(reader.open()).rejects.toMatchObject({ code: "SQLITE_READONLY" })
     }
     else {
-      expect(await reader.get("legacy")).toMatchObject({ id: "legacy" })
-      expect((await reader.list()).invocations.map(invocation => invocation.id)).toEqual(["legacy"])
+      expect(await reader.get("done")).toMatchObject({ id: "done" })
+      expect((await reader.list()).invocations.map(invocation => invocation.id)).toEqual(["done"])
       expect((await client.execute("SELECT name FROM sqlite_master WHERE name = 'vitehub_agent_invocations_schema'")).rows).toEqual([])
     }
   })
 
-  it("migrates every column and backfill of a first-release journal", async () => {
-    await createFirstReleaseJournal(client)
-    await client.execute(`CREATE TRIGGER vitehub_agent_invocations_capability_ids_update AFTER UPDATE OF record ON vitehub_agent_invocations
-      BEGIN SELECT 1; END`)
-    const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-    await store.open()
-    expect(await columnNames(client, "vitehub_agent_invocations")).toEqual(expect.arrayContaining(["search", "agent_name", "search_version", "summary", "capability_ids", "updated_at"]))
-    expect(await columnNames(client, "vitehub_agent_invocations_claims")).toEqual(expect.arrayContaining(["claimed_at", "claim_token"]))
-    const rows = (await client.execute("SELECT agent_name, updated_at FROM vitehub_agent_invocations WHERE agent_name IS NULL OR updated_at = '' OR updated_at IS NULL")).rows
-    expect(rows).toEqual([])
-    expect((await client.execute("SELECT agent_name FROM vitehub_agent_invocations WHERE id = 'old-149'")).rows[0]?.agent_name).toBe("agent-2")
-    expect((await client.execute("SELECT claimed_at FROM vitehub_agent_invocations_claims")).rows[0]?.claimed_at).not.toBe(0)
-    expect(await triggerNames(client)).not.toContain("vitehub_agent_invocations_capability_ids_update")
-    expect(await fingerprint(client)).toMatch(/^[0-9a-f]{64}$/)
-    expect((await store.list({ agentName: "agent-1" })).invocations).toHaveLength(50)
-  })
-
-  it("runs every phase again after a start that stopped before the fingerprint", async () => {
-    await createFirstReleaseJournal(client)
+  it("creates the schema again after a start that stopped before the fingerprint", async () => {
     let failed = false
     const interrupted = new Proxy(client, {
       get(target, property) {
@@ -173,17 +139,15 @@ describe("SQLite Agent Invocation schema migrations", () => {
       },
     })
     await expect(createLibsqlAgentInvocationStore({ client: interrupted, maxAge: false, maxRecords: false }).open()).rejects.toThrow(/missing_table/)
-    expect(await fingerprint(client)).toBeUndefined()
-    expect((await client.execute("SELECT name FROM sqlite_master WHERE name = 'vitehub_agent_invocations_status_sequence'")).rows).toEqual([])
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE name IN ('vitehub_agent_invocations_schema', 'vitehub_agent_invocations_status_sequence')")).rows).toEqual([])
 
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     await store.open()
     expect(await fingerprint(client)).toMatch(/^[0-9a-f]{64}$/)
-    expect((await store.list({ agentName: "agent-0", limit: 100 })).invocations).toHaveLength(50)
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE name = 'vitehub_agent_invocations_status_sequence'")).rows).toHaveLength(1)
   })
 
-  it.each([false, true])("lets two cold starts share one file (first release: %s)", async (firstRelease) => {
-    if (firstRelease) await createFirstReleaseJournal(client)
+  it("lets two cold starts share one file", async () => {
     for (let attempt = 0; attempt < 5; attempt++) {
       await client.execute("DROP TABLE IF EXISTS vitehub_agent_invocations_schema")
       const clients = [createClient({ url }), createClient({ url })]
@@ -202,39 +166,7 @@ describe("SQLite Agent Invocation schema migrations", () => {
     expect((await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations WHERE id LIKE 'new-%'")).rows[0]?.count).toBe(10)
   })
 
-  it("retries the column phase when another cold start added the columns after its inspection", async () => {
-    await createFirstReleaseJournal(client)
-    let waiting = 0
-    let release = () => {}
-    const bothInspected = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const clients = [createClient({ url }), createClient({ url })]
-    const stores = clients.map(client => createLibsqlAgentInvocationStore({ client: new Proxy(client, {
-      get(target, property) {
-        const value = Reflect.get(target, property)
-        if (property !== "executeMultiple") return typeof value === "function" ? value.bind(target) : value
-        return async (sql: string) => {
-          if (sql.includes("ADD COLUMN") && waiting < 2) {
-            if (++waiting === 2) release()
-            await bothInspected
-          }
-          return await target.executeMultiple(sql)
-        }
-      },
-    }), maxAge: false, maxRecords: false }))
-    try {
-      await Promise.all(stores.map(async store => await store.open()))
-    }
-    finally {
-      for (const client of clients) client.close()
-    }
-    expect(waiting).toBe(2)
-    expect(await columnNames(client, "vitehub_agent_invocations")).toEqual(expect.arrayContaining(["agent_name", "updated_at"]))
-    expect(await fingerprint(client)).toMatch(/^[0-9a-f]{64}$/)
-  })
-
-  it("migrates again when an older version recreates a dropped trigger or the schema changes", async () => {
+  it("creates the schema again when the fingerprint changes", async () => {
     await createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false }).open()
     const recording = remoteClient(client)
     const open = async () => {
@@ -242,11 +174,6 @@ describe("SQLite Agent Invocation schema migrations", () => {
       await createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false }).open()
       return recording.counter.requests
     }
-    expect(await open()).toBe(1)
-    await client.execute(`CREATE TRIGGER vitehub_agent_invocations_legacy_updated_at_update AFTER UPDATE OF record ON vitehub_agent_invocations
-      BEGIN SELECT 1; END`)
-    expect(await open()).toBeGreaterThan(1)
-    expect(await triggerNames(client)).not.toContain("vitehub_agent_invocations_legacy_updated_at_update")
     expect(await open()).toBe(1)
     await client.execute("UPDATE vitehub_agent_invocations_schema SET fingerprint = 'older'")
     expect(await open()).toBeGreaterThan(1)

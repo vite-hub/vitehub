@@ -502,48 +502,9 @@ function guardStatus(guard: DocumentGuard): { error: string | null, issues: Real
   return { error: guard.readOnly ? readOnlyDocumentMessage : null, issues: guard.issues }
 }
 
-function addMissingColumn(sql: RealtimeRoomSql, table: string, column: string, definition: string): void {
-  if (sql.exec("SELECT name FROM pragma_table_info(?) WHERE name = ?", table, column).toArray().length) return
-  sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
-}
-
 function documentTables(sql: RealtimeRoomSql): void {
   sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_documents (room_key TEXT PRIMARY KEY, epoch TEXT NOT NULL, digest TEXT, dirty INTEGER NOT NULL, update_blob BLOB NOT NULL, editor_version TEXT)")
-  addMissingColumn(sql, "vitehub_realtime_documents", "editor_version", "TEXT")
   sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_document_updates (sequence INTEGER PRIMARY KEY AUTOINCREMENT, room_key TEXT NOT NULL, update_blob BLOB NOT NULL, client_update INTEGER NOT NULL DEFAULT 1)")
-  addMissingColumn(sql, "vitehub_realtime_document_updates", "client_update", "INTEGER NOT NULL DEFAULT 1")
-}
-
-function hasTable(sql: RealtimeRoomSql, table: string): boolean {
-  return sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", table).toArray().length > 0
-}
-
-function migrateLegacyDocument(sql: RealtimeRoomSql, key: string): void {
-  if (!hasTable(sql, "vitehub_realtime_rooms")) return
-  if (sql.exec("SELECT room_key FROM vitehub_realtime_documents WHERE room_key = ?", key).toArray().length) return
-  const legacy = sql.exec("SELECT baseline_digest, update_blob FROM vitehub_realtime_rooms WHERE room_key = ?", key).toArray()[0]
-  const update = storedUpdate(legacy?.update_blob)
-  if (!legacy || !update) return
-  const updates = hasTable(sql, "vitehub_realtime_updates")
-    ? sql.exec("SELECT update_blob FROM vitehub_realtime_updates WHERE room_key = ? ORDER BY sequence", key).toArray()
-    : []
-  sql.exec(
-    "INSERT INTO vitehub_realtime_documents (room_key, epoch, digest, dirty, update_blob) VALUES (?, ?, ?, ?, ?)",
-    key,
-    crypto.randomUUID(),
-    text(legacy.baseline_digest) ?? null,
-    updates.length ? 1 : 0,
-    Uint8Array.from(update).buffer,
-  )
-  for (const row of updates) {
-    const legacyUpdate = storedUpdate(row.update_blob)
-    if (!legacyUpdate) continue
-    sql.exec(
-      "INSERT INTO vitehub_realtime_document_updates (room_key, update_blob, client_update) VALUES (?, ?, 1)",
-      key,
-      Uint8Array.from(legacyUpdate).buffer,
-    )
-  }
 }
 
 function parseRoomPath(url: string): { definitionName: string, documentId: string, searchParams: URLSearchParams, workspaceEvents: boolean } {
@@ -1227,7 +1188,6 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           })()
       if (sql) {
         documentTables(sql)
-        migrateLegacyDocument(sql, key)
       }
       const stored = sql?.exec("SELECT epoch, digest, dirty, update_blob, editor_version FROM vitehub_realtime_documents WHERE room_key = ?", key).toArray()[0]
       const storedDigest = text(stored?.digest) ?? null

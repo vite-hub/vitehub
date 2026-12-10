@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest"
 
 const runtime = fileURLToPath(new URL("../runtime/", import.meta.url))
 const design = readFileSync(join(runtime, "theme/design.css"), "utf8")
-const sharedUi = readFileSync(fileURLToPath(new URL("../../ui/styles.css", import.meta.url)), "utf8")
+const sharedUiDir = new URL("../../ui/", import.meta.url)
+const sharedUi = readFileSync(fileURLToPath(new URL("styles.css", sharedUiDir)), "utf8").replace(
+  /^@import "\.\/([^"]+\.css)"(?:\s+layer\([\w-]+\))?;$/gm,
+  (_, relative: string) => readFileSync(fileURLToPath(new URL(relative, sharedUiDir)), "utf8"),
+)
 const theme = readFileSync(join(runtime, "theme/vitehub.css"), "utf8")
 
 function files(dir: string): string[] {

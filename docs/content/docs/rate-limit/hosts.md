@@ -160,7 +160,7 @@ The Durable Object counts like the [`kv` driver](/docs/rate-limit/limits-and-err
 
 Set `rateLimit: { driver: 'cloudflare-binding' }` to count `10s` and `1m` windows in the [Workers Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) instead. The binding costs no Durable Object request, but it is best-effort. It checks a local cached count and shares updates asynchronously within each location, so the manifest reports `scope: 'location'`, and calls can pass the limit. It returns no portable quota metadata, so its `429` has no `Retry-After` header, it cannot give back a request, and the Console cannot read or reset it. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`. A Rate Limit with another window still counts in the Durable Object.
 
-Cloudflare shares binding counters between Workers with the same namespace in one account. So give staging, production, and each separate Worker a unique deployment name. The former `driver: 'cloudflare'` fails the config with `RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED`.
+Cloudflare shares binding counters between Workers with the same namespace in one account. So give staging, production, and each separate Worker a unique deployment name.
 
 ### Count every window in KV
 
