@@ -254,6 +254,17 @@ it("answers a form post without the Forms tables with the code and the fix", asy
   expect(native.headers.get("location")).toBe("/ai-workflows?form=review.error")
 })
 
+it("does not run onSubmit when the Forms tables are missing, without an Idempotency-Key", async () => {
+  const store = createDrizzleFormsStore(drizzle({ client: createClient({ url: ":memory:" }) }))
+  const onSubmit = vi.fn()
+  const form = defineForm({ schema: v.object({ message: v.string() }), onSubmit })
+  const request = new Request("https://site.test/_vitehub/forms/review", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Hi" }) })
+  const response = await handleFormRequest("review", form, request, { store, log: () => {} })
+  expect(response.status).toBe(500)
+  expect(await response.json()).toMatchObject({ code: "FORMS_TABLES_MISSING" })
+  expect(onSubmit).not.toHaveBeenCalled()
+})
+
 it("keeps the Forms code that the Database lookup throws", async () => {
   const store = createDrizzleFormsStore(() => { throw formsDiagnostics.FORMS_DATABASE_MISSING({ database: "inbox" }) })
   const [error] = await createFormsInbox(store).list()
