@@ -24,7 +24,7 @@ import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-ht
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
 import { sha256 } from "../src/core/path.ts"
-import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
+import type { SqliteHistoryDatabase } from "../src/storage/history-index-sqlite.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 const migration = await readFile(new URL("fixtures/history.sql", import.meta.url), "utf8")
@@ -39,7 +39,7 @@ async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1") 
   await mkdir(join(homedir(), ".cache/fleet/tmp"), { recursive: true })
   const root = await mkdtemp(join(homedir(), ".cache/fleet/tmp/workspace-history-"))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
-  let database: RuntimeDrizzleDatabase<Record<string, unknown>>
+  let database: SqliteHistoryDatabase
   let blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
   if (driver === "libsql") {
     const client = createClient({ url: `file:${join(root, "history.sqlite")}` })

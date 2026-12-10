@@ -179,6 +179,7 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/database/runtime/registry",
   "@vite-hub/database/runtime/request-stats",
   "@vite-hub/database/runtime/state",
+  "@vite-hub/database/runtime/transaction",
   "@vite-hub/email/runtime/console",
   "@vite-hub/kv/runtime/redis-driver",
   "@vite-hub/kv/runtime/upstash-driver",

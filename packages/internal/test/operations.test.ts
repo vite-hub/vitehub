@@ -296,11 +296,12 @@ describe("operations", () => {
   it("rejects a request limit below the default and a key that clashes with a CLI flag", () => {
     expect(() => defineOperation({ ...greet, maxRequestBytes: 1024 })).toThrowError(/can only raise the limit above 65536 bytes/)
     expect(defineOperation({ ...greet, maxRequestBytes: 128 * 1024 }).maxRequestBytes).toBe(128 * 1024)
-    for (const key of ["url", "timeout", "json", "yes", "input"]) {
+    for (const key of ["timeout", "json", "yes", "input"]) {
       expect(() => defineOperation({ ...greet, input: v.object({ [key]: v.string() }) as never }), key).toThrowError(new RegExp(`input key "${key}" is a CLI flag`))
     }
+    expect(defineOperation({ ...greet, input: v.object({ url: v.string() }) as never }).name).toBe(greet.name)
     try {
-      defineOperation({ ...greet, input: v.object({ url: v.string() }) as never })
+      defineOperation({ ...greet, input: v.object({ timeout: v.string() }) as never })
     }
     catch (error) {
       expect(error).toMatchObject({ code: "INTERNAL_R0020" })
@@ -308,12 +309,12 @@ describe("operations", () => {
   })
 
   it("allows a key that names a CLI flag when it is positional or the operation has no CLI command", () => {
-    for (const key of ["url", "timeout", "json", "yes", "input"]) {
+    for (const key of ["timeout", "json", "yes", "input"]) {
       const input = v.object({ [key]: v.string() }) as never
       expect(defineOperation({ ...greet, cli: { positional: [key] }, input }), key).toMatchObject({ cli: { positional: [key] } })
       expect(defineOperation({ ...greet, cli: false, input }), key).toMatchObject({ cli: false })
     }
-    expect(() => defineOperation({ ...greet, cli: { positional: ["name"] }, input: v.object({ name: v.string(), url: v.string() }) as never })).toThrowError(/input key "url" is a CLI flag.*cli\.positional/)
+    expect(() => defineOperation({ ...greet, cli: { positional: ["name"] }, input: v.object({ name: v.string(), json: v.string() }) as never })).toThrowError(/input key "json" is a CLI flag.*cli\.positional/)
   })
 
   it("hashes a project root the same with or without a trailing slash", () => {

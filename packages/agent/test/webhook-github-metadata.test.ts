@@ -38,6 +38,7 @@ async function setup(online: boolean) {
     driver: { run },
   })
   const enqueueDelivery = state.enqueueWebhookDelivery.bind(state)
+  const retryDelivery = state.retryWebhookDelivery.bind(state)
   const enqueue = vi.spyOn(state, "enqueueWebhookDelivery")
   const retry = vi.spyOn(state, "retryWebhookDelivery")
   const complete = vi.spyOn(state, "completeWebhookDelivery")
@@ -67,7 +68,7 @@ async function setup(online: boolean) {
     headers: { "content-type": "application/json", "x-github-delivery": "delivery-1", "x-github-event": "pull_request" },
     method: "POST",
   }), "github", routeOptions)
-  return { complete, enqueue, enqueueDelivery, fetcher, retry, run, send, setOnline: (value: boolean) => { online = value } }
+  return { complete, enqueue, enqueueDelivery, retry, retryDelivery, run, send, setOnline: (value: boolean) => { online = value } }
 }
 
 describe("GitHub pull request metadata admission", () => {
@@ -88,24 +89,23 @@ describe("GitHub pull request metadata admission", () => {
 
   it("retries a metadata failure after the route has admitted the delivery", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    const { complete, enqueue, enqueueDelivery, fetcher, retry, run, send, setOnline } = await setup(true)
+    const { complete, enqueue, enqueueDelivery, retry, retryDelivery, run, send, setOnline } = await setup(true)
     enqueue.mockImplementation(async (...args) => {
       const accepted = await enqueueDelivery(...args)
       setOnline(false)
       return accepted
     })
+    retry.mockImplementationOnce((...args) => {
+      setOnline(true)
+      return retryDelivery(...args)
+    })
 
     await expect(send()).resolves.toMatchObject({ status: 200 })
-    expect(enqueue).toHaveBeenCalledOnce()
-    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce())
-    expect(run).not.toHaveBeenCalled()
-    expect(complete).not.toHaveBeenCalled()
-    const failedReads = fetcher.mock.calls.length
-
-    setOnline(true)
     await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce(), { timeout: 5_000 })
-    expect(fetcher.mock.calls.length).toBeGreaterThan(failedReads)
+    await expect(complete.mock.results[0]?.value).resolves.toBe(true)
+    expect(retry).toHaveBeenCalledOnce()
     expect(run).toHaveBeenCalledOnce()
+    expect(retry).toHaveBeenCalledBefore(run)
     expect(enqueue).toHaveBeenCalledOnce()
   })
 })

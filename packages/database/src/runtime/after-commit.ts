@@ -111,19 +111,6 @@ export async function runTransactionWithCommitHooks<T>(owner: TransactionOwner, 
   return result
 }
 
-/** Wraps a Drizzle `transaction` method so that each call tracks commit hooks, also in nested transactions. */
-export function withCommitHooks(transaction: (...args: never[]) => unknown) {
-  return function (this: TransactionOwner, callback: (tx: TransactionOwner) => unknown, ...options: unknown[]): Promise<unknown> {
-    return runTransactionWithCommitHooks(this, mark => Promise.resolve(Reflect.apply(transaction, this, [async (tx: TransactionOwner) => {
-      mark(tx)
-      const nested: unknown = Reflect.get(tx, "transaction")
-      // SAFETY: `nested` is the Drizzle `transaction` method of `tx`, which has the shape of the outer one.
-      if (typeof nested === "function") Object.defineProperty(tx, "transaction", { configurable: true, writable: true, value: withCommitHooks(nested as (...args: never[]) => unknown) })
-      return await callback(tx)
-    }, ...options])))
-  }
-}
-
 const batchHooksKey: unique symbol = Symbol.for("vitehub.database.batch-after-commit")
 
 /** Makes `db.batch()` run `hook` after the batch that holds `statement` commits. */
