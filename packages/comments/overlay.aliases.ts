@@ -18,6 +18,7 @@ export function standaloneUI(): PluginOption[] {
 
 export const overlayAliases = [
   { find: /^@vite-hub\/ui\/styles\.css\?inline$/, replacement: `${resolve(ui, "styles.css")}?inline` },
+  { find: /^@vite-hub\/ui\/styles\/comments\.css\?inline$/, replacement: `${resolve(ui, "styles/comments-overlay.css")}?inline` },
   { find: /^@vite-hub\/ui\/comment-marks\.css\?inline$/, replacement: `${resolve(ui, "comment-marks.css")}?inline` },
   { find: /^@vite-hub\/ui\/standalone\/(.+)$/, replacement: `${resolve(ui, "src/standalone")}/$1` },
   { find: /^@vite-hub\/ui\/comments$/, replacement: resolve(ui, "src/comments.ts") },

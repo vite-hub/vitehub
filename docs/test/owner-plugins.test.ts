@@ -8,7 +8,6 @@ const contentRoot = resolve(import.meta.dirname, "../content/docs")
 const ownerPluginCalls: Record<string, string> = {
   "reference/doctor-rules.md": "The rules report owner plugin calls, so their examples show them.",
   "codemods/index.md": "The owner-plugins diff shows the config that the codemod rewrites.",
-  "web-container/reference.md": "The row names the removed hubWebContainer() and its replacement.",
 }
 
 async function markdownFiles(directory: string): Promise<string[]> {

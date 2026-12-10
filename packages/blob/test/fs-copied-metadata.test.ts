@@ -100,17 +100,17 @@ describe("fs Blob metadata after copying the data root", () => {
     await expect(createDriver({ base: plain, driver: "fs" }).head("users/avatar")).resolves.toMatchObject({ contentType: undefined, metadata: {} })
   })
 
-  it("keeps old sidecars without a content hash unreadable after a copy", async () => {
+  it("ignores sidecars without a content hash before and after a copy", async () => {
     const original = await tempDir()
     await createDriver({ base: original, driver: "fs" }).put("users/avatar", "hello", avatar)
     const [sidecar] = await generationSidecars(original)
-    await writeFile(sidecar!, JSON.stringify({ contentType: avatar.contentType, customMetadata: avatar.metadata }))
-    await expect(createDriver({ base: original, driver: "fs" }).head("users/avatar")).resolves.toMatchObject(avatar)
+    await writeFile(sidecar!, JSON.stringify(avatar))
+    await expect(createDriver({ base: original, driver: "fs" }).head("users/avatar")).resolves.toMatchObject({ contentType: undefined, metadata: {} })
 
     const copied = join(await tempDir(), "data")
     await copyPreserved(original, copied)
     await expect(createDriver({ base: copied, driver: "fs" }).head("users/avatar")).resolves.toMatchObject({ contentType: undefined, metadata: {} })
-    expect(JSON.parse(await readFile(sidecar!.replace(original, copied), "utf8"))).toEqual({ contentType: avatar.contentType, customMetadata: avatar.metadata })
+    expect(JSON.parse(await readFile(sidecar!.replace(original, copied), "utf8"))).toEqual(avatar)
   })
 
   it("does not trust a re-keyed sidecar after an in-place write lands before it is published", async () => {

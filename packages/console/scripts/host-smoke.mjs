@@ -11,6 +11,7 @@ import { pipeline } from "node:stream/promises"
 import { pathToFileURL } from "node:url"
 import { format } from "node:util"
 
+import { assetChecks } from "./asset-smoke.mjs"
 import { envKey, envOffChecks, envOnChecks, envOtherKeyChecks, seedOwner } from "./env-smoke.mjs"
 import { check, json, request, runChecks, smoke } from "./smoke.mjs"
 
@@ -363,6 +364,7 @@ try {
   }
   let stopServer = await server.start({})
   failures.push(...await smoke(base, print))
+  failures.push(...await runChecks(assetChecks(host), [base], print))
   failures.push(...await runChecks([githubSignIn(false)], [base], print))
   failures.push(...await runChecks(server.extra, [], print))
   const ctx = await seedOwner(server.sql)

@@ -60,7 +60,14 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
   if (input.kv) {
     const base = input.cloudflare ? `.vitehub/data/kv-cloudflare/${input.kvBinding}` : ".vitehub/data/kv"
     const path = `'${base.replaceAll("'", "'\\''")}'`
-    followUps.push({ message: `Copy the local KV data for ${input.cloudflare ? "Node development without a Cloudflare binding" : "the Node fs-lite driver"}: \`mkdir -p ${path} && cp -R .data/kv/. ${path}/\`.${input.cloudflare ? " Binding-backed development (for example workerd) reads the binding instead; import the keys into that development namespace with Wrangler. Repeat the copy if you change vitehub.kv.binding." : ""}` })
+    const copy = [
+      'const fs=require("node:fs"), path=require("node:path"), dest=process.argv[1]; fs.mkdirSync(dest,{recursive:true});',
+      String.raw`for(const entry of fs.readdirSync(".data/kv",{recursive:true,withFileTypes:true})){if(!entry.isFile()||/^\.unstorage-tmp-[\da-z-]+$/.test(entry.name))continue;`,
+      'const src=path.join(entry.parentPath,entry.name);',
+      String.raw`const name="key-"+path.relative(".data/kv",src).split(path.sep).join(":").replace(/[%:]/g,encodeURIComponent).replace(/\.\.$/,".%2E");`,
+      'fs.copyFileSync(src,path.join(dest,name),fs.constants.COPYFILE_EXCL)}',
+    ].join(" ")
+    followUps.push({ message: `Copy the local KV data for ${input.cloudflare ? "Node development without a Cloudflare binding" : "the Node fs-lite driver"} with the app stopped: \`node -e '${copy}' ${path}\`. The copy does not overwrite existing keys.${input.cloudflare ? " Binding-backed development (for example workerd) reads the binding instead; import the keys into that development namespace with Wrangler. Repeat the copy if you change vitehub.kv.binding." : ""}` })
   }
   if (input.blob) {
     followUps.push({ message: `ViteHub stores Blob metadata in another format, so copy each local blob through the API. With the dev server running, run \`${run} vitehub blob put <pathname> .data/blob/<pathname> --content-type <type>\` for each file. Custom metadata is not copied.` })

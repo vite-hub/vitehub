@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -119,18 +119,6 @@ it("removes the expiry files with the key and with clear()", async () => {
   vi.setSystemTime(Date.now() + 3_600_000)
   expect(await storage.getItem("b")).toBe(2)
   await storage.dispose()
-})
-
-it("keeps files without an expiry, as older versions wrote them", async () => {
-  await writeFile(join(base, "legacy"), "\"old\"")
-  const storage = createHostedKVStorage({ store: { base, driver: "fs-lite" } })
-  try {
-    vi.advanceTimersByTime(365 * 24 * 60 * 60 * 1000)
-    await expect(storage.getItem("legacy")).resolves.toBe("old")
-  }
-  finally {
-    await storage.dispose()
-  }
 })
 
 it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, "60"])("rejects ttl %s like the other drivers", async (ttl) => {

@@ -1,11 +1,10 @@
-import { mountViteHubPageAccount } from "@vite-hub/internal/runtime/page-account"
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 import { CommentLayer, CommentPanel, CommentSelectionBar } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
 import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
 import { ViteHubButton, ViteHubIcon } from "@vite-hub/ui/standalone/parts"
 import standaloneCss from "@vite-hub/ui/standalone/styles.css?inline"
-import uiCss from "@vite-hub/ui/styles.css?inline"
+import uiCss from "@vite-hub/ui/styles/comments.css?inline"
 import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, Teleport, toRaw, watch } from "vue"
 
 import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anchor.ts"
@@ -675,7 +674,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       const theme = () => {
         panelHost.classList.toggle("dark", dark())
         target.classList.toggle("dark", dark())
-        opened.syncColorScheme?.()
+        opened.syncColorScheme()
       }
       theme()
       const themes = new MutationObserver(theme)
@@ -845,21 +844,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         })
       }, { immediate: true })
       watch(() => state.counts.value.open, () => tick.value++)
-      const menuItems = computed(collectMenuItems)
       if (context?.actions) watch(computed(collectActions), actions => context.actions(actions), { immediate: true })
-      else if (context?.menu) watch(menuItems, items => context.menu(items), { immediate: true })
-      const LegacyMenu = defineComponent({
-        setup() {
-          const bar = ref<HTMLElement>()
-          const lifetime = new AbortController()
-          onMounted(() => {
-            const menu = mountViteHubPageAccount({ bar: bar.value!, pill: context?.bar.parentElement ?? null, items: () => [menuItems.value], signal: lifetime.signal })
-            watch(menuItems, menu.update)
-          })
-          onBeforeUnmount(() => lifetime.abort())
-          return () => h("span", { ref: bar, "data-slot": "legacy-comments-menu" })
-        },
-      })
       let cursorList: { element: HTMLElement; motion: MotionList } | undefined
       const moveCursors = () => {
         const element = cursorLayer.value
@@ -944,7 +929,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
             }, { status: delivery, actions: threadActions, "list-actions": listActions })))
           }
         }
-        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar(context?.actions || context?.menu ? null : h(LegacyMenu))))
+        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar()))
         if (naming.value) nodes.push(h(NameCard))
         const current = toast.value
         nodes.push(h("section", { role: "region", "aria-label": "Comments notifications" }, h("ol", { class: "toasts" }, current
@@ -997,7 +982,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     ])
   }
 
-  function toolbar(legacyMenu: VNode | null): VNode {
+  function toolbar(): VNode {
     void tick.value
     if (marking.value) return markerToolbar()
     const people = showPresence ? others(room?.people() ?? [], me.value?.id) : []
@@ -1043,7 +1028,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
           ]))
         : null,
       avatars.length > 0 ? h("span", { "aria-label": peopleLabel, class: "people" }, avatars) : null,
-      legacyMenu,
     ])
   }
 
@@ -1073,20 +1057,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
       signOutUrl && github ? { id: "sign-out", label: `Sign out @${github.login}`, icon: signOutPath, press: () => void signOut(signOutUrl) } : undefined,
     ].filter(action => action !== undefined)
-  }
-
-  function collectMenuItems() {
-    const signOutUrl = session?.signOut
-    const github = signOutUrl ? session?.github : undefined
-    const hidden = visibility.value === "hidden"
-    const hasComments = state.threads.value.length > 0
-    return [
-      canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
-      session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", press: () => setMode("edit") } : undefined,
-      canComment.value && (hasComments || hidden) ? { id: "visibility", label: hidden ? "Show comments" : "Hide comments", icon: hidden ? eyePath : eyeOffPath, keys: "⇧C", press: toggleVisibility } : undefined,
-      canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
-      signOutUrl && github ? { id: "sign-out", label: `Sign out @${github.login}`, icon: signOutPath, press: () => void signOut(signOutUrl) } : undefined,
-    ].filter(item => item !== undefined)
   }
 
   function areas(): VNode[] {

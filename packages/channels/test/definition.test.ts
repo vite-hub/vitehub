@@ -45,10 +45,6 @@ describe("defineChannel", () => {
     [{ signature: "token", secret: "HOOK_SECRET" }, "needs a `header`"],
     [{ signature: "bearer", secret: "whsec_abc-123" }, "not a server variable name"],
     [{ signature: "bearer", secret: "line\nbreak" }, "not a server variable name"],
-    [{ signature: "github-sha256", secret: "HOOK_SECRET" }, "which is now `'github'`"],
-    [{ signature: "stripe-sha256", secret: "HOOK_SECRET" }, "which is now `'stripe'`"],
-    [{ signature: { preset: "hmac-sha256" }, secret: "HOOK_SECRET" }, "which is now `signature: { type }`"],
-    [{ signature: { type: "stripe", toleranceSeconds: 60 }, secret: "HOOK_SECRET" }, "which is now `tolerance`"],
     [{ signature: { type: "stripe", tolerance: 60 }, secret: "HOOK_SECRET" }, "not a duration"],
     [{ signature: "sha1", secret: "HOOK_SECRET" }, "unknown `signature`"],
   ])("rejects a webhook adapter that does not verify with %j", (options, message) => {
@@ -68,11 +64,6 @@ describe("defineChannel", () => {
 })
 
 describe("webhook adapters", () => {
-  it("rejects the old Stripe tolerance rather than using the default", () => {
-    const legacy = { secret: "STRIPE_WEBHOOK_SECRET", toleranceSeconds: 30 }
-    expect(() => stripe(legacy)).toThrowError(expect.objectContaining({ code: "CHANNELS_C0011", message: expect.stringContaining("which is now `tolerance`") }))
-  })
-
   it("builds a generic webhook adapter", () => {
     const event = (payload: { kind: string }) => payload.kind
     expect(webhook({ kind: "airtable", path: "/api/airtable/webhook", signature: "bearer", secret: "AIRTABLE_WEBHOOK_SECRET", event })).toEqual({

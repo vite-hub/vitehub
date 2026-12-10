@@ -46,7 +46,7 @@ export default defineEventHandler(async (event) => {
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
-`stage()` and transactional sends that use the outbox return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that cannot round-trip as JSON or for the Cloudflare `bytes` and `v8` content types. They reject `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED` because the outbox holds a key for as long as its row exists.
+`stage()` and transactional sends that use the outbox return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that cannot round-trip as JSON or for the Cloudflare `bytes` and `v8` content types. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED`, because a `db.batch()` statement cannot free an old key. A send with `transaction` takes `dedupeFor` and returns the same errors as a send without one.
 
 `JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`. It drops `cause` and `stack`, because provider errors can hold credentials or private data. Log `cause` only on the server.
 
@@ -89,7 +89,7 @@ A Vercel response with `messageId: null` means the job is accepted for later pro
 
 ### QUEUE_OPERATION_UNSUPPORTED
 
-The driver does not support an option, or the option no longer exists. Every driver rejects `delaySeconds`, `retentionSeconds`, and `id`: use `delay`, `retention`, and `idempotencyKey`. `error.data` has `operation`, `driver`, and `reason`. Cloudflare rejects `idempotencyKey`, `region`, and `retention`. Vercel rejects `contentType`. The local driver rejects `contentType`, `region`, and `retention`. Every driver except Postgres rejects `transaction` when the app has no Default Database. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every driver. `defer()` passes the error to `onDispatchError`. Read [`useQueue(name).capabilities`](/docs/queue/server-api#usequeuenamecapabilities) before you pass an option.
+The driver does not support an option. `error.data` has `operation`, `driver`, and `reason`. Cloudflare rejects `region` and `retention`; `idempotencyKey` requires a Default Database. Vercel rejects `contentType`. The local driver rejects `contentType`, `region`, and `retention`. Every driver except Postgres rejects `transaction` when the app has no Default Database. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every driver. `defer()` passes the error to `onDispatchError`. Read [`useQueue(name).capabilities`](/docs/queue/server-api#usequeuenamecapabilities) before you pass an option.
 
 ## Configuration errors
 
@@ -177,7 +177,7 @@ In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'clo
 
 ### QUEUE_INVALID_DEFINITION
 
-`defineQueue()` did not receive one object with a `run` function, or the object has an option that Queue does not know. The former `defineQueue(handler, options)` form and the former `handler` key fail with this code too. Move the function to `defineQueue({ run, ...options })`. A `schema` that is not a Standard Schema fails with this code as well.
+`defineQueue()` did not receive one object with a `run` function, or the object has an option that Queue does not know. A `schema` that is not a Standard Schema fails with this code as well.
 
 ### QUEUE_INVALID_NAME
 

@@ -20,6 +20,7 @@ import {
 import { computed, defineComponent, h, inject, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
 
 import {
+  consoleAppMediaSrc,
   consoleComponentDefaults,
   consoleConvertibleNodes,
   consoleEditorComponents,
@@ -56,6 +57,7 @@ const props = defineProps<{
   field?: string;
   label?: string;
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
+  page?: string;
 }>();
 
 const emit = defineEmits<{
@@ -148,7 +150,7 @@ const mediaDrop = Extension.create({
 const extensions = codec.extensions().map(extension => extension.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map(extension =>
-      extension.name === "image" ? consoleEditorMedia(src => providedPicker?.resolveSrc?.(src)) :
+      extension.name === "image" ? consoleEditorMedia(src => providedPicker?.resolveSrc?.(src) ?? consoleAppMediaSrc(src, props.page, window.location.href)) :
       extension.name === "comarkBlock" || extension.name === "comarkInline"
         ? extension.extend({ addNodeView: () => componentView })
         : extension);

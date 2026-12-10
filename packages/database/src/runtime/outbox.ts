@@ -28,7 +28,10 @@ export interface OutboxMessage {
    * sender passes the key on, so the receiver can drop a message sent twice. Default: the id of the message.
    */
   idempotencyKey?: string
-  /** JSON options for the sender. */
+  /**
+   * JSON options for the sender. `dedupeUntil`, a time in milliseconds since the epoch, keeps the key of a `sent`
+   * message taken until then: `prune()` keeps the message, and a stage with the key after that time replaces it.
+   */
   options?: Record<string, unknown>
 }
 
@@ -98,7 +101,7 @@ export interface Outbox {
   list: (filter?: OutboxListFilter) => Promise<OutboxEntry[]>
   /** Makes a `failed` message pending again with new attempts. Returns `false` when no failed message has the id. */
   retry: (id: string) => Promise<boolean>
-  /** Deletes `sent` messages sent before `before`. Returns how many. */
+  /** Deletes `sent` messages sent before `before`, except those with a `dedupeUntil` that has not passed. Returns how many. */
   prune: (before: number) => Promise<number>
 }
 
@@ -168,6 +171,15 @@ function insertStatement(id: string, message: OutboxMessage, now: number): SQL {
     ON CONFLICT (topic, idempotency_key) DO NOTHING`
 }
 
+const dedupeUntilKey = "dedupeUntil"
+
+function dedupeDeadline(options: unknown): number | undefined {
+  if (typeof options !== "string") return
+  const parsed: unknown = JSON.parse(options)
+  const until = parsed !== null && typeof parsed === "object" ? Reflect.get(parsed, dedupeUntilKey) : undefined
+  if (typeof until === "number" && Number.isFinite(until)) return until
+}
+
 function backoff(attempts: number): number {
   return Math.min(retryBaseMs * 2 ** Math.max(0, attempts - 1), retryMaxMs)
 }
@@ -201,10 +213,15 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const executor = asDatabase(tx)
       await createTableInTransaction(executor, root)
       const id = crypto.randomUUID()
-      const inserted = await queryRows(executor, sql`${insertStatement(id, message, Date.now())} RETURNING id`)
-      if (inserted.length === 0) {
-        const [existing] = await queryRows(executor, sql`SELECT id FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
-        return { duplicate: true, id: String(existing?.id) }
+      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, Date.now())} RETURNING id`)).length > 0
+      if (!await insert()) {
+        const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
+        if (existing?.state !== "sent" || (dedupeDeadline(existing.options) ?? Infinity) > Date.now()) return { duplicate: true, id: String(existing?.id) }
+        await queryRows(executor, sql`DELETE FROM ${table} WHERE id = ${existing.id} AND state = 'sent' RETURNING id`)
+        if (!await insert()) {
+          const [winner] = await queryRows(executor, sql`SELECT id FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
+          return { duplicate: true, id: String(winner?.id) }
+        }
       }
       afterCommit(tx, () => onCommit(id))
       return { duplicate: false, id }
@@ -252,7 +269,16 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return rows.length > 0
     },
     async prune(before) {
-      return (await query(sql`DELETE FROM ${table} WHERE state = 'sent' AND sent_at < ${before} RETURNING id`)).length
+      const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
+      const plain = await query(sql`DELETE FROM ${table} WHERE state = 'sent' AND sent_at < ${before} AND (options IS NULL OR NOT ${holds}) RETURNING id`)
+      const held = await query(sql`SELECT id, options FROM ${table} WHERE state = 'sent' AND sent_at < ${before} AND ${holds}`)
+      const now = Date.now()
+      let pruned = plain.length
+      for (const row of held) {
+        if ((dedupeDeadline(row.options) ?? -Infinity) > now) continue
+        pruned += (await query(sql`DELETE FROM ${table} WHERE id = ${row.id} AND state = 'sent' RETURNING id`)).length
+      }
+      return pruned
     },
   }
 }

@@ -67,14 +67,8 @@ export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check the input against the limits of comments: https://vitehub.dev/docs/comments/limits-and-errors",
     },
     COMMENTS_R0019: {
-      why: ({ state, missing }: { state: "empty" | "live" | "outdated", missing: readonly string[] }) => state === "live"
-        ? "The Database still has the comment tables of the live-site model (vitehub_comment_threads with number, page, and created_by), so Comments cannot read or write threads."
-        : state === "outdated"
-          ? `The vitehub_comment_threads table misses columns of this version: ${missing.join(", ")}.`
-          : "The Database has no comment tables.",
-      fix: ({ state }: { state: "empty" | "live" | "outdated" }) => state === "live"
-        ? "Move the tables once in a custom migration: run vitehub database generate --custom --schema-snapshot --name comments_one_model, put the SQL of commentsMigrationSql({ from: \"live\" }) from vite-hub/comments/database in it, then run vitehub database migrate. See https://vitehub.dev/docs/comments/configure#upgrade-to-one-model"
-        : "Run vitehub database generate and vitehub database migrate, so the Database gets the comment tables of this version. See https://vitehub.dev/docs/comments/configure#upgrade-to-one-model",
+      why: "The Database has no comment tables.",
+      fix: "Run vitehub database generate and vitehub database migrate, so the Database gets the comment tables.",
     },
     COMMENTS_R0020: {
       why: ({ key }: { key: string }) => `No comment that you may read has the attachment ${JSON.stringify(key)}, or its file is gone.`,
@@ -126,14 +120,8 @@ export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Wait, then try again. Sign in to write without the guest limit of defineComments({ rateLimit }).",
     },
     COMMENTS_MIGRATION_DATABASE_UNSUPPORTED: {
-      why: ({ dialect }: { dialect: "postgresql" | "sqlite" }) => dialect === "postgresql"
-        ? "[vitehub] migrateComments() needs a Postgres Drizzle database with transaction()."
-        : "[vitehub] migrateComments() needs a Drizzle database with batch() or transaction(), so a failure changes nothing.",
-      fix: "Pass `migrateComments()` the Drizzle database of `useDatabase()`, or of another driver with `transaction()` on Postgres, or `batch()` or `transaction()` on SQLite.",
-    },
-    COMMENTS_MIGRATION_LIVE_POSTGRES: {
-      why: "[vitehub] The live-site comments model had no Postgres tables, so there is nothing to move.",
-      fix: "Use `from: \"outdated\"` for a Postgres Database. Only SQLite, libSQL, and D1 have tables of the live-site model.",
+      why: "[vitehub] migrateComments() needs a Drizzle database with batch() or transaction(), so a failure changes nothing.",
+      fix: "Pass `migrateComments()` the Drizzle database of `useDatabase()`, or of another SQLite driver with `batch()` or `transaction()`.",
     },
     COMMENTS_RATE_LIMIT_INVALID: {
       why: ({ issue }: { issue: string }) => `defineComments(): ${issue}`,

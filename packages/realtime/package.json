@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/realtime",
-  "version": "0.11.0",
+  "version": "0.10.0",
   "description": "Realtime document primitives and Vite integration for ViteHub.",
   "keywords": [
     "collaboration",
@@ -61,6 +61,11 @@
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js",
       "default": "./dist/client.js"
+    },
+    "./client/notices": {
+      "types": "./dist/client/notices.d.ts",
+      "import": "./dist/client/notices.js",
+      "default": "./dist/client/notices.js"
     },
     "./durability": {
       "types": "./dist/durability.d.ts",

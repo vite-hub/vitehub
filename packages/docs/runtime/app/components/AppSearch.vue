@@ -1,49 +1,30 @@
-<script lang="ts">
-import { createDocsSearch, docsAppPath, docsSectionHome } from "#docs/navigation"
-
-import type { DocsSearchSection } from "@vite-hub/docs"
-
-type DocsSearch = ReturnType<typeof createDocsSearch>
-
-let loading: Promise<DocsSearch> | undefined
-
-function loadDocsSearch(url: string): Promise<DocsSearch> {
-  if (!import.meta.dev && loading) return loading
-  const request = $fetch<DocsSearchSection[]>(url).then(createDocsSearch)
-  if (import.meta.dev) return request
-  return loading = request.catch((error: unknown) => {
-    loading = undefined
-    throw error
-  })
-}
-
-function savesData(): boolean {
-  const connection: { saveData?: boolean } | undefined = Reflect.get(navigator, "connection")
-  return connection?.saveData === true
-}
-</script>
-
 <script setup lang="ts">
+import { defineShortcuts } from "#imports"
+import { docsSectionHome } from "#docs/navigation"
+
+import { loadDocsSearch, type DocsSearch } from "../utils/docs-search"
+
 const { appBase } = useDocsConfig()
 const manifest = useDocsManifest()
 const icons = useDocsIcons()
-const navigation = manifest.sections.map(section => ({
+const navigation = computed(() => manifest.sections.map(section => ({
   title: section.title,
   path: section.path,
   icon: icons.section(section),
   children: section.pages.filter(page => page.navigation).map(page => ({ title: page.title, path: page.path, icon: icons.page(page) })),
-}))
-const links = navigation.map((item, index) => ({ label: item.title, icon: item.icon, to: docsSectionHome(manifest.sections[index]!) }))
+})))
+const links = computed(() => navigation.value.map((item, index) => ({ label: item.title, icon: item.icon, to: docsSectionHome(manifest.sections[index]!) })))
 
 const status = ref<"idle" | "loading" | "ready" | "error">("idle")
 let rank: DocsSearch | undefined
 const { open } = useContentSearch()
+const hasOpened = ref(open.value)
 
 async function load() {
   if (status.value === "loading" || status.value === "ready") return
   status.value = "loading"
   try {
-    rank = await loadDocsSearch(docsAppPath("/api/_docs/search.json", appBase))
+    rank = await loadDocsSearch(appBase)
     status.value = "ready"
   }
   catch {
@@ -52,9 +33,20 @@ async function load() {
 }
 
 watch(open, (value) => {
-  if (value) void load()
+  if (!value) return
+  hasOpened.value = true
+  void load()
+}, { immediate: true })
+
+defineShortcuts({
+  meta_k: {
+    usingInput: true,
+    handler: () => {
+      hasOpened.value = true
+      open.value = !open.value
+    },
+  },
 })
-if (!import.meta.dev && !savesData()) onNuxtReady(() => load())
 
 async function search(query: string, options?: { limit?: number }) {
   return rank?.(query, options?.limit ?? 30) ?? []
@@ -69,7 +61,9 @@ function searchPath(prefix: string) {
 
 <template>
   <LazyUContentSearch
+    v-if="hasOpened"
     v-model:search-term="searchTerm"
+    shortcut=""
     :links="searchTerm ? [] : links"
     :navigation="navigation"
     :search="search"

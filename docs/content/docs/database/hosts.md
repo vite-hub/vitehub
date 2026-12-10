@@ -300,7 +300,7 @@ export default defineConfig({
 
 Run `vitehub provision run --host cloudflare` to write the D1 ID to `.vitehub/provision.json`. A Cloudflare production build without an ID in provision state or `database.databaseId` writes the D1 binding with `database_name` and no `database_id`. `vitehub deploy` provisions the database before the build, so its output has the ID. Deploying output with an ID-less ViteHub-managed binding, such as with `vitehub deploy --no-build --no-provision`, stops with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing). The build fails only when it finds no `database.databaseName` and no matching Nitro Wrangler binding with a `database_name`.
 
-`driver` takes only `'cloudflare'` unless `dialect` is `'postgresql'`. Any other value, such as the former `'d1'`, fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). Rename `'d1'` to `'cloudflare'`.
+`driver` takes only `'cloudflare'` unless `dialect` is `'postgresql'`. An unsupported driver fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver).
 
 ::note
 In Nuxt, `vitehub.database` declares one D1 Database Host Resource. It keeps Nuxt Content and Cloudflare `wrangler.d1_databases` in sync. Discovered Database Definitions still own the Drizzle Runtime Surface. For Cloudflare and Vercel builds, `vite-hub/nuxt` writes the hosted runtime, schema modules, and Definition defaults before Nitro resolves their imports. Explicit Nitro aliases take precedence.

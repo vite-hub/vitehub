@@ -81,7 +81,7 @@ const sweepIntervalMs = 60_000
 
 function readTtl(ttl: Duration): Result<number, "RUNTIME_DURATION_INVALID" | "RUNTIME_LEASE_INVALID_TTL"> {
   try {
-    const ms = parseDuration(ttl, "ttl", "ceil", "s")
+    const ms = parseDuration(ttl, "ttl", "ceil")
     return ms > 0 && Number.isSafeInteger(ms) ? [undefined, ms] : [leaseErrorDiagnostics.RUNTIME_LEASE_INVALID_TTL(), undefined]
   }
   catch (error) {

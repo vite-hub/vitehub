@@ -307,8 +307,19 @@ export interface ServerEnvDescriptionEntry {
   type?: string
 }
 
+/** A variable that ViteHub or a primitive reads itself, such as `VITEHUB_SECRET`. It is not an app declaration. */
+export interface ViteHubEnvDescriptionEntry {
+  names: readonly string[]
+  /** Any variable that starts with this prefix is read too. */
+  prefix?: string
+  required: boolean
+  secret: boolean
+}
+
 export interface ServerEnvDescription {
   entries: readonly ServerEnvDescriptionEntry[]
+  /** The variables that the enabled primitives read, from their `api.deploymentEnv`. */
+  viteHub?: readonly ViteHubEnvDescriptionEntry[]
 }
 
 export interface ServerEnvInspection {

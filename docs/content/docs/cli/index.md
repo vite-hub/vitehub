@@ -24,7 +24,7 @@ pnpm vitehub --help
 
 `--help` lists the namespaces (command groups) that you have:
 
-- `agent` and `channels` when Agent is on. With the Console on, `agent` also has `list` and `invoke`.
+- `agent` when Agent is on, and `channels` when Agent or Channels is on. With the Console on, `agent` also has `list` and `invoke`.
 - `blob`, `daemon`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`. With Daemon on, `prepare` writes the host files of the Vercel Daemons.
 - `content` when the app defines `server/content.ts`.
 - `console` when `console` is enabled.
@@ -109,7 +109,6 @@ Available namespaces:
 | `vitehub agent dev` | Available | Agent Package | Talk to a discovered Agent through a running Vite Development Server. |
 | `vitehub agent emulator` | Available | Agent Package | Show the URL, rules, and recent calls of the AI emulator that answers Agent models under `VITEHUB_MODELS=emulate`. |
 | `vitehub agent invocations` | Available | Agent Package | List, inspect, follow, export, or cancel records in the application's Agent Invocation journal, locally or on a deployed Console, or wait until no Invocation is active. |
-| `vitehub agent state` | Available | Agent Package | Use `migrate` to move unscoped Chat State keys to their Channel scope once. Prints the moves; `--apply` writes them. Does not load the project config. |
 
 | `vitehub blob list` | Available | Blob Package | List blobs of a Blob store, one page at a time. |
 | `vitehub blob head` | Available | Blob Package | Show the metadata of one blob. |
@@ -119,6 +118,7 @@ Available namespaces:
 | `vitehub blob media` | Available | Blob Package | Show the media record of one blob: dimensions, hash, alt text, focal point, and crops. |
 | `vitehub blob variants` | Available | Blob Package | List the cached image variants of one blob. |
 | `vitehub agent conversations` | Available | Agent Package | `export` one conversation as Markdown or JSON, to stdout or to a directory with its attachments. |
+| `vitehub channels cursors` | Available | Channels Package | Show the driver, the `firehose` and `pull` support, and the kept firehose and pull cursors of each Channel, or of the Channel `name`. It needs no Agent. |
 | `vitehub channels history` | Available | Agent Package | Download one deployed conversation and its attachments with the webhook secret. It writes the same archive as `agent conversations export --format json --output`. |
 | `vitehub channels sync` | Available | Agent Package | Inspect or apply provider-owned webhook registrations for a deployed stage. |
 | `vitehub channels replay` | Available | Agent Package | Replay stored Channel history through an Agent on the dev server of this project, or on the app of `--url`. |

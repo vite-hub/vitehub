@@ -161,7 +161,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       data: ({ run }: { run: string }): { run: string } => ({ run }),
     },
     WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED: {
-      why: "DATABASE_URL contains a Postgres URL, but OpenWorkflow no longer selects storage from DATABASE_URL alone. Falling back to a local SQLite file would leave existing Postgres runs behind and stop sharing runs between servers.",
+      why: "DATABASE_URL contains a Postgres URL, but OpenWorkflow does not select storage from DATABASE_URL alone. It falls back to a local SQLite file, so servers do not share runs.",
       fix: "Set OPENWORKFLOW_POSTGRES_URL or `workflow.postgres.url` to the same Postgres URL, or add a Postgres Default Database. To choose local storage intentionally, set `workflow.sqlite.path` or OPENWORKFLOW_SQLITE_PATH.",
     },
     WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING: {
@@ -276,10 +276,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_R0036: {
       why: ({ binding, name }: { binding: string, name: string }) => `[vitehub] The Cloudflare Workflow ${JSON.stringify(name)} needs the binding ${JSON.stringify(binding)}, and the Worker has no binding of that name. ViteHub does not run the Workflow inline outside a development server, because an inline run is not durable.`,
       fix: "Deploy with the Wrangler config that the build writes, or add the Workflow binding to your own Wrangler config. Set `workflow.binding` when the binding has another name.",
-    },
-    WORKFLOW_RENAMED_PROVIDER_KEY: {
-      why: ({ value }: { value: string }) => `\`workflow.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Workflow would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`workflow: { driver: ${value} }\`.`,
     },
     WORKFLOW_RUN_NOT_FOUND: {
       why: ({ run }: { run: string }) => `[vitehub] No run of this Workflow has the ID ${JSON.stringify(run)}.`,

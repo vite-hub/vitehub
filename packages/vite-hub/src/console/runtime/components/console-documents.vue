@@ -5,7 +5,6 @@ import { useRoute, useRouter } from "vue-router";
 import { consoleDiagnostic } from "../diagnostics";
 
 import { consoleErrorMessage, consoleListQueryFor, createConsoleDocumentsClient } from "../client/documents";
-import { clearConsoleDocumentCaches } from "../client/document-cache";
 import { provideConsoleMediaPicker } from "../client/media";
 import { provideConsoleReferences } from "../client/references";
 import { consoleMediaBase, consoleMediaFileUrl, consoleMediaTransformable, consoleMediaUrl, consoleMediaVariantUrl, createConsoleMediaClient, isConsoleMediaPathname } from "../client/media-library";
@@ -84,7 +83,6 @@ function clearDocumentData(): void {
 
 function discardUnauthorizedData(requestError: unknown): void {
   if (!(requestError instanceof ConsoleRequestError) || ![401, 403].includes(requestError.status)) return;
-  clearConsoleDocumentCaches();
   clearDocumentData();
   ++collectionsRequest;
   ++overviewRequest;
@@ -260,7 +258,6 @@ async function loadOverview(): Promise<void> {
 }
 
 function reload(): void {
-  clearConsoleDocumentCaches();
   clearDocumentData();
   void loadCollections();
   void loadOverview();

@@ -95,7 +95,6 @@ Some rules read the whole project:
 | [`VHUB0030`](#vhub0030) | `vitehub/no-vitehub-plugin-in-nuxt` | Warning |
 | [`VHUB0031`](#vhub0031) | `vitehub/valid-vitehub-options` | Warning |
 | [`VHUB0032`](#vhub0032) | `vitehub/no-nuxthub-leftovers` | Warning |
-| [`VHUB0033`](#vhub0033) | `vitehub/no-removed-apis` | Error |
 | [`VHUB0034`](#vhub0034) | `vitehub/markdown-file-path` | Warning |
 | [`VHUB0035`](#vhub0035) | `vitehub/comments-entry` | Error |
 | [`VHUB0036`](#vhub0036) | `vitehub/prefer-vite-hub-imports` | Warning |
@@ -103,6 +102,7 @@ Some rules read the whole project:
 | [`VHUB0038`](#vhub0038) | `vitehub/prefer-built-in-commands` | Warning |
 | [`VHUB0039`](#vhub0039) | `vitehub/no-owned-table-writes` | Warning |
 | [`VHUB0040`](#vhub0040) | `vitehub/no-owner-plugins` | Error |
+| [`VHUB0041`](#vhub0041) | `vitehub/workflow-api-removed` | Error |
 
 ## Use Doctor output in an Agent or CI
 
@@ -1073,46 +1073,21 @@ export default defineNuxtConfig({
 
 The rule runs when `package.json` lists `vite-hub` or `nuxt.config.ts` lists `vite-hub/nuxt`. Read [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).
 
-## VHUB0033
 
-**Replace removed ViteHub APIs.** Rule `vitehub/no-removed-apis`.
+## VHUB0041
 
-Code uses a ViteHub API that a release removed or renamed:
+**Use the current Workflow API.** Rule `vitehub/workflow-api-removed`.
 
 | Removed | Use |
 | --- | --- |
-| `vite-hub/box` | `vite-hub/sandbox` |
-| `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
-| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
-| `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
-| `vite-hub/schedule/runtime`, `/kv`, `/process`, and `@vite-hub/schedule/runtime`, `/kv`, `/process`, `/static` | `useSchedule(name)` from `vite-hub/schedule` |
-| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
-| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
-| `#vitehub/env/server` | `vite-hub/env`. |
-| `cost()` from `vite-hub/agent/capabilities` | `usage()` |
-| `gmail({ mode })` | `gmail({ operations })` |
-| `documents({ route })` | `documents({ url })` |
-| `AgentChat`, `AgentChatMessage`, `AgentChatPrompt`, `AgentSession`, `AgentMarkdown` from `@vite-hub/ui` | `Chat`, `ChatMessage`, `PromptInput`, `ChatSession`, `Markdown` |
-| `AgentCodeView`, `AgentFile`, `AgentFileDiff`, `AgentMultiFileDiff`, `AgentPatchDiff`, `AgentUnresolvedFile` | `CodeView`, `FileView`, `FileDiff`, `MultiFileDiff`, `PatchDiff`, `UnresolvedFile` |
 | `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()` | `useWorkflow(name).start()`, `.get()`, `.cancel()` |
 | `resumeWorkflow()`, `deferWorkflow()` | `useWorkflow(name).resume()` or `.sendEvent()`, `.defer()` |
 | `createWorkflow()`, `createSignal()` | `defineWorkflow()` in `server/workflows/`, `step.waitForEvent()` |
 | `defineWorkflow({ handler })`, `native`, `rootStep`, `context.sleep()` | `defineWorkflow({ run(event, step) })`, no `native` or `rootStep`, `step.sleep()` |
-| `defineQueue({ handler })`, a number for `delay` or `retention` in seconds | `defineQueue({ run })`, a duration such as `"30s"` |
-| `defineSandboxTask({ handler })`, a number for `timeout` in milliseconds | `defineSandboxTask({ run })`, a duration such as `"30s"` |
-| `AgentFileTree`, `useAgentFileTree`, `useAgentFileTreeSelection`, `AgentToolList`, `AgentTrace` | `FileTree`, `useFileTree`, `useFileTreeSelection`, `ToolList`, `TraceRun` |
+| Number durations in `step.sleep()`, `step.do()` timeouts, and `step.waitForEvent()` timeouts | Duration strings such as `"30s"` |
+| `runs` on a Workflow list page, `provider` on a Workflow run | `items`, `driver` |
 
-A removed import fails the build. The `mode` and `route` options fail silently: `gmail()` keeps only the `search` and `read` tools, and document URLs fall back to the document id. The `handler`, `native`, and `rootStep` keys of `defineWorkflow()` fail when ViteHub loads the Workflow, with `WORKFLOW_C0015`, and Doctor reports them before that. The `handler` key of `defineQueue()` fails the same way, with `QUEUE_INVALID_DEFINITION`.
-
-```ts [server/agents/inbox.ts] fragment
-// Invalid
-capabilities: [gmail({ mode: 'draft' })]
-
-// Valid
-capabilities: [gmail({ operations: ['search', 'read', 'draft'] })]
-```
-
-The rule checks script imports, not component tags in templates.
+Use `run(event, step)` in each Workflow Definition. Doctor reports options and calls that the runtime no longer supports.
 
 ## VHUB0034
 

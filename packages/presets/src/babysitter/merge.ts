@@ -190,19 +190,15 @@ function feedback(values: Record<string, GitHubEvidence>, policy: FeedbackPolicy
       user: value.user ?? value.author, commit: value.commit_id ?? value.commit?.oid, path: value.path, line: value.line }));
 }
 
-function mergeTarget(snapshot: Snapshot, legacy = false) {
+function mergeTarget(snapshot: Snapshot) {
   const base = snapshot.pr?.base;
   if (!base) return base;
   const repository = (base.repo?.full_name ?? snapshot.repository).toLowerCase();
-  return legacy ? { sha: base.sha, ref: base.ref, repository } : { ref: base.ref, repository };
+  return { ref: base.ref, repository };
 }
 
 /** Assessment is bound to full feedback bodies and failed check evidence, never prose heuristics. */
-export function mergeReviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy = {}, legacy = false): string {
-  return reviewEvidenceKey(snapshot, policy, legacy, true);
-}
-
-function reviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy, legacy: boolean, includeThreadAuthors: boolean): string {
+export function mergeReviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy = {}): string {
   const head = snapshot.pr?.head?.sha;
   const failures = [...Object.values(snapshot.checks), ...Object.values(snapshot.statuses)]
     .filter(value => !value.deleted && (value.head_sha ?? value.sha) === head && !isBabysitterCheckRun(value)
@@ -213,21 +209,18 @@ function reviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy, legacy: b
   const threads = snapshot.threads.map(thread => ({ id: thread.node_id ?? thread.id, path: thread.path, isResolved: thread.isResolved,
     comments: (Array.isArray(thread.comments) ? thread.comments : thread.comments?.nodes ?? [])
       .filter(comment => !comment.deleted).map(comment => ({ id: comment.node_id ?? comment.id,
-        body: comment.body, user: includeThreadAuthors ? (comment.user ?? comment.author) : undefined, commit: comment.commit_id ?? comment.commit?.oid })) }))
+        body: comment.body, user: comment.user ?? comment.author, commit: comment.commit_id ?? comment.commit?.oid })) }))
     .sort((left, right) => String(left.id).localeCompare(String(right.id)));
   return createHash("sha256").update(JSON.stringify({ head, headRef: snapshot.pr?.head?.ref, headRepository: snapshot.pr?.head?.repo?.full_name,
     draft: snapshot.pr?.draft, title: snapshot.pr?.title, body: snapshot.pr?.body,
-    base: mergeTarget(snapshot, legacy),
+    base: mergeTarget(snapshot),
     comments: feedback(snapshot.comments, policy, false), reviews: feedback(snapshot.reviews, policy),
     reviewComments: feedback(snapshot.reviewComments, policy), threads, failures })).digest("hex");
 }
 
-/** Whether a stored evidence key covers this snapshot, including keys with the base commit or without thread authors. */
+/** Whether a stored evidence key covers this snapshot. */
 export function matchesMergeReviewEvidence(key: unknown, snapshot: Snapshot, policy: FeedbackPolicy = {}): boolean {
-  return hasRuntimeType(key, "string") && (
-    key === mergeReviewEvidenceKey(snapshot, policy) || key === mergeReviewEvidenceKey(snapshot, policy, true)
-    || key === reviewEvidenceKey(snapshot, policy, false, false) || key === reviewEvidenceKey(snapshot, policy, true, false)
-  );
+  return hasRuntimeType(key, "string") && key === mergeReviewEvidenceKey(snapshot, policy);
 }
 
 /**
@@ -235,10 +228,10 @@ export function matchesMergeReviewEvidence(key: unknown, snapshot: Snapshot, pol
  * the items it saw on the same merge target. A new base repository or ref needs reassessment,
  * while a later head or base commit on the same target only needs a pass for feedback that arrived since.
  */
-export function feedbackFingerprints(snapshot: Snapshot, policy: FeedbackPolicy = {}, legacy = false): string[] {
+export function feedbackFingerprints(snapshot: Snapshot, policy: FeedbackPolicy = {}): string[] {
   const kinds: Array<[string, FeedbackItem[]]> = [["comment", feedback(snapshot.comments, policy, false)],
     ["review", feedback(snapshot.reviews, policy)], ["review-comment", feedback(snapshot.reviewComments, policy)]];
-  const target = mergeTarget(snapshot, legacy);
+  const target = mergeTarget(snapshot);
   return kinds.flatMap(([kind, values]) => values.map(value =>
     createHash("sha256").update(JSON.stringify([target, kind, value.id, value.body, value.state])).digest("hex").slice(0, 32)));
 }
@@ -377,8 +370,7 @@ export function directMergeReadiness(snapshot: Snapshot, requiredChecks: GitHubR
   const failedChecks = evidence.checkRuns.some(check => failing.has(String(check.conclusion).toLowerCase()) && !(settled && reviewChecks.has(check.name.toLowerCase())))
     || evidence.statuses.some(status => failing.has(status.state.toLowerCase()) && !(settled && reviewChecks.has(status.context.toLowerCase())));
   const assessed = assessment.assessedFeedback ?? new Set<string>();
-  const legacyFingerprints = feedbackFingerprints(snapshot, assessment, true);
-  const unassessed = feedbackFingerprints(snapshot, assessment).filter((id, index) => !assessed.has(id) && !assessed.has(legacyFingerprints[index] ?? "")).length;
+  const unassessed = feedbackFingerprints(snapshot, assessment).filter(id => !assessed.has(id)).length;
   const otherFailure = evidence.checkRuns.some(check => failing.has(String(check.conclusion).toLowerCase()) && !reviewChecks.has(check.name.toLowerCase()))
     || evidence.statuses.some(status => failing.has(status.state.toLowerCase()) && !reviewChecks.has(status.context.toLowerCase()));
   const reviewChecksAssessed = failedChecks && !otherFailure && !unassessed && hasRuntimeType(assessment.reviewedEvidenceKey, "string");

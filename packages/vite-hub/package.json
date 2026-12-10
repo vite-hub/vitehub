@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.11.0",
+  "version": "0.10.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -271,6 +271,11 @@
       "types": "./dist/channels/adapters.d.ts",
       "import": "./dist/channels/adapters.js",
       "default": "./dist/channels/adapters.js"
+    },
+    "./channels/operations": {
+      "types": "./dist/channels/operations.d.ts",
+      "import": "./dist/channels/operations.js",
+      "default": "./dist/channels/operations.js"
     },
     "./channels/server": {
       "types": "./dist/channels/server.d.ts",

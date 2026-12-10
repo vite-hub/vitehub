@@ -81,7 +81,6 @@ Returns `true` when `pathname` matches one of the route patterns. Also exported 
 | `resolveWebContainerRoutes(options)` | Checks `routes` and returns a copy. Throws `WEB_CONTAINER_ROUTES_MISSING` or `WEB_CONTAINER_ROUTE_INVALID` for a missing or relative route. |
 | `webContainerRouteRules(routes, existing?)` | Returns only the generated Nitro route rules. Copies other properties and headers from matching `existing` rules, then sets the isolation headers. Does not modify `existing`. |
 | `webContainerHeaders` | `{ "Cross-Origin-Embedder-Policy": "credentialless", "Cross-Origin-Opener-Policy": "same-origin" }`. |
-| `hubWebContainer()` | Removed. Throws `WEB_CONTAINER_PLUGIN_MOVED`. Use `vitehub({ webContainer: { routes } })`. |
 | `matchesWebContainerRoute(pathname, routes)` | Returns `true` when `pathname` matches one of the route patterns. |
 
 To keep rules for other paths, spread `existing` first and the returned rules second, as the plugin does: `{ ...existing, ...webContainerRouteRules(routes, existing) }`.

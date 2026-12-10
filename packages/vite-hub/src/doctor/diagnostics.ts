@@ -32,7 +32,6 @@ const entries = [
   { code: "VHUB0030", ruleId: "vitehub/no-vitehub-plugin-in-nuxt" },
   { code: "VHUB0031", ruleId: "vitehub/valid-vitehub-options" },
   { code: "VHUB0032", ruleId: "vitehub/no-nuxthub-leftovers" },
-  { code: "VHUB0033", ruleId: "vitehub/no-removed-apis" },
   { code: "VHUB0034", ruleId: "vitehub/markdown-file-path" },
   { code: "VHUB0035", ruleId: "vitehub/comments-entry" },
   { code: "VHUB0036", ruleId: "vitehub/prefer-vite-hub-imports" },
@@ -40,6 +39,7 @@ const entries = [
   { code: "VHUB0038", ruleId: "vitehub/prefer-built-in-commands" },
   { code: "VHUB0039", ruleId: "vitehub/no-owned-table-writes" },
   { code: "VHUB0040", ruleId: "vitehub/no-owner-plugins" },
+  { code: "VHUB0041", ruleId: "vitehub/workflow-api-removed" },
 ] as const
 
 type Entry = typeof entries[number]

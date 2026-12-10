@@ -15,7 +15,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
@@ -111,7 +111,7 @@ function queryString(value: LocationQueryValue | LocationQueryValue[]): string |
 function parseList(value: unknown): KVListResponse {
   const source = record(value);
   if (!source || !Array.isArray(source.keys) || !Array.isArray(source.stores)) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0103({ message: "The Console returned an invalid KV key list." });
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0103({ message: "The Console returned an invalid KV key list." });
   }
   return {
     cursor: typeof source.cursor === "string" ? source.cursor : undefined,
@@ -126,7 +126,7 @@ function parseList(value: unknown): KVListResponse {
 function parseValue(value: unknown): KVValueResponse {
   const source = record(value);
   if (!source || typeof source.key !== "string" || typeof source.store !== "string") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0104({ message: "The Console returned an invalid KV value." });
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0104({ message: "The Console returned an invalid KV value." });
   }
   const parsed: KVValueResponse = {
     found: source.found === true,
@@ -164,7 +164,7 @@ function editedValue(): unknown {
   try {
     return JSON.parse(editText.value);
   } catch {
-    throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_JSON_INVALID({ subject: "This value" });
+    throw consoleClientErrorDiagnostics.VITE_HUB_CONSOLE_JSON_INVALID({ subject: "This value" });
   }
 }
 

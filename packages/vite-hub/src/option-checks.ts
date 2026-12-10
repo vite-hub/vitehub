@@ -1,8 +1,24 @@
-import { isRecord } from "@vite-hub/internal/object"
+import { isPlainObject, isRecord } from "@vite-hub/internal/object"
+import type { QueueOptions } from "@vite-hub/queue"
+import type { ViteHubHost } from "./deployment.ts"
 import { type ViteHubOptionValueForm, viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import type { ViteHubOptions } from "./plugins.ts"
 
 type ViteHubOptionForm = ViteHubOptionValueForm | "checked-by-owner"
+
+export function queueConfigObject(queue: ViteHubOptions["queue"]): Exclude<QueueOptions, false> | undefined {
+  if (queue === true || queue === false || queue === undefined) return undefined
+  return isPlainObject(queue) ? queue : undefined
+}
+
+export function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): void {
+  if ((driver === "local" || driver === "postgres") && host !== "node") {
+    throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
+  }
+  if ((driver === "netlify" && host !== "netlify") || ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver)) {
+    throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
+  }
+}
 
 const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionForm>> = {
   agent: "feature",

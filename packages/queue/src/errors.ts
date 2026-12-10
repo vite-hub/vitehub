@@ -2,7 +2,7 @@ import type { Result, ResultError } from "@vite-hub/runtime"
 import type { InferDiagnosticCodes } from "nostics"
 
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
-import type { CapabilityFlags, OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
+import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 
 import { queueOptionCapabilities, queueUnsupportedEnqueueOptions } from "./internal/capabilities.ts"
 import type { QueueCapabilities } from "./internal/capabilities.ts"
@@ -10,23 +10,6 @@ import type { QueueDriver, QueueEnqueueOptions } from "./types.ts"
 import { queueErrorDiagnostics, type QueueProviderOperation } from "./error-diagnostics.ts"
 
 export type { QueueProviderOperation }
-
-const removedEnqueueOptions = {
-  delaySeconds: "`delaySeconds` no longer exists. Use `delay` and write the time as a duration, such as `{ delay: \"60s\" }`.",
-  id: "ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a driver that supports it.",
-  retentionSeconds: "`retentionSeconds` no longer exists. Use `retention` and write the time as a duration, such as `{ retention: \"1h\" }`.",
-} as const
-
-export function queueRemovedOptionsError(capabilities: QueueCapabilities, options?: object): ResultError<"QUEUE_OPERATION_UNSUPPORTED", OperationUnsupportedData> | undefined {
-  if (!options) return
-  const flags: CapabilityFlags = capabilities
-  for (const [name, reason] of Object.entries(removedEnqueueOptions)) {
-    if (!Object.hasOwn(options, name)) continue
-    const error = unsupportedOperation("QUEUE", flags, name, reason)
-    error.fix = reason
-    return error
-  }
-}
 
 /** The error of an operation or option that the Queue driver cannot run, with the reason from its capabilities. */
 export function unsupportedQueueOperation(capabilities: QueueCapabilities, operation: keyof QueueCapabilities, reason?: string): ResultError<"QUEUE_OPERATION_UNSUPPORTED", OperationUnsupportedData> {
@@ -36,8 +19,6 @@ export function unsupportedQueueOperation(capabilities: QueueCapabilities, opera
 type BatchOptions = { dedupeFor?: unknown, idempotencyKey?: unknown, region?: unknown, transaction?: unknown }
 
 export function queueBatchEntryOptionsError(provider: QueueDriver, capabilities: QueueCapabilities, options: BatchOptions | undefined, scope: "call" | "item"): ResultError<"QUEUE_OPERATION_UNSUPPORTED"> | undefined {
-  const removed = queueRemovedOptionsError(capabilities, options)
-  if (removed) return removed
   if (options?.dedupeFor !== undefined) {
     return unsupportedQueueOperation(capabilities, "idempotency", "`sendBatch()` takes no `dedupeFor`. Call `send()` for each job that needs a dedupe window.")
   }
@@ -93,8 +74,6 @@ export function queueIdempotencyPrerequisiteError(options: QueueEnqueueOptions, 
 
 /** Shared pre-dispatch option validation for provider clients and the test backend. */
 export function queueUnsupportedOptionsError(options: QueueEnqueueOptions, provider: QueueDriver, capabilities: QueueCapabilities): ResultError<"QUEUE_OPERATION_UNSUPPORTED"> | undefined {
-  const removed = queueRemovedOptionsError(capabilities, options)
-  if (removed) return removed
   const option = queueUnsupportedEnqueueOptions(capabilities).find(name => options[name] !== undefined)
   if (option) return unsupportedQueueOperation(capabilities, queueOptionCapabilities[option])
 }

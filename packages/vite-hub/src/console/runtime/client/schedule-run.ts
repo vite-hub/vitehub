@@ -1,5 +1,5 @@
 import { requestConsole } from "./request.ts"
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 /** One manual Schedule run as the Schedules page shows it. `unavailable` means the run did not start. */
 export interface ConsoleScheduleRunView {
@@ -20,7 +20,7 @@ function text(value: unknown): string | undefined {
 export function parseConsoleScheduleRun(value: unknown): ConsoleScheduleRunView {
   const run = record(record(value)?.run)
   const status = text(run?.status)
-  if (!run || !status) throw viteHubErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid Schedule run." })
+  if (!run || !status) throw consoleClientErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid Schedule run." })
   const durationMs = Date.parse(text(run.completedAt) ?? "") - Date.parse(text(run.startedAt) ?? "")
   const error = text(record(run.error)?.message)
   const id = text(run.id)

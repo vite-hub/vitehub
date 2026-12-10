@@ -3,7 +3,7 @@ import { ViteHubButton, ViteHubDropdownMenu } from "../ui-sdk/components.ts";
 
 /** One example of a workspace: an app that the reader can open. */
 export interface WorkspaceExample {
-  /** The id in share links, where the key stays `template` so older links open. */
+  /** The id in share links, stored under the key `template`. */
   id: string;
   label: string;
   description?: string;

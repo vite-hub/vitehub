@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { docsAppPath, docsHomePath, docsSectionHome } from "#docs/navigation"
 
+import { prefetchDocsSearch } from "./utils/docs-search"
+
 import type { NuxtError } from "#app"
 
 const props = defineProps<{
@@ -25,6 +27,7 @@ const sections = [
 ].filter((link, index, links) => links.findIndex(other => other.to === link.to) === index)
 
 const { open: openSearch } = useContentSearch()
+const prefetchSearch = () => prefetchDocsSearch(config.appBase)
 
 useSeoMeta({
   title,
@@ -55,6 +58,8 @@ useSeoMeta({
           label="Search the docs"
           variant="outline"
           @click="openSearch = true"
+          @pointerenter="prefetchSearch"
+          @focus="prefetchSearch"
         />
 
         <nav class="mt-8 flex flex-wrap gap-x-6 gap-y-3" aria-label="Sections">

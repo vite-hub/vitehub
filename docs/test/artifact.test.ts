@@ -151,6 +151,7 @@ describe("Cloudflare docs artifact", () => {
   it.each([
     ["/api/_docs/search.json", "application/json"],
     ["/api/_docs/page/docs/kv.json", "application/json"],
+    ["/api/_docs/landing-demo/kv.json", "application/json"],
     ["/images/learn-workspace-light.webp", "image/webp"],
     ["/og/vitehub.png", "image/png"],
     ["/examples/email-labeller.svg", "image/svg+xml"],

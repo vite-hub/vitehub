@@ -7,7 +7,6 @@ import { canManageConsoleProjects, openConsoleProject, switchConsoleProject, use
 import { consoleProjectHost, consoleProjectName } from "../client/projects";
 import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import ConsoleCodeText from "./console-code-text.vue";
-import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleMark from "./console-mark.vue";
 import Icon from "./console-icon.vue";
@@ -19,6 +18,7 @@ const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-
 const ConsoleAccountUnlink = defineAsyncComponent(() => import("./console-account-unlink.vue"));
 const ConsoleAccountShell = views.shell ?? defineAsyncComponent(() => import("./console-account-shell.vue"));
 const ConsoleAccountSignIn = views.signIn ?? defineAsyncComponent(() => import("./console-account-sign-in.vue"));
+const ConsoleCopyPrompt = defineAsyncComponent(() => import("./console-copy-prompt.vue"));
 
 const projects = useConsoleProjects();
 const gate = projects.gate;

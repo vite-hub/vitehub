@@ -169,14 +169,11 @@ function resolveRateLimitNamespace(configured?: string): string | undefined {
 }
 
 function resolveDriver(options: RateLimitOptions, command: "build" | "serve", nitro: unknown, deferUnknown = false): ResolvedRateLimitDriver | undefined {
-  if (options.driver === undefined && Object.hasOwn(options, "provider")) {
-    // SAFETY: An app config without types still passes the former `provider` key.
-    const provider = (options as { provider?: unknown }).provider
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_RENAMED_PROVIDER_KEY({ value: JSON.stringify(provider) ?? String(provider) })
+  const { driver } = options
+  if (driver === "durable-object" || driver === "cloudflare-binding" || driver === "kv" || driver === "memory") return driver
+  if (driver !== undefined && driver !== "auto") {
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: `[vitehub] Unknown Rate Limit driver ${JSON.stringify(driver)}.` })
   }
-  const driver: unknown = options.driver
-  if (driver === "cloudflare") throw rateLimitErrorDiagnostics.RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED()
-  if (options.driver && options.driver !== "auto") return options.driver
   if (command === "serve") return "memory"
   const hosting = getHostingProvider(resolveHost({ nitro }))
   if (hosting === "cloudflare") return "durable-object"

@@ -7,7 +7,6 @@ import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
-
 import {
   consoleDocumentSlug,
   consoleDocumentHasBody,
@@ -2279,6 +2278,7 @@ const menuItems = computed(() => [[
           :collection="collection.name"
           :components="collection.components"
           :document-id="id"
+          :page="base?.url ?? undefined"
           :disabled="!editable || Boolean(live?.readOnlyReason.value)"
           label="Body"
           @change="onBodyChange"
@@ -2297,6 +2297,7 @@ const menuItems = computed(() => [[
           :collection="collection.name"
           :components="collection.components"
           :document-id="creating ? undefined : id"
+          :page="base?.url ?? undefined"
           :disabled="!editable"
           label="Body"
           @outline="outline = $event"

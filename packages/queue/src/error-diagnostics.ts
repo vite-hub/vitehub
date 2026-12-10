@@ -287,10 +287,6 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "Cloudflare returned an invalid queue list during provisioning.",
       fix: "Run `vitehub provision run --host cloudflare --dry-run` again, and check the Cloudflare token permissions.",
     },
-    QUEUE_RENAMED_PROVIDER_KEY: {
-      why: ({ value }: { value: string }) => `\`queue.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Queue would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`.`,
-    },
     QUEUE_RETRIES_DELAY_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`retries.delay\` must be a duration from 0 to 12 hours, such as \`"30s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
       fix: "Write `retries.delay` as a string such as `\"30s\"`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",

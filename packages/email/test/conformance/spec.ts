@@ -140,12 +140,6 @@ export function defineEmailConformanceSuite(host: EmailConformanceHost): void {
       expect(host.delivered()).toBe(before)
     })
 
-    it("returns EMAIL_INVALID_MESSAGE with the new name for scheduledAt", async () => {
-      const legacy = { ...base, scheduledAt: new Date() }
-      const [error] = await send(legacy)
-      expect(error?.code).toBe("EMAIL_INVALID_MESSAGE")
-    })
-
     it.skipIf(!host.failure)("returns a typed error with retryable for a provider failure", async () => {
       host.failure?.arm()
       const [error, sent] = await send(base)

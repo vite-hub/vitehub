@@ -1,9 +1,9 @@
 {
   "packages/vite-hub/src/console/runtime/components/console-app.vue": 1700,
-  "packages/vite-hub/src/console/runtime/components/console-document-editor.vue": 2900,
+  "packages/vite-hub/src/console/runtime/components/console-document-editor.vue": 2800,
   "packages/vite-hub/src/console/runtime/components/console-search-palette.vue": 1100,
   "packages/vite-hub/src/console/runtime/components/console-usage.vue": 1200,
-  "packages/vite-hub/src/console/runtime/components/invocation/agent-invocation.ts": 2100,
-  "packages/vite-hub/src/nuxt.ts": 1800,
-  "packages/vite-hub/src/plugins.ts": 2300
+  "packages/vite-hub/src/console/runtime/components/invocation/agent-invocation.ts": 2000,
+  "packages/vite-hub/src/nuxt.ts": 1700,
+  "packages/vite-hub/src/plugins.ts": 2200
 }

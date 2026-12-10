@@ -5,7 +5,7 @@ import { consoleRpcHeader } from "../rpc"
 import { projectFetch } from "./project"
 
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
+import { consoleBootErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 const consoleApiMarker = "/_vitehub/api/"
 
@@ -195,6 +195,7 @@ export function consoleOperationCall(path: string, call: { body?: unknown, metho
     const count = first(call.query.observationCount)
     if (count !== undefined) input.observationCount = count.trim() !== "" && Number.isFinite(Number(count)) ? Number(count) : count
     if (first(call.query.observationCursor) !== undefined) input.observationCursor = first(call.query.observationCursor)
+    if (first(call.query.summaryCursor) !== undefined) input.summaryCursor = first(call.query.summaryCursor)
     return { input, operation: "invocations.get" }
   }
   if (route === "documents" || route === "media") {
@@ -328,7 +329,7 @@ function assertConsolePage(page: Record<string, unknown>): void {
   const message = typeof page.error === "string" ? page.error : undefined
   const code = typeof page.errorCode === "string" ? page.errorCode : undefined
   if (!message && !code) return
-  const error = viteHubErrorDiagnostics.VITE_HUB_R0041({ message: message ?? `Console request failed with error code ${code}.` })
+  const error = consoleBootErrorDiagnostics.VITE_HUB_R0041({ message: message ?? `Console request failed with error code ${code}.` })
   if (code) Object.assign(error, { code })
   throw error
 }

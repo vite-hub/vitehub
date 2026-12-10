@@ -210,7 +210,7 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
   return {
     async seal(purpose, value, options = {}) {
       checkPurpose(purpose)
-      const ttl = options.ttl === undefined ? undefined : parseDuration(options.ttl, "ttl", undefined, "s")
+      const ttl = options.ttl === undefined ? undefined : parseDuration(options.ttl, "ttl")
       if (ttl === 0) argumentError("`ttl` must be a positive duration such as \"15m\".")
       const { uses, db } = options
       if (uses !== undefined && !isSealUseCount(uses)) {

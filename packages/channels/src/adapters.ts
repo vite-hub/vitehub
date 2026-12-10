@@ -2,7 +2,6 @@ import type { Duration } from "@vite-hub/runtime"
 
 import { stripeCapabilities, webhookCapabilities } from "./capabilities.ts"
 import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter } from "./types.ts"
-import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 export { bluesky } from "./bluesky.ts"
 export { discord, slack, teams, telegram } from "./adapters/chat-channels.ts"
@@ -73,9 +72,6 @@ export interface StripeAdapterOptions {
  * })
  */
 export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapter<StripeEvent> {
-  if ("toleranceSeconds" in options) {
-    throw channelsErrorDiagnostics.CHANNELS_C0011({ message: "The Stripe webhook adapter sets `toleranceSeconds`, which is now `tolerance`. Set `tolerance` to a duration, such as `tolerance: '30s'`." })
-  }
   const adapter = webhook<StripeEvent>({
     kind: "stripe",
     ...(options.path === undefined ? {} : { path: options.path }),

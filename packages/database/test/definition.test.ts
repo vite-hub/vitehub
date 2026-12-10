@@ -16,15 +16,6 @@ describe("defineDatabase name validation", () => {
   })
 })
 
-describe("defineDatabase drizzle option", () => {
-  it("rejects `drizzle`, because Drizzle 1.0 has no database casing", () => {
-    expect(() => defineDatabase({ drizzle: { casing: "snake_case" }, schema: {} } as never)).toThrow(expect.objectContaining({
-      code: "DATABASE_DRIZZLE_OPTION_REMOVED",
-      fix: expect.stringContaining("snakeCase.table()"),
-    }))
-  })
-})
-
 describe("defineDatabase result", () => {
   it("returns only the Definition, not a Drizzle database", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-definition-plain-"))

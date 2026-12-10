@@ -1,5 +1,5 @@
 import { requestConsole } from "./request.ts"
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 /** The counter of one policy of a Rate Limit, as the Console shows it. */
 export interface ConsoleRateLimitCounter {
@@ -45,7 +45,7 @@ function finite(value: unknown): number | undefined {
 }
 
 function invalid(): never {
-  throw viteHubErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid Rate Limit result." })
+  throw consoleClientErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid Rate Limit result." })
 }
 
 function target(value: Record<string, unknown>): { driver: string, key: string, name: string } {

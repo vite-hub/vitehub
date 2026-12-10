@@ -62,10 +62,11 @@ const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), 
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
 const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./vite", "./workspace"];
+const scopedStyleEntries = ["./styles/chat.css", "./styles/comments.css", "./styles/core.css", "./styles/workspace.css"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
-    expect(Object.keys(packageJson.exports).sort()).toEqual([...publicEntries, "./comment-marks.css", "./package.json", "./styles.css"].sort());
+    expect(Object.keys(packageJson.exports).sort()).toEqual([...publicEntries, ...scopedStyleEntries, "./comment-marks.css", "./package.json", "./styles.css"].sort());
     expect(packageJson.peerDependencies).toMatchObject({
       "@iconify-json/lucide": expect.any(String),
       ai: expect.any(String),
@@ -93,11 +94,54 @@ describe("@vite-hub/ui package contract", () => {
   });
 
   it("ships flat console surfaces that fill their containers", () => {
-    for (const block of ['[data-slot="chat"]', '[data-slot="chat-session"]', '[data-slot="agent-session"]']) {
-      expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(/[.[\]]/g, "\\$&")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
+    expect(stylesheet).not.toContain("/*");
+    for (const slot of ["chat", "chat-session", "agent-session"]) {
+      expect(stylesheet, slot).toMatch(new RegExp(`\\[data-slot=["']?${slot}["']?\\]\\{[^}]*height:\\s*100%[^}]*min-height:\\s*0|min-height:\\s*0[^}]*height:\\s*100%`));
     }
-    const surfaces = stylesheet.replace(/\[data-slot="agent-session-bubble"\]\[data-folded\] \[data-slot="agent-session-bubble-text"\]\s*\{[^}]*\}/g, "");
+    const surfaces = stylesheet.replace(/\[data-slot=["']?agent-session-bubble["']?\]\[data-folded\]\s*\[data-slot=["']?agent-session-bubble-text["']?\]\s*\{[^}]*\}/g, "");
     expect(surfaces).not.toMatch(/backdrop-filter|mask-image|linear-gradient/);
+  });
+
+  it("ships minified scoped surface stylesheets smaller than the full bundle", () => {
+    const commentsCss = readFileSync(new URL("../dist/styles/comments.css", import.meta.url), "utf8");
+    const coreCss = readFileSync(new URL("../dist/styles/core.css", import.meta.url), "utf8");
+    const chatCss = readFileSync(new URL("../dist/styles/chat.css", import.meta.url), "utf8");
+    const workspaceCss = readFileSync(new URL("../dist/styles/workspace.css", import.meta.url), "utf8");
+
+    for (const [name, css] of [["comments", commentsCss], ["core", coreCss], ["chat", chatCss], ["workspace", workspaceCss]] as const) {
+      expect(css, name).not.toContain("/*");
+      expect(css.length, name).toBeLessThan(stylesheet.length);
+      expect(css, name).toContain("--vh-border-accented:");
+    }
+
+    expect(commentsCss).toContain("comment-layer");
+    expect(commentsCss).toContain("comment-image-stack-remove");
+    expect(commentsCss).toContain("vh-image-dialog");
+    expect(commentsCss).not.toContain("@import");
+    expect(commentsCss).not.toContain("agent-session");
+    expect(commentsCss).not.toContain("vh-ws-shell");
+
+    expect(coreCss).toContain("vh-primitive-rail");
+    expect(coreCss).not.toContain("comark-chat/style.css");
+    expect(coreCss).not.toContain("@xterm/xterm/css/xterm.css");
+    expect(coreCss).not.toContain("comment-layer");
+
+    expect(chatCss).toContain("agent-session");
+    expect(chatCss).toContain("comark-chat/style.css");
+    expect(chatCss).not.toContain("@xterm/xterm/css/xterm.css");
+    expect(chatCss).not.toContain("comment-layer");
+
+    expect(workspaceCss).toContain("vh-ws-shell");
+    expect(workspaceCss).toContain("@xterm/xterm/css/xterm.css");
+    expect(workspaceCss).not.toContain("comark-chat/style.css");
+    expect(workspaceCss).not.toContain("comment-layer");
+  });
+
+  it("styles fenced Markdown replies in the scoped Comments stylesheet", () => {
+    const commentsCss = readFileSync(new URL("../dist/styles/comments.css", import.meta.url), "utf8");
+    expect(commentsCss).toMatch(/\[data-slot=["']?code-block-line["']?\]\{[^}]*display:block/);
+    expect(commentsCss).toMatch(/\[data-slot=["']?code-block-content["']?\]\{[^}]*overflow:auto/);
+    expect(commentsCss).toMatch(/\[data-slot=["']?copy-button["']?\]\{[^}]*display:inline-flex/);
   });
 
   it("keeps AgentSession as a private component module", () => {

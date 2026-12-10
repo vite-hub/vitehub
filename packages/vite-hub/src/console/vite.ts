@@ -9,7 +9,7 @@ import { parseConsoleOrigin } from "@vite-hub/runtime/internal/console"
 
 import type { ResolvedAuthViteConfig } from "@vite-hub/auth"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
-import type { DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
+import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { OperationContributingPlugin, OperationContributionEntry } from "@vite-hub/internal/operations"
 import { normalizePath } from "vite"
 import type { Environment, Plugin, ResolvedConfig, ViteDevServer } from "vite"
@@ -90,35 +90,13 @@ interface LocalConsoleOptions extends ConsoleOptions {
 
 const localDevelopmentConsole: Readonly<LocalConsoleOptions> = Object.freeze({ auth: false, local: true })
 
-const consoleGuide = "https://vitehub.dev/docs/console/migrate"
-
-const removedConsoleOptions: Record<string, string> = {
-  databaseUrl: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { databaseUrl } } in vitehub() instead.",
-  observations: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { observations } } in vitehub() instead.",
-  retention: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { retention } } in vitehub() instead.",
-  embed: `Apps do not serve the Console page. Open the app in the ViteHub Console at https://console.vitehub.dev. Remove console.embed. See ${consoleGuide}`,
-  mcp: `Apps do not serve a Console MCP at /_vitehub/mcp. Agents use the ViteHub MCP of the Console at https://console.vitehub.dev/mcp. Remove console.mcp. See ${consoleGuide}`,
-  mcpClient: `Apps do not run an MCP client. The MCP client section of the ViteHub Console connects to MCP servers from the Console server, so the app needs no @modelcontextprotocol/sdk and no VITEHUB_CONSOLE_MCP_KEY. Remove console.mcpClient. See ${consoleGuide}`,
-  origins: `Apps take no Console calls from browsers. The ViteHub Console signs calls on its server. Remove console.origins. See ${consoleGuide}`,
-  pill: `Apps do not add the Console link to their pages. The Comments pill loads the Console segment from the ViteHub Console, and an app without Comments opens through the Console at https://console.vitehub.dev. Remove console.pill. See ${consoleGuide}`,
-  signInPage: `Apps do not serve a Console sign-in page. People sign in to the ViteHub Console at https://console.vitehub.dev. Remove console.signInPage. See ${consoleGuide}`,
-}
-
 /** The origin of the ViteHub Console that the app links to: `console.url`, or `undefined` for the hosted Console. */
 export function resolveConsoleUrl(configured: ConsoleOptions | undefined): string | undefined {
   return configured?.url === undefined ? undefined : parseConsoleOrigin(configured.url)
 }
 
-function removedConsoleAuth(auth: unknown): string | undefined {
-  if (auth === "token") return 'console.auth: "token" was removed. Signed calls are the default now. Remove console.auth, or set console: true.'
-  if (auth === "app") return `console.auth: "app" was removed. Apps do not sign people in to the Console. Set console: true, link the app in the ViteHub Console at https://console.vitehub.dev, and set the VITEHUB_CONSOLE_KEY_<NAME> line that it shows. Move a check of the person to console.authorize, which gets the signed Console user. See ${consoleGuide}`
-  if (auth instanceof Object && !Array.isArray(auth)) return `console.auth: { ... } (Console Auth with a server file, GitHub, or Cloudflare Access) was removed. People sign in to the ViteHub Console at https://console.vitehub.dev. Set console: true and set the VITEHUB_CONSOLE_KEY_<NAME> line that the Console shows when you link the app. See ${consoleGuide}`
-  return undefined
-}
-
 /**
- * Validate the `console` option at the ViteHub boundary. Returns `undefined` when the Console is off. Removed options
- * fail with the change that replaces them.
+ * Validate the `console` option at the ViteHub boundary. Returns `undefined` when the Console is off.
  */
 export function resolveConsoleOptions(value: unknown): ConsoleOptions | undefined {
   if (value === undefined || value === false) return undefined
@@ -126,12 +104,7 @@ export function resolveConsoleOptions(value: unknown): ConsoleOptions | undefine
   if (!(value instanceof Object) || Array.isArray(value)) {
     throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: '[vitehub] console must be true, false, or an options object, such as console: { authorize: "./server/console-authorize.ts" }.' })
   }
-  for (const [key, fix] of Object.entries(removedConsoleOptions)) {
-    if (Reflect.get(value, key) !== undefined) throw viteHubErrorDiagnostics.VITE_HUB_B0020({ message: `[vitehub] console.${key} was removed. ${fix}` })
-  }
   const auth: unknown = Reflect.get(value, "auth")
-  const removed = removedConsoleAuth(auth)
-  if (removed) throw viteHubErrorDiagnostics.VITE_HUB_B0020({ message: `[vitehub] ${removed}` })
   if (auth !== undefined && auth !== false) {
     throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] console.auth must be false, for development without signed calls, or left out." })
   }
@@ -201,15 +174,6 @@ function configureConsoleNitroRoutes(
   addViteHubRouteBaseModule(kit, config)
   if (app) kit.config.alias = { ...kit.config.alias instanceof Object ? kit.config.alias : {}, [consoleAppModuleId]: app }
   return kit
-}
-
-/**
- * The variables that a deployed Console reads: a `VITEHUB_CONSOLE_KEY_<NAME>` public key for each linked Console.
- * Without `console`, it reads none.
- */
-export function consoleDeploymentEnv(configured: ConsoleOptions | undefined): DeploymentEnvEntry[] {
-  if (!configured) return []
-  return [{ names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }]
 }
 
 /** Reject a production build that takes Console calls without a signature. */
@@ -330,8 +294,12 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     if (configured) sections = [...sections, "queues"]
   }
 
+  const deploymentEnv: DeploymentEnvContribution = () => options.console
+    ? [{ names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }]
+    : []
   const plugin: Plugin & { vitehub: NonNullable<ViteHubCliContributingPlugin["vitehub"]> & NonNullable<OperationContributingPlugin["vitehub"]> } = {
     name: "vite-hub/console",
+    api: { deploymentEnv },
     nitro: {
       setup(nitro) {
         if (nitro.options.dev) addViteHubDevPeerDevHandler(nitro.options.devHandlers)

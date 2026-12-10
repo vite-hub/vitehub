@@ -1,7 +1,7 @@
 import "./styles.css";
 import "@vite-hub/ui/styles.css";
 
-import { createViteHubUI } from "@vite-hub/ui";
+import { createViteHubUIWithDeferredMotion } from "@vite-hub/ui";
 import { createApp, watch } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 
@@ -506,11 +506,29 @@ router.afterEach((to, _from, failure) => {
 });
 addConsoleIcons();
 deferLucideIcons();
+const deferSignInMotion = account && projects.gate.value.kind === "account";
 const app = createApp(App, { sectionsBase })
   .provide(consoleAppearanceKey, appearance)
   .provide(consoleAccountViewsKey, accountViews)
   .use(router)
-  .use(createViteHubUI({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" } }));
+  .use(createViteHubUIWithDeferredMotion({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" }, motion: !deferSignInMotion }));
+if (deferSignInMotion) {
+  let stopped = false;
+  let uninstall;
+  const stopMotionWatch = watch(() => projects.gate.value.kind, (kind) => {
+    if (kind === "account") return;
+    stopMotionWatch();
+    void import("@vite-hub/ui/motion").then(({ installMotion }) => {
+      if (stopped) return;
+      uninstall = installMotion();
+    });
+  });
+  app.onUnmount(() => {
+    stopped = true;
+    stopMotionWatch();
+    uninstall?.();
+  });
+}
 if (openedAtOnce) await Promise.race([router.isReady().catch(() => undefined), new Promise(resolve => setTimeout(resolve, 1_000))]);
 app.mount("#app");
 if (account) void loadConsolePageTools(consoleBase, { search: window.location.search, cookie: document.cookie });
