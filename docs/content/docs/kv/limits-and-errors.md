@@ -107,17 +107,7 @@ The provider failed. `error.why` names the operation and the store. `error.cause
 
 ### KV_OPERATION_UNSUPPORTED
 
-The driver of the store cannot run the method. `error.data` has the `driver`, the `operation`, and the `reason`. Read `kv.capabilities` (or `kv.store(name).capabilities`) before you call the method:
-
-| Capability | Cloudflare | Database | Deno KV | fs-lite | Redis | Upstash |
-| --- | --- | --- | --- | --- | --- | --- |
-| `setIfAbsent` | No. Cloudflare KV has no conditional write. | Yes | Yes | Yes. One host. | Yes | Yes |
-| `increment` | No. Cloudflare KV has no atomic counter. | Yes | No. Deno KV cannot change a value and keep its expiry. | Yes. One host. | Yes | Yes |
-| `getAndDelete` | No. Cloudflare KV has no atomic read and delete. | Yes | Yes | Yes. One host. | Yes | Yes |
-| `deleteIfEquals` | No. Cloudflare KV has no conditional delete. | Yes | Yes | Yes. One host. | Yes | Yes |
-| `lock` | No. A lock needs `setIfAbsent` and `deleteIfEquals`. | Yes | Yes | Yes. One host. | Yes | Yes |
-| `metadata` | Yes | Yes | No. Deno KV keeps one value per key. | Yes | No. Redis keeps one string per key. | No. Upstash keeps one string per key. |
-| `readExpiry` | Yes | Yes | No. Deno KV does not return the expiry of an entry. | Yes | Yes | Yes |
+The driver of the store cannot run the method. `error.data` has the `driver`, the `operation`, and the `reason`. Read `kv.capabilities` (or `kv.store(name).capabilities`) before you call the method. The [capabilities table](/docs/kv/hosts#capabilities) lists the flags of every driver.
 
 Cloudflare KV is eventually consistent. `vitehub inspect capabilities kv` prints the flags and reasons of every driver. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
