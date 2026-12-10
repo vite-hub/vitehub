@@ -900,6 +900,18 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       expect(missing.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
     })
 
+    it("parses unquoted, quoted->, and ignores data-* robots meta attributes", async () => {
+      const content = await site({ site: "https://example.com", markdown: { pages: true } })
+      const app: H3 = new H3().use(defineContentMarkdownHandler(content, { render: request => app.fetch(request) }))
+      app.get("/unquoted", () => html("<html><head><meta name=robots content=noindex></head><body><main><h1>Unquoted</h1></main></body></html>"))
+      app.get("/quoted-gt", () => html(`<html><head><meta data-note="a > b" name="robots" content="noindex"></head><body><main><h1>Quoted</h1></main></body></html>`))
+      app.get("/data-attrs", () => html(`<html><head><meta data-name="robots" data-content="noindex"></head><body><main><h1>Data</h1></main></body></html>`))
+
+      expect((await app.request("https://example.com/unquoted.md")).headers.get("x-robots-tag")).toBe("noindex")
+      expect((await app.request("https://example.com/quoted-gt.md")).headers.get("x-robots-tag")).toBe("noindex")
+      expect((await app.request("https://example.com/data-attrs.md")).headers.get("x-robots-tag")).toBeNull()
+    })
+
     it("converts nothing without pages: true", async () => {
       const content = await site({ site: "https://example.com", markdown: true })
       const app = pages(content)
