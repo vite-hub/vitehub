@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/workspace",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "Agent-oriented filesystem state and Vite integration for ViteHub.",
   "keywords": [
     "ai-agents",
@@ -55,25 +55,25 @@
       "import": "./dist/blob-database/postgres.js",
       "default": "./dist/blob-database/postgres.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./checkout": {
       "types": "./dist/checkout.d.ts",
       "import": "./dist/checkout.js",
       "default": "./dist/checkout.js"
-    },
-    "./cloudflare": {
-      "types": "./dist/cloudflare.d.ts",
-      "import": "./dist/cloudflare.js",
-      "default": "./dist/cloudflare.js"
     },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
-    "./files": {
-      "types": "./dist/files.d.ts",
-      "import": "./dist/files.js",
-      "default": "./dist/files.js"
+    "./internal/files": {
+      "types": "./dist/internal/files.d.ts",
+      "import": "./dist/internal/files.js",
+      "default": "./dist/internal/files.js"
     },
     "./internal/path": {
       "types": "./dist/internal/path.d.ts",
@@ -131,6 +131,11 @@
       "import": "./dist/hosted.js",
       "default": "./dist/hosted.js"
     },
+    "./internal/runtime/hosted-database": {
+      "types": "./dist/hosted-database.d.ts",
+      "import": "./dist/hosted-database.js",
+      "default": "./dist/hosted-database.js"
+    },
     "./internal/runtime/hosted-vercel-blob": {
       "types": "./dist/hosted-vercel-blob.d.ts",
       "import": "./dist/hosted-vercel-blob.js",
@@ -182,6 +187,7 @@
     "@vite-hub/shell": "workspace:*",
     "ai": "catalog:ai",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
@@ -189,7 +195,8 @@
     "vitest": "catalog:tooling",
     "drizzle-orm": "catalog:database",
     "miniflare": "4.20260730.0",
-    "@libsql/client": "catalog:database"
+    "@libsql/client": "catalog:database",
+    "postgres": "catalog:database"
   },
   "peerDependencies": {
     "@vite-hub/shell": "workspace:*",

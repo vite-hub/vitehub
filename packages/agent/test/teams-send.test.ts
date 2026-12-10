@@ -19,7 +19,7 @@ const kvModule = vi.hoisted(() => ({
   },
 }))
 
-vi.mock("../src/internal/optional-kv.ts", () => ({ importOptionalKV: async () => kvModule }))
+import { installChannelKV } from "@vite-hub/channels/server/internal"
 
 function encode(thread: TeamsThread): string {
   return `teams:${Buffer.from(thread.conversationId).toString("base64url")}:${Buffer.from(thread.serviceUrl).toString("base64url")}`
@@ -40,6 +40,7 @@ function createAdapter() {
     postMessage: vi.fn(async (threadId: string) => ({ id: String(next++), raw: {}, threadId })),
     editMessage: vi.fn(async (threadId: string, messageId: string) => ({ id: messageId, raw: {}, threadId })),
     deleteMessage: vi.fn(async (_threadId: string, _messageId: string) => {}),
+    addReaction: vi.fn(async (_threadId: string, _messageId: string, _emoji: string) => {}),
   }
 }
 
@@ -47,21 +48,36 @@ const channel = encode({ conversationId: "19:general@thread.tacv2", serviceUrl: 
 
 beforeEach(() => {
   store.clear()
+  installChannelKV(kvModule as never)
 })
 
 async function setup() {
   const adapter = createAdapter()
-  const { teams } = await import("../src/channels.ts")
+  const { teams } = await import("@vite-hub/channels/adapters")
   return { adapter, connector: teams({ adapter: adapter as never }) }
 }
+
+const rootThread = encode({ conversationId: "19:general@thread.tacv2;messageid=100", serviceUrl: "https://smba.example" })
 
 describe("teams() send", () => {
   it("posts to a thread and opens direct messages for user recipients", async () => {
     const { adapter, connector } = await setup()
-    await expect(connector.send("Hello", { recipient: channel })).resolves.toEqual({ id: "100" })
-    await expect(connector.send("Hi", { recipient: "user:29:abc" })).resolves.toEqual({ id: "101" })
+    await expect(connector.send("Hello", { recipient: channel })).resolves.toEqual({ id: "100", recipient: channel })
+    await expect(connector.send("Hi", { recipient: "user:29:abc" })).resolves.toEqual({ id: "101", recipient: "user:29:abc" })
     expect(adapter.openDM).toHaveBeenCalledWith("29:abc")
     expect(adapter.postMessage).toHaveBeenLastCalledWith(encode({ conversationId: "a:29:abc", serviceUrl: "https://smba.example" }), { markdown: "Hi" })
+  })
+
+  it("edits a message using the typed receipt from a Channel send", async () => {
+    const { createChannel } = await import("@vite-hub/channels")
+    const { adapter, connector } = await setup()
+    const teams = createChannel("teams", { adapter: connector })
+    const [sendError, sent] = await teams.send("Build running", { recipient: channel })
+    if (sendError) throw sendError
+    if (!sent.id) throw new Error("Teams returned no message ID")
+    const [updateError] = await teams.message(sent.id, { recipient: sent.recipient }).update("Build finished")
+    expect(updateError).toBeUndefined()
+    expect(adapter.editMessage).toHaveBeenCalledWith(channel, "100", { markdown: "Build finished" })
   })
 
   it("passes a raw Adaptive Card to the adapter as is", async () => {
@@ -78,15 +94,15 @@ describe("teams() send", () => {
 
     await connector.send(card, { recipient: "user:29:abc" })
     const first = await connector.send(card, { recipient: channel, thread: { key: "build:7", root: card }, idempotencyKey: "status" })
-    await connector.send(done, { recipient: channel, thread: { key: "build:7" }, idempotencyKey: "status", update: true })
+    await expect(connector.update(String(first.id), done, { recipient: first.recipient })).resolves.toEqual({ id: "102" })
 
-    const rootThread = encode({ conversationId: "19:general@thread.tacv2;messageid=101", serviceUrl: "https://smba.example" })
+    const buildThread = encode({ conversationId: "19:general@thread.tacv2;messageid=101", serviceUrl: "https://smba.example" })
     expect(adapter.postMessage.mock.calls).toEqual([
       [encode({ conversationId: "a:29:abc", serviceUrl: "https://smba.example" }), card],
-      [rootThread, card],
+      [buildThread, card],
     ])
     expect(adapter.postChannelMessage).toHaveBeenCalledWith(channel, card)
-    expect(adapter.editMessage.mock.calls).toEqual([[rootThread, first.id, done]])
+    expect(adapter.editMessage.mock.calls).toEqual([[buildThread, "102", done]])
   })
 
   it("returns the stored receipt for a repeated idempotency key", async () => {
@@ -95,7 +111,7 @@ describe("teams() send", () => {
       connector.send("Once", { recipient: channel, idempotencyKey: "event-1" }),
       connector.send("Once", { recipient: channel, idempotencyKey: "event-1" }),
     ])
-    expect(results).toEqual([{ id: "100" }, { id: "100" }])
+    expect(results).toEqual([{ id: "100", recipient: channel }, { id: "100", recipient: channel }])
     expect(adapter.postMessage).toHaveBeenCalledOnce()
   })
 
@@ -103,14 +119,11 @@ describe("teams() send", () => {
     const { adapter, connector } = await setup()
     adapter.postMessage.mockImplementation(async (threadId: string) => ({ id: "", raw: {}, threadId }))
     const thread = { key: "ticket:2", root: "Ticket 2" }
-    await expect(connector.send("Two images", { recipient: channel, thread, idempotencyKey: "m1" })).resolves.toEqual({})
-    await expect(connector.send("Two images", { recipient: channel, thread, idempotencyKey: "m1" })).resolves.toEqual({})
-    await expect(connector.send("Hi", { recipient: "user:29:abc", idempotencyKey: "dm" })).resolves.toEqual({})
-    await expect(connector.send("Hi", { recipient: "user:29:abc", idempotencyKey: "dm" })).resolves.toEqual({})
+    await expect(connector.send("Two images", { recipient: channel, thread, idempotencyKey: "m1" })).resolves.toEqual({ recipient: rootThread })
+    await expect(connector.send("Two images", { recipient: channel, thread, idempotencyKey: "m1" })).resolves.toEqual({ recipient: rootThread })
+    await expect(connector.send("Hi", { recipient: "user:29:abc", idempotencyKey: "dm" })).resolves.toEqual({ recipient: "user:29:abc" })
+    await expect(connector.send("Hi", { recipient: "user:29:abc", idempotencyKey: "dm" })).resolves.toEqual({ recipient: "user:29:abc" })
     expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-    await expect(connector.send("Edited", { recipient: channel, thread, idempotencyKey: "m1", update: true }))
-      .rejects.toMatchObject({ code: "AGENT_CHANNEL_MESSAGE_ID_MISSING" })
-    expect(adapter.editMessage).not.toHaveBeenCalled()
   })
 
   it("does not repost a legacy empty-ID receipt after upgrade", async () => {
@@ -119,25 +132,8 @@ describe("teams() send", () => {
     const hash = createHash("sha256").update(`${channel}\0${options.idempotencyKey}`).digest("hex")
     store.set(`teams:messages:${hash}`, { id: "" })
 
-    await expect(connector.send("Already posted", options)).resolves.toEqual({})
+    await expect(connector.send("Already posted", options)).resolves.toEqual({ recipient: channel })
     expect(adapter.postMessage).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    { kind: "a channel", thread: undefined },
-    { kind: "a thread", thread: { key: "ticket:2", root: "Ticket 2" } },
-  ])("reports that an ID-less post in $kind cannot be replaced", async ({ thread }) => {
-    const { adapter, connector } = await setup()
-    adapter.postMessage.mockImplementationOnce(async (threadId: string) => ({ id: "", raw: {}, threadId }))
-    const drafting = { recipient: channel, thread, idempotencyKey: "drafting" }
-    const done = { recipient: channel, thread, idempotencyKey: "done", replace: "drafting" }
-
-    await expect(connector.send("Drafting", drafting)).resolves.toEqual({})
-    await expect(connector.send("Done", done)).rejects.toMatchObject({ code: "AGENT_CHANNEL_MESSAGE_ID_MISSING" })
-    await expect(connector.send("Done", done)).rejects.toMatchObject({ code: "AGENT_CHANNEL_MESSAGE_ID_MISSING" })
-    await expect(connector.send("Drafting", drafting)).resolves.toEqual({})
-    expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-    expect(adapter.deleteMessage).not.toHaveBeenCalled()
   })
 
   it("creates one root per thread key and replies under it", async () => {
@@ -150,121 +146,47 @@ describe("teams() send", () => {
     await expect(connector.send("First", { recipient: channel, thread, idempotencyKey: "m1" })).resolves.toEqual(first)
     expect(adapter.postChannelMessage).toHaveBeenCalledOnce()
     expect(adapter.postChannelMessage).toHaveBeenCalledWith(channel, { markdown: "**Ticket 1**" })
-    const rootThread = encode({ conversationId: "19:general@thread.tacv2;messageid=100", serviceUrl: "https://smba.example" })
     expect(adapter.postMessage.mock.calls).toEqual([[rootThread, { markdown: "First" }], [rootThread, { markdown: "Second" }]])
-    expect([first, second]).toEqual([{ id: "101" }, { id: "102" }])
+    expect([first, second]).toEqual([{ id: "101", recipient: rootThread }, { id: "102", recipient: rootThread }])
   })
 
   it("uses the first text as the root when the thread has no root text", async () => {
     const { adapter, connector } = await setup()
-    await expect(connector.send("Opening", { recipient: channel, thread: { key: "topic" } })).resolves.toEqual({ id: "100" })
-    await expect(connector.send("Follow-up", { recipient: channel, thread: { key: "topic" } })).resolves.toEqual({ id: "101" })
+    await expect(connector.send("Opening", { recipient: channel, thread: { key: "topic" } })).resolves.toEqual({ id: "100", recipient: rootThread })
+    await expect(connector.send("Follow-up", { recipient: channel, thread: { key: "topic" } })).resolves.toEqual({ id: "101", recipient: rootThread })
     expect(adapter.postChannelMessage).toHaveBeenCalledOnce()
     expect(adapter.postMessage).toHaveBeenCalledOnce()
   })
 
-  it("edits the stored message in a channel thread when update is set", async () => {
+  it("edits, deletes, and reacts to a message through the recipient of its receipt", async () => {
     const { adapter, connector } = await setup()
-    const thread = { key: "ticket:2", root: "**Ticket 2**" }
-    const first = await connector.send("Draft", { recipient: channel, thread, idempotencyKey: "card", update: true })
-    await expect(connector.send("Draft", { recipient: channel, thread, idempotencyKey: "card" })).resolves.toEqual(first)
-    await expect(connector.send("Draft + reply", { recipient: channel, thread, idempotencyKey: "card", update: true })).resolves.toEqual(first)
-    const rootThread = encode({ conversationId: "19:general@thread.tacv2;messageid=100", serviceUrl: "https://smba.example" })
-    expect(adapter.postChannelMessage).toHaveBeenCalledOnce()
-    expect(adapter.postMessage).toHaveBeenCalledOnce()
-    expect(adapter.editMessage.mock.calls).toEqual([[rootThread, first.id, { markdown: "Draft + reply" }]])
-  })
+    const root = await connector.send("Status: running", { recipient: channel, thread: { key: "job" } })
+    const reply = await connector.send("Draft", { recipient: channel, thread: { key: "job" } })
+    const dm = await connector.send("one", { recipient: { user: "29:abc" } })
+    const dmThread = encode({ conversationId: "a:29:abc", serviceUrl: "https://smba.example" })
 
-  it("edits a root message that was posted from the first text", async () => {
-    const { adapter, connector } = await setup()
-    const first = await connector.send("Status: running", { recipient: channel, thread: { key: "job" }, idempotencyKey: "status" })
-    await connector.send("Status: done", { recipient: channel, thread: { key: "job" }, idempotencyKey: "status", update: true })
-    const rootThread = encode({ conversationId: "19:general@thread.tacv2;messageid=100", serviceUrl: "https://smba.example" })
-    expect(first).toEqual({ id: "100" })
-    expect(adapter.postMessage).not.toHaveBeenCalled()
-    expect(adapter.editMessage.mock.calls).toEqual([[rootThread, "100", { markdown: "Status: done" }]])
-  })
+    await connector.update(String(root.id), "Status: done", { recipient: root.recipient })
+    await connector.update(String(reply.id), "Draft + reply", { recipient: reply.recipient })
+    await connector.update(String(dm.id), "two", { recipient: dm.recipient })
+    await connector.delete(String(reply.id), { recipient: reply.recipient })
+    await connector.react(String(dm.id), "thumbs_up", { recipient: { user: "29:abc" } })
 
-  it("edits the stored message for a direct message or a thread ID", async () => {
-    const { adapter, connector } = await setup()
-    const dm = encode({ conversationId: "a:29:abc", serviceUrl: "https://smba.example" })
-    const first = await connector.send("one", { recipient: "user:29:abc", idempotencyKey: "dm", update: true })
-    await expect(connector.send("two", { recipient: "user:29:abc", idempotencyKey: "dm", update: true })).resolves.toEqual(first)
-    const second = await connector.send("three", { recipient: channel, idempotencyKey: "channel", update: true })
-    await connector.send("four", { recipient: channel, idempotencyKey: "channel", update: true })
-    expect(adapter.postMessage.mock.calls).toEqual([[dm, { markdown: "one" }], [channel, { markdown: "three" }]])
-    expect(adapter.editMessage.mock.calls).toEqual([[dm, first.id, { markdown: "two" }], [channel, second.id, { markdown: "four" }]])
-  })
-
-  it("posts without an idempotency key even when update is set", async () => {
-    const { adapter, connector } = await setup()
-    await connector.send("a", { recipient: channel, update: true })
-    await connector.send("b", { recipient: channel, update: true })
-    expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-    expect(adapter.editMessage).not.toHaveBeenCalled()
-  })
-
-  it("deletes the replaced message in a channel thread through the root thread ID", async () => {
-    const { adapter, connector } = await setup()
-    const thread = { key: "ticket:3", root: "**Ticket 3**" }
-    const drafting = await connector.send("Drafting a suggested reply", { recipient: channel, thread, idempotencyKey: "drafting" })
-    const options = { recipient: channel, thread, idempotencyKey: "suggestion", replace: "drafting" }
-    const suggestion = await connector.send("Suggested reply", options)
-    await expect(connector.send("Suggested reply", options)).resolves.toEqual(suggestion)
-    const rootThread = encode({ conversationId: "19:general@thread.tacv2;messageid=100", serviceUrl: "https://smba.example" })
-    expect([drafting, suggestion]).toEqual([{ id: "101" }, { id: "102" }])
+    expect(adapter.editMessage.mock.calls).toEqual([
+      [rootThread, "100", { markdown: "Status: done" }],
+      [rootThread, "101", { markdown: "Draft + reply" }],
+      [dmThread, "102", { markdown: "two" }],
+    ])
     expect(adapter.deleteMessage.mock.calls).toEqual([[rootThread, "101"]])
-    expect([...store.keys()].filter(key => key.includes(":messages:"))).toHaveLength(1)
+    expect(adapter.addReaction.mock.calls).toEqual([[dmThread, "102", "thumbs_up"]])
   })
 
-  it.each([false, true])("rejects replacing a channel root before posting or editing (update: %s)", async (update) => {
+  it("treats a missing Teams message as deleted and rethrows other delete failures", async () => {
     const { adapter, connector } = await setup()
-    const thread = { key: "ticket:root" }
-    const drafting = await connector.send("Drafting a suggested reply", { recipient: channel, thread, idempotencyKey: "drafting" })
-    if (update) await connector.send("Previous suggestion", { recipient: channel, thread, idempotencyKey: "suggestion" })
-    const saved = [...store]
-
-    await expect(connector.send("Suggested reply", { recipient: channel, thread, idempotencyKey: "suggestion", replace: "drafting", update })).rejects.toThrow("Teams replace cannot delete a channel thread root")
-
-    expect(adapter.postChannelMessage).toHaveBeenCalledOnce()
-    expect(adapter.postMessage).toHaveBeenCalledTimes(update ? 1 : 0)
-    expect(adapter.editMessage).not.toHaveBeenCalled()
-    expect(adapter.deleteMessage).not.toHaveBeenCalled()
-    expect([...store]).toEqual(saved)
-    await expect(connector.send("Drafting a suggested reply", { recipient: channel, thread, idempotencyKey: "drafting" })).resolves.toEqual(drafting)
-    await connector.send("Follow-up", { recipient: channel, thread })
-    const rootThread = encode({ conversationId: "19:general@thread.tacv2;messageid=100", serviceUrl: "https://smba.example" })
-    expect(adapter.postMessage).toHaveBeenLastCalledWith(rootThread, { markdown: "Follow-up" })
-  })
-
-  it("deletes the replaced message without a thread and does nothing without a stored receipt", async () => {
-    const { adapter, connector } = await setup()
-    await connector.send("Working", { recipient: channel, idempotencyKey: "working" })
-    await expect(connector.send("Done", { recipient: channel, idempotencyKey: "done", replace: "working" })).resolves.toEqual({ id: "101" })
-    await expect(connector.send("Done", { recipient: channel, idempotencyKey: "done", replace: "working" })).resolves.toEqual({ id: "101" })
-    await connector.send("Other", { recipient: channel, idempotencyKey: "other", replace: "missing" })
-    expect(adapter.deleteMessage.mock.calls).toEqual([[channel, "100"]])
-    expect(store.size).toBe(2)
-  })
-
-  it("keeps the replaced receipt when the delete fails and treats a missing Teams message as deleted", async () => {
-    const { adapter, connector } = await setup()
-    await connector.send("Working", { recipient: channel, idempotencyKey: "working" })
     adapter.deleteMessage.mockRejectedValueOnce(new Error("Teams is unavailable"))
-    await expect(connector.send("Done", { recipient: channel, idempotencyKey: "done", replace: "working" })).rejects.toThrow("Teams is unavailable")
-    expect(store.size).toBe(2)
+    await expect(connector.delete("100", { recipient: channel })).rejects.toThrow("Teams is unavailable")
     adapter.deleteMessage.mockRejectedValueOnce(Object.assign(new Error("Resource not found"), { originalError: { innerHttpError: { statusCode: 404 } } }))
-    await expect(connector.send("Done", { recipient: channel, idempotencyKey: "done", replace: "working" })).resolves.toEqual({ id: "101" })
-    expect(adapter.postMessage).toHaveBeenCalledTimes(2)
+    await expect(connector.delete("100", { recipient: channel })).resolves.toBeUndefined()
     expect(adapter.deleteMessage).toHaveBeenCalledTimes(2)
-    expect(store.size).toBe(1)
-  })
-
-  it("rejects replace with the idempotency key of the same send or without one", async () => {
-    const { adapter, connector } = await setup()
-    await expect(connector.send("x", { recipient: channel, idempotencyKey: "same", replace: "same" })).rejects.toMatchObject({ code: "AGENT_CONNECTOR_REPLACE_INVALID" })
-    await expect(connector.send("x", { recipient: channel, replace: "earlier" })).rejects.toMatchObject({ code: "AGENT_CONNECTOR_REPLACE_INVALID" })
-    expect(adapter.postMessage).not.toHaveBeenCalled()
   })
 
   it("rejects a thread for a recipient that is not a channel", async () => {
@@ -273,25 +195,5 @@ describe("teams() send", () => {
     await expect(connector.send("x", { recipient: reply, thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
     await expect(connector.send("x", { recipient: "user:1", thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
     await expect(connector.send("x", { recipient: "" } as never)).rejects.toThrow("requires a recipient")
-  })
-
-  it("builds the adapter from Server Env when options are omitted", async () => {
-    vi.resetModules()
-    const createTeamsAdapter = vi.fn(() => createAdapter())
-    vi.doMock("@chat-adapter/teams", () => ({ createTeamsAdapter }))
-    vi.doMock("#vitehub/env/server", () => ({ useServerEnv: () => ({ teams: { appId: "app-id", appPassword: "secret", appTenantId: "tenant" } }) }))
-    try {
-      const { teams } = await import("../src/channels.ts")
-      const teamsConnector = teams({ adapter: { userName: "Bot" } })
-      await teamsConnector.send("a", { recipient: channel })
-      await teamsConnector.send("b", { recipient: channel })
-      expect(createTeamsAdapter).toHaveBeenCalledOnce()
-      expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "app-id", appPassword: "secret", appTenantId: "tenant", userName: "Bot" })
-    }
-    finally {
-      vi.doUnmock("@chat-adapter/teams")
-      vi.doUnmock("#vitehub/env/server")
-      vi.resetModules()
-    }
   })
 })

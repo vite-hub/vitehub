@@ -1,9 +1,11 @@
 import { createClient } from "@libsql/client"
+import { PGlite } from "@electric-sql/pglite"
 import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 
-import { createDrizzleFormsStore, formsTables } from "../src/database.ts"
+import { createDrizzleFormsStore, formsPostgresTables, formsTables } from "../src/database.ts"
 import { formsDiagnostics } from "../src/errors.ts"
 import { createFormsInbox, createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
 
@@ -13,6 +15,12 @@ async function drizzleStore(): Promise<FormsStore> {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${formsTables.join(";\n")};`)
   return createDrizzleFormsStore(drizzle({ client }))
+}
+
+async function postgresStore(): Promise<FormsStore> {
+  const client = new PGlite()
+  await client.exec(`${formsPostgresTables.join(";\n")};`)
+  return createDrizzleFormsStore(drizzlePostgres({ client }))
 }
 
 it("runs a keyed submission hook once across independent handlers sharing SQLite", async () => {
@@ -68,6 +76,7 @@ function submission(id: string, form: string, createdAt: number): FormSubmission
 
 describe.each([
   ["Drizzle SQLite", drizzleStore],
+  ["Drizzle Postgres", postgresStore],
   ["memory", async () => createMemoryFormsStore()],
 ])("%s store", (_, create) => {
   const request = () => new Request("https://site.test/form", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Hi" }) })
@@ -243,6 +252,17 @@ it("answers a form post without the Forms tables with the code and the fix", asy
   const native = await handleFormRequest("review", form, request(true), { store, log })
   expect(native.status).toBe(303)
   expect(native.headers.get("location")).toBe("/ai-workflows?form=review.error")
+})
+
+it("does not run onSubmit when the Forms tables are missing, without an Idempotency-Key", async () => {
+  const store = createDrizzleFormsStore(drizzle({ client: createClient({ url: ":memory:" }) }))
+  const onSubmit = vi.fn()
+  const form = defineForm({ schema: v.object({ message: v.string() }), onSubmit })
+  const request = new Request("https://site.test/_vitehub/forms/review", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Hi" }) })
+  const response = await handleFormRequest("review", form, request, { store, log: () => {} })
+  expect(response.status).toBe(500)
+  expect(await response.json()).toMatchObject({ code: "FORMS_TABLES_MISSING" })
+  expect(onSubmit).not.toHaveBeenCalled()
 })
 
 it("keeps the Forms code that the Database lookup throws", async () => {

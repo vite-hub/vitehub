@@ -12,6 +12,7 @@ import { runHostedCommentsOperation } from "../../src/hosted-comments.ts"
 import { consumeForwardBudget, forwardBudget } from "../../src/forward-budget.ts"
 import { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
 import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays, verifyConsoleApiKey } from "../../src/api-keys.ts"
+import { bothProjectLists, consoleMemberApps, memberAppIds, memberAppsFor } from "../../src/member-apps.ts"
 import { createConsoleProjectStore, listConsoleProjects, moveConsoleProject, scopeConsoleProjectStore } from "../../src/projects.ts"
 import { allowPrivateVariable, parseProjectUrl } from "../../src/project-url.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box.ts"
@@ -50,6 +51,11 @@ export interface ConsoleTeamCaller {
   roles: string[]
   projects: ConsoleProjectStore
   projectIds?: string[] | null
+  memberProjectIds?: string[] | null
+}
+
+export function effectiveProjectIds(caller: Pick<ConsoleTeamCaller, "memberProjectIds" | "projectIds">): string[] | null {
+  return bothProjectLists(caller.projectIds ?? null, caller.memberProjectIds ?? null)
 }
 
 export function canManageProjects(caller: ConsoleTeamCaller): boolean {
@@ -60,13 +66,16 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
   const userId = user.id
   const { db } = useDatabase("default")
   const [membership] = teamId
-    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified }).from(member)
-      .innerJoin(authUser, eq(authUser.id, member.userId)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
+    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified, projectIds: consoleMemberApps.projectIds }).from(member)
+      .innerJoin(authUser, eq(authUser.id, member.userId))
+      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
     : []
   if (!membership) return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of.")
   const projects = useConsoleProjects(teamId)
   if (projects instanceof Response) return projects
-  return { projects, roles: String(membership.role).split(",").map(role => role.trim()), teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
+  const roles = String(membership.role).split(",").map(role => role.trim())
+  const memberProjectIds = memberAppsFor(roles, membership.projectIds)
+  return { memberProjectIds, projects: scopeConsoleProjectStore(projects, memberProjectIds), roles, teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
 }
 
 export interface ConsoleKeyCaller extends ConsoleTeamCaller {
@@ -103,10 +112,12 @@ export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: str
   }
   const projects = useConsoleProjects(team.id)
   if (projects instanceof Response) return projects
+  const memberProjectIds = await memberAppIds(useDatabase("default").db, team.id, found.user.id)
   return {
     key: { accountWide: found.accountWide, expiresAt: found.expiresAt, id: found.keyId },
+    memberProjectIds,
     projectIds: found.projectIds,
-    projects: scopeConsoleProjectStore(projects, found.projectIds),
+    projects: scopeConsoleProjectStore(scopeConsoleProjectStore(projects, memberProjectIds), found.projectIds),
     roles,
     team,
     teamId: team.id,
@@ -134,7 +145,8 @@ export async function createApiKeyFor(userId: string, sessionTeam: unknown, body
   const { db } = useDatabase("default")
   const ids: string[] | null = Array.isArray(projectIds) && projectIds.length ? projectIds.map(String) : null
   if (ids) {
-    const known = new Set((await listConsoleProjects(db, teamId)).map(project => project.id))
+    const reached = await memberAppIds(db, teamId, userId)
+    const known = new Set((await listConsoleProjects(db, teamId)).map(project => project.id).filter(id => !reached || reached.includes(id)))
     const unknown = ids.filter(id => !known.has(id))
     if (unknown.length) return consoleProblem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`)
   }
@@ -298,10 +310,7 @@ function failureOf(value: unknown, status: number): ProjectOperationFailure {
 }
 
 export async function callProjectOperation(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {
-  const result = await signedProjectCall(caller, id, operation, input, options)
-  if (!result || !refusedCallerFields(result, options)) return result
-  const outdated = outdatedApp(await signedProjectCall(caller, id, "project.get", {}))
-  return outdated ? { error: outdated, ok: false, status: result.status } : result
+  return await signedProjectCall(caller, id, operation, input, options)
 }
 
 async function spentBudgetResult(caller: ConsoleTeamCaller, id: string): Promise<ProjectOperationResult | undefined> {
@@ -334,20 +343,8 @@ async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operatio
   return { error: failureOf(outcome.error ?? body, response.status), ok: false, status: response.status }
 }
 
-function refusedCallerFields(result: ProjectOperationResult, options: ConsoleCallOptions): boolean {
-  return !result.ok && result.status === 401 && result.error.code === "CONSOLE_SIGNATURE_INVALID" && Boolean(options.surface || options.readOnly)
-}
-
-function outdatedApp(project: ProjectOperationResult | undefined): ProjectOperationFailure | undefined {
-  const version: unknown = project?.ok && project.value instanceof Object ? Reflect.get(project.value, "vitehub") : undefined
-  if (typeof version !== "string") return undefined
-  const { code, fix, why } = consoleErrorDiagnostics.CONSOLE_APP_VITEHUB_OUTDATED({ version })
-  return { code, fix, message: why }
-}
-
 export async function checkProject(caller: ConsoleTeamCaller, id: string, options: ConsoleCallOptions = {}): Promise<Response> {
-  const first = await signedProjectCall(caller, id, "project.get", {}, options)
-  const result = first && refusedCallerFields(first, options) ? await signedProjectCall(caller, id, "project.get", {}) : first
+  const result = await signedProjectCall(caller, id, "project.get", {}, options)
   if (!result) return projectNotFound()
   return consoleJson({ answer: result.ok ? result.value : result.error, linked: result.ok, status: result.status })
 }

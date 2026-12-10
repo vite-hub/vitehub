@@ -1,5 +1,13 @@
 import { toArray } from "@vite-hub/internal/arrays"
 import { isPlainObject } from "@vite-hub/internal/object"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
+import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
+import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsUnsignedCapabilities } from "../internal/capability-variants.ts"
+import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
+import { byteRangeBounds } from "../internal/byte-range.ts"
+import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
+import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
@@ -7,7 +15,8 @@ import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 
-import type { BlobDriverAdapter, BlobDriverSignOptions, BlobListOptions, BlobListResult, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedBlobStoreConfig } from "../types.ts"
+import type { BlobCapabilities } from "../capabilities.ts"
+import type { BlobDriverAdapter, BlobDriverStreamOptions, BlobDriverSignOptions, BlobListOptions, BlobListResult, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedBlobStoreConfig } from "../types.ts"
 import type { Adapter, FileInfo, Files, ListOptions, ListResult, UploadCondition } from "files-sdk"
 
 type FilesCtor = typeof import("files-sdk").Files
@@ -42,7 +51,7 @@ function isString(value: unknown): value is string {
   return String(value) === value
 }
 
-function decodeFoldedCursor(cursor: string | undefined): FoldedCursor {
+function decodeFoldedCursor(cursor: string | null | undefined): FoldedCursor {
   if (!cursor) return { index: 0 }
   if (!/^[A-Za-z0-9_-]*$/.test(cursor) || cursor.length % 4 === 1) throw blobErrors.BLOB_INVALID_CURSOR()
   let decoded: string
@@ -83,9 +92,8 @@ function decodeFoldedCursor(cursor: string | undefined): FoldedCursor {
 function mapFileInfo(file: FileInfo): BlobObject {
   return {
     contentType: file.contentType,
-    customMetadata: file.metadata || {},
-    httpEtag: file.etag,
-    httpMetadata: file.contentType ? { contentType: file.contentType } : {},
+    etag: file.etag,
+    metadata: file.metadata || {},
     pathname: file.key,
     size: file.size,
     uploadedAt: file.lastModified ? new Date(file.lastModified) : new Date(),
@@ -96,38 +104,37 @@ function mapUploadResult(result: FileInfo, fallback: BlobPutOptions): BlobObject
   const contentType = result.contentType || fallback.contentType
   return {
     contentType,
-    customMetadata: fallback.customMetadata || {},
-    httpEtag: result.etag,
-    httpMetadata: contentType ? { contentType } : {},
+    cacheControl: fallback.cacheControl,
+    etag: result.etag,
+    metadata: fallback.metadata || {},
     pathname: result.key,
     size: result.size,
     uploadedAt: result.lastModified ? new Date(result.lastModified) : new Date(),
   }
 }
 
-function unsupportedCondition(driver: string, cause?: unknown) {
-  return blobErrorDiagnostics.BLOB_PUT_CONDITION_UNSUPPORTED({ cause, driver })
+function filesSdkCapabilities(options: ResolvedBlobStoreConfig): BlobCapabilities {
+  switch (options.driver) {
+    case "azure": return azureStoreCapabilities(options)
+    case "gcs": return gcsCapabilities
+    case "minio": return minioCapabilities
+    case "s3": return s3StoreCapabilities(options.endpoint)
+    default: return cloudflareHttpCapabilities
+  }
 }
 
-function unsupportedSign(driver: string, reason: string) {
-  return blobErrorDiagnostics.BLOB_R0025({ message: `Blob driver "${driver}" cannot sign this request: ${reason}.` })
-}
-
-async function signRequest(client: FilesInstance, driver: string, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
+async function signRequest(client: FilesInstance, capabilities: BlobCapabilities, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
   const { signedUpload, signedUrl } = client.capabilities
   if (signOptions.method === "GET") {
-    if (!signedUrl.supported || signedUrl.expiry !== "exact") throw unsupportedSign(driver, "the provider has no expiring read URL")
+    if (!signedUrl.supported || signedUrl.expiry !== "exact") throw unsupportedOperation("BLOB", capabilities, "signGet", "The provider has no expiring read URL.")
     const disposition = downloadDisposition(pathname, signOptions.download)
-    if (disposition && !signedUrl.disposition) throw unsupportedSign(driver, "the provider cannot bind `download`")
+    if (disposition && !signedUrl.disposition) throw unsupportedOperation("BLOB", capabilities, "signGet", "The provider cannot bind `download` to a read URL.")
     return { headers: {}, method: "GET", url: await client.url(pathname, { expiresIn: signOptions.expiresIn, ...(disposition ? { responseContentDisposition: disposition } : {}) }) }
   }
-  if (!signedUpload.supported) throw unsupportedSign(driver, "the provider has no signed upload URL")
-  if (signOptions.createOnly) throw unsupportedSign(driver, "the provider cannot bind `createOnly`")
-  if (signOptions.contentLength !== undefined) throw unsupportedSign(driver, "the provider cannot bind `contentLength`")
-  if (signOptions.maxSize !== undefined) throw unsupportedSign(driver, "the provider cannot bind `maxSize`")
-  if (signOptions.contentType && !signedUpload.contentType) throw unsupportedSign(driver, "the provider cannot bind `contentType`")
+  if (!signedUpload.supported) throw unsupportedOperation("BLOB", capabilities, "signPut", "The provider has no signed upload URL.")
+  if (signOptions.contentType && !signedUpload.contentType) throw unsupportedOperation("BLOB", capabilities, "signPut", "The provider cannot bind `contentType` to a signed upload.")
   const upload = await client.signedUploadUrl(pathname, { contentType: signOptions.contentType, expiresIn: signOptions.expiresIn })
-  if (upload.method !== "PUT") throw unsupportedSign(driver, "the provider signs uploads as a POST form")
+  if (upload.method !== "PUT") throw unsupportedOperation("BLOB", capabilities, "signPut", "The provider signs uploads as a POST form.")
   return { headers: upload.headers ?? {}, method: "PUT", url: upload.url }
 }
 
@@ -159,10 +166,23 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
   FilesConstructor?: FilesCtor,
 ): BlobDriverAdapter<TOptions> {
   let filesPromise: Promise<FilesInstance> | undefined
+  let adapterPromise: Promise<Adapter> | undefined
+  let capabilities = filesSdkCapabilities(options)
 
   async function createFiles() {
     const Files = FilesConstructor ?? await loadFiles()
-    return new Files({ adapter: await createAdapter(options) }) as FilesInstance
+    adapterPromise = Promise.resolve(createAdapter(options))
+    const client = new Files({ adapter: await adapterPromise })
+    if (options.driver === "azure") {
+      const { signedUpload, signedUrl } = client.capabilities
+      if (!signedUpload.supported && (!signedUrl.supported || signedUrl.expiry !== "exact")) capabilities = azureUnsignedCapabilities
+    }
+    return client
+  }
+
+  async function adapter() {
+    await files()
+    return await adapterPromise!
   }
 
   async function files() {
@@ -176,12 +196,13 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
   async function upload(client: FilesInstance, pathname: string, body: BlobPutBody, putOptions: BlobPutOptions, condition?: UploadCondition): Promise<BlobObject> {
     const contentType = putOptions.contentType || (isBlob(body) ? body.type : undefined)
     const uploadOptions = {
+      cacheControl: putOptions.cacheControl,
       contentLength: putOptions.contentLength,
       contentType,
-      metadata: putOptions.customMetadata,
+      metadata: putOptions.metadata,
     }
     const result = condition
-      ? await client.upload(pathname, body as never, { condition, contentType, metadata: putOptions.customMetadata })
+      ? await client.upload(pathname, body as never, { cacheControl: putOptions.cacheControl, condition, contentType, metadata: putOptions.metadata })
       : await client.upload(pathname, body as never, uploadOptions)
     return {
       ...mapUploadResult(result, putOptions),
@@ -194,6 +215,8 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
   const driver: BlobDriverAdapter<TOptions> = {
     name: options.driver,
     options,
+    get capabilities() { return capabilities },
+    ...(capabilities.multipart ? createFilesSdkMultipart(options, adapter, pathname => driver.head(pathname)) : {}),
     async delete(pathnames) {
       const client = await files()
       await Promise.all(toArray(pathnames).map(async pathname => {
@@ -217,6 +240,35 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     async getArrayBuffer(pathname) {
       try {
         return await (await files()).download(pathname).then(file => file.arrayBuffer())
+      }
+      catch (error) {
+        if (isNotFound(error)) return null
+        throw error
+      }
+    },
+    async getBounded(pathname, maxBytes) {
+      try {
+        const client = await files()
+        checkBlobReadSize(pathname, maxBytes, (await client.head(pathname)).size)
+        const file = await client.download(pathname, { as: "stream" })
+        const bytes = await readBlobBytes(pathname, maxBytes, file.stream(), file.size)
+        return new Blob([bytes], { type: file.type })
+      }
+      catch (error) {
+        if (isNotFound(error)) return null
+        throw error
+      }
+    },
+    async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
+      const client = await files()
+      try {
+        const object = mapFileInfo(await client.head(pathname))
+        if (etag && object.etag !== etag) return false
+        const size = object.size ?? 0
+        const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
+        if (!bounds) return { body: new Blob([]).stream(), object: { ...object, size } }
+        const file = await client.download(pathname, range ? { range: bounds } : {})
+        return { body: file.stream(), object: { ...object, size } }
       }
       catch (error) {
         if (isNotFound(error)) return null
@@ -248,10 +300,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
           const items = result.items.filter(item => item.key.startsWith(prefix))
           const heldBlob = limit === 0 && items.length > 0
           return {
-            blobs: limit === 0 ? [] : items.map(mapFileInfo),
             cursor: heldBlob ? unconsumedListCursor(listOptions.cursor) : fromProviderListCursor(result.cursor),
             folders: (result.prefixes ?? []).filter(folder => folder.startsWith(prefix)).sort(),
-            hasMore: heldBlob || Boolean(result.cursor),
+            items: limit === 0 ? [] : items.map(mapFileInfo),
           }
         }
 
@@ -259,12 +310,12 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         const limit = listOptions.limit ?? 1000
         const initialCursor = decodeFoldedCursor(listOptions.cursor)
         const folders = new Set<string>()
-        const blobs: BlobObject[] = []
+        const objects: BlobObject[] = []
         let providerCursor = initialCursor.providerCursor
         const seenProviderCursors = new Set<string>(initialCursor.providerCursorHistory)
         if (providerCursor) seenProviderCursors.add(providerCursor)
         let start = initialCursor.index
-        let nextCursor: string | undefined
+        let nextCursor: string | null = null
 
         if (limit === 0) {
           const result = await listPage(client, { cursor: providerCursor, limit: 1000, prefix: listOptions.prefix })
@@ -277,14 +328,14 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
             else folders.add(item.key.slice(0, prefix.length + firstSlash + 1))
           }
           if (result.cursor && seenProviderCursors.has(result.cursor)) {
-            throw blobErrorDiagnostics.BLOB_R0017({ message: "Blob provider listing returned a repeated pagination cursor." })
+            throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Blob provider listing returned a repeated pagination cursor." })
           }
           nextCursor = heldBlob
             ? listOptions.cursor ?? encodeFoldedCursor({ index: 0 })
-            : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : undefined
+            : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : null
         }
 
-        while (limit > 0 && blobs.length < limit) {
+        while (limit > 0 && objects.length < limit) {
           const result = await listPage(client, {
             cursor: providerCursor,
             limit: 1000,
@@ -304,17 +355,17 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
               folders.add(item.key.slice(0, prefix.length + firstSlash + 1))
               continue
             }
-            blobs.push(mapFileInfo(item))
-            if (blobs.length >= limit) break
+            objects.push(mapFileInfo(item))
+            if (objects.length >= limit) break
           }
 
           if (result.cursor && seenProviderCursors.has(result.cursor)) {
-            throw blobErrorDiagnostics.BLOB_R0017({ message: "Blob provider listing returned a repeated pagination cursor." })
+            throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Blob provider listing returned a repeated pagination cursor." })
           }
-          if (blobs.length >= limit) {
+          if (objects.length >= limit) {
             nextCursor = consumed < result.items.length
               ? encodeFoldedCursor({ index: consumed, providerCursor, providerCursorHistory: [...seenProviderCursors] })
-              : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : undefined
+              : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : null
             break
           }
           if (consumed < result.items.length) {
@@ -322,7 +373,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
             break
           }
           if (!result.cursor) {
-            nextCursor = undefined
+            nextCursor = null
             break
           }
           seenProviderCursors.add(result.cursor)
@@ -331,10 +382,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         }
 
         return {
-          blobs,
           cursor: nextCursor,
           folders: [...folders].sort(),
-          hasMore: Boolean(nextCursor),
+          items: objects,
         }
       }
 
@@ -347,9 +397,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
       const heldBlob = limit === 0 && result.items.length > 0
 
       return {
-        blobs: limit === 0 ? [] : result.items.map(mapFileInfo),
         cursor: heldBlob ? unconsumedListCursor(listOptions.cursor) : fromProviderListCursor(result.cursor),
-        hasMore: heldBlob || Boolean(result.cursor),
+        folders: [],
+        items: limit === 0 ? [] : result.items.map(mapFileInfo),
       }
     },
     async copy(from, to) {
@@ -367,7 +417,8 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     },
     async putIf(pathname, body, putOptions, condition) {
       const client = await files()
-      if (!client.capabilities.conditional[condition.type]) throw unsupportedCondition(options.driver)
+      const flag = condition.type === "create" ? "createOnly" : "ifMatch"
+      if (!client.capabilities.conditional[condition.type]) throw unsupportedOperation("BLOB", capabilities, flag, "The provider cannot run this conditional write.")
       try {
         const bytes = body instanceof ReadableStream ? await new Response(body as ReadableStream<Uint8Array>).arrayBuffer() : body
         return await upload(client, pathname, bytes, putOptions, condition.type === "create" ? condition : { etag: bareETag(condition.etag), type: "replace" })
@@ -378,12 +429,21 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         const providerCode = cause?.name ?? cause?.Code
         const missingTarget = code === "NotFound" && (!providerCode || providerCode === "NoSuchKey" || providerCode === "NotFound")
         if (code === "Conflict" || (condition.type === "replace" && missingTarget)) return null
-        if (code === "Unsupported") throw unsupportedCondition(options.driver, error)
+        if (code === "Unsupported") throw Object.assign(unsupportedOperation("BLOB", capabilities, flag, "The provider rejected this conditional write."), { cause: error })
         throw error
       }
     },
+    url: async pathname => await getUploadUrl(await files(), pathname),
     async sign(pathname, signOptions) {
-      return await signRequest(await files(), options.driver, pathname, signOptions)
+      const client = await files()
+      try {
+        return await signRequest(client, capabilities, pathname, signOptions)
+      }
+      catch (error) {
+        if (options.driver !== "gcs" || !(error instanceof Error) || error.message !== "Cannot sign data without `client_email`.") throw error
+        capabilities = gcsUnsignedCapabilities
+        throw unsupportedOperation("BLOB", capabilities, signOptions.method === "GET" ? "signGet" : "signPut")
+      }
     },
   }
   return driver

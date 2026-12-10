@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 
 const roots: string[] = []
 
@@ -23,11 +23,11 @@ async function createFs(driver: "memory" | "local") {
       ? { driver, root, locks: "process" }
       : { driver },
   }))
-  return useWorkspace("copy-overlap", { mode: "write" }).fs
+  return useWorkspaceFacade("copy-overlap", { mode: "write" }).fs
 }
 
 describe.each(["memory", "local"] as const)("%s Workspace copy overlap", (provider) => {
-  describe.each(["copyPath", "movePath"] as const)("%s", (operation) => {
+  describe.each(["copyFile", "rename"] as const)("%s", (operation) => {
     it.each(["file", "directory"] as const)("preserves the %s source when overwrite targets an ancestor", async (kind) => {
       const fs = await createFs(provider)
       const source = kind === "file" ? "notes/source.md" : "notes/source"
@@ -55,12 +55,12 @@ describe.each(["memory", "local"] as const)("%s Workspace copy overlap", (provid
       await fs[operation](source, "notes", { overwrite: true })
 
       await expect(fs.readFile(kind === "file" ? "notes" : "notes/source.md")).resolves.toBe("source content")
-      await expect(fs.exists("notes-old/source.md")).resolves.toBe(operation === "copyPath")
+      await expect(fs.exists("notes-old/source.md")).resolves.toBe(operation === "copyFile")
     })
   })
 })
 
-describe.each(["copyPath", "movePath"] as const)("Local Store %s filesystem aliases", (operation) => {
+describe.each(["copyFile", "rename"] as const)("Local Store %s filesystem aliases", (operation) => {
   it.for(["file", "directory"] as const)("preserves a %s source through a case alias", async (kind, context) => {
     const fs = await createFs("local")
     const source = kind === "file" ? "Notes/source.md" : "Notes/source"
@@ -96,6 +96,6 @@ describe.each(["copyPath", "movePath"] as const)("Local Store %s filesystem alia
     await fs[operation]("Notes/source.md", "notes", { overwrite: true })
 
     await expect(fs.readFile("notes")).resolves.toBe("source content")
-    await expect(fs.exists("Notes/source.md")).resolves.toBe(operation === "copyPath")
+    await expect(fs.exists("Notes/source.md")).resolves.toBe(operation === "copyFile")
   })
 })

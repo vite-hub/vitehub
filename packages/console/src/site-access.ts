@@ -7,6 +7,7 @@ import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent"
 import { isSiteTokenKind, readSiteTokenTarget, signSiteToken, siteTokenUrl } from "@vite-hub/internal/site-token"
 
 import { isPasskeyEmail } from "./accounts.ts"
+import { memberReaches } from "./member-apps.ts"
 import { consoleProjects } from "./projects.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
@@ -151,8 +152,8 @@ export function sitePassSetCookie(projectId: string, secret: string, secure: boo
   return `${sitePassCookie(projectId, secure, surface)}=${secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`
 }
 
-async function isTeamMember(db: ConsoleDatabase, teamId: string, userId: string): Promise<boolean> {
-  const [row] = await db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
+async function isTeamMember(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" | "teamId">, userId: string): Promise<boolean> {
+  const [row] = await db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, project.teamId), eq(member.userId, userId), memberReaches(project.id))).limit(1)
   return Boolean(row)
 }
 
@@ -163,9 +164,9 @@ async function personOf(db: ConsoleDatabase, userId: string): Promise<ConsoleSit
   return { id: userId, name: row.name || email || "Member", ...(email ? { email } : {}), ...(row.image ? { image: row.image } : {}) }
 }
 
-/** The person of a member of the project's team, or `undefined` when they are no member. */
-export async function siteMember(db: ConsoleDatabase, project: Pick<ConsoleProject, "teamId">, userId: string): Promise<ConsoleSitePerson | undefined> {
-  if (!await isTeamMember(db, project.teamId, userId)) return undefined
+/** The person of a member of the project's team, or `undefined` when they are no member or may not reach the project. */
+export async function siteMember(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" | "teamId">, userId: string): Promise<ConsoleSitePerson | undefined> {
+  if (!await isTeamMember(db, project, userId)) return undefined
   return await personOf(db, userId)
 }
 
@@ -369,7 +370,7 @@ export async function openConsoleSiteLink(db: ConsoleDatabase, input: { kind: Co
     .innerJoin(consoleProjects, eq(consoleProjects.id, consoleSiteLinks.projectId)).where(open).limit(1)
   if (!found) return undefined
   const { link, teamId } = found
-  const person = kind === "code" && link.userId ? await siteMember(db, { teamId }, link.userId) : undefined
+  const person = kind === "code" && link.userId ? await siteMember(db, { id: link.projectId, teamId }, link.userId) : undefined
   if (kind === "code" && !person) return "forbidden"
   if (!await input.allow({ projectId: link.projectId, teamId, path: link.path, kind, userId: link.userId, roles: link.roles, createdBy: link.createdBy })) return "forbidden"
   const pass = newSecret()
@@ -390,7 +391,7 @@ export async function openConsoleSiteLink(db: ConsoleDatabase, input: { kind: Co
     revokedAt: null,
   }
   const value = <T>(field: T) => sql<T>`${field instanceof Object ? JSON.stringify(field) : field}`
-  const inTeam = link.userId ? exists(db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, teamId), eq(member.userId, link.userId)))) : undefined
+  const inTeam = link.userId ? exists(db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, teamId), eq(member.userId, link.userId), memberReaches(link.projectId)))) : undefined
   const created = await db.insert(consoleSiteGrants).select(db.select({
     id: value(grant.id).as("id"),
     projectId: consoleSiteLinks.projectId,
@@ -407,6 +408,6 @@ export async function openConsoleSiteLink(db: ConsoleDatabase, input: { kind: Co
     expiresAt: value(grant.expiresAt).as("expires_at"),
     revokedAt: sql<null>`null`.as("revoked_at"),
   }).from(consoleSiteLinks).where(and(eq(consoleSiteLinks.id, link.id), open, kind === "code" ? inTeam : undefined))).returning({ id: consoleSiteGrants.id })
-  if (!created.length) return kind === "code" && !await isTeamMember(db, teamId, link.userId ?? "") ? "forbidden" : undefined
+  if (!created.length) return kind === "code" && !await isTeamMember(db, { id: link.projectId, teamId }, link.userId ?? "") ? "forbidden" : undefined
   return { projectId: link.projectId, pass, path: link.path, expiresAt: grant.expiresAt }
 }

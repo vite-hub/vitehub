@@ -3,7 +3,8 @@ import { ViteHubError } from "@vite-hub/runtime"
 import { describe, expect, it } from "vitest"
 
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { isQueueError, queueProviderResult } from "../src/errors.ts"
+import { queueCapabilities } from "../src/internal/capabilities.ts"
+import { isQueueError, queueProviderResult, unsupportedQueueOperation } from "../src/errors.ts"
 import { createQueueDeliveryErrorReport } from "../src/internal/delivery-error.ts"
 
 describe("Queue errors", () => {
@@ -50,11 +51,11 @@ describe("Queue errors", () => {
 
   it("keeps retry policy in Queue Delivery", () => {
     const context = { attempts: 1, id: "message-1", provider: "vercel" as const, queue: "welcome" }
-    const unsupported = queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`contentType`", provider: "vercel" })
+    const unsupported = unsupportedQueueOperation(queueCapabilities("vercel"), "contentType")
     const providerFailure = queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ operation: "send", provider: "vercel" })
 
     expect(createQueueDeliveryErrorReport(unsupported, context)).toMatchObject({
-      error: { code: "QUEUE_UNSUPPORTED_OPTION", message: "The vercel queue provider does not support the enqueue option `contentType`.", name: "QUEUE_UNSUPPORTED_OPTION" },
+      error: { code: "QUEUE_OPERATION_UNSUPPORTED", name: "QUEUE_OPERATION_UNSUPPORTED" },
       retryable: false,
     })
     expect(createQueueDeliveryErrorReport(providerFailure, context).retryable).toBe(true)

@@ -7,10 +7,12 @@ import { transform } from "esbuild"
 import { Diagnostic } from "nostics"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { defineWorkflow } from "../src/definition.ts"
 import { NonRetryableError as ViteHubNonRetryableError } from "../src/errors.ts"
 import { writeProviderEntries } from "../src/internal/vite-build.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
-import type { WorkflowDefinitionRegistry, WorkflowProviderStep, WorkflowStepOptions } from "../src/types.ts"
+import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
+import type { WorkflowDefinitionRegistry, WorkflowStepOptions } from "../src/types.ts"
 
 let rootDir: string
 let generatedCode: string
@@ -57,7 +59,7 @@ function loadGeneratedDispatcher(registry: WorkflowDefinitionRegistry) {
     },
   })
   if (typeof dispatcher !== "function") throw new Error("Missing generated Workflow dispatcher")
-  return { constructions, NonRetryableError, run: async (step: WorkflowProviderStep): Promise<unknown> => await dispatcher("reject", {}, { id: "run-reject" }, step) }
+  return { constructions, NonRetryableError, run: async (step: CloudflareWorkflowStep): Promise<unknown> => await dispatcher("reject", {}, { id: "run-reject" }, step) }
 }
 
 it("loads without cloudflare:workflows, as the Node.js prerender build of a Nuxt app does", () => {
@@ -73,19 +75,18 @@ it("loads without cloudflare:workflows, as the Node.js prerender build of a Nuxt
   })).not.toThrow()
 })
 
-const boundaries = ["root", "root step", "explicit step"] as const
+const boundaries = ["root", "step"] as const
 const stepOptions = { retries: { limit: 2, delay: "1 second" } } satisfies WorkflowStepOptions
 
 function createRegistry(boundary: typeof boundaries[number], original: unknown): WorkflowDefinitionRegistry {
   return {
     reject: async () => ({
-      default: {
-        rootStep: boundary === "root step",
-        handler: async ({ step }) => {
+      default: defineWorkflow({
+        async run(_event, step) {
           const fail = () => { throw original }
-          return boundary === "explicit step" ? await step!.do!("validate", stepOptions, fail) : fail()
+          return boundary === "step" ? await step.do("validate", stepOptions, fail) : fail()
         },
-      },
+      }),
     }),
   }
 }
@@ -93,7 +94,7 @@ function createRegistry(boundary: typeof boundaries[number], original: unknown):
 function createStep() {
   const caught = vi.fn()
   const step = {
-    async do<TResult>(_name: string, _options: unknown, run: () => TResult | Promise<TResult>): Promise<TResult> {
+    async do<TResult>(_name: string, _options: unknown, run: () => Promise<TResult>): Promise<TResult> {
       try {
         return await run()
       }
@@ -102,7 +103,8 @@ function createStep() {
         throw error
       }
     },
-  } satisfies WorkflowProviderStep
+    sleep: async () => undefined,
+  } satisfies CloudflareWorkflowStep
   vi.spyOn(step, "do")
   return { caught, step }
 }
@@ -138,7 +140,7 @@ describe("generated Cloudflare Workflow errors", () => {
     }
     else {
       expect(caught).toHaveBeenCalledExactlyOnceWith(converted)
-      if (boundary === "explicit step") expect(step.do).toHaveBeenCalledWith("validate", { retries: { ...stepOptions.retries, backoff: "exponential" } }, expect.any(Function))
+      if (boundary === "step") expect(step.do).toHaveBeenCalledWith("validate", { retries: { backoff: "exponential", delay: 1000, limit: 2 } }, expect.any(Function))
     }
   })
 

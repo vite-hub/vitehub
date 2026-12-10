@@ -10,6 +10,8 @@ import { defineChatCapability } from "../src/chat-trigger.ts"
 import { agentWorkflow, defineAgent, runAgent, startAgentInvocation } from "../src/index.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
 import { agentInvocationId, defineAgentInvocations } from "../src/invocations.ts"
+import { installAgentInvocationsOverride } from "../src/invocations/app.ts"
+import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { createChannelWebhookRouteHandler, drainInlineChatInvocations } from "../src/server/internal.ts"
 import * as recoverySweep from "../src/server/recovery-sweep.ts"
@@ -72,6 +74,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await drainInlineChatInvocations({ timeoutMs: 0 })
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  installAgentInvocationsOverride(undefined)
 })
 
 async function sharedFiles() {
@@ -150,6 +153,49 @@ async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles
 }
 
 describe("recovery at boot on processes that share one journal and one State", () => {
+  async function standaloneHost(journal: ReturnType<typeof defineAgentInvocations>) {
+    const files = await sharedFiles()
+    const state = createLibsqlAgentState({ url: files.state })
+    await state.connect()
+    cleanups.push(() => state.disconnect())
+    installAgentInvocationsOverride(() => journal)
+    const agent = defineAgent({ name: "channel-intake", invocations: false, runtime: false, driver: { run: () => "done" } })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    return (options: Parameters<typeof handler.resume>[0]) => {
+      cleanups.push(handler.resume({ agentIdentity: { name: "channel-intake" }, webhookState: state, discoveredJournalNames: [], ...options }))
+    }
+  }
+
+  it.each(["startup", "sweep"] as const)("recovers undiscovered inline Invocations with only a Channel host at %s", async (phase) => {
+    const files = await sharedFiles()
+    const store = createLibsqlAgentInvocationStore({ url: files.journal })
+    const boot = await standaloneHost(defineAgentInvocations({ store }))
+    const startedAt = new Date(Date.now() - 60_000).toISOString()
+    await store.create({ agentName: "scheduled-summary", createdAt: startedAt, executionMode: "inline", id: "interrupted", observations: [], startedAt, status: "running", traceId: "interrupted", updatedAt: startedAt })
+    expect(await store.claim("interrupted", "stopped-process", 1)).toBe(true)
+    const startSweep = vi.spyOn(recoverySweep, "startAgentRecoverySweep")
+    boot({ recoverSharedJournal: true, ...(phase === "startup" ? { recoverInterruptedBefore: Date.now() } : { recoverySweep: { intervalMs: 60_000, leases: createMemoryLeaseStore(), withoutQueue: true } }) })
+    if (phase === "sweep") {
+      await vi.waitFor(() => expect(startSweep).toHaveBeenCalledOnce())
+      await startSweep.mock.results[0]?.value.tick()
+    }
+    await vi.waitFor(async () => expect(await store.getSummary("interrupted")).toMatchObject({ status: "failed" }))
+  })
+
+  it("does not read missing Postgres journal tables on standalone Channel startup", async () => {
+    const unsafe = vi.fn(async (_query: string) => [{ invocations: false, observations: false, fenced: false }])
+    const store = createPostgresAgentInvocationStore({ client: () => ({ unsafe, begin: async run => await run({ unsafe }) }) })
+    const boot = await standaloneHost(defineAgentInvocations({ store }))
+    const errors = vi.spyOn(console, "error")
+    const startSweep = vi.spyOn(recoverySweep, "startAgentRecoverySweep")
+    boot({ recoverSharedJournal: true, recoverInterruptedBefore: Date.now(), recoverySweep: { intervalMs: 60_000, leases: createMemoryLeaseStore() } })
+    await vi.waitFor(() => expect(startSweep).toHaveBeenCalledOnce())
+    expect(unsafe.mock.calls).toEqual([[expect.stringContaining("to_regclass"), expect.any(Array)]])
+    expect(await startSweep.mock.results[0]?.value.tick()).toBe(true)
+    expect(unsafe.mock.calls).toEqual(Array.from({ length: 2 }, () => [expect.stringContaining("to_regclass"), expect.any(Array)]))
+    expect(errors).not.toHaveBeenCalled()
+  })
+
   it("does not fail or run again a live chat turn of another process", async () => {
     const files = await sharedFiles()
     const prompts: string[] = []
@@ -302,9 +348,9 @@ describe("recovery at boot on processes that share one journal and one State", (
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: ((name: string) => ({
+        useWorkflow: ((name: string) => ({
           name,
-          start: async () => [undefined, { id: name, provider: "openworkflow", status: "queued" }],
+          start: async () => [undefined, { id: name, driver: "openworkflow", status: "queued" }],
         })) as never,
       }),
     })

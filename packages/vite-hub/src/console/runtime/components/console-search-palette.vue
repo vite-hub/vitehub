@@ -29,7 +29,7 @@ import { useConsoleToast } from "../client/toast"
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route"
 import { parseConsoleSectionContent } from "../definitions"
 import { consoleOverviewShortcut, consoleSectionDetails, consoleSectionPageRouteName, consoleSectionRouteName, consoleSectionShortcut, groupConsoleSections } from "../sections"
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import Icon from "./console-icon.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import { resolveConsoleAgentCatalog } from "./console-agent-list";
@@ -662,7 +662,7 @@ async function loadNavigation(discoverContent = false): Promise<void> {
   }
   try {
     const navigation = await loadConsoleNavigation(props.sectionsBase)
-    if (!navigation) throw viteHubErrorDiagnostics.VITE_HUB_R0106({ message: "Could not load Console navigation." })
+    if (!navigation) throw consoleClientErrorDiagnostics.VITE_HUB_R0106({ message: "Could not load Console navigation." })
     const installed = navigation.sections
     controller.signal.throwIfAborted()
     if (navigationRequest !== controller) return

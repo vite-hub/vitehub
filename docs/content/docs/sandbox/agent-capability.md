@@ -2,11 +2,11 @@
 title: Sandbox capability
 description: Let an Agent run allowed programs in an isolated Sandbox with one sandbox_exec tool.
 navigation.title: Agent capability
-navigation.order: 6
+navigation.order: 8
 icon: i-lucide-box
 ---
 
-The `sandbox({ commands })` Capability (a set of tools for an Agent) adds the `sandbox_exec` tool. The tool runs one allowed program with optional args, cwd, environment, and timeout in the configured [Sandbox primitive](/docs/sandbox). For app code, read the [Sandbox server API](/docs/sandbox/server-api).
+The `sandbox({ commands })` Capability (a set of tools for an Agent) adds the `sandbox_exec` tool. The tool runs one allowed program with optional args, cwd, environment, and timeout in the configured [Sandbox primitive](/docs/sandbox). For app code, read the [Sandbox commands](/docs/sandbox/commands).
 
 ## Configure sandbox commands
 

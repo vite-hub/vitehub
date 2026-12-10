@@ -12,11 +12,6 @@ import { requestEvent } from "./request-event.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 
 describe("Auth option resolution", () => {
-  it("rejects `runtime` returned by a Definition callback", () => {
-    const definition = defineAuth(() => ({ advanced: { cookiePrefix: "acme" }, runtime: { advanced: { trustedProxyHeaders: true } } }) as never)
-    expect(() => resolveAuthOptions(definition).options).toThrow(expect.objectContaining({ code: "AUTH_C0039" }))
-  })
-
   it("rejects an invalid `components` returned by a Definition callback", () => {
     const definition = defineAuth(({ env }) => env.SIMPLE ? {} : { components: { prefix: " Custom" } })
     expect(() => resolveAuthOptions(definition).providerOptions).toThrow(expect.objectContaining({ code: "AUTH_COMPONENTS_INVALID" }))

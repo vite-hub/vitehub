@@ -7,7 +7,7 @@ import { projectOperation, teamInput } from "../../utils/mcp.ts"
 
 export default defineMcpTool({
   title: "Run an operation",
-  description: `Run ${promptFreeMcpWriteList} on a linked app without confirmation. content.save writes only the draft and needs ifDigest from content.show (null to create); it publishes nothing. If an older app still requires confirmation for content.save, retry with run_destructive_operation and confirm: true only after the user approves. Use read_operation for reads and dry runs, and run_destructive_operation for every other change, including content.publish and content.remove. After you make the change that a comment thread asks for, resolve it with a reply that says what changed, such as the commit or a link. Resolve all handled threads in one call, with { threads: [{ threadId, reply }] }.`,
+  description: `Run ${promptFreeMcpWriteList} on a linked app without confirmation. content.save writes only the draft and needs ifDigest from content.show (null to create); it publishes nothing. Use read_operation for reads and dry runs, and run_destructive_operation for every other change, including content.publish and content.remove. After you make the change that a comment thread asks for, resolve it with a reply that says what changed, such as the commit or a link. Resolve all handled threads in one call, with { threads: [{ threadId, reply }] }.`,
   input: z.object({
     team: teamInput,
     id: z.string().describe("The app id from list_apps"),

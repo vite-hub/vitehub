@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { stripe, webhook } from "../src/adapters.ts"
+import { webhookCapabilities } from "../src/capabilities.ts"
 import { defineChannel } from "../src/index.ts"
 import { isChannelDefinition } from "../src/definition.ts"
 
@@ -30,7 +31,7 @@ describe("defineChannel", () => {
     [{ adapter: webhook({ secret: false }), on: [] }, "CHANNELS_C0009"],
     [{ adapter: webhook({ secret: false }), on: { "": () => undefined } }, "CHANNELS_C0009"],
     [{ adapter: webhook({ secret: false }), on: { webhook: {} } }, "CHANNELS_C0009"],
-    [{ adapter: { kind: "slack", send: () => ({}) }, on: { message: () => undefined } }, "CHANNELS_C0010"],
+    [{ adapter: { kind: "firehose", receive: "nope" } }, "CHANNELS_C0008"],
   ])("rejects an invalid definition with %#", (definition, code) => {
     expect(() => defineChannel(definition as never)).toThrowError(expect.objectContaining({ code }))
   })
@@ -44,10 +45,6 @@ describe("defineChannel", () => {
     [{ signature: "token", secret: "HOOK_SECRET" }, "needs a `header`"],
     [{ signature: "bearer", secret: "whsec_abc-123" }, "not a server variable name"],
     [{ signature: "bearer", secret: "line\nbreak" }, "not a server variable name"],
-    [{ signature: "github-sha256", secret: "HOOK_SECRET" }, "which is now `'github'`"],
-    [{ signature: "stripe-sha256", secret: "HOOK_SECRET" }, "which is now `'stripe'`"],
-    [{ signature: { preset: "hmac-sha256" }, secret: "HOOK_SECRET" }, "which is now `signature: { type }`"],
-    [{ signature: { type: "stripe", toleranceSeconds: 60 }, secret: "HOOK_SECRET" }, "which is now `tolerance`"],
     [{ signature: { type: "stripe", tolerance: 60 }, secret: "HOOK_SECRET" }, "not a duration"],
     [{ signature: "sha1", secret: "HOOK_SECRET" }, "unknown `signature`"],
   ])("rejects a webhook adapter that does not verify with %j", (options, message) => {
@@ -67,18 +64,14 @@ describe("defineChannel", () => {
 })
 
 describe("webhook adapters", () => {
-  it("rejects the old Stripe tolerance rather than using the default", () => {
-    const legacy = { secret: "STRIPE_WEBHOOK_SECRET", toleranceSeconds: 30 }
-    expect(() => stripe(legacy)).toThrowError(expect.objectContaining({ code: "CHANNELS_C0011", message: expect.stringContaining("which is now `tolerance`") }))
-  })
-
   it("builds a generic webhook adapter", () => {
     const event = (payload: { kind: string }) => payload.kind
     expect(webhook({ kind: "airtable", path: "/api/airtable/webhook", signature: "bearer", secret: "AIRTABLE_WEBHOOK_SECRET", event })).toEqual({
       kind: "airtable",
+      channelCapabilities: webhookCapabilities,
       webhook: { path: "/api/airtable/webhook", signature: "bearer", secret: "AIRTABLE_WEBHOOK_SECRET", event },
     })
-    expect(webhook({ secret: false })).toEqual({ kind: "webhook", webhook: { secret: false } })
+    expect(webhook({ secret: false })).toEqual({ kind: "webhook", channelCapabilities: webhookCapabilities, webhook: { secret: false } })
   })
 
   it("reads the Stripe event type and ID", () => {

@@ -1,0 +1,18 @@
+:is([data-part="comment-image-stack-remove"], [data-slot="comment-image-stack-remove"]) {
+  background: var(--vh-highlighted);
+  border: 0;
+  border-radius: 9999px;
+  box-shadow: 0 1px 3px color-mix(in oklab, var(--vh-highlighted) 10%, transparent), 0 1px 2px -1px color-mix(in oklab, var(--vh-highlighted) 10%, transparent);
+  color: var(--vh-inverted);
+  display: grid;
+  height: 1.25rem;
+  min-width: 0;
+  padding: 0;
+  place-items: center;
+  width: 1.25rem;
+
+  & :is(svg, .iconify) {
+    height: 0.75rem;
+    width: 0.75rem;
+  }
+}

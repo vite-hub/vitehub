@@ -137,6 +137,40 @@ describe("the stack of a comment box", () => {
     }
   })
 
+  test("a card opens its picture from the card, the arrows step through the box's pictures, and the fan stays open", async () => {
+    const { context, errors, page } = await open()
+    try {
+      await pick(page, 0, 3)
+      await page.locator("[data-slot=comment-image-stack-toggle]").click()
+      await page.waitForTimeout(500)
+      const card = await page.locator("[data-slot=comment-image-stack-card]:not([data-motion-ghost]) .vh-image-preview").first().boundingBox()
+      const opening = await page.evaluate(async () => {
+        document.querySelector("[data-slot=comment-image-stack-card]:not([data-motion-ghost]) .vh-image-preview").click()
+        const boxes = []
+        for (let index = 0; index < 60; index++) {
+          await new Promise(resolve => requestAnimationFrame(resolve))
+          const image = document.querySelector(".vh-image-gallery .vh-image-dialog__image")
+          if (image) boxes.push({ ...image.getBoundingClientRect().toJSON(), scale: image.style.scale })
+        }
+        return boxes
+      })
+      const start = opening.find(box => box.scale)
+      assert.ok(start, "the picture travels")
+      assert.ok(Math.abs(start.x + start.width / 2 - (card.x + card.width / 2)) < 40, `it starts at ${start.x}, the card is at ${card.x}`)
+      assert.equal(opening.at(-1).scale, "")
+      await page.keyboard.press("ArrowRight")
+      assert.equal(await page.locator(".vh-image-gallery .vh-image-dialog__name").innerText(), "Screenshot 2.png")
+      await page.mouse.move(0, 0)
+      await page.waitForTimeout(400)
+      assert.equal(await page.locator("[data-slot=comment-image-stack]").getAttribute("data-fanned"), "true")
+      await page.keyboard.press("Escape")
+      await page.waitForSelector(".vh-image-gallery", { state: "detached", timeout: 3000 })
+      assert.deepEqual(errors, [])
+    } finally {
+      await context.close()
+    }
+  })
+
   test("a picked picture comes out of the attach button into the stack, and the count rolls", async () => {
     const { context, errors, page } = await open()
     await pick(page, 0, 1)

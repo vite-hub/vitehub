@@ -9,6 +9,7 @@ vi.mock("../../src/internal/cloudflare.ts", () => ({ resolveCloudflareSandbox })
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { resolveCloudflareTaskSandbox } from "../../src/task/runtime/providers/cloudflare.ts"
+import type { CloudflareSandboxTaskDefinitionDriverOptions } from "../../src/task/module-types.ts"
 
 const namespace = {
   get: vi.fn(),
@@ -26,7 +27,7 @@ describe("Cloudflare Sandbox runtime provider", () => {
     expect(resolveCloudflareSandbox).toHaveBeenCalledWith(
       expect.objectContaining({
         namespace,
-        cloudflare: expect.objectContaining({ sleepAfter: "5m" }),
+        cloudflare: expect.objectContaining({ sleepAfter: "300000ms" }),
       }),
       ["node"],
     )
@@ -41,10 +42,22 @@ describe("Cloudflare Sandbox runtime provider", () => {
     await provider.resolveSandbox(["node", "npm"])
     expect(resolveCloudflareSandbox).toHaveBeenCalledWith(
       expect.objectContaining({
-        cloudflare: expect.objectContaining({ sleepAfter: "30s" }),
+        cloudflare: expect.objectContaining({ sleepAfter: "30000ms" }),
       }),
       ["node", "npm"],
     )
+  })
+
+  it("rejects an idle timeout without a duration unit", async () => {
+    const provider = await runWithActiveCloudflareEnv({ SANDBOX: namespace }, () => resolveCloudflareTaskSandbox({
+      local: {},
+      provider: { driver: "cloudflare", sleepAfter: 30 } as unknown as CloudflareSandboxTaskDefinitionDriverOptions,
+    }))
+
+    await expect(provider.resolveSandbox(["node"])).rejects.toMatchObject({
+      code: "RUNTIME_DURATION_INVALID",
+      fix: expect.stringContaining('"30ms"'),
+    })
   })
 
   it("passes networkPolicy to the Cloudflare runtime", async () => {

@@ -80,6 +80,12 @@ const checkpointResponse = {
   snapshot: { createdAt: "2026-01-01T00:00:00.000Z", entries: {}, id: "snapshot" },
 }
 
+const checkpointResult = {
+  ...checkpointResponse,
+  savedAt: new Date(checkpointResponse.savedAt),
+  snapshot: { ...checkpointResponse.snapshot, createdAt: new Date(checkpointResponse.snapshot.createdAt) },
+}
+
 function control(provider: (typeof providers)[number], message: Parameters<typeof encodeRealtimeControl>[0]) {
   const decoder = decoding.createDecoder(encodeRealtimeControl(message))
   expect(decoding.readVarUint(decoder)).toBe(messageRealtimeControl)
@@ -223,7 +229,7 @@ describe("useRealtimeTiptap", () => {
     expect(realtime.history.pending.value).toBe(true)
 
     responses[0]!(new Response(JSON.stringify(checkpointResponse)))
-    await expect(first).resolves.toEqual([undefined, checkpointResponse])
+    await expect(first).resolves.toEqual([undefined, checkpointResult])
     expect(realtime.history.pending.value).toBe(true)
 
     responses[1]!(new Response(JSON.stringify({ message: "publisher unavailable", statusMessage: "" }), { status: 500 }))
@@ -362,7 +368,7 @@ describe("useRealtimeTiptap", () => {
     const scope = effectScope()
     const realtime = scope.run(() => useRealtimeTiptap("docs", ref("page.md")))!
 
-    await expect(realtime.history.checkpoint()).resolves.toEqual([undefined, checkpointResponse])
+    await expect(realtime.history.checkpoint()).resolves.toEqual([undefined, checkpointResult])
     expect(fetch).toHaveBeenCalledTimes(2)
     scope.stop()
   })

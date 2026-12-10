@@ -182,18 +182,17 @@ describe("project.get probe", () => {
 
   it("keeps the name, the build, and the open comments of a connected app from the check of the Console server", async () => {
     const build = { commit: { sha: "4f9c2e1" }, time: "2026-11-14T10:00:00.000Z" }
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ answer: { ...projectGet.value, build, comments: { open: 3 } }, linked: true, status: 200 })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { ...projectGet.value, build, comments: { open: 3 } }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect(await checkConsoleAccountProject("p-1")).toEqual({ build, code: 200, comments: { open: 3 }, name: "Shop", status: "connected" })
   })
 
   it.each([
-    [404, { code: "CONSOLE_NOT_FOUND", message: "Console operation not found." }, "unconfigured", "This project runs an older vite-hub."],
     [404, { code: "NOT_FOUND", message: "The app answered 404." }, "unconfigured", "No ViteHub app answers at https://app.example.com."],
     [401, { code: "CONSOLE_SIGNATURE_ORIGIN", message: "The request was signed for another origin." }, "unconfigured", "The request was signed for another origin."],
     [502, { code: "CONSOLE_FORWARD_UNREACHABLE" }, "unreachable", "app.example.com did not answer this Console."],
   ] as const)("keeps the app's %s diagnostic in a connection check", async (status, answer, appStatus, message) => {
-    vi.stubGlobal("fetch", async () => Response.json({ answer, linked: false, status }))
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true, value: { answer, linked: false, status } }))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     const checked = await checkConsoleAccountProject("p-1")
     expect(checked.status).toBe(appStatus)
@@ -204,7 +203,7 @@ describe("project.get probe", () => {
     { section: "comments", comments: {} },
     { section: "logs", comments: undefined },
   ])("uses the $section section to check Comments availability when there is no count", async ({ section, comments }) => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ answer: { sections: [section] }, linked: true, status: 200 })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { sections: [section] }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect((await checkConsoleAccountProject("p-1")).comments).toEqual(comments)
   })
@@ -244,16 +243,14 @@ describe("project.get probe", () => {
     await expect(probeConsoleProject(target, { fetch: async () => { throw abort } })).rejects.toBe(abort)
   })
 
-  it("blocks another protocol and a vite-hub without project.get", async () => {
+  it("blocks another protocol", async () => {
     const newer = await probeConsoleProject(target, { fetch: json(200, { ok: true, value: { protocol: 2, vitehub: "0.4.0" } }) })
     expect(newer).toEqual({ kind: "protocol", protocol: 2, vitehub: "0.4.0" })
     const context = { host: "app.example.com", url: "https://app.example.com" }
     if (newer.kind !== "protocol") throw new Error("Expected a protocol probe")
     expect(consoleProjectProblem(newer, context).message).toBe("This project runs vite-hub 0.4.0. This Console needs protocol 1. Update vite-hub.")
 
-    const older = await probeConsoleProject(target, { fetch: json(404, { code: "CONSOLE_NOT_FOUND", message: "Console operation not found.", ok: false, status: 404 }) })
-    expect(older).toEqual({ kind: "protocol" })
-    expect(consoleProjectProblem({ kind: "protocol" }, context).message).toBe("This project runs an older vite-hub. This Console needs protocol 1. Update vite-hub.")
+    expect(consoleProjectProblem({ kind: "protocol" }, context).message).toBe("This project answers with another protocol. This Console needs protocol 1. Update vite-hub.")
   })
 
   it("names a URL without a Console and a server error with its fix", async () => {
@@ -429,28 +426,47 @@ describe("account Console", () => {
     ]) expect(siteTokenRedirect(url, linked.url), String(url)).toBeUndefined()
   })
 
-  it("manages Site access of the open project through the Console API, not the app", async () => {
-    const calls: [string, string, unknown][] = []
+  it("manages Site access of the open project through the Console operations, not the app", async () => {
+    const calls: [string, unknown][] = []
     const { state } = await account(async (url, init) => {
-      calls.push([url, init.method ?? "GET", init.body === undefined ? undefined : JSON.parse(String(init.body))])
-      if (url.endsWith("/invites") && init.method === "POST") return Response.json({ code: "CONSOLE_SITE_INVITE_INVALID", message: "An invite lasts 1, 7, 30 days." }, { status: 400 })
-      return Response.json({ sessions: [], invites: [], grants: [{ id: "comments-read", label: "Read comments" }], members: [], url: "https://console.example.com/go/x", expiresAt: "2026-11-23T00:10:00.000Z" })
+      const name = decodeURIComponent(url.slice("/api/operations/".length))
+      calls.push([name, JSON.parse(String(init.body))])
+      if (name === "access.site-invite") return Response.json({ code: "CONSOLE_SITE_INVITE_INVALID", message: "An invite lasts 1, 7, 30 days.", ok: false, status: 400 }, { status: 400 })
+      if (name === "access.site-list") return Response.json({ ok: true, value: { sessions: [], invites: [], grants: [{ id: "comments-read", label: "Read comments" }] } })
+      if (name === "access.site-phone-link") return Response.json({ ok: true, value: { url: "https://console.example.com/go/x", expiresAt: "2026-11-23T00:10:00.000Z" } })
+      return Response.json({ ok: true, value: { revoked: true } })
     })
     state.info.value = { protocol: 1, name: "Shop", sections: ["kv"], operations: ["kv.list", "site.access"] }
     const site = await import("../src/console/runtime/client/site-access.ts")
     expect(await site.readSiteAccess()).toEqual({ sessions: [], invites: [], grants: [{ id: "comments-read", label: "Read comments" }] })
     expect(await site.phoneLink()).toEqual(expect.objectContaining({ url: "https://console.example.com/go/x" }))
     const refused = await site.inviteGuest({ name: "Grace", grants: ["comments-read"], expiresInDays: 7 }).catch((error: unknown) => error)
-    expect(site.isSiteAccessProblem(refused) && [refused.status, refused.message]).toEqual([400, "An invite lasts 1, 7, 30 days."])
+    expect(site.isSiteAccessProblem(refused) && [refused.status, refused.code, refused.message]).toEqual([400, "CONSOLE_SITE_INVITE_INVALID", "An invite lasts 1, 7, 30 days."])
     await site.revokeSession("g/1")
     await site.revokeInvite("i-1")
+    const team = state.account.value?.teamId
     expect(calls).toEqual([
-      ["/api/projects/p-1/site", "GET", undefined],
-      ["/api/projects/p-1/site/codes", "POST", {}],
-      ["/api/projects/p-1/site/invites", "POST", { name: "Grace", grants: ["comments-read"], expiresInDays: 7 }],
-      ["/api/projects/p-1/site/sessions/g%2F1", "DELETE", undefined],
-      ["/api/projects/p-1/site/invites/i-1", "DELETE", undefined],
+      ["access.site-list", { team, id: "p-1" }],
+      ["access.site-phone-link", { team, id: "p-1" }],
+      ["access.site-invite", { team, id: "p-1", name: "Grace", grants: ["comments-read"], expiresInDays: 7 }],
+      ["access.site-revoke-session", { team, id: "p-1", session: "g/1", confirm: true }],
+      ["access.site-revoke-invite", { team, id: "p-1", invite: "i-1", confirm: true }],
     ])
+  })
+
+  it("keeps Site access on the project routes when the Console runs inside an app", async () => {
+    const urls: string[] = []
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url)
+      return Response.json({ sessions: [], invites: [], grants: [] })
+    })
+    const session = await import("../src/console/runtime/client/project-session.ts")
+    const state = session.startConsoleProjects({ base: "/_vitehub/", home: "/_vitehub/", mode: "embedded", navigate: vi.fn(), pageOrigin: "http://localhost", storage: memoryProjectStorage() })
+    state.current.value = linked
+    state.info.value = { protocol: 1, name: "Shop", sections: [], operations: ["site.access"] }
+    const site = await import("../src/console/runtime/client/site-access.ts")
+    await site.readSiteAccess()
+    expect(urls).toEqual(["/api/projects/p-1/site"])
   })
 
   it("keeps the site.* operations of an app that does not answer site.access", async () => {
@@ -681,15 +697,15 @@ describe("account Console", () => {
 
   it("renames an app", async () => {
     vi.doUnmock("../src/console/runtime/client/account.ts")
-    const fetch = vi.fn(json(200, { project: { ...linked, label: "Handbook" } }))
+    const fetch = vi.fn(json(200, { ok: true, value: { app: { ...linked, label: "Handbook" } } }))
     const { module } = await account(fetch)
     await module.renameAccountProject(linked.id, "  Handbook ")
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/api/projects/p-1")
-    expect(init.method).toBe("PATCH")
-    expect(JSON.parse(String(init.body))).toEqual({ label: "Handbook" })
+    expect(url).toBe("/api/operations/apps.rename")
+    expect(init.method).toBe("POST")
+    expect(JSON.parse(String(init.body))).toMatchObject({ id: "p-1", label: "Handbook" })
     await module.renameAccountProject(linked.id, " ")
-    expect(JSON.parse(String((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body))).toEqual({ label: null })
+    expect(JSON.parse(String((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body))).toMatchObject({ id: "p-1", label: "" })
   })
 
   it("keeps media links on the app while forwarding data requests", async () => {

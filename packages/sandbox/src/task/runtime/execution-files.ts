@@ -60,12 +60,12 @@ export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, bas
   const modes = Object.entries(bundle.project?.files || {})
     .filter(([, file]) => Boolean(file.mode))
     .map(([path, file]) => ({ mode: file.mode!, path: normalizeSandboxTaskBundlePath(path) }))
-  await sandbox.files.remove(baseDir, { recursive: true, signal })
-  await sandbox.files.mkdir(baseDir, { recursive: true, signal })
+  await sandbox.fs.rm(baseDir, { recursive: true, signal })
+  await sandbox.fs.mkdir(baseDir, { recursive: true, signal })
   await Promise.all(files.map(async ({ path, source }) => {
     const parent = dirname(path)
-    if (parent !== '.') await sandbox.files.mkdir(`${baseDir}/${parent}`, { recursive: true, signal })
-    await sandbox.files.write(`${baseDir}/${path}`, typeof source === 'string' ? new TextEncoder().encode(source) : source, { signal })
+    if (parent !== '.') await sandbox.fs.mkdir(`${baseDir}/${parent}`, { recursive: true, signal })
+    await sandbox.fs.writeFile(`${baseDir}/${path}`, typeof source === 'string' ? new TextEncoder().encode(source) : source, { signal })
   }))
   await Promise.all(modes.map(async ({ mode, path }) => {
     if (signal)

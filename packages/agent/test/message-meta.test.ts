@@ -307,9 +307,9 @@ describe("Agent message metadata", () => {
       payload: {
         input: portable,
         parsedMessageMeta: state,
-        resolvedInvoker: true,
+        resolvedInvokerReplay: { hasContext: false, hasInvoker: false },
       },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, runAgentInline)
 
     expect(state).toEqual({
@@ -366,8 +366,8 @@ describe("Agent message metadata", () => {
     await runAgentWorkflowDefinition(currentAgent, {
       id: "message-meta-schema-removal",
       name: "message-meta-schema-removal",
-      payload: { input: portable, parsedMessageMeta: state, resolvedInvoker: true },
-      provider: "cloudflare",
+      payload: { input: portable, parsedMessageMeta: state, resolvedInvokerReplay: { hasContext: false, hasInvoker: false } },
+      driver: "cloudflare",
     }, runAgentInline)
 
     expect(resolverInput).toMatchObject({ id: "chat:user-1", kind: "chat" })

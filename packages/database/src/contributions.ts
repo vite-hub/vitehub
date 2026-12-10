@@ -7,7 +7,7 @@ import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveDefaultDatabase } from "./default-database-name.ts"
 
 import type { CollectedContribution, Contribution, ContributionContext } from "@vite-hub/internal/contributions"
-import type { DatabaseDialect } from "./types.ts"
+import type { DatabaseBuildOptions, DatabaseDialect } from "./types.ts"
 
 export { resolveDefaultDatabase, type DefaultDatabaseResolution } from "./default-database-name.ts"
 
@@ -76,6 +76,9 @@ export type DatabaseContributionEntry = DatabaseContribution | DatabaseUseContri
  * Definitions are discovered from, and `plugins` lets a factory inspect the contributions of other plugins.
  */
 export interface DatabaseContributionContext extends ContributionContext {
+  appDiscovery?: { projectRoot: string, serverDirs?: readonly string[] }
+  /** The `database` option of the app. Without a Definition file, `dialect: "postgresql"` sets the dialect of the default Database. */
+  database?: DatabaseBuildOptions
   rootDir: string
   plugins?: readonly unknown[]
 }
@@ -92,7 +95,11 @@ export type DatabaseContributionFactory = (context: DatabaseContributionContext)
 /** A Vite plugin that contributes Database tables or Database Definitions through `vitehub.databases`. */
 export interface DatabaseContributingPlugin {
   name?: string
-  vitehub?: { databases?: readonly DatabaseContributionEntry[] | DatabaseContributionFactory }
+  vitehub?: {
+    databases?: readonly DatabaseContributionEntry[] | DatabaseContributionFactory
+    /** Set when `databases` only adds tables or uses and does not determine the implicit Database dialect. */
+    databaseTablesOnly?: true
+  }
 }
 
 /** A validated Database Definition contribution with the name of the plugin that contributed it. */
@@ -240,8 +247,13 @@ function describeDefinitionContribution(contribution: CollectedDatabaseDefinitio
 export async function collectDatabaseContributions(
   plugins: readonly unknown[] | undefined,
   context: DatabaseContributionContext,
+  options: { skipTableFactories?: boolean } = {},
 ): Promise<CollectedDatabaseContributions> {
-  const candidates = await flattenPluginOptions(plugins)
+  const candidates = (await flattenPluginOptions(plugins)).filter((plugin) => {
+    if (!options.skipTableFactories) return true
+    const metadata: unknown = Reflect.get(plugin, "vitehub")
+    return !isPlainObject(metadata) || metadata.databaseTablesOnly !== true
+  })
   const factoryContext: DatabaseContributionContext = { ...context, plugins: candidates }
   const definitions = new Map<string, CollectedDatabaseDefinitionContribution>()
   const uses = new Map<string, CollectedDatabaseUse>()

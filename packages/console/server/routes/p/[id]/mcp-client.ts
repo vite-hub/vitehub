@@ -1,4 +1,4 @@
-import { consoleOutboundFetch } from "#console-outbound-fetch"
+import { consoleOutboundFetch } from "../../../../src/outbound-fetch.ts"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import { withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"

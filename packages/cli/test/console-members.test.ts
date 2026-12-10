@@ -9,7 +9,11 @@ describe("vitehub members and invitations", () => {
     const console = fakeConsole()
 
     const list = await runSetup(["members", "list"], home, env(home), { fetch: console.fetch })
-    expect(list.stdout).toMatch(/^id\s+name\s+email\s+role\nm1\s+Ada\s+ada@example.com\s+owner\nm2\s+Bob\s+bob@example.com\s+member\n$/)
+    expect(list.stdout).toMatch(/^id\s+name\s+email\s+role\s+apps\nm1\s+Ada\s+ada@example.com\s+owner\s+all\nm2\s+Bob\s+bob@example.com\s+member\s+all\n$/)
+
+    const limited = await runSetup(["members", "update", "m2", "--project-ids", "p-docs"], home, env(home), { fetch: console.fetch })
+    expect(limited.stdout).toBe("Bob is now member and reaches 1 app of the team.\n")
+    expect(console.requests.at(-1)?.body).toEqual({ id: "m2", projectIds: ["p-docs"] })
 
     const update = await runSetup(["members", "update", "m2", "--role", "admin"], home, env(home), { fetch: console.fetch })
     expect(update.stdout).toBe("Bob is now admin.\n")
@@ -46,8 +50,13 @@ describe("vitehub members and invitations", () => {
     expect(unknown.exitCode).toBe(1)
     expect(unknown.stderr).toContain("Nobody with the GitHub login ghost")
 
+    const limited = await runSetup(["invitations", "create", "--email", "grace@example.com", "--project-ids", "p-docs"], home, env(home), { fetch: console.fetch })
+    expect(limited.stdout).toContain("Invited grace@example.com as member for 1 app of the team.")
+    expect(console.requests.at(-1)?.body).toEqual({ email: "grace@example.com", projectIds: ["p-docs"] })
+
     const list = await runSetup(["invitations", "list"], home, env(home), { fetch: console.fetch })
-    expect(list.stdout).toMatch(/eve@example.com\s+admin/)
+    expect(list.stdout).toMatch(/eve@example.com\s+admin\s+all/)
+    expect(list.stdout).toMatch(/grace@example.com\s+member\s+1 app/)
 
     const resend = await runSetup(["invitations", "resend", "i1"], home, env(home), { fetch: console.fetch })
     expect(resend.stdout).toContain("Renewed the invitation of eve@example.com.")

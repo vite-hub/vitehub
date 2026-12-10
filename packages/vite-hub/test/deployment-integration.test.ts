@@ -17,25 +17,6 @@ import { vitehub } from "../src/index.ts"
 
 
 describe("built-in host integration", () => {
-  it.each(["cloudflare", "node", "vercel"] as const)("rejects old provider keys before %s driver inference", async (host) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-old-provider-"))
-    onTestFinished(() => rm(root, { force: true, maxRetries: 5, recursive: true }))
-    await writeFile(join(root, "package.json"), JSON.stringify({ name: "old-provider-test", type: "module" }))
-    for (const feature of ["queue", "rateLimit", "sandboxTask"] as const) {
-      const options = { host, env: false, blob: false, workflow: false, queue: false, rateLimit: false }
-      expect(() => vitehub({ ...options, [feature]: { provider: "vercel" } } as never))
-        .toThrow(expect.objectContaining({ code: "VITE_HUB_RENAMED_PROVIDER_KEY", fix: expect.stringContaining(`${feature}: { driver: "vercel" }`) }))
-      if (host === "node") continue
-      for (const command of ["build", "serve"] as const) {
-        await expect(resolveConfig({
-          configFile: false,
-          root,
-          plugins: [vitehub({ ...options, [feature]: { provider: "vercel", driver: feature === "rateLimit" && host === "vercel" ? "memory" : host } } as never)],
-        }, command)).resolves.toBeTruthy()
-      }
-    }
-  }, 30_000)
-
   it.each([undefined, "custom-output"])(
     "inspects deployment output from a separate Nitro root with output %s",
     async (outputDir) => {
@@ -348,7 +329,7 @@ describe("built-in host integration", () => {
       await writeFile(join(root, "package.json"), JSON.stringify({ name: "original-root" }))
       await writeFile(join(appRoot, "package.json"), JSON.stringify({ name: "application-root" }))
       const rootPlugin = { name: "application-root", config: () => ({ root: appRoot }) }
-      const hub = vitehub({ host: "cloudflare", blob: true, queue: true, rateLimit: true, sandboxTask: true, env: false })
+      const hub = vitehub({ host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true }, env: false })
       const config = await resolveConfig({
         configFile: false,
         nitro: { modules: [{ name: "capture-resources", setup(nitro) {
@@ -359,7 +340,7 @@ describe("built-in host integration", () => {
       }, "build")
       expect(config.root).toBe(appRoot)
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "application-root", driver: "cloudflare" }, queue: { namePrefix: "application-root-", driver: "cloudflare" }, rateLimit: { namespace: "application-root", driver: "cloudflare" }, sandboxTask: { name: "application-root-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "application-root", driver: "cloudflare" }, queue: { namePrefix: "application-root-", driver: "cloudflare" }, rateLimit: { namespace: "application-root", driver: "durable-object" }, sandbox: { name: "application-root-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: {
           name: "application-root",
           r2_buckets: [{ binding: "BLOB", bucket_name: "application-root" }],
@@ -516,6 +497,39 @@ describe("built-in host integration", () => {
     }
   }, 30_000)
 
+  it("builds a Discord Channel for Cloudflare without Discord secrets, and reads its Env as unset", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-discord-off-"))
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root)
+    try {
+      await mkdir(join(root, "server", "channels"), { recursive: true })
+      await writeFile(join(root, "server", "channels", "support.ts"), [
+        `import { defineChannel } from "vite-hub/channels"`,
+        `import { discord } from "vite-hub/channels/adapters"`,
+        `export default defineChannel({ adapter: discord(), on: { mention: () => {} } })`,
+      ].join("\n"))
+      const config = await resolveConfig({
+        root,
+        plugins: [vitehub({ agent: true, env: { prefix: false }, host: "cloudflare" })],
+      } as Parameters<typeof resolveConfig>[0], "build")
+      await symlink(join(import.meta.dirname, "../../..", "node_modules"), join(root, "node_modules"), "dir")
+      const moduleUrl = pathToFileURL(join(root, ".vitehub", "env", "server.mjs")).href
+      const discord = execFileSync(process.execPath, ["--input-type=module", "-e", `
+        const { useServerEnv } = await import(${JSON.stringify(moduleUrl)})
+        const { discord } = useServerEnv({ "~standard": { vendor: "test", req: new Request("https://example.test/"), res: {}, runtime: { cloudflare: { env: {} } } } })
+        console.log(JSON.stringify({ applicationId: discord.applicationId ?? null, botToken: discord.botToken ?? null }))
+      `], { encoding: "utf8" })
+      expect(JSON.parse(discord)).toEqual({ applicationId: null, botToken: null })
+      expect((config as typeof config & {
+        nitro?: { cloudflare?: { wrangler?: { secrets?: { required?: string[] } } } }
+      }).nitro?.cloudflare?.wrangler?.secrets?.required ?? []).toEqual([])
+      expect(await readFile(join(root, ".vitehub", "types", "env.d.ts"), "utf8")).toContain("\"botToken\"?: import(\"vite-hub/env\").SecretEnv<string>")
+    }
+    finally {
+      cwd.mockRestore()
+      await rm(root, { force: true, recursive: true, maxRetries: 5 })
+    }
+  }, 30_000)
+
   it("emits required Server Env secrets through the Nitro Vite plugin", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-required-secrets-build-"))
     try {
@@ -629,11 +643,13 @@ describe("built-in host integration", () => {
       await builder.buildApp()
 
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
-      expect(JSON.parse(text).env).toEqual([
+      const { env: entries } = JSON.parse(text)
+      expect(entries).toHaveLength(3)
+      expect(entries).toEqual(expect.arrayContaining([
         { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
         { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] },
-      ])
+      ]))
       expect(text).not.toContain(canary)
     }
     finally {

@@ -174,16 +174,16 @@ export function createSetupSession(options: SetupSessionOptions): SetupSession {
       if (action === "add") {
         const args = readAddArgs([...argv, "--dry-run", "--json"])
         const planned = await planSetupAdd(project, args, options.env)
-        stored = { action, args, fields: { command, restart: !!planned.configFile, ...(planned.restartRequired ? { restartRequired: true } : {}) }, files: new Map(), planned }
+        stored = { action, args, fields: { command, restart: planned.configFiles.length > 0, ...(planned.restartRequired ? { restartRequired: true } : {}) }, files: new Map(), planned }
       }
       else {
         const args = readRemoveArgs([...argv, "--dry-run", "--json"])
         const planned = await planSetupRemove(project, args, options.env)
-        stored = { action, args, fields: { command, restart: !!planned.configFile, ...(planned.restartRequired ? { restartRequired: true } : {}) }, files: new Map(), planned }
+        stored = { action, args, fields: { command, restart: planned.configFiles.length > 0, ...(planned.restartRequired ? { restartRequired: true } : {}) }, files: new Map(), planned }
       }
       const { plan: document } = stored.planned
       if (document.status === "planned") {
-        stored.files = await fingerprint(project.root, ["package.json", ...(project.configFile ? [project.configFile] : []), ...document.changes.map(change => change.path)])
+        stored.files = await fingerprint(project.root, ["package.json", ...(project.configFile ? [project.configFile] : []), ...(project.vitehubConfig ? [project.vitehubConfig.file] : []), ...document.changes.map(change => change.path)])
         const planId = randomUUID()
         stored.fields.planId = planId
         plans.set(planId, stored)

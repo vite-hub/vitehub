@@ -120,31 +120,18 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Fix the conflict in `vitehub.lock`, or delete the entry and pull again.",
     },
 
-    // Config errors. The Vite plugin and the runtime throw them because the `store` option must change.
-    WORKSPACE_RENAMED_STORE_PROVIDER_KEY: {
-      why: ({ provider }: { driver: string, provider: string }) => `The Workspace \`store\` sets \`provider: ${provider}\`. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Store would not be the one you chose.`,
-      fix: ({ driver }: { driver: string, provider: string }) => `Set \`store: { driver: ${driver} }\`.`,
-    },
-    WORKSPACE_RENAMED_STORE_REPOSITORY_KEY: {
-      why: () => "The GitHub Workspace `store` sets `repository`. ViteHub renamed this key to `repo`, and it does not read `repository`, so the Store would use `VITEHUB_WORKSPACE_GITHUB_REPOSITORY` or no repository.",
-      fix: () => "Rename `repository` to `repo` in `store: { driver: \"github\" }`.",
-    },
     WORKSPACE_UNKNOWN_STORE_DRIVER: {
-      why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
-        ? `The Workspace \`store.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
-        : `The Workspace \`store.driver\` ${driver} is not a Workspace Store driver.`,
-      fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`store: { driver: "${renamed}" }\`.`
-        : "Set `store.driver` to \"local\", \"memory\", \"github\", \"cloudflare\", or \"vercel\", or pass a Store object.",
+      why: ({ driver }: { driver: string }) => `The Workspace \`store.driver\` ${driver} is not a Workspace Store driver.`,
+      fix: "Set `store.driver` to \"local\", \"memory\", \"database\", \"github\", \"cloudflare\", or \"vercel\", or pass a Store object.",
     },
     // History errors.
     WORKSPACE_DEFAULT_REF_DELETE: {
       why: "`history.deleteRef()` cannot delete `main` or the ref that the Workspace working tree follows.",
       fix: "Delete another ref, such as the ref of one run. To remove files from the working ref, commit without them. To remove the whole Workspace history, call `delete()` on the Blob + Database Store.",
     },
-    WORKSPACE_POSTGRES_HISTORY_SCHEMA_MISSING: {
-      why: "The Postgres Database for this Workspace is missing its history catalog table.",
-      fix: "Apply the migrations for `workspaceHistorySchema` from `vite-hub/workspace/blob-database/postgres`. For a ViteHub Database, add the schema to its Definition and run `vitehub database generate` and `vitehub database migrate`. With PGlite, stop the dev server before running `vitehub database migrate` and start it again afterward, because only one process can open the local PGlite folder at a time.",
+    WORKSPACE_HISTORY_SCHEMA_MISSING: {
+      why: "The Database for this Workspace is missing its history tables. The migration that creates them may be missing or unapplied.",
+      fix: "If neither your Database Definition nor a plugin such as CMS supplies `workspaceHistorySchema`, add it from `vite-hub/workspace/blob-database` for SQLite or `vite-hub/workspace/blob-database/postgres` for Postgres. For a ViteHub Database, restore the original `migration.sql` if its generated folder still has `snapshot.json`, or run `vitehub database generate` if no migration creates the history tables. If migrations do not run on startup, apply them with `vitehub database migrate` or your deployment's migration command. With PGlite, stop the dev server before running migrations manually because only one process can open the local database folder at a time. Then start the dev server again. For a standalone store, apply the migrations for `workspaceHistorySchema` with your own migration tool.",
     },
     // Registry errors. The generated Workspace registry loads each Definition module when the app first uses it.
     WORKSPACE_REGISTRY_LOAD_FAILED: {
@@ -163,7 +150,6 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
 
     // Published numbered errors.
-    WORKSPACE_R0069: withFix("Use a Store with retained history: `createBlobDatabaseWorkspaceStore()` or the `github` Store. Open the Workspace with a scope that grants the complete Workspace, not selected paths."),
     WORKSPACE_R0070: withFix("Pass a `limit` from 1 to 100, and pass a `cursor` only with the `ref` of the `history.list()` call that returned it."),
     WORKSPACE_R0071: withFix("Use a ref name with up to 128 letters, numbers, `_`, and `-`, joined by single `.` or `/`, for example `draft` or `team/review`. In a GitHub Store with `refs`, use `published` or `draft`, not the branch name."),
     WORKSPACE_R0072: withFix("Set the `repo` option of the GitHub Store or `VITEHUB_WORKSPACE_GITHUB_REPOSITORY`, for example `owner/repo`. Set the `token` option or `VITEHUB_GITHUB_TOKEN`."),
@@ -202,7 +188,7 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKSPACE_R0033: withFix("Run the operation again. If it fails again, check the Blob store of the project in the Vercel dashboard."),
     WORKSPACE_R0034: withFix("Pass the Workspace name, for example `createWorkspacePreparation({ workspace: \"docs\" })`."),
     WORKSPACE_R0035: withFix("Pass Source keys of the Workspace as non-empty strings, for example `sources: [\"handbook\"]`, or omit `sources`."),
-    WORKSPACE_R0036: withFix("Set `retryDelayMs` to a number of milliseconds from 0 to 2147483647, or omit it to use 10000."),
+    WORKSPACE_R0036: withFix("Set `retryDelay` to a duration of at most 2147483647 milliseconds, such as `30s`, or omit it to use `10s`."),
     WORKSPACE_R0037: withFix("Set `materialize: \"startup\"` on the Sources to prepare, or pass their keys in `sources`."),
     WORKSPACE_R0038: withFix("Check each Source that the message names: its URL, repository, or files, and its credentials. Without `requireNonEmpty`, an empty Source is ready."),
     WORKSPACE_R0039: withFix("`stop()` cancelled this preparation. Call `start()` again to prepare the Workspace."),

@@ -230,7 +230,7 @@ export default defineConnection({
 
 The Agent that uses the Channel is the actor of each Gmail request: in pushes, polls, hooks such as `message.label()`, `gmailClient()`, `syncGmailChannel()`, and replays. The Channel sends Gmail REST requests with `fetch`, so its [access rule](/docs/connections/configure#access-rules) needs `write: ['fetch']`. Agent writes ask for approval by default, and a Channel cannot wait for one, so set `approve: false`. The Connection records each request as activity of the Agent.
 
-A Connection error, such as a denied request or a Connection that needs a reconnect, fails the sync with `AGENT_GMAIL_CONNECTION_FAILED` and the Connection error in `error.cause`. The Channel handles it like a Gmail `401` or `403`: a push answers `503`, the cursor stays, and the failure does not count toward [`maxAttempts`](#failed-messages).
+A Connection error, such as a denied request or a Connection that needs a reconnect, fails the sync with `CHANNEL_GMAIL_CONNECTION_FAILED` and the Connection error in `error.cause`. The Channel handles it like a Gmail `401` or `403`: a push answers `503`, the cursor stays, and the failure does not count toward [`maxAttempts`](#failed-messages).
 
 Outside a push, a poll, or an Invocation, such as in `gmailClient()` or `syncGmailChannel()`, the Channel acts as the one Agent of the app that uses it. When more than one Agent uses the same Channel, that call fails with `AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED`, so give each Agent its own `gmail()` Channel.
 
@@ -240,12 +240,12 @@ Call `pollGmailChannel()` from a [Schedule](/docs/schedule). Each call reads new
 
 ```ts [server/schedules/gmail-poll.ts]
 import { defineSchedule } from 'vite-hub/schedule'
-import { pollGmailChannel } from 'vite-hub/channels/adapters'
+import { pollGmailChannel } from 'vite-hub/agent/channels'
 import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
   cron: '*/5 * * * *',
-  async handler() {
+  async run() {
     await pollGmailChannel(inbox)
   },
 })
@@ -276,12 +276,12 @@ Gmail stops the watch seven days after the last renewal. The push route renews i
 
 ```ts [server/schedules/gmail-watch.ts]
 import { defineSchedule } from 'vite-hub/schedule'
-import { syncGmailChannel } from 'vite-hub/channels/adapters'
+import { syncGmailChannel } from 'vite-hub/agent/channels'
 import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
   cron: '0 6 * * *',
-  async handler() {
+  async run() {
     await syncGmailChannel(inbox, { apply: true })
   },
 })
@@ -363,7 +363,7 @@ Server code reads the same status with `gmailChannelStatus()`, for example for a
 
 ```ts [server/api/health.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { gmailChannelStatus } from 'vite-hub/channels/adapters'
+import { gmailChannelStatus } from 'vite-hub/agent/channels'
 import { inbox } from '../agents/labeller'
 
 export default defineEventHandler(async () => {
@@ -404,7 +404,7 @@ See [Replay Channel history](/docs/agents/channel-replay#replay-channel-history)
 
 ```ts [server/api/old-promotions.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { gmailClient } from 'vite-hub/channels/adapters'
+import { gmailClient } from 'vite-hub/agent/channels'
 import { getRuntimeContext } from 'vite-hub/runtime'
 import { inbox } from '../agents/labeller'
 

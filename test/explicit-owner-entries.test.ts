@@ -55,7 +55,6 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
   "@vite-hub/agent/invocations": ["./d1.ts"],
   "@vite-hub/agent/process": ["./runtime/process.ts"],
   "@vite-hub/agent/state": ["./state/sqlite.ts"],
-  "@vite-hub/blob": ["./media.ts"],
   "@vite-hub/browser": ["./client.ts"],
   "@vite-hub/comments/database/postgres": ["../operations-core/database/postgres.ts"],
   "@vite-hub/comments/rpc": ["./operations-core/rpc.ts"],
@@ -101,7 +100,8 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
 const pinnedOwnerEntries: Record<string, readonly string[]> = {
   "@vite-hub/comments": ["commentRoom", "commentsRoleAllows", "defaultPolicy", "defineCommentSubject", "defineComments", "describeCommentContext", "normalizeCommentPage"],
   "@vite-hub/forms": ["chatModalErrors", "checkForm", "createFormsInbox", "createMemoryFormsStore", "defineForm", "fieldErrors", "formFields", "handleFormRequest", "readChatModal", "readElicitation", "toChatModal", "toElicitation"],
-  "@vite-hub/realtime/server": ["blobDocument", "createRealtimeHandler", "isRealtimeAvailable", "notifyRealtimeRoom", "refreshRealtimeDocument", "requestRealtimeRoom", "workspaceDocument"],
+  "@vite-hub/realtime": ["RealtimeDocumentConflict", "defineRealtime", "isRealtimeDocumentConflict", "useRealtime"],
+  "@vite-hub/realtime/server": ["blobDocument", "isRealtimeAvailable", "useRealtime", "workspaceDocument"],
   "@vite-hub/runtime": [
     "ViteHubError",
     "createExecutionContext",
@@ -126,15 +126,18 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "isExecutionAuthority",
     "isRuntimeDiagnostic",
     "isViteHubError",
+    "leaseTable",
     "noExecutionAuthority",
     "normalizeExecutionAuthority",
     "normalizeRuntimeDiagnosticError",
+    "parseDelay",
     "parseDuration",
     "resolveCapabilityPolicy",
     "resolvePublicUrl",
     "toResponse",
     "toResultError",
     "unknownExecutionAuthority",
+    "withRetryable",
   ],
   "@vite-hub/workspace": [
     "createWorkspace",
@@ -149,11 +152,9 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "markdown",
     "mcpResources",
     "registerWorkspacePlugin",
-    "source",
     "sourceIgnores",
     "url",
     "useWorkspace",
-    "useWorkspaceFiles",
   ],
 }
 

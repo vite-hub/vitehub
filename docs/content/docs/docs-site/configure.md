@@ -317,7 +317,7 @@ A file name in inline code opens the file. A file code block gets **Show in edit
 
 A WebContainer needs a cross-origin isolated page. The module passes every `learn` page and every `playground` page without `render` to `vite-hub/nuxt` as `webContainer.routes`, so the app needs `vite-hub/nuxt` and `@vite-hub/web-container`. A `render` page stays a plain page.
 
-The frontmatter is the one source for workspace pages. The `runnable` option keeps `lessons` and `examples` for app pages that read `#build/runnable-tutorials.mjs` and `#build/playground-templates.mjs`. Both share one snapshot build, so an example with the dependencies of a lesson mounts the snapshot of that lesson.
+Lessons and examples share one snapshot build, so an example with the dependencies of a lesson mounts the snapshot of that lesson.
 
 ### Landing pages
 
@@ -640,7 +640,7 @@ export default defineNuxtConfig({
 
 ## Search
 
-`⌘K` opens search. It finds text under each `h2` and `h3` heading of every page. A production page loads the index from `/api/_docs/search.json` once it is idle. With Save-Data on, and in development, it loads when the dialog first opens. It skips agent-only content.
+`⌘K` opens search. It finds text under each `h2` and `h3` heading of every page. A production page loads the index from `/api/_docs/search.json` when a reader hovers or focuses a search button, or when the dialog first opens. With Save-Data on, and in development, it loads only when the dialog first opens. It skips agent-only content.
 
 ## Comments
 
@@ -687,16 +687,17 @@ Install `vite-hub/nuxt` next to `vite-hub/docs/nuxt` and add one file:
 
 ```ts [server/content.ts]
 import { defineContent } from 'vite-hub/content'
-import cms from 'vite-hub/cms'
+import { cmsContentAuthorize } from 'vite-hub/cms/access'
 import { docsCollection } from 'vite-hub/docs'
 
 export default defineContent({
-  extends: [cms, { repo: 'owner/name', publish: 'pr', roles: true }],
+  store: { repo: 'owner/name', publish: 'pr' },
+  authorize: cmsContentAuthorize,
   collections: { docs: docsCollection() },
 })
 ```
 
-Open the app in the [Console](/docs/console), select **Content**, then **Docs**. The build reads this file without running it, so keep `defineContent({ extends, collections })` as written and use literal `cms` options. Use the boolean literal `true` for `roles`. Leave out the Content `seo` option. The docs module already serves the sitemap and each page's Markdown copy, and Content's `.md` copies would compete in another format.
+Open the app in the [Console](/docs/console), select **Content**, then **Docs**. The build reads this file without running it, so keep `defineContent({ store, collections })` as written and use literal `store` values. Leave out the Content `seo` option. The docs module already serves the sitemap and each page's Markdown copy, and Content's `.md` copies would compete in another format.
 
 `docsCollection()` is a `documents()` collection over the pages:
 
@@ -708,6 +709,6 @@ With `repo`, the CMS uses the GitHub store and needs `VITEHUB_GITHUB_TOKEN`. A s
 
 Without `repo`, the CMS uses the Blob + Database store. Its Workspace starts empty, and a publish does not change the files the site renders, so use it only to try the editor. Run `vitehub database generate` and `vitehub database migrate` once, then import a page with `vitehub content edit docs docs/kv/index --file content/docs/kv/index.md`.
 
-`roles: true` uses the CMS roles of the Better Auth `admin` plugin. Your own `authorize` replaces it. For example, `authorize: () => import.meta.dev` lets everyone edit in development and nobody in production.
+`authorize: cmsContentAuthorize` uses the CMS roles of the Better Auth `admin` plugin. Write your own `authorize` to replace them. For example, `authorize: () => import.meta.dev` lets everyone edit in development and nobody in production.
 
 The page route can render a draft: it reads the draft from the collection and parses it like a published page, with `Cache-Control: private, no-store`. Draft-only pages preview too. The sidebar, search, and previous and next links stay published. The preview needs a server that renders the page; a prerendered page on a static host shows the published file. Without `server/content.ts`, the page route reads only the files and bundles nothing from Content.

@@ -1,1 +1,1 @@
-export * from "@vite-hub/agent/channels"
+export * from "@vite-hub/channels/adapters"

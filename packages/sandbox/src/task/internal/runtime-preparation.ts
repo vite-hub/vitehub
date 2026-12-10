@@ -26,7 +26,7 @@ import {
   withSandboxTaskRuntimeGenerationLock,
 } from './runtime-generation'
 import type { EmittedArtifact, FeatureRuntimePlan } from './shared/runtime-artifacts'
-import type { AgentSandboxTaskConfig } from '../module-types'
+import type { SandboxTaskConfig } from '../module-types'
 import type { Alias, ConfigEnv, ResolvedConfig } from 'vite'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -38,14 +38,14 @@ const builtinModuleSet = new Set([
 ])
 
 type AliasMap = Record<string, string>
-type SandboxTaskOptions = AgentSandboxTaskConfig | false
+type SandboxTaskOptions = SandboxTaskConfig | false
 type SandboxTaskRuntimeConfig = {
   hosting?: string
-  sandboxTask: AgentSandboxTaskConfig | false
+  sandboxTask: SandboxTaskConfig | false
 }
 type SandboxTaskViteContext = {
   rootDir: string
-  config: AgentSandboxTaskConfig | false
+  config: SandboxTaskConfig | false
   deps: Record<string, string>
   runtimeConfig: SandboxTaskRuntimeConfig
   hosting?: string
@@ -57,20 +57,15 @@ function readNodeErrorCode(error: unknown) {
   return error instanceof Error && 'code' in error ? error.code : undefined
 }
 
-function normalizeSandboxTaskOptions(options: SandboxTaskOptions): AgentSandboxTaskConfig | false {
+function normalizeSandboxTaskOptions(options: SandboxTaskOptions): SandboxTaskConfig | false {
   if (options === false)
     return false
   if (!isPlainObject(options))
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0042({ message: '[vitehub] `sandboxTask` must be a plain object.' })
-  if (options.driver === undefined && Object.hasOwn(options, 'provider')) {
-    // SAFETY: An app config without types still passes the former `provider` key.
-    const provider = (options as { provider?: unknown }).provider
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_RENAMED_PROVIDER_KEY({ value: JSON.stringify(provider) ?? String(provider) })
-  }
-  return { ...options } as AgentSandboxTaskConfig
+    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0042({ message: '[vitehub] `sandbox.tasks` must be a plain object.' })
+  return { ...options }
 }
 
-function createSandboxTaskRuntimeConfig(config: AgentSandboxTaskConfig | false, hosting?: string): SandboxTaskRuntimeConfig {
+function createSandboxTaskRuntimeConfig(config: SandboxTaskConfig | false, hosting?: string): SandboxTaskRuntimeConfig {
   const provider = getSandboxTaskFeatureDriver(config)
   const sandbox = provider?.driver === 'vercel'
     ? {
@@ -104,7 +99,7 @@ async function resolveSandboxTaskViteContext(
   env: ConfigEnv,
   hasDefinitions: boolean,
 ): Promise<SandboxTaskViteContext> {
-  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(userConfig, 'sandboxTask')
+  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(userConfig, 'sandbox')
   const options = normalizeSandboxTaskOptions(
     typeof configOptions === 'undefined' ? integrationOptions ?? {} : configOptions,
   )
@@ -193,7 +188,7 @@ function readResolveOptions(config: unknown): { alias?: unknown } {
 
 function createSandboxTaskRuntimeFacadeContents(
   file: string,
-  runtimeConfig: AgentSandboxTaskConfig | false,
+  runtimeConfig: SandboxTaskConfig | false,
   registryFile: string,
   localDev: boolean,
   providerLoaderImport?: string,
@@ -449,7 +444,7 @@ export async function prepareSandboxTaskRuntime(options: {
   const rootDir = typeof configuredProjectRoot === 'string'
     ? resolve(configuredProjectRoot)
     : resolvedRoot
-  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(options.userConfig, 'sandboxTask')
+  const configOptions = getResolvedFeatureOptions<SandboxTaskOptions>(options.userConfig, 'sandbox')
   const disabled = typeof configOptions === 'undefined'
     ? options.integrationOptions === false
     : configOptions === false

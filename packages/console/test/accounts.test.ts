@@ -7,7 +7,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
-import { adoptGitHubEmail, readConsoleAccount } from "../src/accounts.ts"
+import { adoptGitHubEmail, bindGitHubInvitations, readConsoleAccount } from "../src/accounts.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 
 function context(users: Record<string, { id: string, email: string }>) {
@@ -74,6 +74,17 @@ describe("adoptGitHubEmail", () => {
   })
 })
 
+describe("bindGitHubInvitations", () => {
+  it("never copies a placeholder email to a waiting invitation", async () => {
+    for (const email of ["u1@passkey.invalid", "201@github.invalid"]) {
+      const updateMany = vi.fn()
+      const ctx = { context: { internalAdapter: { findUserById: async () => ({ id: "u1", email }) }, adapter: { updateMany }, logger: { warn: vi.fn() } } } as unknown as GenericEndpointContext
+      await bindGitHubInvitations({ userId: "u1", providerId: "github", accountId: "201" }, ctx)
+      expect(updateMany).not.toHaveBeenCalled()
+    }
+  })
+})
+
 describe("readConsoleAccount", () => {
   const secret = "s".repeat(64)
 
@@ -116,6 +127,16 @@ describe("readConsoleAccount", () => {
       projects: [],
     })
     await expect(readConsoleAccount(db, { id: "u2", name: "Bob", email: "u2@passkey.invalid" }, undefined)).resolves.toMatchObject({ projects: [], roles: [] })
+  })
+
+  it("answers the logo of a team that has one", async () => {
+    const db = await consoleDatabase()
+    await db.run(sql`UPDATE organization SET logo = 'https://logos.example.com/shop.svg' WHERE id = 't2'`)
+    const { teams } = await readConsoleAccount(db, { id: "u1", name: "Ada", email: "ada@example.com" }, "t1")
+    expect(teams).toEqual([
+      { id: "t1", name: "Personal", slug: "personal-u1" },
+      { id: "t2", name: "Shop", slug: "shop", logo: "https://logos.example.com/shop.svg" },
+    ])
   })
 
   it("names the owner of a personal team of another person, so two Personal teams differ", async () => {

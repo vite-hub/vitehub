@@ -23,16 +23,6 @@ Import each part from its own entry. There is no root entry.
 | `@vite-hub/kit/styles/tailwind.css` | The Tailwind bridge: Nuxt UI's semantic utilities, such as `text-muted` and `bg-elevated`, on the tokens above. See [Tailwind](#tailwind). |
 | `@vite-hub/kit/styles/default.scoped.css` | The `default` family under a `.ui-sdk` root, for apps that still render Nuxt UI. See [Next to Nuxt UI](#next-to-nuxt-ui). |
 
-## Migrate from `@vite-hub/kit/<name>`
-
-The kit no longer re-exports ui-sdk. `@vite-hub/kit/<name>` was `@ui-sdk/vue/<name>` with the same names, props, and types, so change the import path and install `@ui-sdk/vue` and `@ui-sdk/core`:
-
-```diff [app.vue]
-- import { Tabs, TabsList, TabsPanel, TabsTab } from "@vite-hub/kit/tabs";
-+ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
-```
-
-`@vite-hub/kit/tags-input` and the styles keep their paths. Replace `@vite-hub/kit/form` with a native `<form>` and `useFormAction()` from `@vite-hub/forms/vue`; see the [Forms Vue guide](../forms/README.md#vue). In Nuxt, add `@ui-sdk/vue/nuxt` to `modules` next to `@vite-hub/kit/nuxt`. See [Nuxt](#nuxt).
 
 ## Components we add
 
@@ -40,7 +30,7 @@ The kit adds a component only when it owns state, focus, ARIA, or announcements,
 
 | Import | Parts | What it does |
 | --- | --- | --- |
-| `@vite-hub/kit/tags-input` | `TagsInput`, `TagsInputItem`, `TagsInputItemText`, `TagsInputItemDelete`, `TagsInputInput`, `TagsInputClear` | Free text as tags. Enter or the `delimiter` adds a tag. Backspace in an empty input removes the last tag. The arrow keys move a highlight between tags, and Backspace or Delete removes the highlighted tag. With `name`, a form submits each tag. When people pick tags from suggestions, use `Combobox` with `multiple` and `ComboboxChips` instead. |
+| `@vite-hub/kit/tags-input` | `TagsInput`, `TagsInputItem`, `TagsInputItemText`, `TagsInputItemDelete`, `TagsInputInput`, `TagsInputClear` | Free text as tags. Enter or the `delimiter` adds a tag. A paste splits at commas, new lines, and the `delimiter` (turn it off with `addOnPaste: false`). Backspace in an empty input removes the last tag. The arrow keys move a highlight between tags, and Backspace or Delete removes the highlighted tag. With `name`, a form submits each tag. When people pick tags from suggestions, use `Combobox` with `multiple` and `ComboboxChips` instead. |
 
 ```vue
 <script setup lang="ts">
@@ -310,7 +300,7 @@ The group takes ui-sdk `Avatar`s from `@ui-sdk/vue/avatar`, round and 24px (20px
 
 ## Registry
 
-The `@vitehub` registry moved to `@vite-hub/ui`. See the Registry section of `packages/ui/README.md`.
+The `@vitehub` registry is in `@vite-hub/ui`. See the Registry section of `packages/ui/README.md`.
 
 ## Nuxt
 

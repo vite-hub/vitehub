@@ -1,4 +1,5 @@
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result, ResultError, RetryableError } from "@vite-hub/runtime"
+import type { EmailCapabilities } from "./capabilities.ts"
 
 export type MaybePromise<T> = T | Promise<T>
 
@@ -45,15 +46,18 @@ export interface EmailEnvelope {
   headers?: Record<string, string>
   attachments?: readonly EmailAttachment[]
   tags?: readonly EmailTag[]
+  /** Sends one message for each key. Native on Resend. With a Database, other drivers keep the key for one day. */
   idempotencyKey?: string
-  scheduledAt?: string | Date
+  /** Sends the message after this time, such as `"1h"`. Native on Resend, which accepts up to 30 days. */
+  delay?: Duration
   unsubscribe?: EmailUnsubscribeOptions
   metadata?: Record<string, string>
 }
 
 /**
- * A message that ViteHub Email sends. `tags`, `metadata`, `scheduledAt`, and `idempotencyKey` are sent only by the
- * Resend driver. The Cloudflare Email driver rejects them.
+ * A message that ViteHub Email sends. `tags`, `metadata`, and `delay` are sent only by the Resend driver.
+ * `idempotencyKey` works on every driver when the app has a Database. Read `email.capabilities` to see what the driver
+ * accepts.
  */
 export type EmailMessage = EmailBody & EmailEnvelope
 
@@ -152,14 +156,34 @@ export interface EmailDriverContext {
   signal?: AbortSignal
 }
 
+export interface EmailDriverBatchContext extends EmailDriverContext {
+  /** Report an item as soon as its outcome is known, even if the driver must send more requests. */
+  onSettled?: (index: number, outcome: EmailDriverResult) => void
+}
+
 export interface EmailDriver {
   readonly name: string
+  /** What the driver can do. A driver without it is treated as one that supports every option. */
+  readonly capabilities?: EmailCapabilities
   initialize?: () => MaybePromise<void>
   send: (message: EmailMessage, context: EmailDriverContext) => MaybePromise<EmailDriverResult>
+  /** The most messages that one `sendBatch()` call takes. Without it, one call takes all of them. */
+  readonly batchSize?: number
+  /** Sends many messages in one request. Without it, `email.sendBatch()` sends them one by one. */
+  sendBatch?: (messages: readonly EmailMessage[], context: EmailDriverBatchContext) => MaybePromise<EmailDriverBatchResult>
 }
 
 export type EmailDriverFactory = () => MaybePromise<EmailDriver>
 export type EmailDriverSource = EmailDriver | EmailDriverFactory
+
+/** The result of `driver.sendBatch()`. `index` is the position of the message in the list that the driver got. */
+export interface EmailDriverBatchResult {
+  created: { index: number, result: EmailProviderResult }[]
+  errors: { index: number, error: EmailProviderError }[]
+}
+
+/** Runs `fn` once for `key`. `withIdempotency()` of `vite-hub/database` has this contract. */
+export type EmailIdempotencyStore = <T>(key: string, fn: () => Promise<T>, options: { ttl: Duration }) => Promise<Result<T>>
 
 export interface EmailSendResult {
   driver: string
@@ -168,6 +192,10 @@ export interface EmailSendResult {
 
 export interface EmailDefinition {
   driver: EmailDriverSource
+  /** What a driver factory can do. Set it when `driver` is a function, because `email.capabilities` cannot call the factory. */
+  capabilities?: EmailCapabilities
+  /** Lets `idempotencyKey` work on drivers that have no native key. `vitehub()` sets it when the app has a Database. */
+  idempotency?: EmailIdempotencyStore
 }
 
 /** Codes that `send()` returns in the `[error, data]` tuple. Config errors throw instead. */
@@ -175,16 +203,54 @@ export type EmailErrorCode =
   | "EMAIL_AUTHENTICATION"
   | "EMAIL_INVALID_MESSAGE"
   | "EMAIL_NETWORK"
+  | "EMAIL_OPERATION_UNSUPPORTED"
   | "EMAIL_PROVIDER_FAILED"
   | "EMAIL_RATE_LIMITED"
   | "EMAIL_TEMPLATE_RENDER_FAILED"
   | "EMAIL_TIMEOUT"
 
+/**
+ * The error of `send()`. `retryable` is `true` when the same send can work later without a duplicate: a rate limit, a
+ * timeout before the driver started to send, or a failure the driver knows is safe to retry. If retrying relies on
+ * provider deduplication, reuse the same key and payload within the provider's window (24 hours for Resend). An expired
+ * client deadline after delivery starts is not safe to retry automatically, even if the message has a key.
+ */
+export type EmailError = RetryableError<ResultError<EmailErrorCode>>
+
+/** What `send()` returns: `[error, data]`. */
+export type EmailResult<TData> =
+  | [error: EmailError, data: undefined]
+  | [error: undefined, data: TData]
+
+/** What `sendBatch()` returns. `index` is the position of the message in the list that you passed. */
+export interface EmailBatchResult {
+  created: (EmailSendResult & { index: number })[]
+  errors: { index: number, error: EmailError }[]
+}
+
+/** The options of `send()`. */
+export interface EmailSendOptions {
+  /** Stops the send when it aborts. `send()` returns `EMAIL_PROVIDER_FAILED`, and the provider can have accepted the message. */
+  signal?: AbortSignal
+  /** The longest time to wait for the provider, such as `"10s"`. `send()` returns `EMAIL_TIMEOUT` when it passes. */
+  timeout?: Duration
+}
+
 /** `createEmail()` clients take an `EmailMessage`. The `email` helper also takes an `EmailTemplateMessage`. */
 export interface EmailClient<TMessage = EmailMessage> {
+  /** What the driver can do. For a factory without declared capabilities, the flags are unknown until a send resolves it. */
+  readonly capabilities: EmailCapabilities
   /**
    * Sends one message and returns `[error, data]`. `data` tells that the provider accepted the message.
-   * `EMAIL_NOT_CONFIGURED` and an invalid driver throw, because the config must change.
+   * `EMAIL_NOT_CONFIGURED` and an invalid driver throw, because the config must change. A `timeout` that is not a
+   * duration throws `RUNTIME_DURATION_INVALID`.
    */
-  send: (message: TMessage) => Promise<Result<EmailSendResult, EmailErrorCode>>
+  send: (message: TMessage, options?: EmailSendOptions) => Promise<EmailResult<EmailSendResult>>
+  /**
+   * Sends many messages and returns `{ created, errors }`, one entry for each message. Resend sends up to 100 messages in
+   * one request. Other drivers send them one by one. A message with an `idempotencyKey` is sent on its own. When the
+   * `signal` aborts or the `timeout` passes, the messages that were not sent get the error, and the provider can have
+   * accepted one that was in flight.
+   */
+  sendBatch: (messages: readonly TMessage[], options?: EmailSendOptions) => Promise<EmailBatchResult>
 }

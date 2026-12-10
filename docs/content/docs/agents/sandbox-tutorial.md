@@ -22,10 +22,10 @@ You need Node.js 24.15 or newer, pnpm, and a Vite server app. Run the commands f
 Install Sandbox and Nitro:
 
 ```bash [commands/install]
-pnpm add @vite-hub/sandbox nitro h3
+pnpm add @vite-hub/sandbox nitro
 ```
 
-The package gives you `resolveSandbox()` and the portable session types. It does
+The package gives you `useSandbox()` and the portable file and command types. It does
 not install a provider SDK. Add Nitro to your Vite config so the Vite dev server
 also serves `server/api` routes:
 
@@ -43,43 +43,35 @@ export default defineConfig({
 ## Open a session
 
 Create a route that opens a Sandbox, writes one file, and runs Node to read it.
-`requires: ['node']` checks that Node exists before the session opens.
+`requires: ['node']` checks that Node exists before the Sandbox opens.
 
 ```ts [server/api/sandbox-check.get.ts]
 import { defineEventHandler } from "nitro/h3";
-import { resolveSandbox } from "@vite-hub/sandbox";
+import { useSandbox } from "@vite-hub/sandbox";
 
 export default defineEventHandler(async () => {
-  const sandbox = await resolveSandbox(
-    {
-      runtime: "trusted-host",
-      cwd: process.cwd(),
-      requires: ["node"],
-    },
-    {},
-  );
+  const sandbox = useSandbox("sandbox-check", {
+    driver: "trusted-host",
+    cwd: process.cwd(),
+    requires: ["node"],
+  });
 
-  const session = await sandbox.open();
   try {
-    await session.files.write(
-      "workspace/.vitehub/sandbox-check.txt",
-      new TextEncoder().encode("Sandbox is ready\n"),
-    );
-    const result = await session.exec(
+    await sandbox.fs.writeFile("workspace/.vitehub/sandbox-check.txt", "Sandbox is ready\n");
+    const [error, result] = await sandbox.exec(
       "node",
       ["-e", "process.stdout.write(require('fs').readFileSync('.vitehub/sandbox-check.txt', 'utf8'))"],
-      { cwd: session.cwd },
     );
-
-    if (!result.ok) throw new Error(result.stderr);
-    return { runtime: sandbox.plan.runtime, output: result.stdout };
+    if (error) throw error;
+    if (result.exitCode !== 0) throw new Error(result.stderr);
+    return { driver: sandbox.driver, output: result.stdout };
   } finally {
-    await session.close();
+    await sandbox.close();
   }
 });
 ```
 
-Keep `close()` in `finally`. The session then frees its processes and temporary
+Keep `close()` in `finally`. The Sandbox then frees its processes and temporary
 state also when the command fails.
 ::
 

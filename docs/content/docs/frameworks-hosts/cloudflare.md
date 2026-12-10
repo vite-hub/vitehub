@@ -16,8 +16,9 @@ host-neutral. Cloudflare details stay in the config and generated output.
 | Blob | R2 bucket named after the app |
 | KV | Workers KV binding `KV` |
 | Database | D1 binding from the Database Definition |
+| Daemon | `ViteHubDaemon` Durable Object, one object for each Daemon. See [Daemon hosts](/docs/daemon/hosts#cloudflare). |
 | Queue | Cloudflare Queues with the app name as prefix |
-| Rate Limit | Rate Limiting binding with the app name as namespace |
+| Rate Limit | `VITEHUB_RATE_LIMIT` Durable Object, one exact counter for each key |
 | Sandbox | Cloudflare Sandbox |
 | Workflow | Cloudflare Workflows |
 | Workspace | `memory` Store unless you select Cloudflare Artifacts |
@@ -59,7 +60,7 @@ the project `wrangler.json`. ViteHub then leaves the key as you wrote it.
 | Concern | ViteHub boundary |
 | --- | --- |
 | Workers and generated bundles | Provider Output (generated host files) from production builds. |
-| D1, R2, KV, Queues, Browser Run, Rate Limiting bindings, Workflows, and Sandbox resources | Primitive package configuration, plus Provision Steps where available. |
+| D1, R2, KV, Queues, Browser Run, the Rate Limit Durable Object, Workflows, and Sandbox resources | Primitive package configuration, plus Provision Steps where available. |
 | Credentials | Provider env vars for provisioning, or runtime secrets through Server Env. |
 | Runtime context | Runtime Host Context from the host integration, not global app state. |
 | Agent state | Agent state provider configuration when you select Cloudflare state. |
@@ -161,7 +162,7 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... pnpm vitehub provision run --
 
 ## Generated output
 
-`.output/server` can hold Worker bundles, `wrangler.json`, D1 bindings, queue consumers, Rate Limiting bindings, cron triggers, and package runtime imports.
+`.output/server` can hold Worker bundles, `wrangler.json`, D1 bindings, queue consumers, the Rate Limit Durable Object, cron triggers, and package runtime imports.
 
 In Nuxt, the host turns on Nitro's `cloudflare.deployConfig` by default, so a
 local production build writes `.output/server/wrangler.json`.
@@ -193,6 +194,24 @@ Container duplicates must agree on `scheduling_policy`, which defaults to `defau
 ### Resource check
 
 After Nitro's `compiled` hooks run, the build checks that `wrangler.json` still has the D1, KV, R2, Queue, and Workflow bindings, the Durable Objects of Agent state, Realtime, and Sandbox Tasks, and the Schedule cron triggers that ViteHub generates for the app. A Worker without a binding fails only when code first reads it, so a missing entry fails the build with `VITE_HUB_CLOUDFLARE_RESOURCE_MISSING`. A missing or invalid `wrangler.json` counts as an empty config. The error names each missing entry and its Definition. Look for a project Wrangler config, Nitro hook, or module that removes or renames it. The check uses the resource inventory from `vitehub inspect resources` and also checks Realtime's Durable Object. It skips resources of a standalone Worker, which has its own Wrangler config, and does not run when `cloudflare.deployConfig` is `false`.
+
+### Durable Object migration order
+
+Wrangler applies only the migrations after the last tag that the Worker already applied. A tag that comes before that tag never runs, and the deploy fails with Cloudflare error 10061 when a binding needs its class. The build cannot ask Cloudflare which tag the Worker applied, so it keeps the order in `vitehub.lock.json` in the project root:
+
+```json [vitehub.lock.json]
+{
+  "cloudflare": {
+    "migrations": ["vitehub-workflow-concurrency-v1", "vitehub-daemon-v1", "vitehub-agent-state-v1"]
+  }
+}
+```
+
+Each Cloudflare build puts the tags of the lock first, in the lock order, and adds each new tag after them. A tag stays in the lock when a feature is turned off, so it keeps its place when the feature comes back. A named Wrangler environment with its own `migrations` has its own list in `cloudflare.env.<name>.migrations`.
+
+If the Worker is already deployed and has no lock file, start with the Wrangler config from the last successful deploy. Copy its migration tags in order into the matching lists in the lock file before adding new migrations. For a new Worker, the first local build writes the lock from the current order.
+
+When you add a migration, run the Cloudflare build locally and commit the updated lock before you deploy. CI does not update the lock and fails with `VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED` if any tag is missing. An invalid file fails the build with `VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID`.
 
 ### Your own Worker classes
 
@@ -367,13 +386,13 @@ A direct Wrangler command with `--containers-rollout=none` skips ViteHub's deplo
 
 See [Deploy from your machine](/docs/cli/project#deploy-from-your-machine) for the names that deploy checks and the values that it sets.
 
-### Rate Limiting bindings
+### Rate Limit Durable Object
 
-With `vitehub({ host: 'cloudflare', rateLimit: true })`, ViteHub selects the Cloudflare driver and uses the app name as the namespace. Each `requireRateLimit()` policy in a handler adds one `ratelimits` entry to Nitro's Wrangler config. Do not repeat those bindings in `nitro.cloudflare.wrangler`.
+With `vitehub({ host: 'cloudflare', rateLimit: true })`, ViteHub selects the `durable-object` driver. Every Rate Limit counts in the `ViteHubRateLimit` Durable Object: one exact counter for each Rate Limit ID and key, which every Worker isolate and location shares. The build adds the `VITEHUB_RATE_LIMIT` binding to `durable_objects.bindings`, a `new_sqlite_classes` migration with the tag `vitehub-rate-limit-v1`, and the class export to the Worker entry. It keeps a binding or migration for the class that your Wrangler config already declares. Wrangler creates the class on the first deploy, so it needs no provisioning. Wrangler applies only the migrations after the last tag that the Worker already applied, so the build puts `vitehub-rate-limit-v1` after every other migration, unless your Wrangler config lists it. The class keeps its counters in SQLite, so a migration that lists `ViteHubRateLimit` under `new_classes` fails the build with `VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE`.
 
-Cloudflare enforcement is best-effort, with 10-second or 60-second fixed windows. The build rejects `enforcement: 'strict'` on these windows rather than weaken a policy silently. A Rate Limit with another window counts in the default KV store, which needs a shared atomic `increment`, such as Upstash. See [Windows longer than one minute](/docs/rate-limit/hosts#windows-longer-than-one-minute). Inspection reports per-location counters, unknown rejected-attempt behavior, and `availability: 'never'` for all quota metadata. The binding only allows or rejects.
+Each check is one Durable Object request. Every window works, `enforcement: 'strict'` holds, and refund, peek, and reset work from any isolate. The manifest reports `provider: 'durable-object'` and `scope: 'global'`. If the binding is missing at runtime, the check fails with `RATE_LIMIT_UNAVAILABLE`.
 
-The binding is request-scoped. If it is missing at runtime, the handle's `failure` policy decides whether to deny or allow the request. Rate Limiting bindings do not use Cloudflare KV and need no provisioning.
+To trade exact counts for no Durable Object request, set `rateLimit: { driver: 'cloudflare-binding' }`. Then each `10s` or `1m` policy adds one `ratelimits` entry, with the app name as the namespace, and checks a local cached count in the best-effort Workers Rate Limiting binding and shares updates asynchronously within each location, so calls can pass the limit. The build rejects `enforcement: 'strict'` on these windows rather than weaken a policy silently, and other windows still count in the Durable Object. See [Use the Workers Rate Limiting binding](/docs/rate-limit/hosts#use-the-workers-rate-limiting-binding).
 
 ::warning
 Give each Worker and environment its own app name. ViteHub uses it as the namespace, and Cloudflare shares counters across all Workers in an account that use the same namespace id.

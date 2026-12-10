@@ -4,17 +4,22 @@ import { resolve } from "node:path"
 import { createClient } from "@libsql/client"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { organization as organizationPlugin } from "better-auth/plugins"
 import { and, eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { authSqliteSchema } from "vite-hub/auth/schema"
+import * as authServer from "vite-hub/auth/server"
+import { SecretEnv } from "vite-hub/env"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 
+import consoleAuth from "../server/auth.ts"
 import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
+import { consoleOrganization } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
+import { consoleMemberApps } from "../src/member-apps.ts"
+import { createConsoleProjectStore } from "../src/projects.ts"
 
 import type { ConsoleOperationIdentity } from "../server/console-operations/index.ts"
 
@@ -22,6 +27,7 @@ const state = vi.hoisted(() => ({ db: undefined as unknown }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
 const origin = "https://console.example.com"
+const request = new Request(origin)
 const { account, invitation, member, organization, user } = authSqliteSchema
 const db = () => state.db as ReturnType<typeof drizzle>
 
@@ -29,7 +35,7 @@ const people = ["owner", "admin", "member", "outsider", "invitee", "second", "pa
 type Person = (typeof people)[number]
 
 const as = (person: Person): ConsoleOperationIdentity => ({ team: "t1", user: { id: person } })
-const run = (name: string, input: Record<string, unknown>, person: Person) => runConsoleOperation(name, { team: "t1", ...input }, { identity: as(person), origin, surface: "cli" })
+const run = (name: string, input: Record<string, unknown>, person: Person) => runConsoleOperation(name, { team: "t1", ...input }, { identity: as(person), request, surface: "cli" })
 const refusal = async (promise: Promise<unknown>) => promise.then(() => undefined, (error: unknown) => error instanceof ConsoleOperationProblem ? error : Promise.reject(error))
 
 function stubGitHub(users: Record<string, number | "down">) {
@@ -39,6 +45,20 @@ function stubGitHub(users: Record<string, number | "down">) {
     if (found === "down") throw new TypeError("fetch failed")
     return found === undefined ? new Response("{}", { status: 404 }) : Response.json({ id: found, login })
   })
+}
+
+function stubGitHubSignIn(enabled: boolean) {
+  const options = consoleAuth.options({
+    env: { auth: { github: enabled ? { clientId: "client", clientSecret: new SecretEnv("secret") } : {} }, realtime: {}, vitehub: {} },
+    requestOrigin: origin,
+  })
+  const testOptions = {
+    ...options,
+    baseURL: origin,
+    database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }),
+    secret: "console-member-test-secret-1234567890",
+  }
+  vi.spyOn(authServer, "useAuth").mockReturnValue(betterAuth<ReturnType<typeof authServer.useAuth>["options"]>(testOptions))
 }
 
 beforeEach(async () => {
@@ -63,8 +83,20 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+function browserAs(person: Person) {
+  const secret = "console-invitation-test-secret-1234567890"
+  const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [consoleOrganization({ database: db }), keepInvitationEmailPrivate()] })
+  return async (path: string, body: Record<string, unknown>) => {
+    const session = await (await auth.$context).internalAdapter.createSession(person)
+    const signature = createHmac("sha256", secret).update(session.token).digest("base64")
+    const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}`
+    return auth.handler(new Request(`${origin}/api/auth/organization/${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", origin }, body: JSON.stringify(body) }))
+  }
+}
 
 const invite = (email: string, role = "member", expiresAt = new Date(Date.now() + 3_600_000), status = "pending") =>
   db().insert(invitation).values({ createdAt: new Date(), email, expiresAt, id: `i-${email}-${role}`, inviterId: "owner", organizationId: "t1", role, status }).then(() => `i-${email}-${role}`)
@@ -80,8 +112,11 @@ describe("the member and invitation operations", () => {
     const callers: Array<[Person, "allowed" | "refused"]> = [["owner", "allowed"], ["admin", "allowed"], ["member", "refused"], ["outsider", "refused"]]
 
     it("members.list answers any member and refuses a person outside the team", async () => {
+      const avatar = "https://example.com/avatar.png"
+      await db().update(user).set({ image: avatar }).where(eq(user.id, "owner"))
       for (const person of ["owner", "admin", "member"] as const) {
         const { members } = await run("members.list", {}, person) as { members: Array<{ id: string }> }
+        expect(members).toEqual(expect.arrayContaining([expect.objectContaining({ userId: "owner", image: avatar })]))
         expect(members.map(item => item.id).sort(), person).toEqual(["m-admin", "m-member", "m-owner"])
       }
       expect((await refusal(run("members.list", {}, "outsider")))?.status).toBe(403)
@@ -113,7 +148,7 @@ describe("the member and invitation operations", () => {
 
     const keyOf = (accountWide: boolean, person: Person, teamId: string, roles: string[], projectIds: string[] | null = null) =>
       ({ accountWide, expiresAt: Date.now() + 1000, keyId: "k1", projectIds, roles, teamId, teamName: "Acme", user: { email: `${person}@example.com`, id: person, name: person } })
-    const withKey = (name: string, input: Record<string, unknown>, key: ReturnType<typeof keyOf>) => refusal(runConsoleOperation(name, input, { identity: { key }, origin, surface: "cli" }))
+    const withKey = (name: string, input: Record<string, unknown>, key: ReturnType<typeof keyOf>) => refusal(runConsoleOperation(name, input, { identity: { key }, request, surface: "cli" }))
 
     it("a key made in the Console reads its team but writes nothing and reaches no other team", async () => {
       const bound = keyOf(false, "owner", "t1", ["owner"])
@@ -145,9 +180,9 @@ describe("the member and invitation operations", () => {
 
     it("a key for some projects manages no members", async () => {
       const key = keyOf(false, "owner", "t1", ["owner"], ["p1"])
-      const problem = await refusal(runConsoleOperation("members.update", { id: "m-member", role: "admin" }, { identity: { key }, origin, surface: "cli" }))
+      const problem = await refusal(runConsoleOperation("members.update", { id: "m-member", role: "admin" }, { identity: { key }, request, surface: "cli" }))
       expect(problem?.status).toBe(403)
-      expect((await refusal(runConsoleOperation("invitations.accept", { id: "x" }, { identity: { key }, origin, surface: "cli" })))?.status).toBe(403)
+      expect((await refusal(runConsoleOperation("invitations.accept", { id: "x" }, { identity: { key }, request, surface: "cli" })))?.status).toBe(403)
     })
   })
 
@@ -206,12 +241,36 @@ describe("the member and invitation operations", () => {
       expect(JSON.stringify(listed)).not.toContain("invitee@example.com")
     })
 
-    it("does not name the email of a GitHub login when the person is already a member or has a pending invitation", async () => {
+    it("lists an expired GitHub invitation on request so a manager can resend it", async () => {
       stubGitHub({ invitee: 583231 })
-      await db().insert(invitation).values({ createdAt: new Date(), email: "invitee@example.com", expiresAt: new Date(Date.now() + 3_600_000), id: "i-typed", inviterId: "owner", organizationId: "t1", role: "member", status: "pending" })
+      const { invitation: created } = await run("invitations.create", { github: "invitee", projectIds: [] }, "owner") as { invitation: { id: string } }
+      const expiresAt = new Date("2020-01-01T00:00:00Z")
+      await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, created.id))
+      expect(await run("invitations.list", {}, "admin")).toMatchObject({ invitations: [] })
+      const listed = await run("invitations.list", { includeExpired: true }, "admin")
+      expect(listed).toMatchObject({ invitations: [{ id: created.id, invitee: "@invitee", expiresAt: expiresAt.toISOString(), projectIds: [] }] })
+      expect(JSON.stringify(listed)).not.toContain("invitee@example.com")
+      expect((await refusal(run("invitations.accept", { id: created.id }, "invitee")))?.code).toBe("CONSOLE_INVITATION_NOT_FOUND")
+      await run("invitations.resend", { id: created.id }, "admin")
+      expect(await run("invitations.list", {}, "admin")).toMatchObject({ invitations: [{ id: created.id, invitee: "@invitee", projectIds: [] }] })
+      expect(await run("invitations.accept", { id: created.id }, "invitee")).toMatchObject({ member: { userId: "invitee", projectIds: [] } })
+    })
+
+    it("keeps email and GitHub links separate when they address the same recipient", async () => {
+      stubGitHub({ invitee: 583231 })
+      const emailId = await invite("invitee@example.com")
+      const created = await run("invitations.create", { github: "invitee", role: "admin" }, "admin") as { invitation: { id: string } }
+      expect(created).toMatchObject({ created: true, invitation: { invitee: "@invitee" } })
+      expect(created.invitation.id).not.toBe(emailId)
+      expect(JSON.stringify(created)).not.toContain("invitee@example.com")
       const renewed = await run("invitations.create", { github: "invitee" }, "admin")
-      expect(renewed).toMatchObject({ created: false, invitation: { invitee: "@invitee" } })
+      expect(renewed).toMatchObject({ created: false, invitation: { id: created.invitation.id, invitee: "@invitee", role: "admin" } })
       expect(JSON.stringify(renewed)).not.toContain("invitee@example.com")
+      expect(await run("invitations.create", { email: "invitee@example.com" }, "admin")).toMatchObject({ created: false, invitation: { id: emailId, invitee: "invitee@example.com" } })
+    })
+
+    it("does not name the email of a GitHub login when the person is already a member", async () => {
+      stubGitHub({ invitee: 583231 })
       await db().insert(member).values({ createdAt: new Date(), id: "m-invitee", organizationId: "t1", role: "member", userId: "invitee" })
       const known = await refusal(run("invitations.create", { github: "invitee" }, "admin"))
       expect(known?.code).toBe("CONSOLE_INVITATION_MEMBER")
@@ -231,15 +290,15 @@ describe("the member and invitation operations", () => {
       const [stored] = await db().select().from(invitation).where(eq(invitation.email, "invitee@example.com"))
       if (!stored) throw new Error("Missing GitHub invitation")
       const secret = "console-invitation-test-secret-1234567890"
-      const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [organizationPlugin(), keepInvitationEmailPrivate()] })
+      const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [consoleOrganization({ database: db }), keepInvitationEmailPrivate()] })
       const session = await (await auth.$context).internalAdapter.createSession("owner")
       const signature = createHmac("sha256", secret).update(session.token).digest("base64")
       const headers = { cookie: `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}` }
-      const request = async (path: string, body?: { invitationId: string }) => {
+      const request = async (path: string, body?: Record<string, unknown>, status = 200) => {
         const response = await auth.handler(new Request(`${origin}/api/auth/organization/${path}`, body
           ? { method: "POST", headers: { ...headers, "content-type": "application/json", origin }, body: JSON.stringify(body) }
           : { headers }))
-        expect(response.status, path).toBe(200)
+        expect(response.status, path).toBe(status)
         const result: unknown = await response.json()
         expect(JSON.stringify(result)).not.toContain(stored.email)
         return result
@@ -247,20 +306,69 @@ describe("the member and invitation operations", () => {
       const visible = expect.arrayContaining([expect.objectContaining({ id: stored.id, email: "@invitee" }), expect.objectContaining({ id: emailId, email: "other@example.com" })])
       expect(await request("list-invitations?organizationId=t1")).toEqual(visible)
       expect(await request("get-full-organization?organizationId=t1")).toMatchObject({ invitations: visible })
+      expect(await request("invite-member", { email: "583232@GitHub.Invalid", organizationId: "t1", role: "member" }, 400)).toMatchObject({ code: "CONSOLE_INVITATION_INVALID" })
+      expect(await request("invite-member", { email: "new@example.com", organizationId: "t1", role: "member" })).toMatchObject({ email: "new@example.com" })
+      const refused = await request("invite-member", { email: stored.email, organizationId: "t1", resend: true, role: "member" }, 400)
+      expect(JSON.stringify(refused)).not.toContain(stored.id)
       expect(await request("cancel-invitation", { invitationId: stored.id })).toMatchObject({ id: stored.id, email: "@invitee" })
     })
 
-    it("tells the caller to pass an email when nobody with that GitHub login signed in", async () => {
-      stubGitHub({ stranger: 1234, ghost: 9 })
-      const unknown = await refusal(run("invitations.create", { github: "stranger" }, "owner"))
-      expect(unknown).toMatchObject({ code: "CONSOLE_GITHUB_USER_UNKNOWN", status: 404 })
-      expect(unknown?.fix).toContain("email")
-      expect((await refusal(run("invitations.create", { github: "nobody-here" }, "owner")))?.code).toBe("CONSOLE_GITHUB_USER_UNKNOWN")
+    it("only invites a linked GitHub login when GitHub sign-in is unavailable", async () => {
+      stubGitHubSignIn(false)
+      stubGitHub({ octocat: 583_232, invitee: 583_231 })
+      expect(await refusal(run("invitations.create", { github: "octocat" }, "owner"))).toMatchObject({
+        code: "CONSOLE_GITHUB_SIGN_IN_UNAVAILABLE",
+        fix: expect.stringContaining("GITHUB_CLIENT_SECRET"),
+        status: 409,
+      })
+      expect(await db().select().from(invitation)).toEqual([])
+      expect(await run("invitations.create", { github: "invitee" }, "owner")).toMatchObject({ created: true, invitation: { invitee: "@invitee" } })
+    })
+
+    it("invites a GitHub login that has not signed in, and shows only the login", async () => {
+      stubGitHubSignIn(true)
+      stubGitHub({ octocat: 583_232 })
+      const result = await run("invitations.create", { github: "@Octocat", projectIds: [] }, "owner")
+      expect(result).toMatchObject({ created: true, invitation: { invitee: "@octocat", projectIds: [] } })
+      expect(JSON.stringify(result)).not.toContain("github.invalid")
+      expect((result as { next: string }).next).toContain("GitHub account @octocat")
+      const [stored] = await db().select().from(invitation)
+      expect(stored?.email).toBe("583232@github.invalid")
+      expect(stored?.id).toMatch(/^gh\.octocat\./u)
+      const listed = await run("invitations.list", {}, "admin")
+      expect(listed).toMatchObject({ invitations: [{ invitee: "@octocat", projectIds: [] }] })
+      expect(JSON.stringify(listed)).not.toContain("github.invalid")
+      const again = await run("invitations.create", { github: "octocat", role: "admin" }, "admin")
+      expect(again).toMatchObject({ created: false, invitation: { id: stored?.id, role: "member" } })
+      expect(again).toMatchObject({
+        invitation: { projectIds: [] },
+        next: expect.stringContaining("GitHub account @octocat"),
+      })
+      expect(await db().select().from(invitation)).toHaveLength(1)
+    })
+
+    it("refuses a GitHub login that GitHub does not know, a missing email, and a bad login", async () => {
+      stubGitHub({ ghost: 9 })
+      expect((await refusal(run("invitations.create", { github: "nobody-here" }, "owner")))).toMatchObject({ code: "CONSOLE_GITHUB_USER_UNKNOWN", status: 404 })
       expect((await refusal(run("invitations.create", { github: "ghost" }, "owner")))?.code).toBe("CONSOLE_GITHUB_EMAIL_MISSING")
       expect((await refusal(run("invitations.create", { github: "not a login" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
       stubGitHub({ down: "down" })
       expect((await refusal(run("invitations.create", { github: "down" }, "owner")))?.status).toBe(502)
       expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("refuses an email invitation to the github.invalid address of a waiting GitHub invitation", async () => {
+      expect((await refusal(run("invitations.create", { email: "583232@github.invalid" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect((await refusal(run("invitations.create", { email: "583232@GitHub.Invalid" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("does not list or let a Console account accept a waiting GitHub invitation", async () => {
+      stubGitHubSignIn(true)
+      stubGitHub({ octocat: 583_232 })
+      const { invitation: created } = await run("invitations.create", { github: "octocat" }, "owner") as { invitation: { id: string } }
+      expect((await run("invitations.mine", {}, "invitee") as { invitations: unknown[] }).invitations).toEqual([])
+      expect((await refusal(run("invitations.accept", { id: created.id }, "invitee")))?.code).toBe("CONSOLE_INVITATION_RECIPIENT")
     })
 
     it("resends with a new expiry and cancels", async () => {
@@ -303,6 +411,97 @@ describe("the member and invitation operations", () => {
       await invite("invitee@example.com")
       await db().update(user).set({ emailVerified: false }).where(eq(user.id, "invitee"))
       expect(await run("invitations.mine", {}, "invitee")).toEqual({ invitations: [] })
+    })
+  })
+
+  describe("app lists in invitations", () => {
+    async function apps() {
+      const store = createConsoleProjectStore(db(), "s".repeat(64), "t1")
+      const docs = (await store.create({ createdBy: "owner", label: "Docs", url: "https://docs.example.com" }))!
+      const shop = (await store.create({ createdBy: "owner", label: "Shop", url: "https://shop.example.com" }))!
+      return { docs: docs.id, shop: shop.id }
+    }
+    const appRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds }).from(consoleMemberApps)
+      .innerJoin(member, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, "t1"), eq(member.userId, userId)))
+    const create = async (input: Record<string, unknown>, person: Person = "admin") => (await run("invitations.create", { email: "invitee@example.com", ...input }, person) as { created: boolean, invitation: { id: string, projectIds: string[] | null } })
+
+    it("limits the person to the apps of the invitation when they accept through the operation", async () => {
+      const { docs } = await apps()
+      const { invitation: created } = await create({ projectIds: [docs] })
+      expect(created.projectIds).toEqual([docs])
+      expect(await run("invitations.list", {}, "owner")).toMatchObject({ invitations: [{ id: created.id, projectIds: [docs] }] })
+      expect(await run("invitations.mine", {}, "invitee")).toMatchObject({ invitations: [{ id: created.id, projectIds: [docs] }] })
+      expect(await run("invitations.accept", { id: created.id }, "invitee")).toMatchObject({ invitation: { projectIds: [docs] }, member: { projectIds: [docs], role: "member", userId: "invitee" } })
+      expect(await appRows("invitee")).toEqual([{ projectIds: [docs] }])
+      const { members } = await run("members.list", {}, "owner") as { members: Array<{ userId: string, projectIds: string[] | null }> }
+      expect(members.find(item => item.userId === "invitee")?.projectIds).toEqual([docs])
+    })
+
+    it("gives the same result when the person accepts through the Better Auth endpoint of the page", async () => {
+      const { docs } = await apps()
+      const { invitation: created } = await create({ projectIds: [docs] })
+      const accepted = await browserAs("invitee")("accept-invitation", { invitationId: created.id })
+      expect(accepted.status).toBe(200)
+      expect(await db().select({ role: member.role }).from(member).where(and(eq(member.organizationId, "t1"), eq(member.userId, "invitee")))).toEqual([{ role: "member" }])
+      expect(await appRows("invitee")).toEqual([{ projectIds: [docs] }])
+    })
+
+    it("creates no policy row for an invitation without a list, on either path", async () => {
+      for (const [person, accept] of [
+        ["invitee", (id: string) => run("invitations.accept", { id }, "invitee")],
+        ["second", async (id: string) => expect((await browserAs("second")("accept-invitation", { invitationId: id })).status).toBe(200)],
+      ] as const) {
+        const { invitation: created } = await create({ email: `${person}@example.com` })
+        expect(created.projectIds).toBeNull()
+        await accept(created.id)
+        expect(await appRows(person), person).toEqual([])
+      }
+    })
+
+    it("refuses the wrong recipient and an existing member without changing app access", async () => {
+      const { docs } = await apps()
+      await db().insert(consoleMemberApps).values({ projectIds: [docs], memberId: "m-member" })
+      const { invitation: created } = await create({ email: "second@example.com" })
+      const accept = browserAs("member")
+      expect((await accept("accept-invitation", { invitationId: created.id })).status).toBe(403)
+      const own = await invite("member@example.com")
+      expect((await accept("accept-invitation", { invitationId: own })).status).toBe(409)
+      expect(await refusal(run("invitations.accept", { id: own }, "member"))).toMatchObject({ status: 409, code: "CONSOLE_INVITATION_MEMBER" })
+      expect(await db().select({ id: member.id }).from(member).where(and(eq(member.userId, "member"), eq(member.organizationId, "t1")))).toEqual([{ id: "m-member" }])
+      expect(await db().select({ status: invitation.status }).from(invitation).where(eq(invitation.id, own))).toEqual([{ status: "pending" }])
+      expect(await appRows("member")).toEqual([{ projectIds: [docs] }])
+    })
+
+    it("accepts only one of two invitations when the browser and account operation race", async () => {
+      const { docs } = await apps()
+      stubGitHub({ octocat: 583231 })
+      const { invitation: restricted } = await create({ projectIds: [docs] })
+      const { invitation: unrestricted } = await run("invitations.create", { github: "octocat" }, "admin") as { invitation: { id: string } }
+      const [browser, operation] = await Promise.all([
+        browserAs("invitee")("accept-invitation", { invitationId: restricted.id }),
+        refusal(run("invitations.accept", { id: unrestricted.id }, "invitee")),
+      ])
+      expect([browser.status, operation?.status ?? 200].sort()).toEqual([200, 409])
+      expect(await db().select({ id: member.id }).from(member).where(and(eq(member.userId, "invitee"), eq(member.organizationId, "t1")))).toHaveLength(1)
+      expect(await appRows("invitee")).toEqual(browser.ok ? [{ projectIds: [docs] }] : [])
+    })
+
+    it("refuses a list for a role other than member, and an app of another team", async () => {
+      const { docs } = await apps()
+      expect(await refusal(run("invitations.create", { email: "new@example.com", projectIds: [docs], role: "admin" }, "owner"))).toMatchObject({ code: "CONSOLE_MEMBER_APPS_ROLE_INVALID", status: 400 })
+      const other = (await createConsoleProjectStore(db(), "s".repeat(64), "t2").create({ createdBy: "outsider", url: "https://elsewhere.example.com" }))!
+      expect(await refusal(run("invitations.create", { email: "new@example.com", projectIds: [other.id] }, "owner"))).toMatchObject({ code: "CONSOLE_API_KEY_PROJECT_UNKNOWN", status: 400 })
+      expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("replaces the list when an invitation is renewed with one, and keeps it when the renewal omits it", async () => {
+      const { docs, shop } = await apps()
+      const { invitation: first } = await create({ projectIds: [docs] })
+      expect(await create({ projectIds: [shop] })).toMatchObject({ created: false, invitation: { id: first.id, projectIds: [shop] } })
+      expect(await create({})).toMatchObject({ created: false, invitation: { id: first.id, projectIds: [shop] } })
+      expect(await create({ projectIds: null })).toMatchObject({ created: false, invitation: { id: first.id, projectIds: null } })
+      expect(await run("invitations.accept", { id: first.id }, "invitee")).toMatchObject({ member: { projectIds: null } })
+      expect(await appRows("invitee")).toEqual([])
     })
   })
 })

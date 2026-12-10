@@ -7,7 +7,7 @@ import { parseArgs } from "node:util"
 
 import { fingerprint, repoRoot, summarize } from "./lib.mjs"
 
-const usage = `Usage: vp run bench dev-start [--sizes 10,100,1000] [--runs 5] [--warmup 1] [--out file] [--keep] [--budget file]
+const usage = `Usage: vp run bench dev-start [--sizes 10,100,1000] [--runs 5] [--warmup 1] [--out file] [--keep] [--budget file] [--config-file]
 
 Generates one app for each size with that many Definitions spread over Agents, Workflows, Schedules, Queues,
 Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fresh process and records:
@@ -18,33 +18,61 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
 and counts the Definition files that the process read and parsed in each phase.
 
---budget file compares the response and rediscover medians of each size with the ms in file, such as
-scripts/bench/dev-start.budget.json, prints a table, and exits 1 when a median is above its budget or a size has none.`
+--budget file compares the medians of each size with the limits in file, such as scripts/bench/dev-start.budget.json,
+prints a table, and exits 1 when a value is above its limit or a size has none. The limits are the median of the
+per-run response/listen ratios and ms ceilings for listen, response, and rediscover.
 
-const budgetMetrics = /** @type {const} */ (["response", "rediscover"])
+--config-file moves the ViteHub options from vite.config.ts to vitehub.config.ts.`
 
 /**
- * @param {{ definitions: number, response: { median: number }, rediscover: { median: number } }[]} results
- * @param {Record<string, Partial<Record<"response" | "rediscover", number>>>} budget
+ * @typedef {{ definitions: number, listen: { median: number }, response: { median: number }, rediscover: { median: number }, samples: { listenMs: number, responseMs: number }[] }} Result
+ * @typedef {{ definitions: number, metric: string, value: number, limit?: number, unit: string, ok: boolean, raw: string }} BudgetRow
  */
-export function checkBudget(results, budget) {
-  return results.flatMap(result => budgetMetrics.map((metric) => {
-    const limit = budget[result.definitions]?.[metric]
-    const median = result[metric].median
-    return { budget: limit, definitions: result.definitions, median, metric, ok: typeof limit === "number" && median <= limit }
-  }))
+
+const round = value => Math.round(value * 100) / 100
+
+/** @param {Result["samples"]} samples */
+function medianResponseOverListen(samples) {
+  const ratios = samples.map(({ listenMs, responseMs }) => responseMs / listenMs).sort((left, right) => left - right)
+  const middle = Math.floor(ratios.length / 2)
+  return ratios.length % 2 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2
 }
 
-/** @param {ReturnType<typeof checkBudget>} rows */
+/**
+ * @param {Result[]} results
+ * @param {Record<string, { responseOverListen?: number, listen?: number, response?: number, rediscover?: number }>} budget
+ * @returns {BudgetRow[]}
+ */
+export function checkBudget(results, budget) {
+  const check = (definitions, metric, value, limit, unit, raw) => ({ definitions, limit, metric, ok: typeof limit === "number" && value <= limit, raw, unit, value })
+  return results.flatMap((result) => {
+    const limits = budget[result.definitions]
+    const { listen, rediscover, response } = result
+    const raw = `response ${response.median} ms, listen ${listen.median} ms (medians)`
+    return [
+      check(result.definitions, "response/listen", medianResponseOverListen(result.samples), limits?.responseOverListen, "", raw),
+      check(result.definitions, "listen", listen.median, limits?.listen, " ms", raw),
+      check(result.definitions, "response", response.median, limits?.response, " ms", raw),
+      check(result.definitions, "rediscover", rediscover.median, limits?.rediscover, " ms", `rediscover ${rediscover.median} ms`),
+    ]
+  })
+}
+
+/** @param {BudgetRow[]} rows */
 export function formatBudget(rows) {
-  const lines = rows.map(row => [
-    String(row.definitions).padStart(11),
-    row.metric.padEnd(10),
-    `${row.median} ms`.padStart(11),
-    (typeof row.budget === "number" ? `${row.budget} ms` : "none").padStart(11),
-    row.ok ? "ok" : typeof row.budget === "number" ? `over by ${Math.round((row.median - row.budget) * 10) / 10} ms` : "no budget",
-  ].join("  "))
-  return [`${"Definitions".padStart(11)}  ${"metric".padEnd(10)}  ${"median".padStart(11)}  ${"budget".padStart(11)}  result`, ...lines].join("\n")
+  const lines = rows.map((row) => {
+    const over = typeof row.limit === "number" ? row.value - row.limit : undefined
+    const result = row.ok ? "ok" : over === undefined ? "no budget" : `over by ${over < 0.01 ? "<0.01" : round(over)}${row.unit}`
+    return [
+      String(row.definitions).padStart(11),
+      row.metric.padEnd(15),
+      `${round(row.value)}${row.unit}`.padStart(10),
+      (typeof row.limit === "number" ? `${row.limit}${row.unit}` : "none").padStart(10),
+      result.padEnd(14),
+      row.raw,
+    ].join("  ")
+  })
+  return [`${"Definitions".padStart(11)}  ${"metric".padEnd(15)}  ${"value".padStart(10)}  ${"limit".padStart(10)}  ${"result".padEnd(14)}  raw times`, ...lines].join("\n")
 }
 
 const kinds = [
@@ -54,15 +82,15 @@ const kinds = [
   },
   {
     dir: "workflows",
-    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  handler: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
+    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  run: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
   },
   {
     dir: "schedules",
-    source: index => `import { defineSchedule } from "vite-hub/schedule"\n\nexport default defineSchedule({\n  cron: "${index % 60} * * * *",\n  handler: () => ({ marker: "schedule-${index}" }),\n})\n`,
+    source: index => `import { defineSchedule } from "vite-hub/schedule"\n\nexport default defineSchedule({\n  cron: "${index % 60} * * * *",\n  run: () => ({ marker: "schedule-${index}" }),\n})\n`,
   },
   {
     dir: "queues",
-    source: index => `import { defineQueue } from "vite-hub/queue"\n\nexport default defineQueue({\n  handler: async (job: { value: number }) => ({ value: job.value + ${index} }),\n})\n`,
+    source: index => `import { defineQueue } from "vite-hub/queue"\n\nexport default defineQueue<{ value: number }>({\n  run: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
   },
   {
     dir: "api/limited",
@@ -79,7 +107,7 @@ const manifestFile = ".vitehub/rate-limit/manifest.json"
 const touchedRoute = "server/api/limited/limited-0.get.ts"
 const touchedId = "limit-touched"
 
-export function generateApp(directory, count) {
+export function generateApp(directory, count, { configFile = false } = {}) {
   rmSync(directory, { force: true, recursive: true })
   const server = join(directory, "server")
   for (let index = 0; index < count; index++) {
@@ -93,7 +121,9 @@ export function generateApp(directory, count) {
   mkdirSync(join(server, "api"), { recursive: true })
   writeFileSync(join(server, "api/bench-health.get.ts"), "export default () => ({ ok: true })\n")
   writeFileSync(join(directory, "package.json"), `${JSON.stringify({ name: `bench-dev-start-${count}`, private: true, type: "module" }, null, 2)}\n`)
-  writeFileSync(join(directory, "vite.config.ts"), `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub({ host: "node", kv: true, rateLimit: true })],\n})\n`)
+  const options = `{ host: "node", kv: true, rateLimit: true }`
+  if (configFile) writeFileSync(join(directory, "vitehub.config.ts"), `import { defineVitehubConfig } from "vite-hub"\n\nexport default defineVitehubConfig(${options})\n`)
+  writeFileSync(join(directory, "vite.config.ts"), `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub(${configFile ? "" : options})],\n})\n`)
 }
 
 function counter(appRoot) {
@@ -297,6 +327,7 @@ async function main(argv) {
     args: argv,
     options: {
       budget: { type: "string" },
+      "config-file": { type: "boolean" },
       help: { type: "boolean" },
       keep: { type: "boolean" },
       out: { type: "string" },
@@ -314,7 +345,7 @@ async function main(argv) {
   const results = []
   for (const size of values.sizes.split(",").map(Number)) {
     const appRoot = join(repoRoot, ".bench/dev-start", `app-${size}`)
-    generateApp(appRoot, size)
+    generateApp(appRoot, size, { configFile: values["config-file"] })
     await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
     for (let index = 0; index < Number(values.warmup); index++) await runChild(appRoot)
     const runs = []

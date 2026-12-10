@@ -150,14 +150,15 @@ function option(call: Call, code: string): { property: string | null } | { reaso
   if (!plugin.key) {
     return text === undefined ? { property: null } : { reason: `\`${name}()\` has options, and \`vitehub()\` adds it without options.` }
   }
+  const nest = (value: string) => plugin.nested ? `${plugin.key}: { ${plugin.nested}: ${value} }` : `${plugin.key}: ${value}`
   if (text === undefined) {
     if (plugin.form === "off-or-object") return { property: null }
-    return { property: `${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}` }
+    return { property: nest(plugin.form === "object" && !plugin.nested ? "{}" : "true") }
   }
   if (plugin.form === "boolean" && arg?.type !== "BooleanLiteral") {
     return { reason: `\`vitehub({ ${plugin.key} })\` takes only \`true\` or \`false\`, and \`${name}()\` gets \`${text}\`.` }
   }
-  return { property: arg?.type === "Identifier" && arg.name === plugin.key ? plugin.key : `${plugin.key}: ${text}` }
+  return { property: arg?.type === "Identifier" && arg.name === plugin.key && !plugin.nested ? plugin.key : nest(text) }
 }
 
 function removeImports(code: string, program: File, moved: ReadonlySet<string>): MagicString {
@@ -238,6 +239,14 @@ function removalRanges(code: string, elements: ReadonlyArray<Node | null>, items
   return ranges
 }
 
+function usesNetlifyQueueDriver(call: Call): boolean {
+  const arg = call.node.arguments[0]
+  if (!arg) return true
+  const options = staticOptionsObject(arg)
+  const driver = options && findProperty(options, "driver")?.value
+  return Boolean(options) && (!driver || (driver.type === "StringLiteral" && driver.value === "netlify"))
+}
+
 function migrateConfig(config: Config): { edit?: FileEdit, followUps: FollowUp[], moved: number } {
   const followUps: FollowUp[] = []
   const at = (node: Node, message: string) => followUps.push({ file: config.file, line: line(node), message })
@@ -266,8 +275,8 @@ function migrateConfig(config: Config): { edit?: FileEdit, followUps: FollowUp[]
   if (host === null || (host && configuredHost && (configuredHost.type !== "StringLiteral" || configuredHost.value !== host))) {
     return manual("The codemod cannot preserve the Nitro preset. Match it to the `vitehub({ host })` option.")
   }
-  if ((host === "netlify" || (configuredHost?.type === "StringLiteral" && configuredHost.value === "netlify")) && config.calls.some(call => call.plugin.key === "queue")) {
-    return manual("`vitehub()` does not support Queue on Netlify, even with an explicit driver.")
+  if ((host === "netlify" || (configuredHost?.type === "StringLiteral" && configuredHost.value === "netlify")) && config.calls.some(call => call.plugin.key === "queue" && !usesNetlifyQueueDriver(call))) {
+    return manual("`vitehub()` supports only the netlify Queue driver on Netlify.")
   }
   const existing = new Set(targetArg?.properties.flatMap(property => property.type === "ObjectProperty" ? [keyName(property.key, property.computed)] : []))
   const output = new MagicString(config.code)

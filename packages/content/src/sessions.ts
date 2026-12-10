@@ -1,9 +1,9 @@
 import { ViteHubError } from "@vite-hub/runtime"
-import { resolveWorkspaceStoreTarget, useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
-import type { ReportInput, SessionKey, SessionRow, SessionTimeouts, createSessionStore } from "./sessions-store.ts"
+import type { ReportInput, SessionDatabase, SessionKey, SessionRow, createSessionStore } from "./sessions-store.ts"
 
 import { contentSessionTimeouts } from "./defaults.ts"
 
@@ -134,7 +134,7 @@ function setupError(message: string): Error {
 function isMissingTable(error: unknown): boolean {
   for (let current: unknown = error, depth = 0; current && depth < 5; current = Reflect.get(Object(current), "cause"), depth++) {
     const message: unknown = Reflect.get(Object(current), "message")
-    if (String(message) === message && /no such table:?\s*"?vitehub_content_sessions/i.test(message)) return true
+    if (String(message) === message && /no such table:?\s*"?vitehub_content_sessions|relation "vitehub_content_sessions" does not exist/i.test(message)) return true
   }
   return false
 }
@@ -181,18 +181,17 @@ export function createContentSessions(options: {
   function store(): Promise<SessionStore> {
     storePromise ??= (async () => {
       // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
-      const workspace = useWorkspaceFiles(options.workspace as never, { mode: "write" })
+      const workspace = openWorkspaceFiles(options.workspace as never, { mode: "write" })
       const target = await resolveWorkspaceStoreTarget(workspace)
       const database: unknown = target && Reflect.get(Object(target), "database")
       if (database === null || Object(database) !== database) {
         throw setupError(`Content sessions keep presence and edit leases in a Database, but Workspace ${JSON.stringify(options.workspace)} uses the ${JSON.stringify(target?.provider ?? "unknown")} Store, which has none. Use the Blob + Database Store, or the GitHub Store with a database.`)
       }
-      if (Reflect.get(Object(target), "dialect") === "postgresql") {
-        throw setupError(`Content sessions keep presence and edit leases in a SQLite, libSQL, or D1 Database, but Workspace ${JSON.stringify(options.workspace)} keeps its history in Postgres. Use a SQLite, libSQL, or D1 Database for this Workspace.`)
-      }
+      const declared: unknown = Reflect.get(Object(target), "dialect")
+      const postgres = declared === undefined ? typeof Reflect.get(Object(database), "execute") === "function" : declared === "postgresql"
       const { createSessionStore } = await import("./sessions-store.ts")
-      // SAFETY: A Store target with a database carries a Drizzle Database, as the Blob + Database Store target does.
-      return createSessionStore(database as Parameters<typeof createSessionStore>[0], options.workspace, contentSessionTimeouts)
+      // SAFETY: A Store target with a database carries a Drizzle Database of the dialect read above, as the Blob + Database Store target does.
+      return createSessionStore({ dialect: postgres ? "postgresql" : "sqlite", database } as SessionDatabase, options.workspace, contentSessionTimeouts)
     })()
     storePromise.catch(() => {
       storePromise = undefined
@@ -210,7 +209,7 @@ export function createContentSessions(options: {
     }
     catch (error) {
       if (!isMissingTable(error)) throw error
-      throw setupError(`Content sessions need the vitehub_content_sessions table in the Database of Workspace ${JSON.stringify(options.workspace)}. Add contentSessionsSchema from 'vite-hub/content/database' to that Database next to workspaceHistorySchema, then run \`vitehub database generate\` and \`vitehub database migrate\`.`)
+      throw setupError(`Content sessions need the vitehub_content_sessions table in the Database of Workspace ${JSON.stringify(options.workspace)}. Add contentSessionsSchema from 'vite-hub/content/database', or from 'vite-hub/content/database/postgres' on Postgres, to that Database next to workspaceHistorySchema, then run \`vitehub database generate\` and \`vitehub database migrate\`.`)
     }
   }
 

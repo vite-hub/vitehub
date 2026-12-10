@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/shell",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "Unified shell runtimes for ViteHub.",
   "keywords": [
     "bash",
@@ -31,6 +31,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
     },
     "./providers/just-bash": {
       "types": "./dist/providers/just-bash.d.ts",

@@ -64,6 +64,7 @@ export type {
 export {
   createMemoryLeaseStore,
   createSqlLeaseStore,
+  leaseTable,
   type Lease,
   type LeaseAcquireOptions,
   type LeaseErrorCode,
@@ -74,7 +75,7 @@ export {
   type LeaseStore,
 } from "./lease.ts"
 export { getInstanceId, instanceIdEnv } from "./instance.ts"
-export { parseDuration, type Duration, type DurationUnit } from "./duration.ts"
+export { parseDelay, parseDuration, type DelayInput, type Duration, type DurationUnit, type ParseDelayOptions } from "./duration.ts"
 export { hostedConsoleUrl } from "./hosted-console.ts"
 export { resolvePublicUrl, type PublicUrlConfig } from "./public-url.ts"
 export type {
@@ -117,12 +118,14 @@ export {
 export {
   defineErrors,
   toResultError,
+  withRetryable,
   type DefineErrorsOptions,
   type ErrorCatalog,
   type ErrorCodes,
   type ErrorHandle,
   type Result,
   type ResultError,
+  type RetryableError,
 } from "./result.ts"
 
 export type { ViteHubContext, ViteHubRuntime, ViteHubStandardProps } from "./standard-context.ts"

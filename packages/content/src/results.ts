@@ -5,6 +5,7 @@ import type {
   ContentRef,
 } from "./collections-types.ts"
 import type { ContentFieldIssue, ContentFormat } from "./documents.ts"
+import type { ContentMissingReference, ContentReference, ContentReferrer } from "./reference.ts"
 import type { ContentSchedule } from "./schedules.ts"
 import type { ContentSitemapEntry } from "./sitemap.ts"
 import type { ContentSourceHead } from "./source-heads.ts"
@@ -34,6 +35,35 @@ export interface ContentDevCollection {
 
 export interface ContentDevCollectionsResult {
   collections: ContentDevCollection[]
+}
+
+export interface ContentDevSchemaField {
+  name: string
+  /** The JSON Schema type, such as `string`, `string[]`, or `string | null`. `any` when the field has no type. */
+  type: string
+  required: boolean
+  default?: unknown
+  description?: string
+  /** The collection that a `reference()` field names. */
+  references?: string
+}
+
+export interface ContentDevSchemaResult {
+  name: string
+  label: string
+  kind: "documents" | "singleton"
+  path: string
+  paths: string[]
+  format: ContentFormat
+  titleField?: string
+  /** The order of lists when a call gives no `sort`. */
+  sort?: { field: string, direction: "asc" | "desc" }
+  /** The page URL pattern, such as `/blog/:id`. */
+  url?: string
+  locales?: string[]
+  fields: ContentDevSchemaField[]
+  /** The JSON Schema of the frontmatter. */
+  schema: Record<string, unknown>
 }
 
 export interface ContentDevListItem {
@@ -69,6 +99,10 @@ export interface ContentDevShowResult {
   issues?: ContentFieldIssue[]
   /** Comparison of draft and published, or null for a new document. */
   status: ContentDocumentStatus | null
+  /** The targets of its `reference()` fields on `ref`. Present when the collection has `reference()` fields. */
+  references?: ContentReference[]
+  /** The documents whose `reference()` fields name it on `ref`. Present when a collection references this collection. */
+  usedIn?: ContentReferrer[]
 }
 
 export interface ContentDevSaveResult {
@@ -87,8 +121,20 @@ export interface ContentDevRemoveResult {
   id: string
 }
 
+/** The document at its new `id` on the draft, and the old id it moved `from`. */
+export interface ContentDevRenameResult {
+  collection: string
+  id: string
+  from: string
+  path: string
+  digest: string
+  revision: string
+}
+
 export interface ContentDevStatusResult {
   documents: ContentDocumentStatus[]
+  /** `reference()` values on `draft` whose target does not exist. Present when there is one. They do not block a publish. */
+  warnings?: ContentMissingReference[]
 }
 
 /** One side of a diff: the raw stored file, frontmatter included. */
@@ -110,7 +156,7 @@ export interface ContentDevRevision {
   id: string
   ref: string
   parentId: string | null
-  createdAt: string
+  createdAt: Date
   message?: string
   metadata?: Record<string, unknown>
 }
@@ -129,6 +175,8 @@ export interface ContentDevPublishDocument extends ContentPublishedDocument {
   digest?: string | null
   /** How many field issues the draft has. A publish refuses the document until it is 0. Present in dry runs. */
   issues?: number
+  /** For a deletion: the documents on `draft` whose `reference()` fields still name it. Present in dry runs when there is one. */
+  usedIn?: ContentReferrer[]
 }
 
 export interface ContentDevPublishResult {
@@ -143,9 +191,20 @@ export interface ContentDevPublishResult {
   previews?: Array<{ collection: string, id: string, locale?: string, url: string, expiresAt: string }>
 }
 
-/** `content.share`: the page URL of one document with `?vitehub=content`, which opens its draft for a person who may read it. */
+/** `content.share`: the app link `<app URL>/_vitehub/site?kind=preview&…` of one document, which opens its draft for a person who may read it. */
 export interface ContentDevShareResult {
   url: string
+}
+
+/** `content.render`: one page rendered in the app. `html` is the body, cut at 256 KiB, and `truncated` says so. */
+export interface ContentDevRenderResult {
+  ref: "draft" | "published"
+  path: string
+  status: number
+  contentType: string | null
+  location?: string
+  html: string
+  truncated: boolean
 }
 
 export interface ContentDevSchedulesResult {

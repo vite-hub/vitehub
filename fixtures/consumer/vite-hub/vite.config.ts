@@ -31,7 +31,7 @@ export default defineConfig({
     schedule: host === "node" ? { runtime: { driver: "process" } } : true,
     ...(providerSandboxClosure
       ? {
-          sandboxTask: host === "vercel" || host === "cloudflare",
+          sandbox: { tasks: host === "vercel" || host === "cloudflare" },
         }
       : {
           agent: host === "netlify" ? { invocations: false } : true,

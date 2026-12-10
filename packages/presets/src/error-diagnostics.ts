@@ -408,14 +408,6 @@ export const presetsErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "Invalid admission.check result. Expected undefined or { reason, detail, retryAt }.",
       fix: "Return undefined from the Babysitter admission.check function, or a pause object with a non-empty reason string, an optional detail string, and an optional retryAt timestamp in milliseconds.",
     },
-    PRESETS_BABYSITTER_CHECKOUT_POOL_REPLACED: {
-      why: ({ path }: { path: string }) => `[vitehub] Refusing to clean replaced Babysitter checkout pool: ${path}`,
-      fix: "Stop every other process that uses the Babysitter data directory, remove the directory that the message names, and start the Babysitter again.",
-    },
-    PRESETS_BABYSITTER_CHECKOUT_POOL_UNSAFE: {
-      why: ({ root }: { root: string }) => `[vitehub] Refusing to clean unsafe Babysitter checkout pool: ${root}`,
-      fix: "Replace the path that the message names with a real directory, or remove it. The Babysitter keeps its checkout pool there and does not follow symbolic links.",
-    },
     PRESETS_BABYSITTER_GITHUB_CURSOR_INVALID: {
       why: ({ kind }: { kind: "review thread pagination" | "open pull request" }) => `Invalid ${kind} cursor`,
       fix: "Retry later; the Babysitter reads the pull requests again on its next pass. If it keeps failing, check the GitHub status page.",

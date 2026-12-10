@@ -2,6 +2,7 @@ import fc from "fast-check"
 import { describe, expect, it } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
+import { d1DatabaseCapabilities, databaseCapabilitiesKey } from "../src/runtime/capabilities.ts"
 import { createUseDatabase } from "../src/runtime/use-database.ts"
 
 const databaseName = fc.oneof(
@@ -49,5 +50,12 @@ describe("useDatabase() (#3794)", () => {
       else if (names.length === 1) expect(useDatabase()).toEqual({ name: names[0] })
       else expect(codeOf(() => useDatabase())).toBe(names.length ? "DATABASE_NAME_REQUIRED" : "DATABASE_NOT_FOUND")
     }), propertyRuns())
+  })
+
+  it("gives each entry the capabilities of its database", () => {
+    const db = { [databaseCapabilitiesKey]: d1DatabaseCapabilities }
+    const useDatabase = createUseDatabase({ main: { db } }, ["main"])
+    expect(useDatabase("main").capabilities).toBe(d1DatabaseCapabilities)
+    expect(useDatabase().capabilities.transaction).toBe(false)
   })
 })

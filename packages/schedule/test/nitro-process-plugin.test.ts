@@ -45,7 +45,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
-async function loadProcessPlugin(installProcessScheduleRuntime: PluginHarness["installProcessScheduleRuntime"], catchUpMs?: number) {
+async function loadProcessPlugin(installProcessScheduleRuntime: PluginHarness["installProcessScheduleRuntime"], catchUp?: "0s") {
   const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-process-plugin-"))
   roots.push(root)
   await mkdir(join(root, "server"), { recursive: true })
@@ -53,7 +53,7 @@ async function loadProcessPlugin(installProcessScheduleRuntime: PluginHarness["i
   const plugin = hubSchedule({
     projectRoot: root,
     providerOutput: false,
-    runtime: { driver: "process", ...(catchUpMs === undefined ? {} : { catchUpMs }) },
+    runtime: { driver: "process", ...(catchUp === undefined ? {} : { catchUp }) },
   })
   await (plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => Promise<unknown>)(
     { root },
@@ -121,13 +121,13 @@ describe("generated Nitro Process Runtime plugin", () => {
     expect(installProcessScheduleRuntime.mock.calls[0]![0]).not.toHaveProperty("staticRegistry")
   })
 
-  it("passes an explicit catchUpMs setting to the Process Runtime", async () => {
+  it("passes an explicit catchUp setting to the Process Runtime", async () => {
     const installProcessScheduleRuntime = vi.fn(async (_options: RuntimeInstallOptions) => ({ close: vi.fn() }))
-    const plugin = await loadProcessPlugin(installProcessScheduleRuntime, 0)
+    const plugin = await loadProcessPlugin(installProcessScheduleRuntime, "0s")
     const { app } = createNitroApp()
 
     plugin(app)
-    expect(installProcessScheduleRuntime.mock.calls[0]![0]).toHaveProperty("catchUpMs", 0)
+    expect(installProcessScheduleRuntime.mock.calls[0]![0]).toHaveProperty("catchUp", "0s")
   })
 
   it("logs reported runtime failures while preserving Nitro error capture", async () => {
@@ -242,7 +242,7 @@ describe("generated Nitro Process Runtime files", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-process-files-"))
     roots.push(root)
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "daily-report.ts"), "export default { cron: '0 8 * * *', handler() {} }\n")
+    await writeFile(join(root, "server", "schedules", "daily-report.ts"), "export default { cron: '0 8 * * *', run() {} }\n")
     const configure = async () => {
       const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process" } })
       await (plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => Promise<unknown>)(

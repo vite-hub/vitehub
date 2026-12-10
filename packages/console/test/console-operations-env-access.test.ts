@@ -29,14 +29,24 @@ const canary = "canary-value-7f3a9c"
 const roles = ["comments-read", "comments-write"].map(id => ({ id, label: id }))
 const clients: ReturnType<typeof createClient>[] = []
 
+function stubApp(deniedSurface?: "cli" | "mcp") {
+  vi.stubGlobal("fetch", vi.fn(async (_target: Request | string | URL, init?: RequestInit) => {
+    const body: unknown = JSON.parse(init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "{}"))
+    const { operation } = operationRpcRequest(body)
+    const headers = new Headers(init?.headers)
+    const caller: unknown = JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString())
+    if (deniedSurface && operation === "site.access" && caller instanceof Object && Reflect.get(caller, "surface") === deniedSurface) {
+      return operationRpcResponse(body, { code: "CONSOLE_ACCESS_DENIED", message: "This surface is not allowed.", ok: false, status: 403 })
+    }
+    return operationRpcResponse(body, { ok: true, value: operation === "project.get" ? { reference: [] } : { write: true, roles } })
+  }))
+}
+
 beforeEach(() => {
   vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleSecret)
   vi.stubEnv("VITEHUB_CONSOLE_ENV_VALUES", "1")
   vi.stubEnv("VITEHUB_CONSOLE_ENV_KEY", "e".repeat(64))
-  vi.stubGlobal("fetch", vi.fn(async (_target: Request | string | URL, init?: RequestInit) => {
-    const body: unknown = JSON.parse(init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "{}"))
-    return operationRpcResponse(body, { ok: true, value: operationRpcRequest(body).operation === "project.get" ? { reference: [] } : { write: true, roles } })
-  }))
+  stubApp()
 })
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -60,8 +70,9 @@ async function setup() {
     await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: [id!, "t-ada", user!, role!, now] })
   }
   const app = (await createConsoleProjectStore(db as ConsoleDatabase, consoleSecret, "t-ada").create({ url: "https://app.example.com", createdBy: "u-ada" }))!
-  const as = (id: string, name: string) => (operation: string, input: Record<string, unknown> = {}) =>
-    runConsoleOperation(operation, { id: app.id, ...input }, { identity: { team: "t-ada", user: consoleCallerUser({ email: `${name.toLowerCase()}@example.com`, id, name }) }, origin, surface: "mcp" })
+  const request = new Request(`${origin}/api/operations`)
+  const as = (id: string, name: string) => (operation: string, input: Record<string, unknown> = {}, surface: "cli" | "console" | "mcp" = "mcp") =>
+    runConsoleOperation(operation, { id: app.id, ...input }, { identity: { team: "t-ada", user: consoleCallerUser({ email: `${name.toLowerCase()}@example.com`, id, name }) }, request, surface })
   return { ada: as("u-ada", "Ada"), bob: as("u-bob", "Bob") }
 }
 
@@ -98,6 +109,15 @@ describe("app env operations", () => {
 })
 
 describe("access operations", () => {
+  it.each(["cli", "mcp"] as const)("keeps the app's %s denial separate from Console access", async (surface) => {
+    stubApp(surface)
+    const { ada } = await setup()
+    const guest = { grants: ["comments-read"], name: "Guest" }
+    await expect(ada("access.site-invite", guest, surface)).rejects.toMatchObject({ code: "CONSOLE_ACCESS_DENIED", status: 403 })
+    await expect(ada("access.site-list", {}, "console")).resolves.toMatchObject({ invites: [] })
+    await expect(ada("access.site-invite", guest, "console")).resolves.toMatchObject({ invite: { name: "Guest" } })
+  })
+
   it("lets an owner invite a comments guest and revoke the invite, and keeps members out", async () => {
     const { ada, bob } = await setup()
     const invited = await ada("access.comments-invite", { grants: ["comments-write"], name: "Guest" }) as { invite: { id: string }, url: string }
@@ -116,7 +136,7 @@ describe("access operations", () => {
     const invited = await ada("access.site-invite", { grants: ["comments-read"], name: "Guest" }) as { invite: { id: string }, url: string }
     expect(invited.url).toContain(`${origin}/i/`)
     await expect(ada("access.site-list")).resolves.toMatchObject({ invites: [{ id: invited.invite.id }] })
-    expect(await ada("access.site-phone-link", { path: "/runs/1" })).toMatchObject({ url: expect.stringContaining(`${origin}/go/`) })
+    expect(await ada("access.site-phone-link", { path: "/runs/1" }, "cli")).toMatchObject({ url: expect.stringContaining(`${origin}/go/`) })
     await expect(ada("access.site-revoke-invite", { invite: invited.invite.id })).rejects.toMatchObject({ code: "CONSOLE_OPERATION_UNCONFIRMED", status: 409 })
     await expect(ada("access.site-revoke-invite", { confirm: true, invite: invited.invite.id })).resolves.toEqual({ revoked: true })
     await expect(ada("access.site-revoke-session", { session: "missing" })).rejects.toMatchObject({ code: "CONSOLE_OPERATION_UNCONFIRMED", status: 409 })

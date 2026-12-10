@@ -297,7 +297,8 @@ describe("Agent invocation console", () => {
   })
 
   it.each([
-    { base: "/portal/", mount: "/portal" },
+    { base: "/portal/", mount: "" },
+    { base: "/portal/", nitro: { baseURL: "/", handlers: [], plugins: [], publicAssets: [] }, mount: "/portal" },
     { base: "/portal/", nitro: { baseURL: "/portal/", handlers: [], plugins: [], publicAssets: [] }, mount: "" },
     { base: "https://cdn.example/portal/", mount: "" },
     { base: "https://cdn.example/assets/", __vitehubAppBaseURL: "/portal/", mount: "/portal" },
@@ -336,7 +337,7 @@ describe("Agent invocation console", () => {
       if (!configHook || !configResolvedHook) throw new TypeError("Expected Console Vite hooks.")
       const configHandler = "handler" in configHook ? configHook.handler : configHook
       const configResolvedHandler = "handler" in configResolvedHook ? configResolvedHook.handler : configResolvedHook
-      const config: { base: string, nitro?: { handlers: Array<{ handler: string, route: string }>, plugins: string[], publicAssets?: Array<{ baseURL: string, dir: string }> }, root: string, vitehubCliDiscovery: true } = { base: "/early/", root, vitehubCliDiscovery: true }
+      const config: { base: string, nitro?: { baseURL?: string, handlers: Array<{ handler: string, route: string }>, plugins: string[], publicAssets?: Array<{ baseURL: string, dir: string }> }, root: string, vitehubCliDiscovery: true } = { base: "/early/", nitro: { baseURL: "/", handlers: [], plugins: [] }, root, vitehubCliDiscovery: true }
       await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
       if (!config.nitro) throw new TypeError("Expected the console Nitro configuration.")
       config.nitro.publicAssets = [{ baseURL: "/portal/_vitehub/assets", dir: "/user-owned-assets" }]
@@ -392,7 +393,7 @@ describe("Agent invocation console", () => {
         console: mode === "rpc-only" ? undefined : mode === "open" ? { auth: false } : {},
         rpcOnly: mode === "rpc-only",
       })
-      const config = { base: "/early/", root, nitro: { handlers: [...applicationHandlers] }, vitehubCliDiscovery: true }
+      const config = { base: "/early/", root, nitro: { baseURL: "/", handlers: [...applicationHandlers] }, vitehubCliDiscovery: true }
       await callPluginHook(plugin.config, {}, [config, { command: mode === "rpc-only" ? "serve" : "build", mode: "production" }])
       const resolved = { ...config, base: "/portal/" }
       await callPluginHook(plugin.configResolved, {}, [withViteLogger(resolved)])
@@ -655,7 +656,7 @@ describe("Agent invocation console", () => {
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["env","databases"])`)
       expect(generated).toContain(`installConsoleDefinitions(${JSON.stringify(root)}, {"databases":{"definitions":[{"fields":[{"label":"Mode","value":"Default"},{"label":"Tables","value":"notes, users"}],"file":"server/databases/default.ts","name":"default","source":"server-databases"}],"kind":"definition-catalog"}}, `)
-      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"])`)
+      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
     }
@@ -793,11 +794,11 @@ describe("Agent invocation console", () => {
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(
         join(root, "server/schedules/daily.ts"),
-        `export default defineSchedule({ cron: "0 0 1 * 1", manual: true, handler() { throw new Error("The Console must not evaluate Schedule Definitions during discovery.") } })\n`,
+        `export default defineSchedule({ cron: "0 0 1 * 1", manual: true, run() { throw new Error("The Console must not evaluate Schedule Definitions during discovery.") } })\n`,
       )
       await writeFile(
         join(root, "server/schedules/dynamic.ts"),
-        `const scheduleCron = process.env.SCHEDULE_CRON || "0 10 * * *"\nexport default defineSchedule({ cron: scheduleCron, handler() {} })\n`,
+        `const scheduleCron = process.env.SCHEDULE_CRON || "0 10 * * *"\nexport default defineSchedule({ cron: scheduleCron, run() {} })\n`,
       )
       const plugin = consoleVitePlugin({
         console: productionConsole,
@@ -850,7 +851,7 @@ describe("Agent invocation console", () => {
       await writeFile(join(root, "packages/database/server/databases/default.ts"), "export default defineDatabase({ schema: {} })\n")
       await writeFile(join(root, "packages/rate-limit/policies/api.ts"), 'requireRateLimit(event, "api", { limit: 100, window: "1m" })\n')
       await writeFile(join(root, "packages/workspace/server/workspaces/docs/config.ts"), "export default defineWorkspace({ store: { driver: 'memory' } })\n")
-      await writeFile(join(root, "packages/schedule/server/schedules/adhoc.ts"), "export default defineSchedule({ cron: \"0 9 * * *\", handler() {} })\n")
+      await writeFile(join(root, "packages/schedule/server/schedules/adhoc.ts"), "export default defineSchedule({ cron: \"0 9 * * *\", run() {} })\n")
       const plugins = vitehub({
         console: productionConsole,
         database: { projectRoot: "packages/database" },
@@ -919,9 +920,9 @@ describe("Agent invocation console", () => {
       await mkdir(join(viteRoot, "src"), { recursive: true })
       await writeFile(join(projectRoot, "package.json"), "{}\n")
       await writeFile(join(projectRoot, "src/api.ts"), 'requireRateLimit(event, "api", { limit: 100, window: "1m" })\n')
-      await writeFile(join(projectRoot, "src/unrelated.sandbox-task.ts"), "export default defineSandboxTask({ handler: async () => undefined })\n")
-      await writeFile(join(viteRoot, "src/preview.sandbox-task.ts"), "export default defineSandboxTask({ handler: async () => undefined })\n")
-      await writeFile(join(projectRoot, "server/schedules/adhoc.ts"), "export default defineSchedule({ cron: \"0 9 * * *\", handler() {} })\n")
+      await writeFile(join(projectRoot, "src/unrelated.sandbox-task.ts"), "export default defineSandboxTask({ run: async () => undefined })\n")
+      await writeFile(join(viteRoot, "src/preview.sandbox-task.ts"), "export default defineSandboxTask({ run: async () => undefined })\n")
+      await writeFile(join(projectRoot, "server/schedules/adhoc.ts"), "export default defineSchedule({ cron: \"0 9 * * *\", run() {} })\n")
       const plugin = consoleVitePlugin({
         console: productionConsole,
         resolveKV: () => false,
@@ -952,7 +953,7 @@ describe("Agent invocation console", () => {
     try {
       await mkdir(join(root, "src"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
-      await writeFile(join(root, "src/preview.sandbox-task.ts"), `export default defineSandboxTask({ handler: async () => { throw new Error("must not run") } })\n`)
+      await writeFile(join(root, "src/preview.sandbox-task.ts"), `export default defineSandboxTask({ run: async () => { throw new Error("must not run") } })\n`)
       const plugin = consoleVitePlugin({
         console: productionConsole,
         resolveKV: () => false,

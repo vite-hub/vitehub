@@ -28,13 +28,13 @@ import type { DeploymentEnvContribution } from '@vite-hub/internal/build/deploym
 import type { ViteHubInspectionPluginMetadata } from '@vite-hub/internal/inspect'
 import type { Alias, ConfigEnv, DevEnvironment, Plugin, ResolvedConfig } from 'vite'
 import type { DiscoveredSandboxTaskDefinition } from './discovery'
-import type { AgentSandboxTaskConfig } from './module-types'
+import type { SandboxTaskConfig } from './module-types'
 
 export { discoverSandboxTaskDefinitions } from './discovery'
 export type { DiscoveredSandboxTaskDefinition } from './discovery'
 export { inspectSandboxTaskDefinitions, type SandboxTaskInspectionOptions, sandboxTaskConsoleSection } from './inspect'
 
-export type SandboxTaskOptions = AgentSandboxTaskConfig | false
+export type SandboxTaskOptions = SandboxTaskConfig | false
 type SandboxTaskNitroHost = {
   hooks: {
     hook(name: 'build:before', callback: () => void): void
@@ -120,8 +120,8 @@ const sandboxTaskRuntimePackageAliases: AliasMap = {
   [sandboxTaskRuntimeProviderSpecifiers.container]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './runtime/providers/container', 'runtime/providers/container.js'),
   [sandboxTaskRuntimeProviderSpecifiers.vercel]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './runtime/providers/vercel', 'runtime/providers/vercel.js'),
   [sandboxTaskRuntimeLocalProviderSpecifier]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './runtime/providers/local', 'runtime/providers/local.js'),
-  [sandboxTaskRuntimeSpecifier]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './index', 'index.js'),
   [sandboxTaskRuntimeStateSpecifier]: sandboxTaskRuntimeStateModule,
+  [sandboxTaskRuntimeSpecifier]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './index', 'index.js'),
 }
 
 function toSandboxTaskAliasEntries(aliases: AliasMap): SandboxTaskAlias[] {
@@ -235,7 +235,7 @@ async function resolveGeneratedSandboxTaskModuleIds(files: string[]) {
   return Promise.all(files.map(async file => normalize(await realpath(file).catch(() => file))))
 }
 
-function publicSandboxTaskOptions(options: AgentSandboxTaskConfig & SandboxTaskViteInternalOptions): SandboxTaskOptions {
+function publicSandboxTaskOptions(options: SandboxTaskConfig & SandboxTaskViteInternalOptions): SandboxTaskOptions {
   // SAFETY: Removing the two package-private integration fields leaves the declared public Sandbox options.
   return Object.fromEntries(Object.entries(options).filter(([key]) => key !== 'providerImportAliases' && key !== 'providerImportSpecifier')) as SandboxTaskOptions
 }
@@ -422,7 +422,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       rawConfig = config as Record<string, unknown>
       rawEnv = env
       const prepared = await prepareCurrentSandboxTaskRuntime(false)
-      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandboxTask') !== false && integrationOptions !== false
+      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandbox') !== false && integrationOptions !== false
       generatedAliases = prepared.aliases
       generatedEntryFile = prepared.entryFile
       generatedFiles = prepared.files
@@ -470,7 +470,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       resolvedConfig = config
       startViteHubHints(config)
       const prepared = await refreshSandboxTaskRuntime()
-      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandboxTask') !== false && integrationOptions !== false
+      sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandbox') !== false && integrationOptions !== false
       selectedProvider = prepared.provider
       await reportVercelCredentialsHint(config, prepared)
       const composed = await composeCloudflareSandbox(config, prepared, true)

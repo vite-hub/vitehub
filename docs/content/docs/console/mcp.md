@@ -152,15 +152,17 @@ With the account address, the agent works on the apps of one team, with your rol
 | Tool | Does |
 | --- | --- |
 | `list_teams` | Lists the teams that you are a member of, each with its id, name, slug, logo, and your roles. `default` is `true` for the team that you opened last. |
-| `whoami` | Shows who the agent acts as, and the team and roles that it acts on. |
-| `list_apps` | Lists the apps that your team linked. |
+| `whoami` | Shows who the agent acts as, the team and roles that it acts on, and in `projectIds` the apps that it reaches, or `null` for every app. |
+| `list_apps` | Lists the apps that your team linked and that you may reach. |
 | `link_app` | Links an app by its URL, and returns the `VITEHUB_CONSOLE_KEY_<NAME>` line to set on it. With `kind: "site"`, it registers a site for [Hosted Comments](/docs/comments/configure#add-hosted-comments) and returns the script tag to add to its pages. Only owners and admins of the team can link. |
 | `check_app` | Answers `linked: true` when the app takes its link's signed calls. |
 | `unlink_app` | Unlinks an app and permanently deletes its hosted comment threads and replies. Pass `deleteHostedComments: true` after the user confirms. Remove the link's variable from the app as well. |
 | `list_operations` | Lists the [operations](/docs/console/operations) of an app that you may call, each with its kind, description, and input JSON Schema. |
 | `read_operation` | Runs a read or dry run, such as `kv.list` or `content.publish` with `dryRun: true`. The app refuses a call that changes data. |
-| `run_operation` | Runs `comments.reply`, `comments.resolve`, or `content.save` without confirmation. Older apps may still require confirmation for `content.save`. |
+| `run_operation` | Runs `comments.reply`, `comments.resolve`, or `content.save` without confirmation. |
 | `run_destructive_operation` | Runs changes that require confirmation, including operations of kind `write` such as `kv.set`, `blob.put` and `media.upload`. `media.upload` stores up to 20 files in one call, so one confirmation covers a batch; see [Upload media from an agent](/docs/content/console#upload-media-from-an-agent). Requires `confirm: true`. |
+
+To check a Content draft without a browser, call `read_operation` with `content.render` and `{ "path": "/blog/hello" }`. It returns the HTML of that page rendered from the draft, and `{ "path": "/blog/hello", "ref": "published" }` returns the live page. `content.share` gives a link for a person, and only a signed-in browser can open it. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page).
 
 To link an app, have the agent call `link_app` with its URL, set the returned line in the app's environment with `console: true`, and deploy. `check_app` then answers `linked: true`. A [supported production deploy with `vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) can link the app and set the key for you. Before skipping manual setup, check that `console: true` is set, `--no-console` is not set, and `vitehub whoami` shows an owner or admin login for the same Console and team as MCP `whoami`. Check that deploy reports the expected app link and `linked: true`.
 
@@ -174,6 +176,9 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
 | `unlink_app` | `vitehub apps unlink <id> --delete-hosted-comments` |
+| `list_api_keys`, `create_api_key`, `revoke_api_key` | [`vitehub keys`](/docs/console/account/keys) |
+| `list_mcp_connections`, `revoke_mcp_connection` | [`vitehub mcp-connections`](/docs/console/account/keys) |
+| `update_account` | [`vitehub account update <name>`](/docs/console/account/account) |
 | `list_operations` | `vitehub project get --url <app>` reports the operation names allowed for the CLI caller, not the MCP caller's list or schemas. Namespace `--help` shows commands from local config, not remote operations. |
 | `read_operation`, `run_operation`, `run_destructive_operation` | `vitehub <namespace> <operation> --url <app>` runs an operation that has a CLI command. For a destructive change, the CLI prompts interactively or accepts `--yes` for non-interactive use. |
 
@@ -214,20 +219,20 @@ The CLI builds the command from the entry. `packages/cli/test/console-mcp-parity
 
 ### Console actions and operations without a tool or command
 
-Each Console action in the parity test's lists maps to an account operation or has a UI-only reason. An account operation has both an MCP tool and a CLI command unless it has an exception. `packages/cli/test/console-mcp-parity.test.ts` checks the lists against the table below. It does not discover actions from Console components. The first rows are UI-only actions. The last row is an operation without an MCP tool.
+Each Console action in the parity test's lists maps to an account operation or has a UI-only reason. An account operation has both an MCP tool and a CLI command unless it has an exception. `packages/cli/test/console-mcp-parity.test.ts` checks the lists against the table below. It does not discover actions from Console components. The first rows are UI-only actions. The last rows are operations without an MCP tool.
 
 | Console action or operation | Why |
 | --- | --- |
 | `account-page-open` | It runs in the browser only and changes no Console data. |
 | `github-link` | It needs the OAuth redirect of GitHub in the browser. |
-| `passkey-add` | It needs a passkey ceremony of the browser (WebAuthn), and removing a sign-in method needs the signed-in browser session, so a key cannot lock the person out. |
-| `passkey-remove` | It needs a passkey ceremony of the browser (WebAuthn), and removing a sign-in method needs the signed-in browser session, so a key cannot lock the person out. |
+| `passkey-add` | It needs a WebAuthn ceremony in the browser to register a passkey. |
+| `passkey-remove` | Removing a sign-in method needs the signed-in browser session, so an API key cannot lock the person out. |
 | `app-copy-link` | It runs in the browser only and changes no Console data. |
 | `app-favorite` | The favorite is kept in the browser. |
 | `app-open` | It runs in the browser only and changes no Console data. |
 | `app-switch` | It runs in the browser only and changes no Console data. |
 | `app-visit` | It runs in the browser only and changes no Console data. |
-| `team-switch` | Every tool takes team, and the default team is the one that you opened last in the Console, so a CLI call or an MCP call needs no switch. |
+| `team-switch` | Each MCP tool accepts a team argument and defaults to the team last opened in the Console; each CLI command accepts `--team` and defaults to the key's team, so neither surface needs a switch. |
 | `invitation-copy-link` | It runs in the browser only and changes no Console data. |
 | `env-value-copy` | It runs in the browser only and changes no Console data. |
 | `comments-open-page` | It runs in the browser only and changes no Console data. |
@@ -235,13 +240,13 @@ Each Console action in the parity test's lists maps to an account operation or h
 | `site-open` | It runs in the browser only and changes no Console data. |
 | `site-open-as-app` | It runs in the browser only and changes no Console data. |
 | `site-token-visit` | It runs in the browser only and changes no Console data. |
-| `mcp-client-call` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
-| `mcp-client-connect` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
-| `mcp-client-disconnect` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
-| `mcp-client-items` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
-| `mcp-client-prompt` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
-| `mcp-client-read` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
-| `mcp-client-reconnect` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `mcp-client-call` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
+| `mcp-client-connect` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
+| `mcp-client-disconnect` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
+| `mcp-client-items` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
+| `mcp-client-prompt` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
+| `mcp-client-read` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
+| `mcp-client-reconnect` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
 | `sign-in-not-now` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
 | `sign-out` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
 | `signin-github` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
@@ -249,6 +254,7 @@ Each Console action in the parity test's lists maps to an account operation or h
 | `signup-passkey` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
 | `theme-select` | It runs in the browser only and changes no Console data. |
 | `app-env.reveal` | MCP: A secret value that an MCP tool returns stays in the model's context and its logs. Reveal values in the Console, or with `vitehub app-env reveal` in a terminal. |
+| `access.site-phone-link` | MCP: The link signs in as you. Keep it out of the model's context and logs. Create it in the Console or with `vitehub access site-phone-link`. |
 
 ### Where the MCP and the CLI differ
 
@@ -266,17 +272,11 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 
 **Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
 
-Saving a draft without confirmation requires an updated app. If a linked app supports signed MCP calls but still requires confirmation for `content.save`, ask the user to approve the save. Only then retry with `run_destructive_operation` and `confirm: true`.
-
 The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `mcp: false` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments, and save Content drafts, through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
 
 ### Comments that an agent handles
 
 `comments.threads` lists the open comment threads of an app. After the agent makes the change that a thread asks for, it resolves the thread with `comments.resolve` and a reply that says what changed, such as the commit or a link. Resolved threads leave the page, and open ones stay on it. The agent resolves all the threads that it handled in one `run_operation` call, with `{ threads: [{ threadId, reply }] }`. See [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
-
-::note
-Earlier releases served a Console MCP in each app at `/_vitehub/mcp`. See [Move from earlier releases](/docs/console/migrate#move-from-the-mcp-of-the-app).
-::
 
 ### Scopes of the account MCP
 
@@ -284,11 +284,13 @@ The account address asks for OAuth scopes only for tools that change teams or ke
 
 | Scope | Tools that need it |
 | --- | --- |
-| `teams:write` | Teams, members, invitations, and moving an app to another team |
+| `teams:write` | Creating, updating, or leaving a team, managing members and invitations, and moving an app to another team |
 | `teams:delete` | Permanently deleting a team you own |
 | `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
 
 The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.
+
+The MCP client hides a tool when the grant lacks its scope, so an agent with an old grant does not see these tools. The server instructions name the scopes. The `whoami` tool answers `scopes.granted` and `scopes.missing`: each missing scope comes with the tools that it unlocks. To get a missing scope, connect the client again and approve the scopes.
 
 ### A Console older than the CLI
 

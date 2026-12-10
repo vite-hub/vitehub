@@ -43,42 +43,43 @@ Use each primitive alone, or use them together in one app.
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/schedule"><img src=".github/assets/primitives/schedule.svg" alt="" height="24"><br><b>Schedule</b></a><br>Recurring work</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/daemon"><img src=".github/assets/primitives/daemon.svg" alt="" height="24"><br><b>Daemon</b></a><br>Long-running work</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/workspace"><img src=".github/assets/primitives/workspace.svg" alt="" height="24"><br><b>Workspace</b></a><br>Persistent file trees</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/sandbox"><img src=".github/assets/primitives/sandbox.svg" alt="" height="24"><br><b>Sandbox</b></a><br>Isolated execution</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/env"><img src=".github/assets/primitives/env.svg" alt="" height="24"><br><b>Env</b></a><br>Typed configuration</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/logs"><img src=".github/assets/primitives/logs.svg" alt="" height="24"><br><b>Logs</b></a><br>Structured logs</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/logs"><img src=".github/assets/primitives/logs.svg" alt="" height="24"><br><b>Logs</b></a><br>Structured logs</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/content"><img src=".github/assets/primitives/content.svg" alt="" height="24"><br><b>Content</b></a><br>Parse and search</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/source"><img src=".github/assets/primitives/source.svg" alt="" height="24"><br><b>Source</b></a><br>Read-only content</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/connections"><img src=".github/assets/primitives/connections.svg" alt="" height="24"><br><b>Connections</b></a><br>Connected accounts</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/gateways"><img src=".github/assets/primitives/gateways.svg" alt="" height="24"><br><b>AI Gateways</b></a><br>Model request routing</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/gateways"><img src=".github/assets/primitives/gateways.svg" alt="" height="24"><br><b>AI Gateways</b></a><br>Model request routing</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/choices"><img src=".github/assets/primitives/choices.svg" alt="" height="24"><br><b>Choices</b></a><br>Text to choices</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/realtime"><img src=".github/assets/primitives/realtime.svg" alt="" height="24"><br><b>Realtime</b></a><br>Live collaboration</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/browser"><img src=".github/assets/primitives/browser.svg" alt="" height="24"><br><b>Browser</b></a><br>Browser operations</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/shell"><img src=".github/assets/primitives/shell.svg" alt="" height="24"><br><b>Shell</b></a><br>Command execution</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/shell"><img src=".github/assets/primitives/shell.svg" alt="" height="24"><br><b>Shell</b></a><br>Command execution</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/channels"><img src=".github/assets/primitives/channels.svg" alt="" height="24"><br><b>Channels</b></a><br>Message delivery</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/email"><img src=".github/assets/primitives/email.svg" alt="" height="24"><br><b>Email</b></a><br>Transactional email</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/forms"><img src=".github/assets/primitives/forms.svg" alt="" height="24"><br><b>Forms</b></a><br>Visitor messages</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/rate-limit"><img src=".github/assets/primitives/rate-limit.svg" alt="" height="24"><br><b>Rate Limit</b></a><br>Request budgets</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/rate-limit"><img src=".github/assets/primitives/rate-limit.svg" alt="" height="24"><br><b>Rate Limit</b></a><br>Request budgets</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/cms"><img src=".github/assets/primitives/cms.svg" alt="" height="24"><br><b>CMS</b></a><br>Editable documents</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/i18n"><img src=".github/assets/primitives/i18n.svg" alt="" height="24"><br><b>i18n</b></a><br>App translation</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/comments"><img src=".github/assets/primitives/comments.svg" alt="" height="24"><br><b>Comments</b></a><br>Live page feedback</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/ui"><img src=".github/assets/primitives/ui.svg" alt="" height="24"><br><b>UI</b></a><br>Agent interfaces</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/ui"><img src=".github/assets/primitives/ui.svg" alt="" height="24"><br><b>UI</b></a><br>Agent interfaces</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/sync"><img src=".github/assets/primitives/sync.svg" alt="" height="24"><br><b>Sync</b></a><br>Local table sync</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/device"><img src=".github/assets/primitives/device.svg" alt="" height="24"><br><b>Device</b></a><br>Stored browser reads</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/forge"><img src=".github/assets/primitives/forge.svg" alt="" height="24"><br><b>Forge</b></a><br>Git forge identity</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/webhooks"><img src=".github/assets/primitives/webhooks.svg" alt="" height="24"><br><b>Webhooks</b></a><br>Signed event delivery</td>
   </tr>
   <tr>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/webhooks"><img src=".github/assets/primitives/webhooks.svg" alt="" height="24"><br><b>Webhooks</b></a><br>Signed event delivery</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/mcp"><img src=".github/assets/primitives/mcp.svg" alt="" height="24"><br><b>MCP server</b></a><br>App MCP server</td>
   </tr>
 </table>
@@ -88,7 +89,7 @@ Use each primitive alone, or use them together in one app.
 
 ```ts
 // server/api/settings.get.ts
-import { defineEventHandler } from "h3";
+import { defineEventHandler } from "nitro/h3";
 import { kv } from "vite-hub/kv";
 
 export default defineEventHandler(async () => {
@@ -113,7 +114,7 @@ Support is different for each primitive. Read the [support matrix](https://viteh
 ## Get started
 
 ```bash
-pnpm add vite-hub @vite-hub/kv nitro h3
+pnpm add vite-hub @vite-hub/kv nitro
 pnpm add -D vite
 ```
 

@@ -98,7 +98,7 @@ export function registerContentPageCatalog(content: ContentMcpRuntime, catalog: 
 }
 
 function json(value: unknown): McpToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], isError: false }
+  return { content: [{ type: "text", text: JSON.stringify(value) }], isError: false }
 }
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }

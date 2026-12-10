@@ -9,7 +9,9 @@ import { organizationClient } from "better-auth/client/plugins"
 
 import { consoleDiagnostic, consoleStatusDiagnosticCode } from "../diagnostics.ts"
 import { consoleProjectBuildOf, consoleProjectCommentsOf, consoleProjectFailure, consoleProjectNeedsKey } from "./project-link.ts"
-import { consoleErrorFields } from "./request.ts"
+import { consoleOperation } from "./operations.ts"
+import { useConsoleProjects } from "./project-session.ts"
+import { ConsoleRequestError, consoleErrorFields } from "./request.ts"
 
 import type { ConsoleProjectBuild, ConsoleProjectProbe } from "./project-link.ts"
 
@@ -28,6 +30,8 @@ export interface ConsoleAccountTeam {
   id: string
   name: string
   slug: string
+  /** The https address of the team logo, when the team has one. */
+  logo?: string
   /** The name of the person whose personal team this is, for a personal team of another person. */
   owner?: string
 }
@@ -84,6 +88,14 @@ async function json<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
+function shownTeam(): string | undefined {
+  return useConsoleProjects().account.value?.teamId
+}
+
+function ignoreMissing(error: unknown): void {
+  if (!(error instanceof ConsoleRequestError && error.status === 404)) throw error
+}
+
 let signInMethods: Promise<ConsoleSignInMethods> | undefined
 
 /** The sign-in methods of this Console. They do not change while the page is open, so the page asks once. */
@@ -136,23 +148,19 @@ export async function switchConsoleTeam(teamId: string): Promise<void> {
 export async function createConsoleTeam(name: string): Promise<void> {
   const trimmed = name.replace(/\s+/g, " ").trim()
   if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a team name.")
-  const slug = `${trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "team"}-${crypto.randomUUID().slice(0, 6)}`
-  const { data, error } = await auth().organization.create({ name: trimmed, slug })
-  if (error || !data) throw failure(error, "The team was not created.")
-  await switchConsoleTeam(data.id)
+  const { team } = await consoleOperation("teams.create", { name: trimmed })
+  await switchConsoleTeam(team.id)
 }
 
 /** Invite a person by the email address of their GitHub account. They accept on `/invite/<id>`. */
 export async function inviteConsoleMember(email: string, role: "admin" | "member"): Promise<string> {
-  const { data, error } = await auth().organization.inviteMember({ email: email.trim(), role })
-  if (error || !data) throw failure(error, "The invitation was not created.")
-  return invitationLink(data.id)
+  const { invitation } = await consoleOperation("invitations.create", { team: shownTeam(), email: email.trim(), role })
+  return invitation.link
 }
 
 export async function acceptConsoleInvitation(invitationId: string): Promise<void> {
-  const { data, error } = await auth().organization.acceptInvitation({ invitationId })
-  if (error || !data) throw failure(error, "The invitation was not accepted.")
-  await switchConsoleTeam(data.invitation.organizationId)
+  const { team } = await consoleOperation("invitations.accept", { id: invitationId })
+  await switchConsoleTeam(team.id)
 }
 
 /** A person in the active team. */
@@ -177,42 +185,77 @@ export interface ConsoleTeamDetails {
   invitations: ConsoleTeamInvitation[]
 }
 
-function invitationLink(id: string): string {
-  return `${pageOrigin()}/invite/${encodeURIComponent(id)}`
-}
-
 /** The members and the pending invitations of the active team. */
 export async function loadConsoleTeam(): Promise<ConsoleTeamDetails> {
-  const { data, error } = await auth().organization.getFullOrganization()
-  if (error || !data) throw failure(error, "The team did not load.")
+  const team = shownTeam()
+  const [{ members }, invitations] = await Promise.all([
+    consoleOperation("members.list", { team }),
+    consoleOperation("invitations.list", { team, includeExpired: true }).then(
+      ({ invitations }) => invitations,
+      (error: unknown) => {
+        if (error instanceof ConsoleRequestError && error.status === 403) return []
+        throw error
+      },
+    ),
+  ])
   return {
-    members: data.members.map(member => ({
+    members: members.map(member => ({
       id: member.id,
-      role: String(member.role),
-      createdAt: new Date(member.createdAt).toISOString(),
-      user: { id: member.user.id, name: member.user.name, email: member.user.email, image: member.user.image },
+      role: member.role,
+      createdAt: member.createdAt,
+      user: { id: member.userId, name: member.name, email: member.email ?? "", image: member.image },
     })),
-    invitations: data.invitations
-      .filter(invitation => invitation.status === "pending" && new Date(invitation.expiresAt).getTime() > Date.now())
-      .map(invitation => ({ id: invitation.id, email: invitation.email, role: String(invitation.role), expiresAt: new Date(invitation.expiresAt).toISOString(), link: invitationLink(invitation.id) })),
+    invitations: invitations
+      .filter(invitation => invitation.status === "pending")
+      .map(invitation => ({ id: invitation.id, email: invitation.invitee, role: invitation.role, expiresAt: invitation.expiresAt, link: invitation.link })),
   }
 }
 
 export async function removeConsoleMember(memberId: string): Promise<void> {
-  const { error } = await auth().organization.removeMember({ memberIdOrEmail: memberId })
-  if (error) throw failure(error, "The member was not removed.")
+  await consoleOperation("members.remove", { team: shownTeam(), id: memberId, confirm: true })
 }
 
 export async function cancelConsoleInvitation(invitationId: string): Promise<void> {
-  const { error } = await auth().organization.cancelInvitation({ invitationId })
-  if (error) throw failure(error, "The invitation was not canceled.")
+  await consoleOperation("invitations.cancel", { team: shownTeam(), id: invitationId, confirm: true })
 }
 
-export async function renameConsoleTeam(name: string): Promise<void> {
-  const trimmed = name.replace(/\s+/g, " ").trim()
-  if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a team name.")
-  const { error } = await auth().organization.update({ data: { name: trimmed } })
-  if (error) throw failure(error, "The team was not renamed.")
+/** Change the name and the logo of a team in one request. A `null` logo removes it. */
+export async function updateConsoleTeam(team: string, change: { name?: string, logoUrl?: string | null }): Promise<void> {
+  await consoleOperation("teams.update", { team, ...change })
+}
+
+/** A team of the person, with the logo and the roles that `teams.list` returns. */
+export interface ConsoleTeamEntry {
+  id: string
+  name: string
+  slug: string
+  logo: string | null
+  roles: string[]
+}
+
+export async function listConsoleTeams(): Promise<ConsoleTeamEntry[]> {
+  return (await consoleOperation("teams.list", {})).teams
+}
+
+/** Delete the active team. The Console refuses a team with apps and a personal team. The session then opens `next`. */
+export async function deleteConsoleTeam(teamId: string, next?: string): Promise<void> {
+  await consoleOperation("teams.delete", { team: teamId, confirm: true })
+  if (next) await switchConsoleTeam(next)
+}
+
+export async function updateConsoleMemberRole(memberId: string, role: "owner" | "admin" | "member"): Promise<void> {
+  await consoleOperation("members.update", { team: shownTeam(), id: memberId, role })
+}
+
+/** Give a pending invitation a new expiry. The answer has the link to send again. */
+export async function resendConsoleInvitation(invitationId: string): Promise<string> {
+  const { invitation } = await consoleOperation("invitations.resend", { team: shownTeam(), id: invitationId })
+  return invitation.link
+}
+
+/** Move an app of the active team to another team of the person. */
+export async function moveConsoleAccountProject(id: string, to: string): Promise<{ to: { id: string, name: string } }> {
+  return await consoleOperation("apps.move", { team: shownTeam(), id, to, confirm: true })
 }
 
 /**
@@ -220,8 +263,7 @@ export async function renameConsoleTeam(name: string): Promise<void> {
  * and the Console server refuses that.
  */
 export async function leaveConsoleTeam(teamId: string, next?: string): Promise<void> {
-  const { error } = await auth().organization.leave({ organizationId: teamId })
-  if (error) throw failure(error, "You did not leave the team.")
+  await consoleOperation("teams.leave", { team: teamId, confirm: true })
   if (next) await switchConsoleTeam(next)
 }
 
@@ -250,11 +292,12 @@ export async function listConsoleSignInProviders(): Promise<string[]> {
   return (data ?? []).map(account => account.providerId)
 }
 
-export async function renameConsoleAccount(name: string): Promise<void> {
+/** Rename the signed-in person. Returns the name the Console keeps: the answer with single spaces and no padding. */
+export async function renameConsoleAccount(name: string): Promise<string> {
   const trimmed = name.replace(/\s+/g, " ").trim()
   if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a name.")
-  const { error } = await auth().updateUser({ name: trimmed })
-  if (error) throw failure(error, "The name was not saved.")
+  await consoleOperation("account.update", { name: trimmed })
+  return trimmed
 }
 
 /** An API key of the signed-in person, as `GET /api/api-keys` lists it. It never holds the key. */
@@ -274,17 +317,16 @@ export interface ConsoleApiKey {
 }
 
 export async function listConsoleApiKeys(): Promise<ConsoleApiKey[]> {
-  return (await json<{ apiKeys: ConsoleApiKey[] }>("/api/api-keys")).apiKeys
+  return (await consoleOperation("keys.list", {})).apiKeys
 }
 
 /** Make an API key in the active team. The answer holds the key once: show it, then forget it. */
 export async function createConsoleApiKey(input: { name: string, projectIds?: string[], days: number }): Promise<{ apiKey: ConsoleApiKey, key: string }> {
-  return await json<{ apiKey: ConsoleApiKey, key: string }>("/api/api-keys", { body: JSON.stringify(input), method: "POST" })
+  return await consoleOperation("keys.create", { ...input, team: shownTeam(), confirm: true })
 }
 
 export async function revokeConsoleApiKey(id: string): Promise<void> {
-  const response = await fetch(`/api/api-keys/${encodeURIComponent(id)}`, { credentials: "same-origin", method: "DELETE" })
-  if (!response.ok && response.status !== 404) throw failure({ status: response.status }, `The Console answered ${response.status}.`)
+  await consoleOperation("keys.revoke", { id, confirm: true }).catch(ignoreMissing)
 }
 
 /** An MCP client, such as T3 Code, that the signed-in person connected to the ViteHub MCP, as `GET /api/mcp-connections` lists it. */
@@ -296,12 +338,11 @@ export interface ConsoleMcpConnection {
 }
 
 export async function listConsoleMcpConnections(): Promise<ConsoleMcpConnection[]> {
-  return (await json<{ connections: ConsoleMcpConnection[] }>("/api/mcp-connections")).connections
+  return (await consoleOperation("mcp-connections.list", {})).connections
 }
 
 export async function revokeConsoleMcpConnection(clientId: string): Promise<void> {
-  const response = await fetch(`/api/mcp-connections/${encodeURIComponent(clientId)}`, { credentials: "same-origin", method: "DELETE" })
-  if (!response.ok && response.status !== 404) throw failure({ status: response.status }, `The Console answered ${response.status}.`)
+  await consoleOperation("mcp-connections.revoke", { clientId, confirm: true }).catch(ignoreMissing)
 }
 
 /**
@@ -337,7 +378,7 @@ export interface ConsoleAccountCheck {
 
 /** Whether the app keeps the public key of the link: the Console server calls the app with a signed request. */
 export async function checkConsoleAccountProject(id: string): Promise<ConsoleAccountCheck> {
-  const result = await json<{ linked: boolean, status: number, answer?: unknown }>(`/api/projects/${encodeURIComponent(id)}/check`, { method: "POST" })
+  const result = await consoleOperation("apps.check", { team: shownTeam(), id })
   if (result.linked) {
     const answer = result.answer instanceof Object ? result.answer : {}
     const name: unknown = Reflect.get(answer, "name")
@@ -354,20 +395,19 @@ export async function checkConsoleAccountProject(id: string): Promise<ConsoleAcc
 
 /** Link an app to the active team. The answer names the variable and the public key to set on the app. */
 export async function linkConsoleAccountProject(url: string, label?: string, kind?: "site"): Promise<ConsoleAccountProject> {
-  const { project } = await json<{ project: ConsoleAccountProject }>("/api/projects", { body: JSON.stringify({ url, label, kind }), method: "POST" })
-  return project
+  const { app } = await consoleOperation("apps.link", { team: shownTeam(), url, ...(label === undefined ? {} : { label }), ...(kind === undefined ? {} : { kind }) })
+  return app
 }
 
 /** Rename an app of the active team. An empty name removes the label, so the Console shows the name that the app reports. */
 export async function renameConsoleAccountProject(id: string, label: string): Promise<ConsoleAccountProject> {
   const name = label.replace(/\s+/g, " ").trim()
-  const { project } = await json<{ project: ConsoleAccountProject }>(`/api/projects/${encodeURIComponent(id)}`, { body: JSON.stringify({ label: name || null }), method: "PATCH" })
-  return project
+  const { app } = await consoleOperation("apps.rename", { team: shownTeam(), id, label: name })
+  return app
 }
 
 export async function unlinkConsoleAccountProject(id: string): Promise<void> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(id)}?deleteHostedComments=true`, { credentials: "same-origin", method: "DELETE" })
-  if (!response.ok && response.status !== 404) throw failure({ status: response.status }, `The Console answered ${response.status}.`)
+  await consoleOperation("apps.unlink", { team: shownTeam(), id, deleteHostedComments: true }).catch(ignoreMissing)
 }
 
 /** The sign-in methods that Account settings lists: the passkeys, the linked providers, and what this Console offers. */
@@ -428,33 +468,27 @@ export type ConsoleEnvStage =
   | { off: true, message: string }
   | { off: false, stage: string, stages: string[], variables: ConsoleEnvVariable[], canReveal: boolean }
 
-function envPath(projectId: string, ...parts: string[]): string {
-  return [`/api/projects/${encodeURIComponent(projectId)}/env`, ...parts.map(encodeURIComponent)].join("/")
-}
-
 export async function loadConsoleEnvStage(projectId: string, stage: string): Promise<ConsoleEnvStage> {
-  const response = await fetch(envPath(projectId, stage), { credentials: "same-origin", headers: { accept: "application/json" } })
-  const body: unknown = await response.json().catch(() => undefined)
-  const field = (name: string): unknown => body instanceof Object ? Reflect.get(body, name) : undefined
-  const message = field("message")
-  if (field("code") === "CONSOLE_ENV_VALUES_OFF") return { message: String(message), off: true }
-  if (!response.ok) throw failure({ status: response.status }, typeof message === "string" && message ? message : `The Console answered ${response.status}.`)
-  // SAFETY: The Console server owns this route and its answer.
-  return { ...(body as Omit<ConsoleEnvStage & { off: false }, "off">), off: false }
+  try {
+    return { ...await consoleOperation("app-env.list", { team: shownTeam(), id: projectId, stage }), off: false }
+  }
+  catch (error) {
+    if (error instanceof ConsoleRequestError && error.code === "CONSOLE_ENV_VALUES_OFF") return { message: error.message, off: true }
+    throw error
+  }
 }
 
 /** Set or replace a value. Only owners and admins. The page never shows the value again. */
 export async function setConsoleEnvValue(projectId: string, stage: string, name: string, value: string): Promise<void> {
-  await json(envPath(projectId, stage, name), { body: JSON.stringify({ value }), method: "PUT" })
+  await consoleOperation("app-env.set", { team: shownTeam(), id: projectId, stage, name, value })
 }
 
 export async function deleteConsoleEnvValue(projectId: string, stage: string, name: string): Promise<void> {
-  const response = await fetch(envPath(projectId, stage, name), { credentials: "same-origin", method: "DELETE" })
-  if (!response.ok && response.status !== 404) throw failure({ status: response.status }, `The Console answered ${response.status}.`)
+  await consoleOperation("app-env.delete", { team: shownTeam(), id: projectId, stage, name, confirm: true }).catch(ignoreMissing)
 }
 
 /** Read one value. The Console writes who read it in the env activity first. */
 export async function revealConsoleEnvValue(projectId: string, stage: string, name: string): Promise<string | undefined> {
-  const { values } = await json<{ values: Record<string, string> }>(envPath(projectId, stage, "reveal"), { body: JSON.stringify({ names: [name] }), method: "POST" })
+  const { values } = await consoleOperation("app-env.reveal", { team: shownTeam(), id: projectId, stage, names: [name] })
   return values[name]
 }

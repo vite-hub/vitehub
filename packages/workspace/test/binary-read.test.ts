@@ -9,7 +9,7 @@ import { decodeFile } from "../src/core/path.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
-import { useWorkspace } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 
 const roots: string[] = []
@@ -45,10 +45,10 @@ describe("decodeFile", () => {
 
 describe("Workspace transfers", () => {
   it.each([
-    ["copyPath", false],
-    ["movePath", false],
-    ["copyPath", true],
-    ["movePath", true],
+    ["copyFile", false],
+    ["rename", false],
+    ["copyFile", true],
+    ["rename", true],
   ] as const)("%s preserves validated text and a rejected replacement (resolved: %s)", async (operation, resolved) => {
     const definition = registerWorkspace("binary-read", defineWorkspace({
       store: { driver: "memory" },
@@ -57,7 +57,7 @@ describe("Workspace transfers", () => {
         return typeof input.content === "string" && (input.content !== "reject" || input.path.startsWith("rejected-source"))
       } } },
     }))
-    const workspace = useWorkspace("binary-read", { mode: "write" })
+    const workspace = useWorkspaceFacade("binary-read", { mode: "write" })
     const { fs } = resolved
       ? (await createWorkspaceSourceResolutionFacade(workspace, definition, {
           invocation: { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false, toJSON: () => ({}) } },
@@ -90,7 +90,7 @@ describe("Workspace transfers", () => {
       store: { driver: "memory" },
       rules: { "**/*.txt": { validate: input => input.operation !== "writeFile" || typeof input.content === "string" } },
     }))
-    const workspace = useWorkspace("binary-read", { mode: "write" })
+    const workspace = useWorkspaceFacade("binary-read", { mode: "write" })
     const text = "\uFEFFhéllo"
     const bytes = new Uint8Array([0xff, 0x80, 0])
     await workspace.fs.writeFile("src/text.txt", text)

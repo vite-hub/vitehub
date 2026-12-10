@@ -5,7 +5,7 @@ import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
 import { normalizeHistoryPath } from "../core/history.ts"
 import { contentToBytes } from "../core/path.ts"
-import { useWorkspaceFiles } from "../core/use.ts"
+import { openWorkspaceFiles } from "../core/use.ts"
 import { readDerivedFrom, staleDerivedFiles } from "../lineage.ts"
 import { workspaceHistoryDefaultLimit } from "../results.ts"
 
@@ -49,11 +49,6 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined
 }
 
-function isoTime(value: string): string {
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? value : new Date(time).toISOString()
-}
-
 function authorName(author: unknown): string | undefined {
   if (typeof author === "string") return author || undefined
   if (Object(author) !== author) return undefined
@@ -65,10 +60,7 @@ function authorName(author: unknown): string | undefined {
 
 function describeRevision(revision: WorkspaceRevision): WorkspaceHistoryRevision {
   const author = authorName(revision.metadata?.author)
-  const result: WorkspaceHistoryRevision = {
-    ...revision,
-    createdAt: isoTime(revision.createdAt),
-  }
+  const result: WorkspaceHistoryRevision = { ...revision }
   if (author) result.author = author
   return result
 }
@@ -108,7 +100,7 @@ async function listHistory(workspace: string, history: WorkspaceHistoryReader, r
   }
   const pages = await Promise.all((await history.refs()).map(async ref => await history.list({ limit, ref: ref.name })))
   const revisions = pages.flatMap(page => page.revisions).map(describeRevision)
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
   return { workspace, revisions: revisions.slice(0, limit), more: revisions.length > limit || pages.some(page => page.cursor) }
 }
 
@@ -267,7 +259,7 @@ async function commitChanges(workspace: string, request: WorkspaceCommitInput, c
   if (request.lease === "override" && modelSurface(context) && !context.overrideLeases) {
     throw workspaceErrorDiagnostics.WORKSPACE_FORBIDDEN()
   }
-  const { history } = useWorkspaceFiles(workspace, { mode: "write" })
+  const { history } = openWorkspaceFiles(workspace, { mode: "write" })
   const ref = request.ref ?? "main"
   const forkRef = request.ifHead === null ? await history.forksFrom?.(ref) : undefined
   const startFrom = forkRef ? (await history.head({ ref: forkRef }))?.id : undefined
@@ -318,7 +310,7 @@ async function listStale(workspace: string, history: WorkspaceHistoryReader, ref
 /** The derived files on a ref whose source changed or is gone since they were made. */
 export async function runWorkspaceStale(input: { ref?: string, workspace: string }): Promise<WorkspaceStaleList> {
   try {
-    return await listStale(input.workspace, useWorkspaceFiles(input.workspace).history, input.ref ?? "main")
+    return await listStale(input.workspace, openWorkspaceFiles(input.workspace).history, input.ref ?? "main")
   }
   catch (error) {
     throw describeFailure(input.workspace, error)
@@ -328,7 +320,7 @@ export async function runWorkspaceStale(input: { ref?: string, workspace: string
 /** Lists the files that changed on a ref since a revision, with their content, for `vitehub pull`. */
 export async function runWorkspaceChanges(input: WorkspaceChangesInput): Promise<WorkspaceChanges> {
   try {
-    return await listChanges(input.workspace, useWorkspaceFiles(input.workspace).history, input)
+    return await listChanges(input.workspace, openWorkspaceFiles(input.workspace).history, input)
   }
   catch (error) {
     throw describeFailure(input.workspace, error)
@@ -354,7 +346,7 @@ export async function runWorkspaceOperation(operation: "history" | "refs" | "sho
     if (operation === "history" && "cursor" in input && input.cursor !== undefined && input.ref === undefined) {
       throw workspaceErrorDiagnostics.WORKSPACE_HISTORY_INVALID({ problem: "cursor-ref" })
     }
-    const { history } = useWorkspaceFiles(input.workspace)
+    const { history } = openWorkspaceFiles(input.workspace)
     if (operation === "refs") {
       const refs = await history.refs()
       return { workspace: input.workspace, refs: refs.map(ref => ({ name: ref.name, head: describeRevision(ref.head) })) }
@@ -370,7 +362,7 @@ export async function runWorkspaceOperation(operation: "history" | "refs" | "sho
 function describeFailure(workspace: string, error: unknown): Error {
   const code = errorCode(error)
   if (!(error instanceof Error) || !code) return withStatus(workspaceErrorDiagnostics.WORKSPACE_HISTORY_FAILED({ workspace, cause: error }), 500, error instanceof Error ? error.message : String(error))
-  if (code === "WORKSPACE_R0069") {
+  if (code === "WORKSPACE_OPERATION_UNSUPPORTED") {
     return withStatus(error, 409, `Workspace "${workspace}" has no retained history because its Store does not keep revisions. Use the Blob + Database Store, createBlobDatabaseWorkspaceStore() from @vite-hub/workspace/blob-database, to keep refs and revisions.`)
   }
   if (code === "WORKSPACE_NOT_FOUND" && error.message.includes(`Workspace "${workspace}" is not registered.`)) {

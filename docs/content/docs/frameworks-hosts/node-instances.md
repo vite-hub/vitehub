@@ -12,7 +12,7 @@ builds the app once, runs three instances with Docker Compose, and puts Caddy in
 front of them.
 
 Start with a ViteHub app from [Installation](/docs/getting-started/installation).
-Follow [Add feature packages](/docs/getting-started/installation#add-feature-packages)
+Follow [Add feature packages](/docs/reference/packages#add-feature-packages)
 for KV, Queue, Rate Limit, Realtime, Schedule, and Workflow before
 you turn them on. Use package versions that match your `vite-hub` release.
 
@@ -25,8 +25,8 @@ Kit for generating migrations. Use a matching pair of Drizzle versions supported
 by your ViteHub release; for example:
 
 ```bash [Terminal]
-pnpm add @vite-hub/database postgres drizzle-orm@1.0.0-rc.5
-pnpm add -D drizzle-kit@1.0.0-rc.5
+pnpm add @vite-hub/database postgres drizzle-orm@1.0.0-rc.6
+pnpm add -D drizzle-kit@1.0.0-rc.6
 ```
 
 ```ts [server/databases/default.ts]
@@ -133,7 +133,7 @@ The primitive pages have the details:
 [KV](/docs/kv/configure#node-picks-a-shared-store),
 [Rate Limit](/docs/rate-limit/hosts#share-counts-on-node),
 [Schedule](/docs/schedule/configure#run-on-more-than-one-server),
-[Workflow](/docs/workflows/hosts#run-workflows-on-node), and
+[Workflow](/docs/workflows/hosts#set-up-each-host), and
 [Realtime](/docs/realtime/configure#share-rooms-across-node-instances).
 
 ## Agents
@@ -150,7 +150,7 @@ does not store local Workspace files.
 | Process hosts | Shared. One server at a time [runs the host](/docs/agents/process-hosts#run-one-host-across-servers) of each Agent, under the Lease `agent-process-host:<agent>`. Another server takes over in about 30 seconds. | Nothing to set. The files that a host writes below `dataDir`, such as provider sessions, stay on the server that ran it. |
 | Resumable web chat streams | With `resumable.scope: 'process'`, streams stay in the memory of one process. | Set [`resumable.scope: 'shared'`](/docs/agents/web-chat#resume-a-web-chat) on the route and use a shared SQL journal. Streams use the database of the selected journal: Postgres with the Postgres default, or remote libSQL if the journal uses that override. |
 | Agent State | Shared in the `vitehub_agent_state_*` tables by default. An explicit State URL, a non-`auto` State driver, or `dataDir` can override the Postgres default. A `file:` URL keeps State on one host. | Keep the Postgres default, or set `VITEHUB_AGENT_STATE_URL` to the same remote libSQL server on every instance. If the server requires authentication, also set `VITEHUB_AGENT_STATE_AUTH_TOKEN`. See [History and sessions](/docs/agents/chat-history-sessions). |
-| Workspaces | Local is the fallback, with files under `.vitehub/workspaces/<name>` by default. A Workspace Definition without a `store` or `root` can infer Vercel Blob from credentials. | Use the [Blob + Database Store](/docs/workspace/configure#share-one-workspace-across-instances) with a shared Blob store such as S3 and the Postgres history schema. GitHub and Vercel Blob are also available as direct [Workspace Store drivers](/docs/workspace/configure#store-drivers). |
+| Workspaces | Local is the fallback, with files under `.vitehub/workspaces/<name>` by default. A Workspace Definition without a `store` or `root` can infer Vercel Blob from credentials. | Use the [Blob + Database Store](/docs/workspace/stores#share-one-workspace-across-instances) with a shared Blob store such as S3 and the Postgres history schema. GitHub and Vercel Blob are also available as direct [Workspace Store drivers](/docs/workspace/stores#store-drivers). |
 
 If your build selects the Postgres default journal, run `vitehub database generate`
 again after adding Agents. The Database migrations create the journal tables
@@ -211,7 +211,8 @@ before the failed one, and `error.why` lists them. See
 [Run a Postgres migration outside a transaction](/docs/database/migrations#run-a-postgres-migration-outside-a-transaction).
 A migration that loses data stops the server with
 `DATABASE_MIGRATION_DATA_LOSS`, until you set
-`database: { migrateOnStart: { allowDataLoss: true } }`. Set
+`database: { migrateOnStart: { allowDataLoss: ["<migration folder>"] } }`, which
+accepts only the migrations that it names, or `allowDataLoss: true`. Set
 `database: { migrateOnStart: false }` to migrate only from a deploy step. See
 [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts).
 
@@ -250,7 +251,7 @@ Each instance opens its own connections:
 | Client | Connections per instance | Used by |
 | --- | --- | --- |
 | The Database pool | Up to 10, the postgres.js default | Your queries, KV, leases, Queue claims and jobs, Realtime data, migrations on start |
-| One `LISTEN` connection on the Database client | 1 | Queue wake-ups and Realtime messages share it |
+| One `LISTEN` connection on the Database client | 1 | Queue wake-ups and Realtime messages share it. With `driver: 'node-postgres'`, Queue wake-ups use a connection of their own |
 | The Realtime room lock pool, when using Postgres | Up to 3 | Locks held while rooms open and save |
 | The OpenWorkflow pool | Up to 10 | Workflow runs |
 | At start | Up to 2 more, for a short time | The OpenWorkflow schema setup |

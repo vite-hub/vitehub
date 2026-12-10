@@ -10,12 +10,14 @@ import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 import { ViteHubError } from "@vite-hub/runtime"
 
-import { createRealtimeHandler, workspaceDocument } from "../src/server.ts"
+import { createRealtimeHandler } from "../src/internal/server.ts"
+import { workspaceDocument } from "../src/server.ts"
 import { applyRealtimeAwarenessUpdate, applyRealtimeSyncMessage, assertRealtimeRoomStateQuota, bindAwarenessIdentity, claimAwarenessClientIds, compactRealtimeAwareness, containsRealtimeState, createRealtimeYDoc, diffRealtimeYDoc, encodeAwarenessState, encodeSyncStep1, encodeSyncUpdate, readRealtimeRequestState, readRealtimeWorkspaceDocument, readRealtimeYDoc, realtimeRoomKey, restoreRealtimeDocument } from "../src/internal/server.ts"
 import { workspaceDocument as packagedWorkspaceDocument } from "../dist/server.js"
 import { realtimeMarkdownEditor } from "../src/editor.ts"
 import { resolveRealtimeApplicationPath } from "../src/application-path.ts"
-import { decodeWorkspaceChange, encodeWorkspaceChange, messageAwareness, readAwarenessClientIds } from "../src/protocol.ts"
+import { readAwarenessClientIds } from "../src/awareness.ts"
+import { decodeWorkspaceChange, encodeWorkspaceChange, messageAwareness } from "../src/protocol.ts"
 import type { RealtimeAuthorizeContext } from "../src/types.ts"
 import { createMemoryAdapter, createStubEditor, createTestServer, nativeSqlCarrier, settle } from "./harness.ts"
 
@@ -24,18 +26,18 @@ const serverMocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   invalidateWorkspaceStore: vi.fn(),
   resolveWorkspaceStoreTarget: vi.fn(),
-  useWorkspaceFiles: vi.fn(),
+  openWorkspaceFiles: vi.fn(),
 }))
 
 vi.mock("@vite-hub/auth/internal/server", () => ({
   assertAuthOrigin: serverMocks.assertAuthOrigin,
 }))
 
-vi.mock("@vite-hub/workspace/files", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@vite-hub/workspace/files")>(),
+vi.mock("@vite-hub/workspace/internal/files", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@vite-hub/workspace/internal/files")>(),
   invalidateWorkspaceStore: serverMocks.invalidateWorkspaceStore,
   resolveWorkspaceStoreTarget: serverMocks.resolveWorkspaceStoreTarget,
-  useWorkspaceFiles: serverMocks.useWorkspaceFiles,
+  openWorkspaceFiles: serverMocks.openWorkspaceFiles,
 }))
 
 afterEach(() => {
@@ -49,7 +51,7 @@ beforeEach(() => {
   serverMocks.getSession.mockReset()
   serverMocks.invalidateWorkspaceStore.mockReset().mockResolvedValue(undefined)
   serverMocks.resolveWorkspaceStoreTarget.mockReset().mockResolvedValue(undefined)
-  serverMocks.useWorkspaceFiles.mockReset()
+  serverMocks.openWorkspaceFiles.mockReset()
 })
 
 function realtimeRegistry(options: { authorize?: true | ((context: { user: unknown }) => boolean), checkpoint?: boolean, persistence?: false } = {}) {
@@ -80,8 +82,18 @@ function durableRealtimeRequest(exec: (query: string, ...bindings: unknown[]) =>
 }
 
 describe("realtime server handler", () => {
+  it("refuses notice subscriptions to document rooms before loading the document", async () => {
+    const handler = createRealtimeHandler(realtimeRegistry())
+    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?notices=1", {
+      headers: { upgrade: "websocket" },
+    }))
+
+    expect(response.status).toBe(400)
+    expect(serverMocks.openWorkspaceFiles).not.toHaveBeenCalled()
+  })
+
   it.each(["", "/portal", "/nested/portal"])("accepts document and event connections below app base %s", async (base) => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -129,7 +141,7 @@ describe("realtime server handler", () => {
   it("ignores inherited Cloudflare storage contexts", async () => {
     const exec = vi.fn(() => ({ toArray: () => [] }))
     const context = Object.create({ storage: { sql: { exec } } })
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -148,7 +160,7 @@ describe("realtime server handler", () => {
 
   it("rejects an inherited data SQL descriptor", async () => {
     const exec = vi.fn(() => ({ toArray: () => [] }))
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -173,7 +185,7 @@ describe("realtime server handler", () => {
     const getter = vi.fn(() => exec)
     const prototype = Object.defineProperty({}, "exec", kind === "getter" ? { get: getter } : { value: exec })
     const sql = Object.create(prototype)
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -196,7 +208,7 @@ describe("realtime server handler", () => {
     Object.defineProperty(storagePrototype, "exec", { value: exec })
     Object.defineProperty(storagePrototype, "sql", Object.getOwnPropertyDescriptor(Object.prototype, "__proto__")!)
     const storage = Object.create(storagePrototype)
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -221,7 +233,7 @@ describe("realtime server handler", () => {
       ...kind === "getter" ? { get: getter } : { value: exec },
     })
     try {
-      serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+      serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
         exists: vi.fn().mockResolvedValue(false),
         readFile: vi.fn(),
         stat: vi.fn().mockResolvedValue(undefined),
@@ -247,7 +259,7 @@ describe("realtime server handler", () => {
     const exec = vi.fn(() => ({ toArray: () => [] }))
     const sql = {}
     Object.defineProperty(Object.prototype, "exec", { configurable: true, value: exec })
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -277,11 +289,11 @@ describe("realtime server handler", () => {
     }))
 
     expect(response.status).toBe(401)
-    expect(serverMocks.useWorkspaceFiles).not.toHaveBeenCalled()
+    expect(serverMocks.openWorkspaceFiles).not.toHaveBeenCalled()
   })
 
   it("gives an authorize() callback the Auth session user of a same-origin request, and answers 401 when it denies a signed-out caller", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -357,7 +369,7 @@ describe("realtime server handler", () => {
 
   it("uses the Auth Definition trusted-origin policy", async () => {
     serverMocks.getSession.mockResolvedValue({ user: { id: "user" } })
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -373,7 +385,7 @@ describe("realtime server handler", () => {
 
   it("uses Auth trusted origins for authorize() when there is no custom origin or identity rule", async () => {
     serverMocks.getSession.mockResolvedValue({ user: { id: "ana" } })
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -397,7 +409,7 @@ describe("realtime server handler", () => {
   })
 
   it("compares the identify() origin with the origin behind a TLS-terminating proxy", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -419,7 +431,7 @@ describe("realtime server handler", () => {
   })
 
   it("lets in the other origins a definition's origins() accepts", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -444,7 +456,7 @@ describe("realtime server handler", () => {
 
   it("refuses every request to a definition without an access rule", async () => {
     const save = vi.fn()
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(true),
       readFile: vi.fn().mockResolvedValue("Private"),
       stat: vi.fn().mockResolvedValue({ digest: "v1" }),
@@ -465,12 +477,12 @@ describe("realtime server handler", () => {
     expect(socket.status).toBe(500)
     expect(socket.crossws?.upgrade?.().status).toBe(500)
     expect(post.status).toBe(500)
-    expect(serverMocks.useWorkspaceFiles).not.toHaveBeenCalled()
+    expect(serverMocks.openWorkspaceFiles).not.toHaveBeenCalled()
     expect(save).not.toHaveBeenCalled()
   })
 
   it("rejects origins not accepted by origins() or the Auth policy", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -497,7 +509,7 @@ describe("realtime server handler", () => {
   })
 
   it("rejects saves when the Workspace Store cannot write conditionally", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -518,7 +530,7 @@ describe("realtime server handler", () => {
   it("rejects durable saves backed by an ephemeral memory Workspace Store", async () => {
     serverMocks.resolveWorkspaceStoreTarget.mockResolvedValue({ provider: "memory" })
     const writeFile = vi.fn()
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -542,7 +554,7 @@ describe("realtime server handler", () => {
 
   it("rejects an unsynchronized checkpoint before writing to Workspace", async () => {
     const writeFile = vi.fn()
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(true),
       readFile: vi.fn().mockResolvedValue("# Workspace version"),
       stat: vi.fn().mockResolvedValue({ digest: "baseline" }),
@@ -573,7 +585,7 @@ describe("realtime server handler", () => {
     const checkpoint = vi.fn(async () => ({ entries: { "page.md": { digest: "saved" } }, id: "snapshot-1" }))
     let markdown: string | undefined
     const writeFile = vi.fn(async (_path: string, body: string) => { markdown = body })
-    serverMocks.useWorkspaceFiles.mockReturnValue({
+    serverMocks.openWorkspaceFiles.mockReturnValue({
       ...workspaceFacade({
         exists: async () => markdown !== undefined,
         readFile: async () => markdown,
@@ -626,7 +638,7 @@ describe("realtime server handler", () => {
   })
 
   it("accepts workspace changes only on the workspace room", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(true),
       readFile: vi.fn().mockResolvedValue(""),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -651,7 +663,7 @@ describe("realtime server handler", () => {
   })
 
   it("does not publish through an unregistered inherited peer marker", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn(),
@@ -678,7 +690,7 @@ describe("realtime server handler", () => {
   })
 
   it("publishes through an inherited publisher for a registered peer", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn(),
@@ -706,7 +718,7 @@ describe("realtime server handler", () => {
 
   it("rate-limits workspace changes from each peer", async () => {
     vi.spyOn(Date, "now").mockReturnValue(100)
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -729,7 +741,7 @@ describe("realtime server handler", () => {
   })
 
   it("rejects document updates in workspace event rooms", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -755,7 +767,7 @@ describe("realtime server handler", () => {
   })
 
   it("answers a keepalive ping with a pong", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -776,7 +788,7 @@ describe("realtime server handler", () => {
   })
 
   it("closes peers that send truncated realtime frames", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -798,7 +810,7 @@ describe("realtime server handler", () => {
   })
 
   it("holds sync updates past the burst and applies them, merged, when the budget refills", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -837,7 +849,7 @@ describe("realtime server handler", () => {
   })
 
   it("closes a peer that holds back more than one message of updates", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -868,7 +880,7 @@ describe("realtime server handler", () => {
   })
 
   it("accepts only the initial sync response outside the update throttle", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -896,7 +908,7 @@ describe("realtime server handler", () => {
 
   it("treats an @workspace path as a document without the events selector", async () => {
     const readFile = vi.fn().mockResolvedValue("# Workspace document")
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(true),
       readFile,
       stat: vi.fn().mockResolvedValue({ digest: "baseline" }),
@@ -916,7 +928,7 @@ describe("realtime server handler", () => {
   })
 
   it("reclaims inactive memory rooms when the retained-room limit is reached", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue({
+    serverMocks.openWorkspaceFiles.mockReturnValue({
       fs: {
         exists: vi.fn().mockResolvedValue(true),
         readFile: vi.fn().mockResolvedValue("# Workspace document"),
@@ -944,7 +956,7 @@ describe("realtime server handler", () => {
   })
 
   it("does not evict inactive memory rooms with unsaved collaborative edits", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -972,7 +984,7 @@ describe("realtime server handler", () => {
   })
 
   it("does not evict an inactive room while it is reconnecting", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -1002,7 +1014,7 @@ describe("realtime server handler", () => {
   })
 
   it("does not retain rooms for rejected checkpoints", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -1027,7 +1039,7 @@ describe("realtime server handler", () => {
       .mockRejectedValueOnce(new Error("Workspace read failed"))
       .mockResolvedValue(undefined)
     const exec = vi.fn(() => ({ toArray: () => [] }))
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat,
@@ -1046,7 +1058,7 @@ describe("realtime server handler", () => {
 
   it("does not retain awareness clients from a rejected update", async () => {
     serverMocks.getSession.mockResolvedValue({ user: { id: "user" } })
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -1088,7 +1100,7 @@ describe("realtime server handler", () => {
   })
 
   it("applies the latest awareness update after the throttle window", async () => {
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade({
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
       readFile: vi.fn(),
       stat: vi.fn().mockResolvedValue(undefined),
@@ -1513,7 +1525,7 @@ describe("tiptap-markdown documents", () => {
         },
       },
     }
-    serverMocks.useWorkspaceFiles.mockReturnValue(workspace)
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspace)
 
     await expect(workspaceDocument("docs").save(
       { authority: "memory", definition: "docs", documentId: "docs/page.md" },
@@ -1547,7 +1559,7 @@ describe("tiptap-markdown documents", () => {
           writeFile: vi.fn(),
         }
         fs[operation].mockRejectedValue(error)
-        serverMocks.useWorkspaceFiles.mockReturnValue(workspaceFacade(fs))
+        serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade(fs))
 
         await expect(createAdapter("docs").save(
           { authority: "memory", definition: "docs", documentId: "docs/page.md" },

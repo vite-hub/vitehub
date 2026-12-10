@@ -469,7 +469,7 @@ Comments opens the file with Node's built-in `node:sqlite`, so you need no drive
 
 ### A ViteHub Database
 
-In a [ViteHub app](/docs/comments/with-vite-hub), Comments adds four tables to a Database at build time: `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge`. By default, it uses the Database named `default`, else the only one. `vitehub({ database: true })` or the [CMS](/docs/cms) gives an app without a Database Definition a `default` Database.
+In a [ViteHub app](/docs/comments/with-vite-hub), Comments adds four tables to a Database at build time: `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge`. By default, it uses the Database named `default`, else the only one. `vitehub({ database: true })` or Content [collections](/docs/cms) give an app without a Database Definition a `default` Database.
 
 To use another Database, give its name:
 
@@ -485,53 +485,11 @@ ViteHub reads the name without running the file, so write it as a string literal
 
 `vitehub({ comments: { database: 'team' } })` names it without the file. Run `vitehub database generate` and `vitehub database migrate` after you add `server/comments.ts`, turn on the `comments` option, or change `database`. See [Apply migrations](/docs/database/migrations#apply-migrations).
 
-## Upgrade from Comments Send
+## Create the tables
 
-Comments no longer uses the `vitehub_comment_sends` table. Upgrading and running plain `vitehub database generate` both leave the table and its data in place. If you no longer need the old Send data, follow [Tables that ViteHub owns](/docs/database/migrations#tables-that-vitehub-owns) to write an explicit `DROP TABLE vitehub_comment_sends` in a custom migration.
+Comments checks the tables once per server process. On a ViteHub Database, `vitehub database generate` and `vitehub database migrate` create them. Until then, every Comments request fails with [`COMMENTS_R0019`](/docs/comments/operations/limits-and-errors) and status `503`. The next request after `vitehub database migrate` works without a restart.
 
-## Upgrade to one model
-
-The overlay and the comment operations used to have separate tables. The overlay's live-site model used `vitehub_comment_threads` (with `number`, `page`, and `created_by`), `vitehub_comments`, and `vitehub_comment_scope_counters`. Now both share one model, so a Database with live-site tables must move them once, in place:
-
-1. It renames the old threads table to `vitehub_comment_threads_live`.
-2. It creates any missing `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge` tables.
-3. It copies every thread and comment, and deletes nothing. `vitehub_comment_threads_live`, `vitehub_comments`, and `vitehub_comment_scope_counters` stay for you to check. Drop them yourself later.
-
-All statements run in one batch or transaction, so a failure changes nothing.
-
-| Live-site field | One model |
-| --- | --- |
-| `number` | `n`, the same number, unless a legacy `site` scope already gave out numbers. Then page numbers start after that scope's highest number, and its own numbers stay. |
-| scope `pages` and `page` | subject `{ kind: 'page', id: page }`, scope `site` |
-| scope `kind:id`, such as `doc:42` | subject `{ kind: 'doc', id: '42' }`, scope `doc:42`. Define the kind with `defineCommentSubject({ kind: 'doc', scope: id => \`doc:${id}\` })` so new threads take the same scope. The thread's `page` stays only in the backup table. |
-| other scopes | subject `{ kind: scope, id: page }` |
-| `anchor` | an `element` anchor with the same `field`, `label`, `page`, and `viewport` hints; `{ kind: 'page' }` when it was `null` |
-| `created_by`, `resolved_by` | `author`, `resolvedBy`. Guests keep their `guest:` ids. |
-| `comments[]` | `messages[]`, with the same ids, so pull request links in `vitehub_comment_forge` follow |
-| `mentions: { id, name }[]` | `mentions: id[]` |
-| `metadata`, `context` | the same |
-| `vitehub_comment_scope_counters` | `vitehub_comment_counters`: numbers continue after each scope's highest |
-
-::warning
-Stop comment writes while you migrate, also from older app instances, and back up the Database first.
-::
-
-**A ViteHub Database.** The migration must go in the migration history, so that `vitehub database generate` does not try to change the old table itself:
-
-1. Run `vitehub database generate --custom --schema-snapshot --name comments_one_model`. It writes an empty SQL migration and the snapshot of the new tables. Without `--schema-snapshot`, the snapshot is a copy of the previous one, and the next `vitehub database generate` tries to move the tables again.
-2. Print the SQL and put it in that file, one statement before each `--> statement-breakpoint`:
-
-```bash
-node --input-type=module -e "import { commentsMigrationSql } from 'vite-hub/comments/database'; console.log(commentsMigrationSql({ from: 'live' }).join(';\n--> statement-breakpoint\n') + ';')"
-```
-
-3. Run `vitehub database migrate --dry-run`, then `vitehub database migrate`.
-
-A Database that already has the comment operations' tables gets the new `metadata`, `context`, `revision`, and `request_id` columns and the `vitehub_comment_forge` table from a normal `vitehub database generate`. Until a migration adds them, a production build fails with `DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED`, so a deploy does not ship a version of Comments whose columns are missing.
-
-Until the tables move, every Comments request fails with [`COMMENTS_R0019`](/docs/comments/operations/limits-and-errors) and status `503`. Its `fix` names this migration. Comments checks the tables once per server process, so the next request after `vitehub database migrate` works without a restart.
-
-**A Database that `comments()` opens itself.** Comments owns the SQLite file, `env:` libSQL URL, and D1 binding of `comments()`, so it moves them itself. Before each server process's first query, it runs `migrateComments()` and creates missing tables. Requests wait for the move. To move the tables before a deploy, run `migrateComments(db)` with a Drizzle database. A second run does nothing:
+A Database that `comments()` opens itself needs no migration. Comments owns the SQLite file, `env:` libSQL URL, and D1 binding of `comments()`, so before each server process's first query it runs `migrateComments()` and creates missing tables. To create them before a deploy, run `migrateComments(db)` with a Drizzle database. A second run does nothing:
 
 ```ts [scripts/migrate-comments.ts]
 import { createClient } from '@libsql/client'
@@ -539,13 +497,10 @@ import { drizzle } from 'drizzle-orm/libsql'
 import { migrateComments } from 'vite-hub/comments/database'
 
 const db = drizzle({ client: createClient({ url: process.env.TURSO_DATABASE_URL!, authToken: process.env.TURSO_AUTH_TOKEN }) })
-console.log(await migrateComments(db))
-// { from: 'live', statements: [...], backup: 'vitehub_comment_threads_live' }
+await migrateComments(db)
 ```
 
-For Cloudflare D1, you can also write the SQL to a file and run `wrangler d1 execute COMMENTS --remote --file comments-one-model.sql`.
-
-`migrateComments(db, { dialect: 'postgresql' })` adds the new columns to the comment operations' Postgres tables. The live-site model had no Postgres tables.
+`migrateComments()` creates SQLite tables only. A Postgres Database gets its tables from `vitehub database generate`.
 
 ## Mention people
 
@@ -681,14 +636,16 @@ The Comments toolbar is one segment of the ViteHub tools pill at the bottom of t
 
 **Comments** shows the number of open threads. For people who may comment, it turns comment mode on, and the button stays pressed while the mode is on. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
 
-The segment shows **Comments** and **Copy prompt**. **Copy prompt** shows only when the page has open threads. The other tools are in the menu of the pill, the **More** button with three dots at the end of the bar:
+By default the bar shows **Comments** and **Copy prompt**. **Copy prompt** shows only when the page has open threads. The other actions are in the menu of the pill, the **More** button with three dots at the end of the bar:
 
 - **Highlight** draws on the page.
-- **Edit text** changes text when the app has Content. While it is on, the bar shows **Editing text**, and a click on that turns it off.
-- **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does. While they are hidden, the bar shows an eye with a line through it, and a click on the eye shows them again.
+- **Edit text** changes text when the app has Content.
+- **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does.
 - **All comments** opens the list of the page's threads.
 
-**Hide comments** and **All comments** show only when the page has a comment. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
+**Hide comments** and **All comments** show only when the page has a comment. An action that is on, such as **Edit text** or **Hide comments**, shows pressed in the bar until you turn it off. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
+
+**Customize pill…** at the end of the menu lists every action of the pill in one list. A checked action shows in the bar, and an action that is not checked goes in the menu. Drag a row, or press <kbd>↑</kbd> or <kbd>↓</kbd> on its handle, to change the order. **Aa** shows the name of the action next to its icon. **Comments** and **Copy prompt** are one group: they move together, and each has its own checkbox. **Reset** goes back to the defaults. The browser keeps your choices in `localStorage`, under `vitehub-pill-layout`.
 
 Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. **Hide comments** hides the island with the pins.
 

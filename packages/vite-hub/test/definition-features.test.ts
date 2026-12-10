@@ -89,6 +89,13 @@ describe("resolveDefinitionFeatures", () => {
     expect(resolveDefinitionFeatures({ channels: false }, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ channels: false })
   })
 
+  it("turns Daemons on for a Discord Channel with a mention handler", () => {
+    const discord = (on: string) => `import { defineChannel } from 'vite-hub/channels'\nimport { discord } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: discord(), on: { ${on}: () => {} } })\n`
+    expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/support.ts": discord("mention") }) })).toEqual({ agent: true, channels: true, daemon: true })
+    expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/support.ts": discord("message") }) })).toEqual({ agent: true, channels: true })
+    expect(resolveDefinitionFeatures({ daemon: false }, { projectRoot: project({ "server/channels/support.ts": discord("mention") }) })).toEqual({ agent: true, channels: true, daemon: false })
+  })
+
   it("asks for the Agent package when a webhook Channel needs it", () => {
     const projectRoot = project({ "server/channels/payments.ts": "import { defineChannel } from 'vite-hub/channels'\nimport { webhook } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: webhook({ secret: false }) })\n" })
     const restore = hidePackage("@vite-hub/agent")

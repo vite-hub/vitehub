@@ -8,28 +8,26 @@ const spec: RuleSpec = {
   "files": [
     {
       "path": "server/utils/docs-shell.ts",
-      "code": "import { createShellRuntime } from 'vite-hub/shell'\nimport {\n  createJustBashDriver,\n} from 'vite-hub/shell/providers/just-bash'\nimport {\n  createReadonlyWorkspaceFs,\n} from 'vite-hub/shell/workspace'\nimport { useWorkspace } from 'vite-hub/workspace'\n\n// A shell that can only read the docs Workspace\nexport function docsShell() {\n  const docs = useWorkspace('docs')\n  return createShellRuntime({\n    policy: { timeout: 10_000, maxOutputLength: 5_000 },\n    // Bash in JavaScript: no real processes\n    driver: createJustBashDriver({\n      // The only commands it can run\n      commands: ['ls', 'cat', 'rg'],\n      fs: createReadonlyWorkspaceFs(docs.fs),\n    }),\n  })\n}"
+      "code": "import { useShell } from 'vite-hub/shell'\nimport { useWorkspace } from 'vite-hub/workspace'\n\n// A shell that can only read the docs Workspace\nexport function docsShell(policy = {}) {\n  return useShell({\n    workspace: useWorkspace('docs'),\n    // The only commands it can run\n    commands: ['ls', 'cat', 'rg'],\n    policy: { timeout: '10s', maxOutputLength: 5_000, ...policy },\n  })\n}"
     },
     {
       "path": "server/api/search.get.ts",
-      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { docsShell } from '../utils/docs-shell'\n\n// Find every line that mentions \"auth\"\nexport default defineEventHandler(async () => {\n  const result = await docsShell().exec('rg auth .')\n\n  // Exit code 0 means the command worked\n  return {\n    exitCode: result.exitCode,\n    output: result.stdout,\n  }\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { docsShell } from '../utils/docs-shell'\n\n// Find every line that mentions \"auth\"\nexport default defineEventHandler(async () => {\n  const [error, result] = await docsShell().exec('rg auth .')\n  if (error) throw error\n\n  // Exit code 0 means the command worked\n  return {\n    exitCode: result.exitCode,\n    output: result.stdout,\n  }\n})"
     }
   ],
   "code": [
     {
       "path": "server/utils/docs-shell.ts",
       "lines": [
-        "policy: { timeout: 10_000, maxOutputLength: 5_000 },",
-        "driver: createJustBashDriver({",
+        "workspace: useWorkspace('docs'),",
         "commands: ['ls', 'cat', 'rg'],",
-        "fs: createReadonlyWorkspaceFs(docs.fs),",
-        "}),"
+        "policy: { timeout: '10s', maxOutputLength: 5_000, ...policy },"
       ]
     },
     {
       "path": "server/api/search.get.ts",
       "lines": [
-        "const result = await docsShell().exec('rg auth .')"
+        "const [error, result] = await docsShell().exec('rg auth .')"
       ]
     }
   ],

@@ -9,7 +9,8 @@ import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { access } from "../src/capabilities/access.ts"
 import { mcp } from "../src/capabilities/mcp.ts"
 import { transcribe } from "../src/capabilities/transcribe.ts"
-import { telegram, webChat } from "../src/channels.ts"
+import { webChat } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { defineCapability } from "../src/capability-runtime.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { defineAgent } from "../src/index.ts"
@@ -117,7 +118,7 @@ interface Fixture {
   invocationStore: ReturnType<typeof createMemoryAgentInvocationStore>
   history: (threadId: string) => Promise<Response>
   state: StateAdapter
-  recover: (placeholder?: "edit" | "failed-edit", legacy?: boolean, retryFailure?: boolean) => Promise<void>
+  recover: (placeholder?: "edit" | "failed-edit", retryFailure?: boolean) => Promise<void>
   say: (id: number, text: string, extra?: Partial<TelegramMessage>, chat?: number, webhook?: string) => Promise<void>
 }
 
@@ -208,7 +209,7 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   return {
     adapter,
     invocationStore,
-    async recover(placeholder, legacy = false, retryFailure = false) {
+    async recover(placeholder, retryFailure = false) {
       const message = adapter.messages.find(message => !message.author.isBot)!
       const key = `chat:support:${channel}:vitehub:interrupted-chat`
       await state!.set(key, {
@@ -216,7 +217,7 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
           agentName: "support", runId: "interrupted", threadId: message.threadId,
           message: { ...message.toJSON(), id: retryFailure ? message.id : `${message.id}${interruptedChatRetrySuffix}` },
           startedAt: new Date(Date.now() - 1_000).toISOString(),
-          ...(legacy ? {} : { transcriptUserKey: message.userKey ?? null }),
+          transcriptUserKey: message.userKey ?? null,
           ...(placeholder ? { placeholderId: "restart-placeholder" } : {}),
         },
       })
@@ -554,7 +555,7 @@ describe("Channel conversation operations", () => {
   it.each([undefined, "edit", "failed-edit"] as const)("does not repeat a restart notice after retry dispatch fails (%s)", async (delivery) => {
     const chat = await fixture({ cache: false, window: 0, identity: ({ author }) => `account:${author.userId}`, secretToken: false })
     await chat.say(1, "hello")
-    await chat.recover(delivery, false, true)
+    await chat.recover(delivery, true)
     const notice = "The server restarted while I was working on this. I'll retry it automatically."
     const posts = chat.adapter.postMessage.mock.calls.filter(([, text]) => String(text).includes(notice))
     const edits = chat.adapter.editMessage.mock.calls.filter(([, , text]) => String(text).includes(notice))
@@ -565,13 +566,6 @@ describe("Channel conversation operations", () => {
     expect(result.messages.some(message => message.text === "reply 2")).toBe(true)
     const exported = await operation("conversations.export")({ agent: "support", channel: "telegram", thread: "telegram:456", format: "json" })
     expect(parseArchive(exported.text).messages.filter(message => message.text.includes(notice))).toHaveLength(1)
-  })
-
-  it("recovers transcript identity for restart records from before identity was persisted", async () => {
-    const chat = await fixture({ cache: false, window: 0, identity: ({ author }) => `account:${author.userId}` })
-    await chat.say(1, "hello")
-    await chat.recover(undefined, true)
-    expect((await conversation()).messages.some(message => message.text.includes("The server restarted twice"))).toBe(true)
   })
 
   it.each(["account:456", null])("preserves the saved identity when the resolver changes (%s)", async (originalKey) => {

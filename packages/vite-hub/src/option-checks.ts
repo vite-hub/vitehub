@@ -1,8 +1,24 @@
-import { isRecord } from "@vite-hub/internal/object"
+import { isPlainObject, isRecord } from "@vite-hub/internal/object"
+import type { QueueOptions } from "@vite-hub/queue"
+import type { ViteHubHost } from "./deployment.ts"
 import { type ViteHubOptionValueForm, viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import type { ViteHubOptions } from "./plugins.ts"
 
 type ViteHubOptionForm = ViteHubOptionValueForm | "checked-by-owner"
+
+export function queueConfigObject(queue: ViteHubOptions["queue"]): Exclude<QueueOptions, false> | undefined {
+  if (queue === true || queue === false || queue === undefined) return undefined
+  return isPlainObject(queue) ? queue : undefined
+}
+
+export function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): void {
+  if ((driver === "local" || driver === "postgres") && host !== "node") {
+    throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
+  }
+  if ((driver === "netlify" && host !== "netlify") || ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver)) {
+    throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
+  }
+}
 
 const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionForm>> = {
   agent: "feature",
@@ -16,6 +32,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   comments: "feature",
   connections: "checked-by-owner",
   console: "checked-by-owner",
+  daemon: "boolean",
   dataDir: "checked-by-owner",
   database: "feature",
   deploy: "object",
@@ -23,6 +40,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   docker: "boolean",
   email: "feature",
   env: "off-or-object",
+  errorReport: "boolean",
   health: "feature",
   host: "checked-by-owner",
   i18n: "object",
@@ -38,7 +56,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   realtime: "feature",
   redirects: "object",
   sameOriginWrites: "feature",
-  sandboxTask: "feature",
+  sandbox: "object",
   schedule: "feature",
   security: "object",
   seo: "object",
@@ -59,6 +77,10 @@ const acceptsForm: Readonly<Record<ViteHubOptionValueForm, (value: unknown) => b
   "string-or-function": value => typeof value === "string" || typeof value === "function",
 }
 
+const movedOptions: Readonly<Record<string, string>> = {
+  sandboxTask: "sandbox.tasks",
+}
+
 const movedNestedOptions: Readonly<Record<string, string>> = {
   "observability.logs": "logs",
   "logs.evlog": "observability.evlog",
@@ -67,6 +89,7 @@ const movedNestedOptions: Readonly<Record<string, string>> = {
 const nestedOptionKeys: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["cloudflare", new Set(["vars"])],
   ["logs", new Set(["source", "maxEntries", "maxEntryBytes"])],
+  ["sandbox", new Set(["driver", "tasks"])],
   ["observability", new Set(["service", "environment", "posthog", "evlog", "papercuts", "maxPending", "browserErrors"])],
 ])
 
@@ -100,6 +123,7 @@ function editDistance(left: string, right: string): number {
 
 /** The `vitehub()` option that `key` most likely means, such as `rateLimit` for `rate-limit`, or undefined. */
 export function closestViteHubOptionKey(key: string): string | undefined {
+  if (Object.hasOwn(movedOptions, key)) return movedOptions[key]
   const normalize = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "")
   const keys = Object.keys(viteHubOptionForms)
   const same = keys.find(candidate => normalize(candidate) === normalize(key))

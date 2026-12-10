@@ -9,6 +9,7 @@ import { callOperation, collectOperationContributions, createOperationRegistry, 
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
+import { skipRoutingUrls } from "./routing-args.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
@@ -119,7 +120,20 @@ function usageOf(operation: AnyOperation, flags: readonly Flag[], transport: Ope
     const name = `--${kebab(flag.key)}${flag.type === "boolean" ? "" : " <value>"}`
     return flag.required ? name : `[${name}]`
   })
-  return ["vitehub", ...commandWords(operation), ...names, ...options, "[--input <json|@file>]", "[--json]", ...(operation.kind === "destructive" ? ["[--yes]"] : []), ...transport.flags.map(flag => `[--${flag.name} ${flag.value}]`)].join(" ")
+  const [before, after] = splitTransportFlags(flags, positional, transport)
+  return ["vitehub", ...before.map(flag => `[--${flag.name} ${flag.value}]`), ...commandWords(operation), ...names, ...options, "[--input <json|@file>]", "[--json]", ...(operation.kind === "destructive" ? ["[--yes]"] : []), ...after.map(flag => `[--${flag.name} ${flag.value}]`)].join(" ")
+}
+
+function shadowsTransport(flags: readonly Flag[], positional: readonly string[], name: string): boolean {
+  return flags.some(flag => kebab(flag.key) === name && !positional.includes(flag.key))
+}
+
+function splitTransportFlags(flags: readonly Flag[], positional: readonly string[], transport: OperationTransport): [before: OperationTransportFlag[], after: OperationTransportFlag[]] {
+  return [transport.flags.filter(flag => shadowsTransport(flags, positional, flag.name)), transport.flags.filter(flag => !shadowsTransport(flags, positional, flag.name))]
+}
+
+function shadowedFlagError(operation: AnyOperation, flag: OperationTransportFlag): Error {
+  return usageError(`--${flag.name} after the command name is the ${flag.name} input of ${operation.name}. Put the CLI option before the command name: \`vitehub --${flag.name} ${flag.value} ${commandWords(operation).join(" ")}\`.`)
 }
 
 function describeFlag(flag: Flag): string {
@@ -137,8 +151,8 @@ function helpOf(operation: AnyOperation, flags: readonly Flag[], transport: Oper
     "  --input <json|@file>  Pass the whole input as JSON or from a file. Flags override it.",
     "  --json         Print JSON.",
     ...(operation.kind === "destructive" ? ["  --yes          Run without asking. This operation changes or removes data."] : []),
-    ...transport.flags.flatMap(flag => flag.help),
-    "  --timeout <ms> Wait this long for the answer. Default 30000.",
+    ...transport.flags.flatMap(flag => shadowsTransport(flags, positional, flag.name) ? [...flag.help, `                 Put --${flag.name} ${flag.value} before the command name: --${flag.name} after it is the input.`] : flag.help),
+    `  --timeout <ms> Wait this long for the answer. ${transport === appTransport && operationCliOptions(operation)?.longRunning ? "No default CLI deadline; transport and host limits still apply." : "Default 30000."}`,
     "  -h, --help     Show this help.",
     "",
   )
@@ -241,11 +255,12 @@ function positionalKeysSkippingLeadingOptionals(positional: readonly string[], f
   return keys
 }
 
-function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport, args: readonly string[], cwd: string): OperationCall {
+function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport, args: readonly string[], cwd: string, routed = 0): OperationCall {
   const parsed: OperationCall = { flags: {}, help: false, input: {}, json: false, yes: false }
   const positional = operationCliOptions(operation)?.positional ?? []
   const assignments: Array<string | (() => void)> = []
   const named = new Set<string>()
+  let shadowed: OperationTransportFlag | undefined
   let whole: Record<string, unknown> = {}
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
@@ -267,7 +282,13 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: O
         index++
         return next
       }
-      if (transport.flags.some(flag => flag.name === name)) parsed.flags[name] = take()
+      const transportFlag = transport.flags.find(flag => flag.name === name)
+      const shadowing = transportFlag && index >= routed && shadowsTransport(flags, positional, name) ? transportFlag : undefined
+      if (shadowing) {
+        if (named.has(camel(name)) && flags.find(flag => flag.key === camel(name))?.type !== "list") throw shadowedFlagError(operation, shadowing)
+        shadowed = shadowing
+      }
+      if (transportFlag && !shadowing) parsed.flags[name] = take()
       else if (name === "input") whole = readWholeInput(take(), cwd)
       else if (name === "timeout") {
         const timeout = Number(take())
@@ -294,7 +315,9 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: O
     else assignments.push(arg)
   }
   for (const key of Object.keys(whole)) named.add(key)
-  const keys = positionalKeysSkippingLeadingOptionals(positional, flags, named, assignments.filter(value => typeof value === "string").length)
+  const count = assignments.filter(value => typeof value === "string").length
+  const keys = positionalKeysSkippingLeadingOptionals(positional, flags, named, count)
+  if (shadowed && Object.hasOwn(whole, camel(shadowed.name))) throw shadowedFlagError(operation, shadowed)
   let position = 0
   for (const assignment of assignments) {
     if (typeof assignment !== "string") assignment()
@@ -442,9 +465,10 @@ const appTransport: OperationTransport = {
     const { command, namespace } = operationCliPath(operation)
     return {
       async run(confirmed) {
-        const signal = AbortSignal.timeout(call.timeout ?? 30_000)
+        const skipDeadline = call.timeout === undefined && operationCliOptions(operation)?.longRunning === true
+        const signal = skipDeadline ? new AbortController().signal : AbortSignal.timeout(call.timeout ?? 30_000)
         const url = call.flags.url
-        const proxy = url ? await throughConsole(url, context, signal) : undefined
+        const proxy = url ? await throughConsole(url, context, skipDeadline ? AbortSignal.timeout(30_000) : signal) : undefined
         const rpcTarget = {
           ...(proxy ? { authorization: proxy.authorization } : {}),
           confirmed,
@@ -494,7 +518,7 @@ function featureOf(operation: AnyOperation, transport: OperationTransport): Vite
     async run(args, context) {
       let parsed: OperationCall
       try {
-        parsed = parseCall(operation, flags, transport, args, context.cwd)
+        parsed = parseCall(operation, flags, transport, args, context.cwd, context.routedArgs)
       }
       catch (error) {
         return transport.fail(error, { json: args.includes("--json"), usage }, context)
@@ -544,7 +568,8 @@ function groupOf(namespace: string, name: string, commands: readonly ViteHubCliF
     description: `${commands.map(command => command.name).join(", ")}.`,
     name,
     async run(args, context) {
-      const [commandName, ...rest] = args
+      const commandIndex = skipRoutingUrls(args)
+      const commandName = args[commandIndex]
       if (commandName === "-h" || commandName === "--help") {
         context.stdout.write(help())
         return 0
@@ -554,7 +579,7 @@ function groupOf(namespace: string, name: string, commands: readonly ViteHubCliF
         context.stderr.write(`${commandName ? `Unknown ViteHub CLI command: ${namespace} ${name} ${commandName}\n` : ""}${help()}`)
         return 1
       }
-      return await command.run(rest, context) ?? 0
+      return await command.run([...args.slice(0, commandIndex), ...args.slice(commandIndex + 1)], { ...context, routedArgs: commandIndex }) ?? 0
     },
     usage,
   }

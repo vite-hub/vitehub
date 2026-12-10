@@ -67,7 +67,7 @@ export const appsUnlink = defineConsoleOperation<{ unlinked: string, app: Consol
 export const appsRename = defineConsoleOperation<{ app: ConsoleApp }>()({
   name: "apps.rename",
   kind: "write",
-  description: "Rename an app or a site of your team in the ViteHub Console. Only owners and admins of the team may rename. An empty label removes the label, and the Console shows the URL.",
+  description: "Rename an app or a site of your team in the ViteHub Console. Only owners and admins of the team may rename. An empty label removes the custom name. The Console shows the name reported by the app when available, or the URL's host otherwise.",
   input: v.object({
     team: teamInput,
     id: appId,

@@ -16,13 +16,11 @@ import type { SetupAddPlan, SetupError, SetupMissing, SetupStatus } from "../src
 
 const docsHosts = fileURLToPath(new URL("../../../fixtures/docs-hosts/", import.meta.url))
 
-const contentStarter = `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+const contentStarter = `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -63,15 +61,6 @@ const fixtures: ReadonlyArray<readonly [string, ViteHubHost, string]> = [
 ]
 
 describe("vitehub add", () => {
-  it("rejects observability.logs.source without changing the project", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
-    const before = await snapshot(root)
-    const result = await add(["observability", "--option", "observability.logs.source=./server/logs.ts", "--no-install", "--yes"], root)
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.json.error?.fix).toContain("logs.source")
-    expect(await snapshot(root)).toEqual(before)
-  })
-
   it.each([
     ['{ host: "netlify", agent: true }', ["observability", "--option", "observability.service=api"]],
     ['{ host: "netlify" }', ["agent", "observability", "--option", "observability.service=api"]],
@@ -115,7 +104,7 @@ describe("vitehub add", () => {
     ["cloudflare", "@cloudflare/sandbox", "@vercel/sandbox"],
   ] as const)("installs the %s Sandbox SDK with Sandbox Tasks", async (host, sdk, other) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "${host}" }`) })
-    const result = await add(["sandboxTask", "--dry-run"], root)
+    const result = await add(["sandbox", "--dry-run"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.install.packages).toContain(sdk)
     expect(result.json.install.packages).not.toContain(other)
@@ -161,10 +150,26 @@ describe("vitehub add", () => {
 
   it("writes Sandbox Task provider options to the framework config", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "cloudflare" }') })
-    const result = await add(["sandboxTask", "--option", "sandboxTask.driver=cloudflare", "--option", "sandboxTask.keepAlive=true", "--option", "sandboxTask.migrationTag=v2", "--no-install", "--yes"], root)
+    const result = await add(["sandbox", "--option", "sandbox.tasks.driver=cloudflare", "--option", "sandbox.tasks.keepAlive=true", "--option", "sandbox.tasks.migrationTag=v2", "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     const config = locateViteHubConfig("vite.config.ts", await readFile(join(root, "vite.config.ts"), "utf8"))
-    expect(config.ok && config.site.keys.sandboxTask).toMatchObject({ value: { driver: "cloudflare", keepAlive: true, migrationTag: "v2" } })
+    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { tasks: { driver: "cloudflare", keepAlive: true, migrationTag: "v2" } } })
+  })
+
+  it("enables Sandbox Tasks as sandbox.tasks", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
+    const result = await add(["sandbox", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const config = locateViteHubConfig("vite.config.ts", await readFile(join(root, "vite.config.ts"), "utf8"))
+    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { tasks: true } })
+  })
+
+  it("keeps sandbox.driver when it enables Sandbox Tasks", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node", sandbox: { driver: "container" } }') })
+    const result = await add(["sandbox", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const config = locateViteHubConfig("vite.config.ts", await readFile(join(root, "vite.config.ts"), "utf8"))
+    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { driver: "container", tasks: true } })
   })
 
   it("enables Server Env and installs PostHog when selected", async () => {
@@ -460,7 +465,7 @@ describe("vitehub add", () => {
 
   it.each([
     ["Sources", 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n', []],
-    ["GitHub CMS", contentStarter.replace("extends: cms", 'extends: [cms, { store: "github" }]'), ["database", "workspace"]],
+    ["GitHub CMS", contentStarter.replace("  collections: {", '  store: { type: "github" },\n  collections: {'), ["database", "workspace"]],
   ] as const)("keeps an existing %s definition and uses its own storage", async (_label, definition, storage) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), "server/content.mts": definition })
     const result = await add(["content", "--no-install", "--yes"], root)
@@ -602,7 +607,7 @@ describe("vitehub add", () => {
     expect(existsSync(starter)).toBe(false)
   })
 
-  it.each(["schedule.runtime.intervalMs=1000", "schedule.runtime.driver=other", "schedule.runtime=false"])("requires a valid Node Schedule runtime driver for %s", async (option) => {
+  it.each(["schedule.runtime.interval=30s", "schedule.runtime.driver=other", "schedule.runtime=false"])("requires a valid Node Schedule runtime driver for %s", async (option) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
     const before = await snapshot(root)
     const result = await add(["schedule", "--option", option, "--no-install", "--yes"], root)
@@ -612,7 +617,7 @@ describe("vitehub add", () => {
     const rerun = await runSetup<AddResult>(result.json.rerun!.split(" ").slice(1), root)
     expect(rerun.exitCode, rerun.stdout).toBe(0)
     const config = locateViteHubConfig("vite.config.ts", await readFile(join(root, "vite.config.ts"), "utf8"))
-    expect(config.ok && config.site.keys.schedule).toMatchObject({ value: { runtime: { driver: "process", ...(option.includes("intervalMs") ? { intervalMs: 1000 } : {}) } } })
+    expect(config.ok && config.site.keys.schedule).toMatchObject({ value: { runtime: { driver: "process", ...(option.includes("interval") ? { interval: "30s" } : {}) } } })
   })
 
   it.each(["node", "netlify"])("enables a disabled Database prerequisite on %s", async (host) => {
@@ -653,10 +658,10 @@ describe("vitehub add", () => {
     const root = await copyFixture("netlify")
     const before = await snapshot(root)
 
-    const { exitCode, json } = await add(["queue", "--yes"], root)
+    const { exitCode, json } = await add(["rateLimit", "--yes"], root)
 
     expect(exitCode).toBe(3)
-    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "queue is not supported on the netlify host." })
+    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "rateLimit is not supported on the netlify host." })
     expect(json.error?.fix).toContain("vitehub catalog")
     expect(await snapshot(root)).toEqual(before)
   })
@@ -947,11 +952,11 @@ describe("vitehub add", () => {
     ])
   })
 
-  it("installs the Drizzle release that Auth requires as a peer", async () => {
+  it("installs the Drizzle adapter and the Drizzle release that Auth requires as peers", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
     const { exitCode, json } = await add(["auth", "--dry-run"], root)
     expect(exitCode, JSON.stringify(json)).toBe(0)
-    expect(json.install).toMatchObject({ command: 'pnpm add @vite-hub/auth better-auth "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"', packages: ["@vite-hub/auth", "better-auth", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"] })
+    expect(json.install).toMatchObject({ command: 'pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"', packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"] })
   })
 
   it("declares owner packages in the target manifest even when hoisted", async () => {
@@ -1107,14 +1112,6 @@ describe("vitehub add", () => {
 
     const blob = await runSetup<AddResult>(["add", "workspace", "--dry-run", "--json"], root, { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" })
     expect(blob.json.nextSteps.join("\n")).not.toContain("memory")
-  })
-
-  it("points a Vercel Workflow starter to the durable native entry", async () => {
-    const root = await copyFixture("vercel")
-
-    const { json } = await add(["workflow", "--name", "onboard-user", "--dry-run"], root)
-
-    expect(json.nextSteps).toContainEqual(expect.stringContaining("server/workflows/onboard-user.ts has no `native` entry"))
   })
 
   it.each([

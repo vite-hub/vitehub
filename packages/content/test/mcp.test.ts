@@ -60,7 +60,7 @@ const tool = async (handler: ReturnType<typeof defineContentMcpHandler>, name: s
   (await call(handler, "tools/call", { name, arguments: args })).body.result!
 
 async function docsText(value: unknown): Promise<string> {
-  return JSON.stringify(value, null, 2)
+  return JSON.stringify(value)
 }
 
 describe("seo.mcp for collections", () => {
@@ -99,6 +99,7 @@ describe("seo.mcp for collections", () => {
     ]
     expect(listed.isError).toBe(false)
     expect(listed.content).toEqual([{ type: "text", text: await docsText(pages) }])
+    expect(listed.content![0]!.text).not.toContain("\n")
     expect(await content.pages()).toEqual(pages)
 
     const page = await tool(handler, "get-page", { path: "/blog/hello" })
@@ -200,6 +201,22 @@ describe("seo.mcp for Sources", () => {
     cleanup.push(() => content.dispose())
     const handler = defineContentMcpHandler(content)
     const paths = async (args: Record<string, unknown>) => JSON.parse((await tool(handler, "list-pages", args)).content![0]!.text).map((page: { path: string }) => page.path)
+
+    const uncompressed = await handler.fetch(new Request("https://example.com/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list-pages", arguments: {} } }),
+    }))
+    const rawBytes = new Uint8Array(await uncompressed.arrayBuffer())
+    const compressed = await handler.fetch(new Request("https://example.com/mcp", {
+      method: "POST",
+      headers: { "accept-encoding": "br, gzip", "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list-pages", arguments: {} } }),
+    }))
+    const compressedBytes = new Uint8Array(await compressed.arrayBuffer())
+    expect(compressed.headers.get("content-encoding")).toBe("br")
+    expect(compressed.headers.get("vary")).toBe("Accept-Encoding")
+    expect(compressedBytes.byteLength).toBeLessThan(rawBytes.byteLength / 4)
 
     expect(await content.pages({ limit: 2_000 })).toHaveLength(1_000)
     expect(await paths({})).toHaveLength(100)

@@ -1,5 +1,5 @@
-import { getViteHubErrorShape } from "@vite-hub/runtime"
-import type { InferDiagnosticCodes } from "nostics"
+import { getViteHubErrorShape, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import type { Diagnostic, InferDiagnosticCodes } from "nostics"
 
 import type { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
@@ -23,12 +23,16 @@ interface QueueDeliveryErrorReport extends Omit<QueueDeliveryErrorContext, "deve
   retryable: boolean
 }
 
+function isQueueOperationUnsupported(error: unknown): error is Diagnostic<unknown, "QUEUE_OPERATION_UNSUPPORTED"> {
+  return isRuntimeDiagnostic(error) && error.code === "QUEUE_OPERATION_UNSUPPORTED"
+}
+
 export function isNonRetryableQueueError(error: unknown): boolean {
-  return isQueueError(error) && !retryableQueueCodes.has(error.code)
+  return isQueueOperationUnsupported(error) || (isQueueError(error) && !retryableQueueCodes.has(error.code)) || (typeof error === "object" && error !== null && "isRetryable" in error && error.isRetryable === false)
 }
 
 function toReportError(error: unknown, development: boolean): QueueDeliveryErrorReport["error"] {
-  if (isQueueError(error)) {
+  if (isQueueError(error) || isQueueOperationUnsupported(error)) {
     return { code: error.code, docs: error.docs, fix: error.fix, message: error.why, name: error.name }
   }
   const shape = getViteHubErrorShape(error)

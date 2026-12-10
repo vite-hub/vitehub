@@ -31,7 +31,7 @@ it("tells a Connections app to install the Connections and Database packages", (
 })
 
 it("tells an Auth app to install the Drizzle release that Auth requires", () => {
-  expect(missingFeaturePackagesError(["auth"]).message).toContain('The auth feature needs @vite-hub/auth, better-auth, drizzle-orm. Install them in your app with: pnpm add @vite-hub/auth better-auth "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
+  expect(missingFeaturePackagesError(["auth"]).message).toContain('The auth feature needs @vite-hub/auth, better-auth, @better-auth/drizzle-adapter, drizzle-orm. Install them in your app with: pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
 })
 
 it("installs every package that it names, also one that another dependency provides", () => {
@@ -39,8 +39,8 @@ it("installs every package that it names, also one that another dependency provi
 })
 
 it("leaves out the packages that are already installed", () => {
-  const error = missingFeaturePackagesError(["sandboxTask"], { sandboxTask: ["@vercel/sandbox"] }, (_feature, packageName) => packageName === "@vite-hub/sandbox")
-  expect(error.message).toContain("The sandboxTask feature needs @vercel/sandbox. Install them in your app with: pnpm add @vercel/sandbox")
+  const error = missingFeaturePackagesError(["sandbox"], { sandbox: ["@vercel/sandbox"] }, (_feature, packageName) => packageName === "@vite-hub/sandbox")
+  expect(error.message).toContain("The sandbox feature needs @vercel/sandbox. Install them in your app with: pnpm add @vercel/sandbox")
   expect(error.message).not.toContain("@vite-hub/sandbox")
   expect(error.fix).toContain("restart the dev server or start the build again")
 })
@@ -50,7 +50,7 @@ it.each([
   ["kv", "@vite-hub/kv"],
   ["queue", "@vite-hub/queue"],
   ["rateLimit", "@vite-hub/rate-limit"],
-  ["sandboxTask", "@vite-hub/sandbox"],
+  ["sandbox", "@vite-hub/sandbox"],
   ["workflow", "@vite-hub/workflow"],
 ] as const)("names the owner package of the %s feature", (feature, packageName) => {
   expect(missingFeaturePackagesError([feature]).message).toContain(`The ${feature} feature needs ${packageName}.`)
@@ -391,9 +391,9 @@ it("sees a package that the app installed before a Vite restart", async () => {
 
 describe("host packages", () => {
   it("adds the SDKs that the host or the provider of a feature needs", () => {
-    expect(hostFeaturePackages(["kv", "queue", "sandboxTask", "workflow"], "vercel", { kv: true, queue: true, sandboxTask: true, workflow: true })).toEqual({
+    expect(hostFeaturePackages(["kv", "queue", "sandbox", "workflow"], "vercel", { kv: true, queue: true, sandbox: { tasks: true }, workflow: true })).toEqual({
       queue: ["@vercel/queue", "@vercel/functions"],
-      sandboxTask: ["@vercel/sandbox"],
+      sandbox: ["@vercel/sandbox"],
       workflow: ["@vercel/functions"],
     })
     expect(hostFeaturePackages(["queue"], "node", { queue: { driver: "postgres" } })).toEqual({ queue: ["postgres"] })

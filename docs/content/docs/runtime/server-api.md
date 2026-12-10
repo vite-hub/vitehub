@@ -88,7 +88,7 @@ const leases = createSqlLeaseStore({
   query: async (text, params) => await sql.unsafe(text, params),
 })
 
-const [error, lease] = await leases.acquire('report:2026-11-09', { ttl: 60, owner: 'instance-a' })
+const [error, lease] = await leases.acquire('report:2026-11-09', { ttl: '1m', owner: 'instance-a' })
 if (error) throw error
 // `lease` is null when another instance holds the key.
 if (lease) {
@@ -104,13 +104,13 @@ if (lease) {
 
 On libSQL, pass `{ dialect: 'sqlite', query: async (sql, args) => (await client.execute({ sql, args })).rows }`. On `node:sqlite`, pass `{ dialect: 'sqlite', query: async (sql, params) => db.prepare(sql).all(...params) }`.
 
-- `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is in seconds, as in KV, and can be a fraction. Leases are not reentrant: the same `owner` also gets `null`.
+- `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is a duration such as `"30s"` or `"1m"`. A number is refused with `RUNTIME_DURATION_INVALID`. Leases are not reentrant: the same `owner` also gets `null`.
 - Each acquire gets a new random `id`. `lease.release()` and `lease.renew({ ttl? })` act only while the stored `id` is still this one.
 - `lease.release()` returns `[error, released]`. `released` is `false` when another caller holds the key now.
 - `lease.renew({ ttl? })` returns `[error, renewed]`. `renewed` is `false` when the lease expired, also when no other caller took the key. On `true`, it updates `lease.expiresAt`. A renew never moves the end earlier. Use `release()` to end early.
 - `get(key)` returns `[error, record]`. `record` is the live lease with its `owner` and `expiresAt`, or `null`.
 - `owner` is a label for inspection. Acquire does not compare it.
-- Errors: `RUNTIME_LEASE_INVALID_TTL` when `ttl` is not a positive number, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.
+- Errors: `RUNTIME_DURATION_INVALID` when `ttl` is not a duration, such as a number, `RUNTIME_LEASE_INVALID_TTL` when it is 0, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.
 
 Check the error from each operation before using its value. After renewal, check `renewed` before continuing work. The result tuple itself is always truthy:
 
@@ -151,6 +151,25 @@ GRANT USAGE ON SCHEMA public TO lease_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app;
 ```
 ::
+
+## Read a body with a size limit
+
+`readBody()` reads the body of a `Response` and refuses a body that is too large, or keeps only its first bytes. The byte limit does not validate fetch destinations or redirects.
+
+```ts [server/api/preview.post.ts] fragment
+import { readBody } from 'vite-hub/runtime/body'
+
+const response = await fetch('https://example.com/')
+const html = await readBody(response, { maxBytes: 512 * 1024 })
+const image = await readBody(await fetch('https://example.com/image.png'), { maxBytes: 5_000_000, as: 'bytes' })
+const head = await readBody(await fetch('https://example.com/'), { maxBytes: 16 * 1024, truncate: true })
+```
+
+- `as` is `'text'` (UTF-8, the default) or `'bytes'` (a `Uint8Array`).
+- `maxBytes` must be a finite, non-negative number. An invalid limit throws `RUNTIME_BODY_LIMIT_INVALID`.
+- For a response with an unencoded body, it checks `Content-Length` first. It also counts the bytes from the stream and stops at the first chunk over the limit. For an encoded response, it uses only the stream size, because `Content-Length` can describe the encoded size instead.
+- A body over `maxBytes` throws [`RUNTIME_BODY_TOO_LARGE`](/docs/runtime/diagnostics/runtime_body_too_large).
+- `truncate: true` keeps up to `Math.floor(maxBytes)` bytes instead of throwing, then cancels the rest of the stream. It ignores `Content-Length`. In text mode, it drops any incomplete UTF-8 character at the cutoff (up to 3 bytes). In bytes mode, it returns the prefix unchanged.
 
 ## Node process lifecycle
 

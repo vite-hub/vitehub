@@ -20,8 +20,6 @@ import * as ownerAuthVue from "@vite-hub/auth/vue";
 import * as ownerBlobClient from "@vite-hub/blob/client";
 import * as ownerBlobMedia from "@vite-hub/blob/media";
 import * as ownerBlobVue from "@vite-hub/blob/vue";
-import { setActiveCloudflareEnv as ownerCloudflareEnvSetter } from "@vite-hub/database/runtime/cloudflare-env";
-import { setActiveCloudflareEnv as ownerDatabaseStateSetter } from "@vite-hub/database/runtime/state";
 import * as ownerEnvVite from "@vite-hub/env/vite";
 import * as ownerRateLimit from "@vite-hub/rate-limit";
 import * as ownerWebContainer from "@vite-hub/web-container";
@@ -46,7 +44,7 @@ import * as frameworkWebContainer from "vite-hub/web-container";
 import * as frameworkWebContainerConnect from "vite-hub/web-container/connect";
 import * as ownerRuntimeNode from "@vite-hub/runtime/internal/node";
 import { distributionBinEntries, distributionEntriesFromManifest } from "../vite.config.ts";
-import { renamedForwarders } from "./forwarder-owners.ts";
+import { extraForwarderOwners, renamedForwarders } from "./forwarder-owners.ts";
 import { hostManagedAuthorize } from "./support/console-authorize.ts";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -89,7 +87,31 @@ const consolidatedOwnerExports = new Set(["@vite-hub/docs/navigation"]);
 const peerForwarders = new Map([["./server", "nitro/h3"]]);
 
 const lowLevelOwnerExports = new Set([
+  "@vite-hub/runtime/capabilities",
+  "@vite-hub/runtime/defer",
+  "@vite-hub/runtime/duration",
+  "@vite-hub/runtime/execution",
+  "@vite-hub/runtime/grammar",
+  "@vite-hub/blob/capabilities",
+  "@vite-hub/workspace/capabilities",
+  "@vite-hub/kv/capabilities",
+  "@vite-hub/kv/config",
+  "@vite-hub/workflow/capabilities",
+  "@vite-hub/database/capabilities",
+  "@vite-hub/queue/capabilities",
+  "@vite-hub/schedule/capabilities",
+  "@vite-hub/sandbox/capabilities",
+  "@vite-hub/sandbox/task/capabilities",
+  "@vite-hub/browser/capabilities",
+  "@vite-hub/rate-limit/capabilities",
+  "@vite-hub/shell/capabilities",
+  "@vite-hub/email/capabilities",
+  "@vite-hub/realtime/capabilities",
+  "@vite-hub/channels/capabilities",
+  "@vite-hub/source/capabilities",
+  "@vite-hub/webhooks/verify",
   "@vite-hub/realtime/client/browser.js",
+  "@vite-hub/realtime/client/notices",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
   "@vite-hub/agent/sessions",
@@ -112,6 +134,10 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/docs/primitive-rail",
   "@vite-hub/docs/runnable",
   "@vite-hub/ui/comment-marks.css",
+  "@vite-hub/ui/styles/chat.css",
+  "@vite-hub/ui/styles/comments.css",
+  "@vite-hub/ui/styles/core.css",
+  "@vite-hub/ui/styles/workspace.css",
   "@vite-hub/ui/diffs",
   "@vite-hub/ui/file-tree",
   "@vite-hub/ui/highlight",
@@ -150,21 +176,21 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/comments/realtime",
   "@vite-hub/comments/runtime/auth",
   "@vite-hub/connections/agent",
-  "@vite-hub/database/runtime/cloudflare-env",
   "@vite-hub/database/runtime/libsql-drizzle",
   "@vite-hub/database/runtime/postgres-connection",
   "@vite-hub/database/runtime/registry",
   "@vite-hub/database/runtime/request-stats",
   "@vite-hub/database/runtime/state",
+  "@vite-hub/database/runtime/transaction",
   "@vite-hub/email/runtime/console",
   "@vite-hub/kv/runtime/redis-driver",
   "@vite-hub/kv/runtime/upstash-driver",
   "@vite-hub/queue/runtime/hosted",
   "@vite-hub/rate-limit/runtime",
-  "@vite-hub/sandbox/task/runtime/empty-registry",
-  "@vite-hub/sandbox/task/runtime/provider-loader",
-  "@vite-hub/sandbox/task/runtime/state",
-  "@vite-hub/schedule/runtime/static",
+  "@vite-hub/sandbox/internal/task/runtime/empty-registry",
+  "@vite-hub/sandbox/internal/task/runtime/provider-loader",
+  "@vite-hub/sandbox/internal/task/runtime/state",
+  "@vite-hub/schedule/internal/runtime/static",
   "@vite-hub/workflow/runtime/openworkflow",
   "@vite-hub/workflow/runtime/state",
 ]);
@@ -206,8 +232,8 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
   const path = subpath.replace(/^\.\//, "");
 
   if (subpath === "./package.json") return "package metadata";
-  if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
-  if (specifier === "@vite-hub/cms/preset-discovery") return "static CMS discovery for tools that do not load Vite";
+  if (specifier === "@vite-hub/cms/store-discovery") return "static CMS discovery for tools that do not load Vite";
+  if (specifier === "@vite-hub/content/store") return "store option rules shared with the CMS build";
   if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";
@@ -221,7 +247,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
 describe("framework package contract", () => {
   it("keeps the root export intentionally small", () => {
-    expect(Object.keys(framework)).toEqual(["detectHost", "vitehub"]);
+    expect(Object.keys(framework)).toEqual(["defineVitehubConfig", "detectHost", "loadVitehubConfig", "vitehub"]);
   });
 
   it("forwards feature APIs from their owner packages", () => {
@@ -273,10 +299,6 @@ describe("framework package contract", () => {
     }
   });
 
-  it("keeps the Database environment setter on its owner runtime instance", () => {
-    expect(ownerCloudflareEnvSetter).toBe(ownerDatabaseStateSetter);
-  });
-
   it("keeps every source forwarder owned by its matching package export", () => {
     const manifestEntries = Object.entries(manifest.exports).flatMap(([subpath, target]) =>
       distributionEntriesFromManifest(target).map((source) => ({ source, subpath })),
@@ -296,9 +318,15 @@ describe("framework package contract", () => {
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/internal/agent-invocations-libsql.ts`, "utf8")))
       .toEqual(["@vite-hub/agent/internal/default-invocations-libsql"]);
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/page/pill.ts`, "utf8")))
-      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-account", "@vite-hub/internal/runtime/page-tools-shared"]);
+      .toEqual([
+        "@vite-hub/internal/runtime/page-pill",
+        "@vite-hub/internal/runtime/page-account",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-tools-shared",
+      ]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
-    const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
+    const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/realtime/internal/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
     expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());
     expect(
       manifestEntries
@@ -331,7 +359,7 @@ describe("framework package contract", () => {
       const ownTargets = [...new Set(targets)].filter(
         (target) => !(consolidatedOwnerExports.has(target) && target.startsWith(`${ownerSpecifier}/`)),
       );
-      expect(ownTargets, subpath).toEqual([ownerSpecifier]);
+      expect(ownTargets, subpath).toEqual([...(extraForwarderOwners.get(subpath) ?? []), ownerSpecifier]);
       expect({ ...manifest.dependencies, ...manifest.peerDependencies }[ownerPackage], subpath).toBeDefined();
     }
   });
@@ -356,7 +384,7 @@ describe("framework package contract", () => {
       for (const subpath of Object.keys(Object(ownerExports))) {
         const distributionPath = distributionSubpath(packageName, subpath);
         if (manifest.exports[distributionPath] && !renamedForwarders.has(distributionPath)) continue;
-        if ([...renamedForwarders.values()].includes(ownerSpecifier(packageName, subpath))) continue;
+        if ([...renamedForwarders.values(), ...[...extraForwarderOwners.values()].flat()].includes(ownerSpecifier(packageName, subpath))) continue;
         if (ownerOnlyReason(packageName, subpath)) continue;
         unclassified.push(ownerSpecifier(packageName, subpath));
       }

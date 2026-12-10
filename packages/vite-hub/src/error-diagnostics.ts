@@ -1,7 +1,14 @@
 import { defineDiagnostics } from "nostics"
+import { consoleBootErrorDefinitions, consoleClientErrorDefinitions } from "./console-client-diagnostics.ts"
 
 /** The values that a top-level `vitehub()` option accepts, for `VITE_HUB_INVALID_OPTION`. */
 export type ViteHubOptionValueForm = "boolean" | "feature" | "object" | "off-or-object" | "string" | "string-or-function"
+
+const queueDriverDelivery: Record<string, string> = {
+  cloudflare: "Cloudflare Queues deliver jobs only to the consumers of a Cloudflare Worker.",
+  netlify: "Netlify Async Workloads deliver jobs only to the functions of a Netlify deployment.",
+  vercel: "Vercel Queues deliver jobs only to the functions of a Vercel deployment.",
+}
 
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
@@ -10,6 +17,8 @@ const dynamicError = {
 export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
+    ...consoleBootErrorDefinitions,
+    ...consoleClientErrorDefinitions,
     CACHE_DRIVER_WRONG_HOST: {
       why: ({ driver, host, required }: { driver: string, host: string, required: string }) => `\`cache.driver: "${driver}"\` needs the ${required} host, but the host is ${host}.`,
       fix: "Use the `cache.driver` of your host, or set `cache: { driver: \"kv\" }` with `kv` enabled, which works on every host.",
@@ -96,13 +105,33 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass non-empty strings to `tags` and `invalidateTag()`, for example `[\"posts\", \"post:1\"]`.",
     },
+    VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE: {
+      why: ({ file, name, tag }: { file: string, name: string, tag: string }) => `The migration "${tag}" in ${file} lists \`${name}\` under \`new_classes\`. ViteHub keeps the data of this Durable Object in SQLite, so the object fails on its first request with key-value storage.`,
+      fix: "Move the class from `new_classes` to `new_sqlite_classes` in that migration, or remove the migration to let ViteHub add its own. Cloudflare cannot change the storage of a class that it already created, so for a deployed Worker, delete the class in a new migration and create it again with `new_sqlite_classes`.",
+    },
     VITE_HUB_CLOUDFLARE_EXPORT_CONFLICT: {
       why: ({ file, names }: { file: string, names: string }) => `${file} exports ${names}, but the Worker entry already has an export of that name. The default export of the entry is the app.`,
       fix: "Export each Durable Object, Workflow, or `WorkerEntrypoint` class from `server/cloudflare.ts` with a named export that no other export of the Worker uses, such as `export class Counter extends DurableObject {}`. Remove a default export.",
     },
+    VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID: {
+      why: ({ file }: { file: string }) => `${file} is not a valid ViteHub lock file. The root, Cloudflare section, and environment sections must be objects. Each migration list must contain unique, non-empty tags.`,
+      fix: "Restore the file from Git. If that is not possible, use the migration order of your last deployed Wrangler config to restore each list.",
+    },
+    VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED: {
+      why: ({ file }: { file: string }) => `${file} is missing one or more migration tags. CI cannot add tags to a lock file that must persist between deploys.`,
+      fix: "If the Worker is already deployed and has no lock file, seed it from the last deployed Wrangler config. Run the Cloudflare build locally, then commit the updated lock file before deploying.",
+    },
     VITE_HUB_CLOUDFLARE_RESOURCE_MISSING: {
       why: ({ file, resources }: { file: string, resources: string }) => `${file} lacks ${resources}. ViteHub generates these resources for this build, and the Worker fails when code first reads a missing one.`,
       fix: "Check the project Wrangler config and any Nitro hook or module that edits `cloudflare.wrangler` for a step that drops or renames the entry, and remove that step. Run `vitehub inspect resources` to list the resources and their names.",
+    },
+    VITE_HUB_CONFIG_FILE_INVALID: {
+      why: ({ file, why }: { file: string, why: string }) => `ViteHub cannot use ${file} because ${why}`,
+      fix: "Make the file export its options as the default export, such as `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. Fix the error that the file throws, or delete the file and pass the options to `vitehub()` or `vitehub:` in nuxt.config.ts.",
+    },
+    VITE_HUB_CONTENT_STORE_AMBIGUOUS: {
+      why: ({ file }: { file: string }) => `[vitehub] ${file}: The build cannot read the Content store choice.`,
+      fix: "After the last spread or computed key, set `workspace: 'name'` for your own Workspace, or install `@vite-hub/cms` and set `store` to an object with literal options. Use `store: {}` for the default store without options.",
     },
     VITE_HUB_DATABASE_PLUGIN_CONFLICT: {
       why: "The Vite config has `vitehub()` and a separate `hubDatabase()` plugin. Database has one owner: the Database that `vitehub()` turns on is the one that the Console, the `databases.*` operations, `vitehub database`, and the integrations that use Database see.",
@@ -143,6 +172,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_HEALTH_CHECK_INVALID: {
       why: ({ check }: { check: string }) => `\`health.checks\` lists ${JSON.stringify(check)}, which is not a health check name.`,
       fix: 'Use only "database", "kv", and "blob" in `health.checks`.',
+    },
+    VITE_HUB_HOST_PRESET_CONFLICT: {
+      why: ({ host, preset }: { host: string, preset: string }) => `\`vitehub({ host: "${host}" })\` builds ${host} output, but \`nitro.config.ts\` sets \`preset: "${preset}"\`, which names another host.`,
+      fix: ({ host, preset }: { host: string, preset: string }) => `Remove \`host: "${host}"\` from \`vitehub()\` to build for the host of the preset "${preset}", or remove \`preset\` from \`nitro.config.ts\`, or make both name the same host.`,
     },
     VITE_HUB_HOST_PROVIDER_CONFLICT: {
       why: ({ detected, host, variable }: { detected: string, host: string, variable: string }) => `\`vitehub({ host: "${host}" })\` builds ${host} output, but \`${variable}\` is set, so this build runs on the ${detected} host, which cannot run ${host} output.`,
@@ -230,7 +263,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0144: {
       ...dynamicError,
-      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` or `vercel` host to count in KV. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
+      fix: "Give the app a default KV store with a shared atomic increment, such as `kv: { driver: \"upstash\" }`, `kv: { driver: \"redis\" }`, or `kv: { driver: \"database\" }`. Or remove `rateLimit.driver` to use the driver of the host. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
     },
     VITE_HUB_R0116: {
       ...dynamicError,
@@ -256,54 +289,6 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass to `vitehub agent get` the name of an Agent that `vitehub agent list` shows.",
     },
-    VITE_HUB_R0095: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0096: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0097: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0098: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0101: {
-      ...dynamicError,
-      fix: "Check that the app runs and answers on its `/_vitehub/rpc` route, then reload the Console page.",
-    },
-    VITE_HUB_R0102: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0103: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0104: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0106: {
-      ...dynamicError,
-      fix: "Check that the app runs and answers on its `/_vitehub/rpc` route, then reload the Console page.",
-    },
-    VITE_HUB_R0107: {
-      ...dynamicError,
-      fix: "Reload the Workspace view, so that the Console reads the file at the current revision of the Workspace.",
-    },
-    VITE_HUB_R0108: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0109: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
     VITE_HUB_R0001: {
       ...dynamicError,
       fix: "Add a KV store that uses this driver, such as `kv: { driver: \"redis\" }` or `kv: { driver: \"upstash\" }` in `vitehub()`, or remove the import of the driver from the app.",
@@ -311,26 +296,6 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_R0040: {
       ...dynamicError,
       fix: "Move the app route or Nitro handler on `/_vitehub/rpc` to another path, or set `vitehub({ console: false })` to turn the Console route off.",
-    },
-    VITE_HUB_R0041: {
-      ...dynamicError,
-      fix: "Look up the error code that the app returned and fix that cause in the app. Without a code, read the app logs for the store call that failed.",
-    },
-    VITE_HUB_R0042: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0043: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0044: {
-      ...dynamicError,
-      fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-    },
-    VITE_HUB_R0045: {
-      ...dynamicError,
-      fix: "Give the Agent a name of 1 to 512 characters without spaces at the start or the end, in its file or folder name under `server/agents/`.",
     },
     VITE_HUB_R0046: {
       ...dynamicError,
@@ -365,12 +330,8 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Remove `cache` from `vitehub()`, or set `cache: { driver: \"kv\" }` with `kv` enabled to keep the cache in KV on this host.",
     },
     VITE_HUB_C0004: {
-      why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
-        ? `\`cache.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
-        : `\`cache.driver\` is ${driver}. It must be "cloudflare", "deno-kv", "fs-lite", "kv", or "vercel".`,
-      fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`cache: { driver: "${renamed}" }\`.`
-        : "Set `cache.driver` to \"cloudflare\", \"deno-kv\", \"fs-lite\", \"kv\", or \"vercel\".",
+      why: ({ driver }: { driver: string }) => `\`cache.driver\` is ${driver}. It must be "cloudflare", "deno-kv", "fs-lite", "kv", or "vercel".`,
+      fix: "Set `cache.driver` to \"cloudflare\", \"deno-kv\", \"fs-lite\", \"kv\", or \"vercel\".",
     },
     VITE_HUB_R0052: {
       ...dynamicError,
@@ -524,10 +485,6 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Remove the file that the message names, or remove `comments: false` from `vitehub()`.",
     },
-    VITE_HUB_B0020: {
-      ...dynamicError,
-      fix: "Remove the `console` option that the message names, and make the change that the message shows.",
-    },
     VITE_HUB_B0021: {
       ...dynamicError,
       fix: "Remove `agent.invocations.databaseUrl` to use the D1 binding of the default Database, or set it to a remote libSQL URL.",
@@ -563,22 +520,6 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_CONSOLE_AUTHORIZE_PATH_INVALID: {
       why: "[vitehub] console.authorize must be a path to a server file.",
       fix: "Set `vitehub({ console: { authorize: \"./server/console-authorize.ts\" } })` to a non-empty path string.",
-    },
-    VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING: {
-      why: "This page needs a Better Auth plugin that the app has not enabled.",
-      fix: "Open an Auth page that the Console lists, or add the Better Auth plugin of this page to the auth configuration of the app and deploy again.",
-    },
-    VITE_HUB_CONSOLE_INVOCATION_FILES_LIMIT: {
-      why: "Use at most ten images.",
-      fix: "Attach at most ten images to one message. Send the other images in a second message.",
-    },
-    VITE_HUB_CONSOLE_JSON_INVALID: {
-      why: ({ subject }: { subject: "The payload" | "This value" }) => `${subject} is not valid JSON.`,
-      fix: "Correct the JSON in the editor. Put strings and keys in double quotes, and remove a comma after the last item of an object or array.",
-    },
-    VITE_HUB_CONSOLE_NUMBER_REQUIRED: {
-      why: "Enter a number.",
-      fix: "Enter a number in the field before you save it.",
     },
     VITE_HUB_INVALID_OPTION: {
       why: ({ form, key, value, where }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => `\`${key}\` in ${where} is ${value}, but it must be ${
@@ -626,9 +567,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Return at most `query.limit` entries from `query()` of the `LogSource`, and keep one page under 4 MB of JSON.",
     },
     VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED: {
-      why: ({ driver, host }: { driver: string, host: string }) => driver === "cloudflare"
-        ? `\`queue.driver: "cloudflare"\` needs the "cloudflare" host, but the host is "${host}". Cloudflare Queues deliver jobs only to the consumers of a Cloudflare Worker.`
-        : `\`queue.driver: "vercel"\` needs the "vercel" host, but the host is "${host}". Vercel Queues deliver jobs only to the functions of a Vercel deployment.`,
+      why: ({ driver, host }: { driver: string, host: string }) => `\`queue.driver: "${driver}"\` needs the "${driver}" host, but the host is "${host}". ${Object.hasOwn(queueDriverDelivery, driver) ? queueDriverDelivery[driver] : ""}`.trimEnd(),
       fix: "Build for the host that the driver names, use `host: \"node\"` with the `postgres` or `local` driver, or set `queue: false`.",
     },
     VITE_HUB_REDIRECTS_FILE_RULE_SKIPPED: {
@@ -650,10 +589,6 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_REDIRECTS_TRAILING_SLASH_INVALID: {
       why: ({ value }: { value: string }) => `\`redirects.trailingSlash\` must be \`"add"\` or \`"remove"\`, but it is ${value}.`,
       fix: "Set `redirects.trailingSlash` to `\"remove\"` to redirect `/pricing/` to `/pricing`, or to `\"add\"` for the other way. Leave it out to keep paths as they are.",
-    },
-    VITE_HUB_RENAMED_PROVIDER_KEY: {
-      why: ({ key, value }: { key: string, value: string }) => `\`${key}.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so it would pick the driver of the host, or stop because the host has none.`,
-      fix: ({ key, value }: { key: string, value: string }) => `Set \`${key}: { driver: ${value} }\` in \`vitehub()\`.`,
     },
     VITE_HUB_SANDBOX_CLI_DRAIN_TIMEOUT_INVALID: {
       why: "[vitehub] --drain-timeout must be a non-negative number of milliseconds.",
@@ -677,7 +612,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED: {
       ...dynamicError,
-      fix: "Remove `driver` to use the Sandbox of the host, use `sandboxTask: { driver: \"vercel\" }` with Vercel credentials, or use the host that the driver names: `cloudflare` for Cloudflare Sandbox, `node` for the container Sandbox.",
+      fix: "Remove `driver` to use the Sandbox of the host, use `sandbox: { tasks: { driver: \"vercel\" } }` with Vercel credentials, or use the host that the driver names: `cloudflare` for Cloudflare Sandbox, `node` for the container Sandbox.",
     },
     VITE_HUB_SECURITY_HEADER_INVALID: {
       why: ({ name }: { name: string }) => `\`security.headers\` sets ${name}, which is not a valid header name, or its value has a line break or a character that a header cannot hold.`,

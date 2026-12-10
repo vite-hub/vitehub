@@ -19,6 +19,7 @@ import type {
 } from "comark-content"
 import type { ContentListFile, ContentRegistry, RegistryData, SourceData } from "comark-content"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
+import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
 import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance } from "./content-source.ts"
 import { withSourcePathRules } from "./source-paths.ts"
@@ -32,8 +33,9 @@ import type { ContentSourceRef } from "./source-refs.ts"
 import type { ContentSnapshotTarget } from "./snapshots.ts"
 import { contentMarkdownPreset } from "./html.ts"
 import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isContentCollectionDefinition, parseDocumentFile } from "./documents.ts"
-import { resolveContentPreset } from "./presets.ts"
-import type { ContentPresetSelection } from "./presets.ts"
+import { assertContentReferenceTargets, contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
+import { contentExtendsRemovedError, contentStoreDefaults } from "./store-options.ts"
+import type { ContentStoreOptions } from "./store-options.ts"
 import { createContentPreview, createRequestScope } from "./preview.ts"
 import { contentRefTokenParameter } from "./preview-parameters.ts"
 import { parseContentPreviewPath, previewLink, previewLinkQuery, previewResponse, requestWithUrl, rewriteContentLinks } from "./ref-routes.ts"
@@ -88,6 +90,7 @@ import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } fro
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
 import type { ContentCollectionsOptions } from "./collections-runtime.ts"
+import type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferencesOptions, ContentReferrer, ReferenceReadPolicy } from "./reference.ts"
 import type { ContentSessions } from "./sessions.ts"
 export { contentSource } from "./content-source.ts"
 export { contentCheckLimits, contentCheckRules } from "./check.ts"
@@ -127,8 +130,7 @@ export { defineContentPreviewRoutesPlugin, parseContentPreviewPath, rewriteConte
 export type { ContentPreviewAppConfig, ContentPreviewLink, ContentPreviewLinkAccess, ContentPreviewLinks, ContentPreviewLinksOptions, ContentPreviewPath, ContentPreviewRouteKind, ContentPreviewRoutesHost, ContentPreviewRoutesHostLoader, ContentPreviewRoutesPluginOptions, ContentSourcePreview, ContentSourcePreviewRoutes } from "./ref-routes.ts"
 export type { ContentSourcePull, ContentSourceRef, ContentSourceRefKind } from "./source-refs.ts"
 export type { ContentSourceAccess, ContentSourceAllowReason, ContentSourceDenyReason } from "./source-access.ts"
-export { defineContentPreset } from "./presets.ts"
-export type { ContentPreset, ContentPresetDefaults, ContentPresetSelection } from "./presets.ts"
+export type { ContentStoreOptions } from "./store-options.ts"
 export { contentSessionTimeouts } from "./defaults.ts"
 export type {
   ContentDocumentSessions,
@@ -141,9 +143,15 @@ export type {
   ContentSessionUser,
 } from "./sessions.ts"
 export { optional } from "./documents.ts"
+export { color } from "./color.ts"
+export type { ContentColorField } from "./color.ts"
+export { markdown } from "./markdown-field.ts"
+export type { ContentMarkdownField } from "./markdown-field.ts"
 export { contentSeoLengths, seo } from "./seo.ts"
+export { reference } from "./reference.ts"
+export type { ContentMissingReference, ContentMissingReferencesOptions, ContentReference, ContentReferenceField, ContentReferenceHint, ContentReferenceOptions, ContentReferencesOptions, ContentReferrer } from "./reference.ts"
 export { file, image } from "@vite-hub/blob"
-export type { BlobReference, BlobReferenceOptions } from "@vite-hub/blob"
+export type { BlobReference, BlobReferenceOptions } from "@vite-hub/blob/types"
 export type { ContentSeo, ContentSeoField, ContentSeoHint, ContentSeoOptions } from "./seo.ts"
 export { contentHead, defaultContentImageUrl } from "./head.ts"
 export { contentSearchSections } from "./search-sections.ts"
@@ -215,6 +223,7 @@ export type {
   ContentRawDocument,
   ContentReadOptions,
   ContentRef,
+  ContentRenameOptions,
   ContentRevisionsOptions,
   ContentRevision,
   ContentRevisionsResult,
@@ -301,7 +310,6 @@ type CollectionOf<TDefinition> =
 export type DefineContentOptions<
   TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = ReadonlyArray<ContentPlugin<any, any>>,
   TCollections extends ContentCollections = ContentCollections,
-  TPresetOptions extends object = object,
 > = Omit<ContentOptions, "basePath" | "plugins" | "source" | "sources" | "markdown"> & {
   plugins?: TPlugins
   /**
@@ -327,11 +335,15 @@ export type DefineContentOptions<
   /** Named read-only Sources. Each name becomes a Content instance. */
   sources?: Record<string, ContentSourceInput>
   /**
-   * Preset that fills Definition options, such as `cms` from `vite-hub/cms`, or `[preset, options]`.
-   * The `cms` preset sets `workspace`, so do not pass both.
+   * Where `collections` live when the app sets no `workspace`: the Blob + Database store (default), or a GitHub
+   * repository. Use literal values, so the build can read them without running the file. Do not pass both `store` and
+   * `workspace`.
    */
-  extends?: ContentPresetSelection<TPresetOptions>
-  /** Workspace that stores `collections`. It needs retained history, such as the Blob + Database Store. */
+  store?: ContentStoreOptions
+  /**
+   * The app's own Workspace for `collections`. It needs retained history, such as the Blob + Database Store. Without it,
+   * `collections` use the default store of `@vite-hub/cms`.
+   */
   workspace?: string
   /**
    * Editable collections, `documents()`, and singletons, `singleton()`. Each name becomes a Content instance that
@@ -339,10 +351,12 @@ export type DefineContentOptions<
    */
   collections?: TCollections
   /**
-   * Policy for Content surfaces. It replaces the policy of the preset, such as the CMS roles of `cms`. Without either,
-   * `content.can()` denies every action.
+   * Policy for Content surfaces, such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
+   * it, `content.can()` denies every action.
    */
   authorize?: ContentAuthorize<CollectionName<TCollections>>
+  /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
+  authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>
   /**
    * Live co-editing of Markdown documents through Realtime. `auto` (default) turns it on when Realtime is enabled and
    * the host has a room authority, such as a Node server or Cloudflare Durable Objects; the room then holds the edit
@@ -374,6 +388,8 @@ export type DefineContentOptions<
 
 /** Document operations added by `collections`. */
 export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> {
+  /** Whether the caller has the separate, unrestricted draft render grant. Defaults to false. */
+  canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean>
   /**
    * Every collection and singleton in definition order, with its `name`, `kind`, `format`, `path`, `fields`, and
    * `schema`. Narrow an entry with `kind`. Empty without `collections`.
@@ -417,12 +433,18 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
    * `draft` (default), publishes on `published`. `metadata.content.documents` names the documents of each.
    */
   revisions(options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
+  /** The targets of the `reference()` fields of one document. `missing` marks a target that does not exist on the ref. */
+  references(collection: CollectionName<TCollections>, id: string, options?: ContentReferencesOptions): Promise<ContentReference[]>
+  /** The documents whose `reference()` fields name one document. It lists every document of each collection that references this collection. */
+  usedIn(collection: CollectionName<TCollections>, id: string, options?: ContentReferencesOptions): Promise<ContentReferrer[]>
+  /** Every `reference()` value whose target does not exist, in one collection or in all. A missing target is a warning, not a field issue. */
+  missingReferences(options?: ContentMissingReferencesOptions<CollectionName<TCollections>>): Promise<ContentMissingReference[]>
   /**
    * Presence and edit leases: who has a document open, and which session may edit it. Kept in the Database of the
    * Workspace history, which needs `contentSessionsSchema` from `vite-hub/content/database`.
    */
   readonly sessions: ContentSessions<CollectionName<TCollections>>
-  /** Evaluate `defineContent({ authorize })`, or the policy of the preset. Returns false when there is no policy. */
+  /** Evaluate `defineContent({ authorize })`. Returns false when there is no policy. */
   can(context: ContentCanContext<CollectionName<TCollections>>): Promise<boolean>
   /** Draft preview: a signed cookie that makes every Content read in its requests use the `draft` ref. */
   readonly preview: ContentPreview
@@ -436,7 +458,7 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   /** `defineContent({ live })`: `auto` edits Markdown documents live where the host can, `false` never does. */
   readonly live: "auto" | false
   /**
-   * Whether `defineContent({ authorize })` or its preset defines a policy. Without one, `can()` denies every action, so
+   * Whether `defineContent({ authorize })` defines a policy. Without one, `can()` denies every action, so
    * surfaces such as the Console show no collections.
    */
   readonly hasPolicy: boolean
@@ -509,9 +531,12 @@ export type ContentRuntime = Omit<ContentHub<ComarkContent[]>, "list" | "search"
    * Check the documents of the Sources, with no built HTML and no network: frontmatter against the Source `schema`,
    * links to pages that do not exist, links to missing headings, and the search rules of `@vite-hub/docs` (title and
    * description length, duplicates, heading order). A `github()` Source is checked at `sha`, or at the latest commit of
-   * its branch, and its head does not move. `vitehub content check` prints the same result.
+   * its branch, and its head does not move. Without `source`, it also validates each document of each collection on
+   * `ref` (default `published`) against its `fields`, and warns about `reference()` values with no target. When the
+   * app has no `github()` Source, `sha` names the revision of the collections, such as a commit on the GitHub store.
+   * `vitehub content check` prints the same result.
    */
-  check(options?: { source?: string, sha?: string }): Promise<ContentCheckResult>
+  check(options?: { source?: string, sha?: string, ref?: ContentRef }): Promise<ContentCheckResult>
   search(names: string[], query: string, options?: Parameters<ContentHub["search"]>[1]): ReturnType<ContentHub["search"]>
   /**
    * Every document of the Sources split by heading, for a search that ranks in the browser or in another index. Each
@@ -533,13 +558,13 @@ const contentActions: ReadonlySet<string> = new Set<ContentAction>(["read", "rea
 export function defineContent<
   const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
   const TCollections extends ContentCollections = {},
-  TPresetOptions extends object = object,
->(options: DefineContentOptions<TPlugins, TCollections, TPresetOptions> = {}): ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections> {
+>(options: DefineContentOptions<TPlugins, TCollections> = {}): ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections> {
   if (options.source && options.sources) throw contentErrorDiagnostics.CONTENT_SOURCE_CONFLICT()
-  if (options.extends !== undefined && options.workspace !== undefined) {
-    throw contentErrorDiagnostics.CONTENT_PRESET_WORKSPACE_CONFLICT()
+  if (Reflect.has(options, "extends")) throw contentExtendsRemovedError()
+  if (options.store !== undefined && options.workspace !== undefined) {
+    throw contentErrorDiagnostics.CONTENT_STORE_WORKSPACE_CONFLICT()
   }
-  const { source, sources, collections, authorize, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
+  const { source, sources, collections, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
   if (previews !== true && previews !== false && (Object(previews) !== previews || typeof previews.source !== "string")) {
     throw contentErrorDiagnostics.CONTENT_R0045({ message: "[vitehub] defineContent({ previews }) must be true, false, or { source: \"<github() Source name>\" }." })
   }
@@ -554,12 +579,13 @@ export function defineContent<
   sharedOptions.markdown = { ...markdownOptions, plugins: [...presetPlugins.filter(plugin => !typeset.includes(plugin)), ...customPlugins, ...typeset] }
   sharedOptions.logger = contentRouteLogger(sharedOptions.logger)
   const seo = normalizeSeoOptions(seoOptions)
-  const presetDefaults = options.extends === undefined ? {} : resolveContentPreset(options.extends)
-  const workspace = options.workspace ?? presetDefaults.workspace
+  const hasCollections = Object.keys(collections ?? {}).length > 0
+  const defaultStore = options.workspace === undefined && (hasCollections || store !== undefined) ? contentStoreDefaults(store) : undefined
+  const workspace = options.workspace ?? defaultStore?.workspace
   if (authorize !== undefined && typeof authorize !== "function") {
     throw contentErrorDiagnostics.CONTENT_AUTHORIZE_INVALID()
   }
-  const policy = authorize ?? presetDefaults.authorize
+  const policy = authorize
   for (const plugin of options.plugins ?? []) {
     if (isComarkParsePlugin(plugin)) {
       throw contentErrorDiagnostics.CONTENT_PLUGINS_PARSE_PLUGIN({ name: plugin.name })
@@ -580,9 +606,7 @@ export function defineContent<
       }
     }
   }
-  if (collectionEntries.length && (String(workspace) !== workspace || !workspace)) {
-    throw contentErrorDiagnostics.CONTENT_COLLECTIONS_WORKSPACE_MISSING()
-  }
+  assertContentReferenceTargets(collectionEntries)
   const inputs: Record<string, ContentSourceInput | undefined> = sources ?? (source || !collectionEntries.length ? { default: source } : {})
   if ((route as unknown) === "public") {
     throw contentErrorDiagnostics.CONTENT_ROUTE_INVALID({ route })
@@ -614,7 +638,7 @@ export function defineContent<
   const reuseParsed = !customPlugins.some(Boolean) && !options.plugins?.some(Boolean)
   const sourceOptions = withSourcePathRules({ ...sharedOptions, basePath: "/api/content" })
   const heads = createContentSourceHeads(sourceOptions, {
-    privateBranches: presetDefaults.privateBranches ?? [],
+    privateBranches: defaultStore?.privateBranches ?? [],
     check,
     targets: source => loadCheckTargets([source]),
   }, reuseParsed)
@@ -678,7 +702,8 @@ export function defineContent<
         defaultRef: () => preview.active() ? "draft" : "published",
         previewFrame: () => preview.frame(),
         live,
-        ...(presetDefaults.publish ? { publish: presetDefaults.publish } : {}),
+        ...(defaultStore ? { defaultStore: true } : {}),
+        ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
         async parseMarkdown(name, path, text, schema) {
           const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
           const instance = createContentInstance(name, source, { ...sharedOptions, cache: false, basePath: "/api/content" })
@@ -910,6 +935,7 @@ export function defineContent<
   heads.onMove(warmDates)
   const configuredSite = seo?.site === undefined ? undefined : siteOrigin(seo.site)
   const siteFor = (sitemapOptions: ContentSitemapOptions = {}) => sitemapOptions.site === undefined ? configuredSite : siteOrigin(sitemapOptions.site)
+  const documentCollections = () => [...requireDocuments().collections.values()]
   // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
   const documentsApi = {
     preview,
@@ -996,6 +1022,9 @@ export function defineContent<
       list: (collection?: string) => requireDocuments().sessions.list(collection),
     } as ContentSessions,
     collection: (name: string): unknown => requireDocuments().collection(name),
+    references: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentReferences(documentCollections(), requireDocuments().collection(collection), id, referenceOptions?.ref),
+    usedIn: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentUsedIn(documentCollections(), requireDocuments().collection(collection).name, id, referenceOptions?.ref),
+    missingReferences: (referenceOptions: ContentMissingReferencesOptions = {}) => contentMissingReferences(documentCollections(), referenceOptions.ref, referenceOptions.collection === undefined ? undefined : [requireDocuments().collection(referenceOptions.collection)]),
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
     resolve: (path: string, resolveOptions?: ContentResolveOptions) => requireDocuments().resolve(path, resolveOptions),
     supportsScheduling: () => requireDocuments().supportsScheduling(),
@@ -1006,6 +1035,9 @@ export function defineContent<
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, revisionOptions?: ContentRevisionsOptions) => {
       if (typeof collectionOrOptions !== "string") return requireDocuments().history(collectionOrOptions)
       return typeof id === "string" ? requireDocuments().revisions(collectionOrOptions, id, revisionOptions) : requireDocuments().revisions(collectionOrOptions, undefined, id)
+    },
+    async canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean> {
+      return await authorizeDraftRender?.(caller) === true
     },
     async can(context: ContentCanContext<CollectionName<TCollections>>): Promise<boolean> {
       if (context === null || Object(context) !== context || !contentActions.has(context.action)) {
@@ -1209,14 +1241,16 @@ export function defineContent<
     get instances() { return previewHub().instances },
     sources: Object.assign(heads.api, previewRoutes),
     history: historyApi.history,
-    async check(checkInput = {}) {
-      const { source: only, sha } = checkInput
+    async check(checkInput = {}, canRead?: ReferenceReadPolicy) {
+      const { source: only, sha, ref } = checkInput
       if (only !== undefined && !Object.hasOwn(inputs, only)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check() found no Content source ${JSON.stringify(only)}. Sources: ${Object.keys(inputs).join(", ") || "none"}.` })
+      if (sha !== undefined && ref !== undefined) throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method: "check" })
       const names = only === undefined ? Object.keys(inputs) : [only]
+      const collections = only === undefined && documentsRuntime ? documentCollections() : []
       if (sha !== undefined) {
         const github = names.filter(name => heads.github(name))
-        if (github.length !== 1) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check({ sha }) needs one github() Source. Name it with content.check({ source, sha }).` })
-        names.splice(0, names.length, github[0]!)
+        if (github.length > 1 || (!github.length && !collections.length)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check({ sha }) needs one github() Source, or collections on the GitHub store. Name the Source with content.check({ source, sha }).` })
+        names.splice(0, names.length, ...github)
       }
       const sources: ContentCheckResult["sources"] = []
       const findings: ContentCheckFinding[] = []
@@ -1231,7 +1265,9 @@ export function defineContent<
         sources.push({ source: name, sha: inspected.sha, pages: checked.pages })
         findings.push(...checked.findings)
       }
-      return contentCheckResult(sources, findings)
+      if (!collections.length || (sha !== undefined && names.length)) return contentCheckResult(sources, findings)
+      const checked = await checkContentCollections(documentsRuntime!, collections, sha === undefined ? { ref: ref ?? "published" } : { revision: sha }, canRead)
+      return contentCheckResult(sources, [...findings, ...checked.findings], checked.collections)
     },
     // SAFETY: The wrapper forwards the path and options without changing the generic document result.
     get: fresh((target, key: string, opts?: Parameters<ContentHub["get"]>[1]) => target.get(key, opts), readScope.key, rewriteContentLinks) as ContentHub["get"],

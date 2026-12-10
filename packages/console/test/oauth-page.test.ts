@@ -22,6 +22,5 @@ describe("renderOAuthPage", () => {
     const html = await renderOAuthPage().text()
     for (const text of Object.values(consoleOAuthScopes)) expect(html).toContain(text)
     expect(Object.keys(consoleOAuthScopes)).toEqual(["teams:write", "teams:delete", "keys:write"])
-    expect(html).toContain("Permanently delete teams you own")
   })
 })

@@ -4,11 +4,12 @@ import { join } from "node:path"
 
 import * as photon from "@cf-wasm/photon"
 import sharp from "sharp"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
 import { createPhotonImageTransformer } from "../src/media/photon.ts"
 import { jpegOrientation, probeImage } from "../src/media/probe.ts"
+import { resolveBlobImages, selectImageTransformer } from "../src/media/transformers.ts"
 import { setBlobPhotonLoader } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
 import type { BlobImageOperation } from "../src/media/types.ts"
@@ -105,11 +106,11 @@ describe("photon image transformer", () => {
     expectColors(await colors(high.bytes), [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]])
   })
 
-  it("rejects AVIF output, unreadable files, and sources over the limits with BLOB_R0036", async () => {
+  it("rejects AVIF output, unreadable files, and sources over the limits with BLOB_IMAGE_INPUT_UNSUPPORTED", async () => {
     const jpeg = await fixture("orientation-6.jpg")
     const operation: BlobImageOperation = { format: "webp", height: 16, width: 16 }
     const rejects = (input: Blob, value: BlobImageOperation, message: string) =>
-      expect(transformer.transform(input, value)).rejects.toMatchObject({ code: "BLOB_R0036", message: expect.stringContaining(message) })
+      expect(transformer.transform(input, value)).rejects.toMatchObject({ code: "BLOB_IMAGE_INPUT_UNSUPPORTED", message: expect.stringContaining(message) })
 
     await rejects(new Blob([jpeg]), { ...operation, format: "avif" }, "cannot write AVIF")
     await rejects(new Blob([new Uint8Array(10 * 1024 * 1024 + 1)]), operation, "up to 10485760 bytes")
@@ -126,11 +127,11 @@ describe("photon image transformer", () => {
     const operation: BlobImageOperation = { extract: { height: 1200, left: 100, top: 100, width: 800 }, format: "webp", height: 384, width: 256 }
     const truncated = new Blob([new Uint8Array(source.subarray(0, 2000))])
     await transform(source, operation)
-    await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_R0036" })
+    await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_IMAGE_INPUT_UNSUPPORTED" })
     const pages = memory.buffer.byteLength
     for (let index = 0; index < 4; index++) {
       await transform(source, operation)
-      await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_R0036" })
+      await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_IMAGE_INPUT_UNSUPPORTED" })
     }
     expect(memory.buffer.byteLength).toBe(pages)
   })
@@ -158,7 +159,7 @@ describe("registered Photon loader", () => {
     setBlobPhotonLoader(() => Promise.reject(compileError))
     await expect(lazy.transform(source, operation)).rejects.toMatchObject({
       cause: compileError,
-      code: "BLOB_R0034",
+      code: "BLOB_IMAGE_TRANSFORMER_MISSING",
       message: expect.stringContaining("cannot load @cf-wasm/photon: WebAssembly.Module(): Wasm code generation disallowed"),
     })
   })
@@ -200,5 +201,68 @@ describe("photon transformer in Blob storage", () => {
     const response = await raised.serve(request(), "meals/dinner.jpg", { variant })
     expect(response.status).toBe(200)
     expect(await sharp(new Uint8Array(await response.arrayBuffer())).metadata()).toMatchObject({ format: "jpeg", height: 256, width: 384 })
+  })
+
+  describe("auto with a Worker Photon loader and no sharp or Images binding", () => {
+    beforeEach(async () => {
+      const nodeVersion = Object.getOwnPropertyDescriptor(process.versions, "node")!
+      Object.defineProperty(process.versions, "node", { value: undefined })
+      const selection = selectImageTransformer(resolveBlobImages(undefined)!, "variant")
+      Object.defineProperty(process.versions, "node", nodeVersion)
+      expect(await selection).toBeUndefined()
+    })
+
+    afterEach(() => {
+      Reflect.deleteProperty(globalThis, Symbol.for("vitehub.blob.photon"))
+    })
+
+    it("only loads Photon for variants, not for upload color analysis", async () => {
+      const load = vi.fn(async () => photon)
+      setBlobPhotonLoader(load)
+      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default")
+      const pathname = "cover.jpg"
+      const bytes = await fixture("orientation-6.jpg")
+      const record = ok(await storage.media.put(pathname, bytes))
+      expect(record).toMatchObject({ height: 48, width: 32 })
+      expect(record.color).toBeUndefined()
+
+      const form = new FormData()
+      form.append("files", new File([new Uint8Array(bytes)], "photo.jpg", { type: "image/jpeg" }))
+      const event = { "~standard": { vendor: "test", req: new Request("https://example.test/upload", { body: form, method: "POST" }), res: {} } }
+      const [uploaded] = ok(await storage.media.handleUpload(event, { folder: "uploads" }))
+      expect(uploaded?.color).toBeUndefined()
+      expect(load).not.toHaveBeenCalled()
+
+      const response = await storage.serve(new Request("https://example.test/cover.jpg"), pathname, { variant: { format: "jpeg", width: 16 } })
+      expect(await sharp(new Uint8Array(await response.arrayBuffer())).metadata()).toMatchObject({ height: 24, width: 16 })
+      expect(load).toHaveBeenCalledOnce()
+      expect(ok(await storage.media.variants(pathname))[0]?.key).toContain("engine=photon")
+    })
+
+    it.each(["AVIF input", "AVIF output", "large JPEG"] as const)("serves the original without caching a variant for %s", async (kind) => {
+      setBlobPhotonLoader(async () => photon)
+      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default")
+      const jpeg = await fixture("orientation-6.jpg")
+      const bytes = kind === "AVIF input" ? await sharp(jpeg).avif().toBuffer() : kind === "large JPEG"
+        ? await sharp({ create: { background: "#4a7", channels: 3, height: 3000, width: 4000 } }).jpeg().toBuffer()
+        : jpeg
+      const contentType = kind === "AVIF input" ? "image/avif" : "image/jpeg"
+      const pathname = kind === "AVIF input" ? "cover.avif" : "cover.jpg"
+      ok(await storage.put(pathname, bytes, { contentType }))
+
+      const request = (init?: RequestInit) => new Request(`https://example.test/${pathname}`, init)
+      const options = { variant: { format: kind === "AVIF output" ? "avif" : "webp", width: 16 } } as const
+      const original = await storage.serve(request(), pathname)
+      const response = await storage.serve(request(), pathname, options)
+      expect(response.status).toBe(200)
+      expect(response.headers.get("content-type")).toBe(contentType)
+      expect(response.headers.get("etag")).toBe(original.headers.get("etag"))
+      await original.body?.cancel()
+      expect(Buffer.from(await response.arrayBuffer()).equals(bytes)).toBe(true)
+      const range = await storage.serve(request({ headers: { range: "bytes=0-7" } }), pathname, options)
+      expect(range.status).toBe(206)
+      expect(Buffer.from(await range.arrayBuffer()).equals(bytes.subarray(0, 8))).toBe(true)
+      expect(ok(await storage.media.variants(pathname))).toEqual([])
+    })
   })
 })

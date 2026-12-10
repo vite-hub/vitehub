@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { runViteHubCliEntrypoint } from "@vite-hub/cli"
+import { resolveViteHubCliArgs, runViteHubCliEntrypoint } from "@vite-hub/cli"
 import { createSandboxCliNamespace } from "./sandbox-cli.ts"
 import { loadViteHubCliConfig } from "./internal/cli-config.ts"
 import { importOptionalOwner, requireOptionalOwner } from "./internal/optional-owners.ts"
@@ -25,36 +25,33 @@ const agentRuntimeFeatures: ViteHubCliCommandNamespace = {
         ...(stateUrl ? { stateUrl } : {}),
       })
     },
-  }, {
-    name: "state",
-    run: async (args, context) => {
-      const cli = requireOptionalOwner(await importOptionalOwner("@vite-hub/agent", () => import("@vite-hub/agent/internal/agent-state-cli")), "agent")
-      return cli.runAgentStateCli(args, context)
-    },
   }],
   name: "agent",
 }
 
+const args = process.argv.slice(2)
+const [namespace, feature, ...featureArgs] = resolveViteHubCliArgs(args).args
+const terminator = featureArgs.indexOf("--")
+const featureOptions = terminator < 0 ? featureArgs : featureArgs.slice(0, terminator)
+
 const [connectionsCli, choicesCli] = await Promise.all([
-  process.argv[2] === "connections" ? importOptionalOwner("@vite-hub/connections", () => import("@vite-hub/connections/cli")) : undefined,
+  namespace === "connections" ? importOptionalOwner("@vite-hub/connections", () => import("@vite-hub/connections/cli")) : undefined,
   importOptionalOwner("@vite-hub/choices", () => import("@vite-hub/choices/cli")),
 ])
 
-const kvCli = process.argv[2] === "kv" ? await importOptionalOwner("@vite-hub/kv", () => import("@vite-hub/kv/cli")) : undefined
+const kvCli = namespace === "kv" ? await importOptionalOwner("@vite-hub/kv", () => import("@vite-hub/kv/cli")) : undefined
 
-const bundleCli = process.argv[2] === "bundle" ? await import("@vite-hub/bundle/cli") : undefined
+const bundleCli = namespace === "bundle" ? await import("@vite-hub/bundle/cli") : undefined
 
-const contentArgs = process.argv.slice(4)
-const contentTerminator = contentArgs.indexOf("--")
-const contentCli = process.argv[2] === "content" && process.argv[3] === "check" && contentArgs.slice(0, contentTerminator < 0 ? undefined : contentTerminator).includes("--dir")
+const contentCli = namespace === "content" && (feature === "infer" || (feature === "check" && featureOptions.includes("--dir")))
   ? await import("@vite-hub/content/cli")
   : undefined
 const contentRuntimeFeatures = contentCli?.createContentCliContributor().namespaces.map(namespace => ({
   ...namespace,
-  features: namespace.features.filter(feature => feature.name === "check"),
+  features: namespace.features.filter(command => command.name === feature),
 })) ?? []
 
-const secretCli = process.argv[2] === "secret" ? await import("@vite-hub/env/cli") : undefined
+const secretCli = namespace === "secret" ? await import("@vite-hub/env/cli") : undefined
 const secretRuntimeNamespace: ViteHubCliCommandNamespace = {
   description: "Generate and derive app secrets without loading project configuration.",
   features: secretCli?.secretCliFeatures ?? [],
@@ -62,17 +59,19 @@ const secretRuntimeNamespace: ViteHubCliCommandNamespace = {
 }
 
 runViteHubCliEntrypoint({
+  args,
   helpNamespaces: {
     database: async () => (await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/cli")))?.createDbCliContributor()?.namespaces[0],
   },
   loadConfig: (root, command, mode) => loadViteHubCliConfig(root, command, mode, {
-    prepareNuxtTypes: process.argv[2] === "email" && process.argv[3] === "preview",
+    envMetadataOnly: namespace === "env" && feature === "example",
+    prepareNuxtTypes: namespace === "email" && feature === "preview",
   }),
   runtimeFeatureGuard: async (namespace, feature, cwd) => {
-    if (namespace !== "agent" || (feature !== "emulator" && feature !== "eval" && feature !== "invocations" && feature !== "state")) return true
+    if (namespace !== "agent" || (feature !== "emulator" && feature !== "eval" && feature !== "invocations")) return true
     const { hasProjectConfig, isAgentCliEnabled, isAgentEmulatorStandalone } = await import("./internal/runtime-feature-guard.ts")
     if (feature === "eval") return !hasProjectConfig(cwd)
-    if (feature === "emulator") return isAgentEmulatorStandalone(process.argv.slice(4), process.env, cwd)
+    if (feature === "emulator") return isAgentEmulatorStandalone(featureOptions, process.env, cwd)
     return isAgentCliEnabled(cwd)
   },
   runtimeFeatures: [agentRuntimeFeatures, ...connectionsCli?.createConnectionsCliContributor().namespaces ?? [], ...kvCli?.createKVCliContributor().namespaces ?? [], ...contentRuntimeFeatures],

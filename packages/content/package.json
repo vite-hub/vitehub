@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/content",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "Comark Content runtime integration for ViteHub Sources, with editable document collections on Workspace history.",
   "keywords": [
     "comark",
@@ -51,6 +51,11 @@
       "import": "./dist/database.js",
       "default": "./dist/database.js"
     },
+    "./database/postgres": {
+      "types": "./dist/database/postgres.d.ts",
+      "import": "./dist/database/postgres.js",
+      "default": "./dist/database/postgres.js"
+    },
     "./editor": {
       "types": "./dist/editor.d.ts",
       "import": "./dist/editor.js",
@@ -76,6 +81,11 @@
       "workerd": "./dist/sqlite-workerd.js",
       "import": "./dist/sqlite.js",
       "default": "./dist/sqlite.js"
+    },
+    "./store": {
+      "types": "./dist/store.d.ts",
+      "import": "./dist/store.js",
+      "default": "./dist/store.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",
@@ -124,6 +134,7 @@
     "comark-ui": "catalog:markdown-ui",
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",
+    "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "valibot": "catalog:runtime",

@@ -2,9 +2,11 @@
 import { useMediaQuery } from "@vueuse/core"
 import { docsHomePath, isDocsPath, normalizeDocsPath } from "#docs/navigation"
 import { useDocsHeaderActionsTarget } from "../composables/headerActions"
+import { prefetchDocsSearch } from "../utils/docs-search"
 
 const route = useRoute()
-const { base, github, site, socials, start } = useDocsConfig()
+const { appBase, base, github, site, socials, start } = useDocsConfig()
+const prefetchSearch = () => prefetchDocsSearch(appBase)
 const docsHome = docsHomePath(useDocsManifest(), start)
 const brandLink = useDocsBrandLink()
 const shell = useDocsShell()
@@ -85,6 +87,8 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
           base: 'vh-header-search hidden w-full lg:inline-flex',
           trailing: 'ms-auto flex items-center gap-0.5',
         })"
+        @pointerenter="prefetchSearch"
+        @focus="prefetchSearch"
       />
 
       <template #right>
@@ -101,6 +105,8 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
             label: 'sr-only',
             trailing: 'hidden',
           })"
+          @pointerenter="prefetchSearch"
+          @focus="prefetchSearch"
         />
         <a
           v-if="github"
@@ -154,7 +160,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
               class="pointer-coarse:h-11"
             />
           </nav>
-          <DocsSidebars class="vh-docs-menu-sidebars" panel labeled />
+          <LazyDocsSidebars v-if="menuOpen" class="vh-docs-menu-sidebars" panel labeled />
         </div>
         <nav v-else-if="!isDocsRoute" class="grid gap-1">
           <UButton

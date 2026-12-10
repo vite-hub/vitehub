@@ -9,6 +9,7 @@ declare global {
   interface ViteHubChannelDefinitionModules {
     alerts: { default: typeof definition }
     payments: { default: typeof payments }
+    custom: { default: typeof custom }
   }
 }
 
@@ -30,7 +31,55 @@ const payments = defineChannel({
   },
 })
 
+const custom = defineChannel({
+  adapter: {
+    kind: "custom",
+    send: (_text: string) => ({ recipient: "general" }),
+    update: (id: string, _message: { text: string }) => ({ id }),
+    delete: (_id: string, _options?: { workspace: string }) => {},
+    react: (_id: string, _emoji: string, _options: { recipient: string }) => {},
+  },
+})
+
 describe("Channel types", () => {
+  it("uses each message operation's input independently of send", async () => {
+    for (const channel of [createChannel("custom", custom), useChannel("custom")]) {
+      const [error, sent] = await channel.send("First")
+      if (error) throw error
+      if (sent.id) await channel.message(sent.id, { recipient: sent.recipient, workspace: "team" }).update({ text: "Second" })
+      // @ts-expect-error The handle update takes an object, not the send payload.
+      await channel.message("one", { recipient: "general", workspace: "team" }).update("Second")
+      // @ts-expect-error The adapter's react method requires options.
+      channel.message("one")
+      // @ts-expect-error If supplied, the delete method needs a workspace.
+      channel.message("one", { recipient: "general" })
+    }
+
+    const reactions = createChannel("reactions", { adapter: { kind: "custom", react: custom.adapter.react } })
+    await reactions.message("one", { recipient: "general" }).react("thumbs_up")
+    // @ts-expect-error A react-only adapter can still require options.
+    reactions.message("one")
+
+    const deletions = createChannel("deletions", { adapter: { kind: "custom", update: custom.adapter.update, delete: (_id: string, _options: { workspace: string }) => {} } })
+    // @ts-expect-error Update's lack of options does not mask required delete options.
+    deletions.message("one")
+  })
+  it("types receive() and the on handler from the adapter's receive()", () => {
+    const firehose = createChannel("bluesky", defineChannel({
+      adapter: { kind: "firehose", receive: (post: { uri: string, text: string }) => ({ name: "mention", id: post.uri, data: post }) },
+      on: {
+        mention: (event) => {
+          const text: string = event.data.text
+          return text
+        },
+      },
+    }))
+    firehose.receive({ uri: "at://post", text: "hi" })
+    // @ts-expect-error receive() takes the adapter's raw event.
+    firehose.receive({ name: "mention", id: "1", data: {} })
+    createChannel("billing", defineChannel({ adapter: { kind: "billing" } })).receive({ name: "paid", id: "invoice-42", data: { total: 42 } })
+  })
+
   it("types send options from the adapter", () => {
     const channel = createChannel("alerts", definition)
     channel.send("Build finished.", { chatId: "chat-1" })
@@ -58,10 +107,28 @@ describe("Channel types", () => {
     const message: ChannelMessage<typeof cardAdapter> = { card: { title: "Build" }, fallbackText: "Build finished." }
     void message
 
+    const editable = createChannel("chat", defineChannel({ adapter: {
+      kind: "chat",
+      send: (_message: string, _options: { recipient: string }) => ({}),
+      update: (_id: string, _message: string, _options: { recipient: string }) => ({}),
+      delete: (_id: string, _options: { recipient: string }) => {},
+    } }))
+    editable.message("m1", { recipient: "general" }).update("Done")
+    // @ts-expect-error The adapter's message options need a recipient.
+    editable.message("m1")
+    // @ts-expect-error The adapter's update takes only text.
+    editable.message("m1", { recipient: "general" }).update({ card: {} })
+    const updateFlag: boolean = editable.capabilities.update
+    void updateFlag
+
     async function checkSendTuple() {
-      const [error, receipt] = await channel.send("Build finished.", { chatId: "chat-1" })
+      const [error, receipt] = await channel.send("Build finished.", { chatId: "chat-1", interval: "15m" })
       if (error) {
-        const code: "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_SEND_FAILED" = error.code
+        if (error.code === "CHANNEL_SEND_PACED") {
+          const retryAfter: number = error.retryAfter
+          return retryAfter
+        }
+        const code: "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_STORE_FAILED" = error.code
         const absent: undefined = receipt
         return { absent, code }
       }

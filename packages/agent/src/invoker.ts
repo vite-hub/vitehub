@@ -267,10 +267,10 @@ export function portableResolvedAgentInvokerInput<CALL_OPTIONS>(input: AgentRunI
 
 export function restoreResolvedAgentInvokerInput<CALL_OPTIONS>(
   input: AgentRunInput<CALL_OPTIONS>,
-  provenance?: AgentInvokerInputReplayProvenance,
+  provenance: AgentInvokerInputReplayProvenance,
 ): AgentRunInput<CALL_OPTIONS> {
   const replayProvenance = Object.freeze({
-    ...(provenance ?? storedInvokerReplayProvenance(input) ?? { hasContext: true, hasInvoker: true }),
+    ...provenance,
     invoker: input.context?.[agentInvokerContextKey],
   })
   trustedReplayProvenance.add(replayProvenance)

@@ -47,7 +47,7 @@ A form route accepts nested objects and arrays. Keep the schema as a flat object
 
 ## Store messages
 
-A `server/forms/` folder turns on the default Database when `database` is unset and adds the `vitehub_form_submissions` table. Generate and apply the migration after you add your first form:
+A `server/forms/` folder turns on the default Database when `database` is unset. Forms adds the `vitehub_form_submissions` table only when a form stores submissions. Generate and apply the migration after you add your first form that stores submissions:
 
 ```bash [commands/migrate]
 vitehub database generate
@@ -74,6 +74,8 @@ export default defineForm({
 ```
 
 Forms with `store: false` do not reserve keys or deduplicate retries. See [Retries](/docs/forms/server-api#retries).
+
+Forms stores submissions in the `vitehub_form_submissions` table of the default SQLite or Postgres Database. When every form sets `store: false` inline in `defineForm()`, Forms does not add the table. If the table already exists, the inbox still shows past submissions, and Auth account deletion still removes the user's submissions.
 
 ## Send an email for each message
 
@@ -111,7 +113,7 @@ The email body starts with `New message from the <name> form.`, a blank line, an
 
 ## Run code on each submit
 
-Set [`onSubmit`](/docs/forms/server-api#onsubmit-arguments) to run server code after validation and before storage. It receives `(submission, { request })`:
+Set [`onSubmit`](/docs/forms/server-api#onsubmit-arguments) to run server code after validation and before storage. When the form stores submissions, the store reserves the submission first, so a missing table or a Database failure answers before `onSubmit` runs. It receives `(submission, { request })`:
 
 ```ts [server/forms/report.ts] fragment
 import * as v from 'valibot'
@@ -132,8 +134,40 @@ export default defineForm({
 | What `onSubmit` does | Result |
 | --- | --- |
 | Returns nothing (`undefined`) | Stores the message and sends notifications. |
+| Returns a JSON object | Stores the message, sends notifications, and answers `201` with the object next to the `id`. |
 | Returns a `Response` | Answers with that `Response` and stores nothing. |
 | Throws an error | Stores nothing. See [Errors thrown by `onSubmit`](/docs/forms/server-api#errors-thrown-by-onsubmit) for the response. |
+
+### Send data back to the page
+
+Return a JSON object to tell the page what happened. Convert dates to strings or numbers, and use only JSON values. The route checks the result before storage and notification. The client gets the fields next to the `id`:
+
+```ts [server/forms/scan.ts] fragment
+export default defineForm({
+  schema: v.object({ url: v.pipe(v.string(), v.url()) }),
+  store: false,
+  onSubmit: async ({ data }) => ({ status: await queueScan(data.url) }), // 'queued' or 'recent'
+})
+```
+
+```vue [app/components/ScanForm.vue] fragment
+<script setup lang="ts">
+import type scan from '../../server/forms/scan'
+import { useFormAction } from 'vite-hub/forms/vue'
+
+const { attrs, data } = useFormAction<typeof scan>('scan')
+</script>
+
+<template>
+  <form v-bind="attrs">
+    <input name="url" type="url" required />
+    <button>Scan</button>
+    <p v-if="data?.status">{{ data.status }}</p>
+  </form>
+</template>
+```
+
+`data.status` takes its type from the return type of `onSubmit`. `submitForm<typeof scan>()` does the same. Check that the field is present: a retry with the same `Idempotency-Key` answers `{ id }` only, and does not run `onSubmit` again. If the hook can return a custom `Response`, the client reads its JSON object as `unknown` fields.
 
 To forward a submission to a webhook from `onSubmit`, see [Forms: a submit](/docs/webhooks/send-events#forms-a-submit).
 

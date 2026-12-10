@@ -17,9 +17,10 @@ import {
   EditorToolbar,
   mapEditorItems,
 } from "@vite-hub/ui/editor";
-import { computed, defineComponent, h, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineComponent, h, inject, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
 
 import {
+  consoleAppMediaSrc,
   consoleComponentDefaults,
   consoleConvertibleNodes,
   consoleEditorComponents,
@@ -28,6 +29,7 @@ import {
   consoleSlashGroups,
   consoleTurnIntoItems,
 } from "../client/editor";
+import { consoleMarkdownFieldsKey } from "../client/markdown-fields";
 import { useConsoleMediaPicker } from "../client/media";
 import { useConsoleToast } from "../client/toast";
 import ConsoleComarkComponent from "./console-comark-component.vue";
@@ -36,6 +38,7 @@ import ConsoleLoading from "./console-loading.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 
 import type { Editor, JSONContent } from "@tiptap/vue-3";
 import type { EditorHandlers, EditorItem, EditorSuggestionMenuItem, EditorToolbarItem } from "@vite-hub/ui/editor";
@@ -47,12 +50,14 @@ import type { ConsoleMenuItem } from "./console-overlay";
 
 const props = defineProps<{
   active?: boolean;
-  collection: string;
+  collection?: string;
   components?: readonly ConsoleDocumentComponent[];
   disabled?: boolean;
   documentId?: string;
+  field?: string;
   label?: string;
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
+  page?: string;
 }>();
 
 const emit = defineEmits<{
@@ -64,6 +69,7 @@ const model = defineModel<string>({ required: true });
 const toast = useConsoleToast();
 const clipboard = useCopy();
 const lossy = ref<string>();
+const sourceField = ref(false);
 const editable = ref(Boolean(props.live) && !props.disabled);
 const hydrating = ref(!props.live);
 let written = model.value;
@@ -75,6 +81,9 @@ let pending: ReturnType<typeof setTimeout> | undefined;
 let flushing: Promise<void> | undefined;
 let flushVersion = 0;
 let committing = 0;
+const fields = props.field ? inject(consoleMarkdownFieldsKey, undefined) : undefined;
+const fieldEditor = { commit, pending: () => Boolean(pending || flushing) };
+fields?.add(fieldEditor);
 
 const live = props.live;
 const components = computed(() => consoleEditorComponents(props.components));
@@ -141,7 +150,7 @@ const mediaDrop = Extension.create({
 const extensions = codec.extensions().map(extension => extension.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map(extension =>
-      extension.name === "image" ? consoleEditorMedia(src => providedPicker?.resolveSrc?.(src)) :
+      extension.name === "image" ? consoleEditorMedia(src => providedPicker?.resolveSrc?.(src) ?? consoleAppMediaSrc(src, props.page, window.location.href)) :
       extension.name === "comarkBlock" || extension.name === "comarkInline"
         ? extension.extend({ addNodeView: () => componentView })
         : extension);
@@ -156,7 +165,7 @@ const extensions = codec.extensions().map(extension => extension.extend({
 }));
 const editor = useEditor({
   editable: Boolean(props.live) && !props.disabled,
-  editorProps: { attributes: { "aria-label": props.label ?? "Body", "aria-multiline": "true", class: "vitehub-markdown-editor__content", role: "textbox" } },
+  editorProps: { attributes: { ...(props.field ? { id: props.field } : {}), "aria-label": props.label ?? "Body", "aria-multiline": "true", class: "vitehub-markdown-editor__content", role: "textbox" } },
   extensions: [
     ...extensions,
     Placeholder.configure({
@@ -249,6 +258,7 @@ async function load(markdown: string): Promise<void> {
   finally {
     if (token === loading) {
       loading = 0;
+      if (props.field && lossy.value) sourceField.value = true;
       hydrating.value = false;
       setEditable();
     }
@@ -266,7 +276,7 @@ watch(editor, (instance) => {
 }, { once: true });
 
 watch(model, (value) => {
-  if (live || value === written) return;
+  if (live || sourceField.value || value === written) return;
   written = value;
   if (props.active !== false) void load(value);
 });
@@ -318,6 +328,7 @@ function focus(position: "end" | "start" = "start"): void {
 }
 
 onBeforeUnmount(() => {
+  fields?.delete(fieldEditor);
   loading = 0;
   flushVersion++;
   if (pending) clearTimeout(pending);
@@ -478,13 +489,24 @@ watch(editor, (instance) => {
 </script>
 
 <template>
-  <section class="vitehub-markdown-editor relative" :aria-label="label ?? 'Body'">
+  <section class="vitehub-markdown-editor relative" :class="field ? 'vitehub-markdown-editor--field' : ''" :aria-label="label ?? 'Body'">
     <ConsoleLoading v-if="hydrating" label="Loading editor…" />
     <p v-if="lossy" class="mb-4 flex items-start gap-2 rounded-md bg-elevated/60 px-3 py-2 text-[13px] text-muted" role="status">
       <Icon name="i-lucide-lock" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>Read-only here. {{ lossy }} Switch to Source to read or edit the Markdown.</span>
+      <span v-if="sourceField">The rich editor cannot keep this Markdown unchanged. Edit the Markdown source below.</span>
+      <span v-else>Read-only here. {{ lossy }} Switch to Source to read or edit the Markdown.</span>
     </p>
-    <template v-if="editor">
+    <ConsoleTextarea
+      v-if="sourceField"
+      :id="field"
+      v-model="model"
+      :aria-label="label"
+      :disabled
+      class="w-full"
+      textarea-class="font-mono"
+      spellcheck="false"
+    />
+    <template v-else-if="editor">
       <EditorContent v-show="!hydrating" :editor="editor" :aria-busy="hydrating" />
       <EditorToolbar
         :editor="editor"
@@ -543,7 +565,7 @@ watch(editor, (instance) => {
             </Button>
             <template #content>
               <form class="flex w-72 items-center gap-1 p-1" @submit.prevent="applyLink">
-                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
+                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="Paste a link, or /about" aria-label="Link URL" />
                 <Button aria-label="Apply link" data-variant="ghost" data-size="xs" data-square type="submit"><Icon name="i-lucide-corner-down-left" data-slot="leadingIcon" /></Button>
                 <Button v-if="editor.isActive('link')" aria-label="Remove link" data-variant="ghost" data-size="xs" data-square @click="linkHref = ''; applyLink()"><Icon name="i-lucide-link-2-off" data-slot="leadingIcon" /></Button>
               </form>
@@ -610,6 +632,16 @@ watch(editor, (instance) => {
   outline: none;
   padding-bottom: 30vh;
 }
+
+.vitehub-markdown-editor--field .vitehub-markdown-editor__content {
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  min-height: 4.5rem;
+  padding: 0.375rem 0.625rem;
+}
+
+.vitehub-markdown-editor--field .vitehub-markdown-editor__content:hover,
+.vitehub-markdown-editor--field .vitehub-markdown-editor__content:focus { background: var(--ui-bg-elevated); }
 
 .vitehub-markdown-editor__content > * + * { margin-top: 0.625rem; }
 .vitehub-markdown-editor__content > :first-child { margin-top: 0; }

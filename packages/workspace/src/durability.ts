@@ -30,7 +30,7 @@ const sharedDrivers: Record<string, string> = {
 const fix = "Use a shared Workspace store, such as `workspace: { store: { driver: \"github\" } }` or Vercel Blob."
 
 const blobDatabaseFix = "Pass the names of a shared Blob store and a shared Database, such as `createBlobDatabaseWorkspaceStore({ blob: \"default\", database: \"history\", workspace: \"docs\" })`."
-const scopeOrder: Durability["scope"][] = ["process", "host", "shared"]
+const scopeOrder: Durability["scope"][] = ["process", "host", "location", "shared"]
 
 function blobDatabaseDurability({ blob, database }: BlobDatabaseSources, context: DurabilityContext): Durability {
   if (blob === undefined || database === undefined) {
@@ -91,7 +91,9 @@ export function workspaceDefinitionsDurability(
   return (entries.length ? entries : [["default", {}] as const]).flatMap(([name, input]) => {
     const definition = normalizeWorkspaceDefinition(name, input)
     const store = resolveWorkspaceDefinitionStore(definition, config, { env: context.env, hosting: context.env.VITEHUB_HOST })
-    const blobDatabase = readBlobDatabaseSources(store)
+    const blobDatabase = store && !isWorkspaceStore(store) && store.driver === "database"
+      ? { blob: store.blob, database: store.database }
+      : readBlobDatabaseSources(store)
     const report = workspaceDurability(blobDatabase ? { blobDatabase } : isWorkspaceStore(store) ? { custom: true } : {
       driver: store?.driver,
       root: store && "root" in store && typeof store.root === "string" ? store.root : config ? `${config.root}/${name}` : undefined,

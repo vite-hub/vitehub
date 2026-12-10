@@ -34,8 +34,8 @@ const limiter = createRateLimiter({
 });
 
 for (let attempt = 1; attempt <= 3; attempt++) {
-  const decision = await limiter.consume({ key: "user-123" });
-  console.log(`${attempt}: ${decision.allowed ? "allowed" : decision.reason}`);
+  const [error] = await limiter.consume({ key: "user-123" });
+  console.log(`${attempt}: ${error ? error.code : "allowed"}`);
 }
 ```
 
@@ -54,16 +54,17 @@ Reset timestamps must also be positive and at most `8.64e15`. The memory driver 
 ```text
 1: allowed
 2: allowed
-3: limited
+3: RATE_LIMIT_LIMITED
 ```
 
-Direct Rate Limiters return a decision. Your code must stop the operation when `allowed` is false. The memory driver performs strict atomic consumption inside one process, so use it for development, tests, or a known single-process host. A production build of declared Rate Limits does not accept `enforcement: "strict"` on memory. Its counters do not coordinate across processes, regions, or request-scoped runtimes.
+Direct Rate Limiters return `[error, decision]`. Your code must stop the operation when `error` is set. The memory driver performs strict atomic consumption inside one process, so use it for development, tests, or a known single-process host. A production build of declared Rate Limits does not accept `enforcement: "strict"` on memory. Its counters do not coordinate across processes, regions, or request-scoped runtimes.
 
 ## Choose managed guards or a direct driver
 
 | Need                                                                                   | Use                                        |
 | -------------------------------------------------------------------------------------- | ------------------------------------------ |
 | Enforce a discovered Rate Limit in an H3 handler and let Nitro generate host bindings  | `requireRateLimit()` with `vitehub({ rateLimit })` |
+| The same managed limit outside an HTTP request, with `check()`, `peek()`, `reset()`, and `capabilities` | `useRateLimit(name)` with `vitehub({ rateLimit })` |
 | The same managed limit, but answer a limited request yourself, such as with a fallback | `checkRateLimit()` with `vitehub({ rateLimit })` |
 | Return a custom response, use another transport, or supply storage yourself            | `createRateLimiter()` with a direct driver |
 
@@ -98,13 +99,15 @@ export async function handleImageUpload(request: Request, userId: string): Promi
 }
 ```
 
-The stable ID and provider policy must use literals, or a `const` with a literal value in the same file, so the Vite integration can discover them and generate provider configuration. The request, `key`, `message`, and `code` are runtime values. `message` and `code` customize the `429` error of `requireRateLimit()`, and `checkRateLimit()` does not take them. The guard takes a Web `Request` or a request event with Standard Context properties, such as an H3 event in a ViteHub app. If you omit `key`, the guard uses the client address of the event and fails when it cannot find one. A `Request` has no client address, so pass `key`, except on Cloudflare, where the guard reads `cf-connecting-ip`.
+The stable ID and provider policy must use literals, or a `const` with a literal value in the same file, so the Vite integration can discover them and generate provider configuration. The request, `key`, `message`, and `code` are runtime values. `message` and `code` customize the `429` error of `requireRateLimit()`, and `checkRateLimit()` does not take them. The guard takes a Web `Request` or a request event with Standard Context properties, such as an H3 event in a ViteHub app. If you omit `key`, the guard uses the client address of the event and fails when it cannot find one. A `Request` has no client address, so pass `key`, except on a Cloudflare Worker, where the guard reads `cf-connecting-ip` with every driver. Off a Worker it ignores that header, because a client can set it.
 
 An allowed request continues. An exhausted budget throws an H3 `HTTPError` with status `429` and the message `Rate limit exceeded.`. Pass `message` to set the message of the `429`, and `code` to set its `data.code`, for example `{ code: "errorTooManyTries", message: "Too many tries. Wait a minute and try again." }`. Both can be runtime values. `checkRateLimit()` does not accept them. The default `failure: "deny"` turns an expected driver outage into status `503`; `failure: "allow"` lets the request continue. Use fail-open behavior only when the protected operation is safe without enforcement. Invalid configuration, malformed provider results, missing bindings, and driver defects still throw instead of following the failure policy.
 
-Local Vite development uses the process-local memory driver. `driver: "kv"` counts in the default KV store of `@vite-hub/kv` with one atomic `increment` for each request. The Nitro plugin asks KV at boot which driver the store uses: with `redis`, `database`, or `upstash`, every server process shares the counts. An explicit `driver: "kv"` on another driver, such as `fs-lite`, fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`; `vite dev` counts in memory. With ViteHub, a `node` build selects `kv` when KV is on, and `memory` otherwise; when ViteHub selected `kv` and the store cannot share counts, it counts in memory and prints a warning. A build that counts declared Rate Limits in memory prints a warning, and fails with `RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED` for a Rate Limit with `enforcement: "strict"`. A Cloudflare Nitro preset selects Cloudflare Rate Limiting, and every deployed Worker and environment needs a unique namespace. A Vercel build selects `kv`, and ViteHub turns KV on, which uses Upstash Redis there; a Vercel build without a KV store fails with `RATE_LIMIT_KV_STORE_UNSUPPORTED`. ViteHub has no native Rate Limit driver for Netlify or Deno. Automatic driver selection fails for an unknown production host instead of falling back to unsafe per-instance memory. Select memory explicitly only for a known single-process deployment; otherwise supply a direct production driver. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
+Local Vite development uses the process-local memory driver. `driver: "kv"` counts in the default KV store of `@vite-hub/kv` with one atomic `increment` for each request. The Nitro plugin asks KV at boot which driver the store uses: with `redis`, `database`, or `upstash`, every server process shares the counts. An explicit `driver: "kv"` on another driver, such as `fs-lite`, fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`; `vite dev` counts in memory. With ViteHub, a `node` build selects `kv` when KV is on, and `memory` otherwise; when ViteHub selected `kv` and the store cannot share counts, it counts in memory and prints a warning. A build that counts declared Rate Limits in memory prints a warning, and fails with `RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED` for a Rate Limit with `enforcement: "strict"`. A Cloudflare Nitro preset selects the `durable-object` driver. A Vercel build selects `kv`, and ViteHub turns KV on, which uses Upstash Redis there; a Vercel build without a KV store fails with `RATE_LIMIT_KV_STORE_UNSUPPORTED`. ViteHub has no native Rate Limit driver for Netlify or Deno. Automatic driver selection fails for an unknown production host instead of falling back to unsafe per-instance memory. Select memory explicitly only for a known single-process deployment; otherwise supply a direct production driver. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
 
-Cloudflare enforcement is best-effort, location-scoped, and limited to `10s` and `1m` windows. It does not report portable remaining, reset, or retry metadata. A Rate Limit with another window counts in the default KV store, which needs a shared atomic `increment`, such as `kv: { driver: "upstash" }`; without one, the build fails with `RATE_LIMIT_R0016`. A `10s` or `1m` policy that requests strict enforcement fails with `RATE_LIMIT_R0015`. `vite dev` fails the same way when the build targets Cloudflare, although the dev server counts in memory. The [Cloudflare host guide](https://vitehub.dev/docs/frameworks-hosts/cloudflare#rate-limiting-bindings) covers generated bindings and deployment verification.
+On Cloudflare, the default `durable-object` driver counts every Rate Limit in the `ViteHubRateLimit` Durable Object, with no KV store. The counter is exact and global (`enforcement: "strict"`, `scope: "global"`): every Worker isolate and location shares one counter for each Rate Limit ID and key, and every window works. Each check costs one Durable Object request. The build adds the `VITEHUB_RATE_LIMIT` binding, the `vitehub-rate-limit-v1` SQLite migration, and the class export to the Worker entry. It counts like the `kv` driver: fixed windows, rejected requests count in `used`, refund and reset work from any isolate.
+
+Set `driver: "cloudflare-binding"` to count `10s` and `1m` windows in the Workers Rate Limiting binding instead. The binding costs no Durable Object request, but it is best-effort. It checks a local cached count and shares updates asynchronously within each location (`scope: "location"`), so calls can pass its limit. It does not report portable remaining, reset, or retry metadata. A `10s` or `1m` policy that requests strict enforcement fails with `RATE_LIMIT_R0015`, and `vite dev` fails the same way, although the dev server counts in memory. Other windows still count in the Durable Object. Every deployed Worker and environment needs a unique namespace for the binding. `rateLimit: { driver: "kv" }` works on every host, Cloudflare included. The [Cloudflare host guide](https://vitehub.dev/docs/frameworks-hosts/cloudflare#rate-limit-durable-object) covers the generated config and deployment verification.
 
 ## Supply a direct driver
 
@@ -112,19 +115,20 @@ Use `createRateLimiter()` when the application selects the driver and handles th
 
 The KV driver waits at most one second for each individual storage call, so an operation with several calls can take longer. A timed-out call returns `RATE_LIMIT_KV_TIMEOUT`: consume follows the `failure` policy; peek, refund, and reset return `unavailable`. The deadline does not cancel the storage write (including consume, refund, or reset), so `unavailable` does not tell callers whether a write took effect. KV configuration errors still throw.
 
-Drivers return a `Result`: `[undefined, result]` after consuming the counter, and `[error, undefined]` only for an expected operational outage. Return the error of the store when it has one, such as a KV `Result` error, or a `ResultError` from your own `defineErrors()` catalog. The limiter then returns `reason: "unavailable"` and sets `allowed` from the failure policy, which defaults to deny. ViteHub-owned configuration errors, malformed provider results, and implementation defects throw Nostics diagnostics with `RATE_LIMIT_B####` or `RATE_LIMIT_R####` codes. Application driver errors keep their identity. See [Errors and diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics).
+Drivers return a `Result`: `[undefined, result]` after consuming the counter, and `[error, undefined]` only for an expected operational outage. Return the error of the store when it has one, such as a KV `Result` error, or a `ResultError` from your own `defineErrors()` catalog. The limiter then follows the failure policy, which defaults to deny: it returns a `RATE_LIMIT_UNAVAILABLE` error, or with `failure: "allow"` a decision with the driver error as `cause`. ViteHub-owned configuration errors, malformed provider results, and implementation defects throw Nostics diagnostics with `RATE_LIMIT_B####` or `RATE_LIMIT_R####` codes. Application driver errors keep their identity. See [Errors and diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics).
 
 The limiter exposes its resolved `policy` and the driver's declared `capabilities`, including enforcement, counter scope, rejected-attempt behavior, and supported windows. Inspect them when deciding whether a driver fits a deployment.
 
 ## Read, refund, or reset a counter
 
-`limiter.peek({ key })` reads the counter of a key without consuming a token. `decision.refund()` gives back the request of an allowed decision, for example when the work that the request paid for failed. It credits only the counter that allowed the request, so after that window ends or a reset runs it does nothing. A decision refunds once; a second call or a rejected decision returns `unsupported`. `limiter.reset({ key })` clears the count. A driver supports them through optional `peek(input)`, `refund(input)`, and `reset(input)` methods. An allowed `consume()` result sets `refundToken` to name its counter, and `refund()` gets it as `input.token`. Like `consume()`, `peek()` returns `[undefined, value]` or `[error, undefined]`. The `refund()` and `reset()` methods return `[undefined, undefined]` or `[error, undefined]`. When the driver omits a method, the result has `status: "unsupported"` and a `reason`.
+`limiter.peek({ key })` reads the counter of a key without consuming a token. `decision.refund()` gives back the request of an allowed decision, for example when the work that the request paid for failed. It credits only the counter that allowed the request, so after that window ends or a reset runs it does nothing. A decision refunds once; a second call returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. `limiter.reset({ key })` clears the count. A driver supports them through optional `peek(input)`, `refund(input)`, and `reset(input)` methods. An allowed `consume()` result sets `refundToken` to name its counter, and `refund()` gets it as `input.token`. Like `consume()`, `peek()` returns `[undefined, value]` or `[error, undefined]`. The `refund()` and `reset()` methods return `[undefined, undefined]` or `[error, undefined]`. When the driver omits a method, the limiter method returns a `RATE_LIMIT_OPERATION_UNSUPPORTED` error with `data.reason`, and `limiter.capabilities` has `peek`, `refund`, and `reset` set to `false`.
 
 | Driver     | `peek()`                                                                  | `refund()` | `reset()`             |
 | ---------- | ------------------------------------------------------------------------- | ---------- | --------------------- |
 | memory     | `used`, `remaining`, and `resetAt` in this process. `used: 0` when no counter exists. | Removes one request from the counter of the token, while that counter is live. | Deletes the counter.  |
 | kv         | `used`, `remaining`, and `resetAt` of the current window, shared by every process. | Adds one to a second counter of the token's counter key, which `consume()` subtracts at the limit. | Advances the counter generation so new requests start fresh; previous counters expire by TTL. |
-| cloudflare | `unsupported`. The binding exposes only `limit()`, which consumes a token. | `unsupported`. | `unsupported`.        |
+| durable-object | `used`, `remaining`, and `resetAt` of the current window, shared by every Worker isolate. | Removes one request from the window of the token, while that window is live. | Deletes the windows of the key. |
+| cloudflare-binding | `unsupported`. The binding exposes only `limit()`, which consumes a token. | `unsupported`. | `unsupported`.        |
 
 For a managed guard, the decision that `requireRateLimit()` or `checkRateLimit()` returns has the same `refund()`.
 
@@ -138,9 +142,10 @@ With the evlog Nitro module registered, `requireRateLimit()` and `checkRateLimit
 
 | Import                                    | Purpose                                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------------- |
-| `@vite-hub/rate-limit`                    | `requireRateLimit()`, `checkRateLimit()`, `createRateLimiter()`, `peekRateLimit()`, `resetRateLimit()`, and public contract types |
+| `@vite-hub/rate-limit`                    | `requireRateLimit()`, `checkRateLimit()`, `useRateLimit()`, `createRateLimiter()`, `peekRateLimit()`, `resetRateLimit()`, and public contract types |
 | `@vite-hub/rate-limit/drivers/memory`     | Process-local fixed-window driver                                         |
 | `@vite-hub/rate-limit/drivers/kv`         | Fixed-window driver on a KV store with an atomic `increment`              |
+| `@vite-hub/rate-limit/drivers/durable-object` | Fixed-window driver on the `ViteHubRateLimit` Durable Object namespace binding |
 | `@vite-hub/rate-limit/drivers/cloudflare` | Direct adapter for a request-scoped Cloudflare Rate Limiting binding      |
 | `@vite-hub/rate-limit/vite`               | `hubRateLimit()`, the plugin that `vitehub({ rateLimit })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 

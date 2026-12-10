@@ -31,7 +31,6 @@ console.log(error.toJSON())
 | --- | --- |
 | `AUTHENTICATION_REQUIRED` | `authenticated()` requires a session and none exists. |
 | `AUTH_PROVIDER_OPERATION_FAILED` | A default Better Auth request, session, or user lookup fails. A `4xx` refusal of the session read is a refusal instead, see [Read a refusal](#read-a-refusal). `details.operation` is `get-auth-for-request`, `get-session`, or `get-user` (from `agentAuth.user()`). Raw provider details stay in `cause`. |
-| `AUTH_C0039` | The Definition, or the object that its callback returns, sets the removed `runtime` option. Pass one callback that returns all the options, such as `defineAuth(({ env }) => ({ advanced: { cookiePrefix: 'acme', trustedProxyHeaders: true }, secret: env.auth.secret.unseal() }))`. |
 | `AUTH_C0041` | `session.onRefresh` is not a function. |
 | `AUTH_C0042` | `session.onRefresh` is set, but Better Auth has no `database` or `secondaryStorage` adapter. |
 | `AUTH_C0043` to `AUTH_C0049` | `preset` is not a preset, a `stateless()` combination fails, or `stateless({ maxAge })` is not a positive duration. See [Sessions without a database](/docs/auth/configure#sessions-without-a-database). |
@@ -41,7 +40,6 @@ console.log(error.toJSON())
 | `AUTH_C0054` | `authDatabase()` needs one fixed Database target. Use one unconditional inline call, and keep the Database out of runtime overrides. |
 | `AUTH_C0055` | The Auth Vite plugin cannot read an `additionalFields` entry. Write it inline in `server/auth.ts`, with a literal `type`. |
 | `AUTH_C0056` | The options need a table or a column that the Database of `authDatabase()` does not have, a field conflicts with a column, or a model or field mapping renames a table or a column. Import the plugin by name from its package, such as `import { admin } from "better-auth/plugins"`, and call it in `server/auth.ts` or a file it imports with a relative path or a `#layers/<name>/` alias, or add its tables to the Database Definition, then run `vitehub database generate`. |
-| `AUTH_C0057` | `VITEHUB_ADMIN_EMAILS` is set. It is removed: list the admin's social account or email in `VITEHUB_ADMINS`. |
 | `AUTH_C0058` | A `VITEHUB_ADMINS` entry is an email with a prefix, has no provider or account id, or is a GitHub login instead of the numeric id. |
 | `AUTH_C0059` | `VITEHUB_ADMIN_CLAIM` is not `sha256:` and 64 hex characters. Set the value that `vitehub auth claim` prints, never the code. |
 | `AUTH_C0060` | Both `shared/abilities.ts` and another `shared/abilities.*` file exist. Keep one. |
@@ -151,7 +149,7 @@ Better Auth or a computed column reader failed. Read the error cause in server c
 
 The access token fails a check on its signature, issuer, audience (the resource), or expiry, or its user is gone or banned. It also fails on a path that is not a resource of `mcpOAuth()`, unless `verifyMcpRequest()` gets `resource`. Answer `401` with `error="invalid_token"` so the client signs in again.
 
-`error.data.reason` names the check that failed, for a log or a metric. After `error.code === "AUTH_MCP_TOKEN_INVALID"`, TypeScript types `error.data` as `McpTokenInvalidData` for both `verifyMcpRequest()` and `requireCaller()`. The reason is one of `mcpTokenInvalidReasons` from `vite-hub/auth/mcp`:
+`error.data.reason` names the check that failed, for a log or a metric. After `error.code === "AUTH_MCP_TOKEN_INVALID"`, TypeScript types `error.data` as `McpTokenInvalidData` for both `verifyMcpRequest()` and `checkCaller()`. The reason is one of `mcpTokenInvalidReasons` from `vite-hub/auth/mcp`:
 
 | Reason | The token |
 | --- | --- |

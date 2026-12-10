@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { createBrowser } from "../src/client.ts"
 import { browserErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { localBrowser } from "../src/providers/local.ts"
+import { localBrowser } from "../src/drivers/local.ts"
 import { defineBrowser } from "../src/runtime.ts"
 
 type RuntimeErrorCode = Extract<keyof typeof browserErrorDiagnostics, `BROWSER_R${string}`>
@@ -25,13 +25,6 @@ describe("Browser runtime error fixes", () => {
     }))
   })
 
-  it("names `driver` for the former provider option of createBrowser()", () => {
-    expect(() => createBrowser({ provider: localBrowser({ executablePath: "/usr/bin/chromium" }) } as never)).toThrow(expect.objectContaining({
-      code: "BROWSER_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining("`createBrowser({ driver:"),
-    }))
-  })
-
   it("asks for a Chromium path string in localBrowser()", () => {
     expect(() => localBrowser({ executablePath: "" })).toThrow(expect.objectContaining({
       code: "BROWSER_R0007",
@@ -40,7 +33,7 @@ describe("Browser runtime error fixes", () => {
   })
 
   it("names the startupTimeout range", () => {
-    expect(() => localBrowser({ executablePath: "/usr/bin/chromium", startupTimeout: 0 })).toThrow(expect.objectContaining({
+    expect(() => localBrowser({ executablePath: "/usr/bin/chromium", startupTimeout: "0ms" })).toThrow(expect.objectContaining({
       code: "BROWSER_R0008",
       fix: expect.stringContaining("`startupTimeout` of `localBrowser()`"),
     }))
@@ -53,20 +46,29 @@ describe("Browser runtime error fixes", () => {
     }))
   })
 
-  it("names the object form when a Definition passes only a handler", () => {
-    const handler = async () => "title"
-    expect(() => defineBrowser(handler as never)).toThrow(expect.objectContaining({
+  it("names the object form when a Definition passes only a function", () => {
+    const run = async () => "title"
+    expect(() => defineBrowser(run as never)).toThrow(expect.objectContaining({
       code: "BROWSER_DEFINITION_INVALID",
-      message: "`defineBrowser(handler)` was removed.",
-      fix: expect.stringContaining("defineBrowser({ viewport: { width: 1280, height: 800 }, handler:"),
+      message: "`defineBrowser()` expects one object with `run`.",
+      fix: expect.stringContaining("defineBrowser({ viewport: { width: 1280, height: 800 }, run:"),
     }))
   })
 
   it.each([
-    [{ handler: async () => {}, viewport: { width: 0, height: 800 } }, "`viewport` must have an integer `width` and `height` from 1 to 10000."],
-    [{ handler: async () => {}, userAgent: "" }, "`userAgent` must be a non-empty string."],
-    [{ handler: async () => {}, extensions: [] }, "`defineBrowser()` does not support the \"extensions\" option."],
+    [{ run: async () => {}, viewport: { width: 0, height: 800 } }, "`viewport` must have an integer `width` and `height` from 1 to 10000."],
+    [{ run: async () => {}, userAgent: "" }, "`userAgent` must be a non-empty string."],
+    [{ run: async () => {}, locale: "en" }, "`defineBrowser()` does not support the \"locale\" option."],
   ])("rejects invalid page options %#", (definition, message) => {
     expect(() => defineBrowser(definition as never)).toThrow(expect.objectContaining({ code: "BROWSER_DEFINITION_INVALID", message }))
+  })
+
+  it.each([
+    [[], "`extensions` must be an object with `paths`."],
+    [{ paths: "./extension" }, "`extensions.paths` must be an array of folder paths."],
+    [{ paths: ["./extension"], required: "no" }, "`extensions.required` must be a boolean."],
+    [{ paths: ["./extension"], incognito: true }, "`extensions` does not support the \"incognito\" option."],
+  ])("rejects invalid extensions %#", (extensions, message) => {
+    expect(() => defineBrowser({ run: async () => {}, extensions } as never)).toThrow(expect.objectContaining({ code: "BROWSER_EXTENSIONS_INVALID", message }))
   })
 })

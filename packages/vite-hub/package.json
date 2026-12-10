@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -56,6 +56,11 @@
       "types": "./dist/agent/capabilities.d.ts",
       "import": "./dist/agent/capabilities.js",
       "default": "./dist/agent/capabilities.js"
+    },
+    "./agent/channels": {
+      "types": "./dist/agent/channels.d.ts",
+      "import": "./dist/agent/channels.js",
+      "default": "./dist/agent/channels.js"
     },
     "./agent/cloudflare": {
       "types": "./dist/agent/cloudflare.d.ts",
@@ -202,6 +207,11 @@
       "import": "./dist/blob/nuxt-image.js",
       "default": "./dist/blob/nuxt-image.js"
     },
+    "./blob/types": {
+      "types": "./dist/blob/types.d.ts",
+      "import": "./dist/blob/types.js",
+      "default": "./dist/blob/types.js"
+    },
     "./blob/vue": {
       "types": "./dist/blob/vue.d.ts",
       "import": "./dist/blob/vue.js",
@@ -222,20 +232,25 @@
       "import": "./dist/browser/controllers/playwright.js",
       "default": "./dist/browser/controllers/playwright.js"
     },
-    "./browser/providers/cdp": {
-      "types": "./dist/browser/providers/cdp.d.ts",
-      "import": "./dist/browser/providers/cdp.js",
-      "default": "./dist/browser/providers/cdp.js"
+    "./browser/drivers/cdp": {
+      "types": "./dist/browser/drivers/cdp.d.ts",
+      "import": "./dist/browser/drivers/cdp.js",
+      "default": "./dist/browser/drivers/cdp.js"
     },
-    "./browser/providers/cloudflare": {
-      "types": "./dist/browser/providers/cloudflare.d.ts",
-      "import": "./dist/browser/providers/cloudflare.js",
-      "default": "./dist/browser/providers/cloudflare.js"
+    "./browser/drivers/cloudflare": {
+      "types": "./dist/browser/drivers/cloudflare.d.ts",
+      "import": "./dist/browser/drivers/cloudflare.js",
+      "default": "./dist/browser/drivers/cloudflare.js"
     },
-    "./browser/providers/local": {
-      "types": "./dist/browser/providers/local.d.ts",
-      "import": "./dist/browser/providers/local.js",
-      "default": "./dist/browser/providers/local.js"
+    "./browser/drivers/local": {
+      "types": "./dist/browser/drivers/local.d.ts",
+      "import": "./dist/browser/drivers/local.js",
+      "default": "./dist/browser/drivers/local.js"
+    },
+    "./browser/sidecar": {
+      "types": "./dist/browser/sidecar.d.ts",
+      "import": "./dist/browser/sidecar.js",
+      "default": "./dist/browser/sidecar.js"
     },
     "./bundle": {
       "types": "./dist/bundle.d.ts",
@@ -256,6 +271,11 @@
       "types": "./dist/channels/adapters.d.ts",
       "import": "./dist/channels/adapters.js",
       "default": "./dist/channels/adapters.js"
+    },
+    "./channels/operations": {
+      "types": "./dist/channels/operations.d.ts",
+      "import": "./dist/channels/operations.js",
+      "default": "./dist/channels/operations.js"
     },
     "./channels/server": {
       "types": "./dist/channels/server.d.ts",
@@ -281,11 +301,6 @@
       "types": "./dist/choices/testing.d.ts",
       "import": "./dist/choices/testing.js",
       "default": "./dist/choices/testing.js"
-    },
-    "./cms": {
-      "types": "./dist/cms.d.ts",
-      "import": "./dist/cms.js",
-      "default": "./dist/cms.js"
     },
     "./cms/access": {
       "types": "./dist/cms/access.d.ts",
@@ -336,6 +351,11 @@
       "types": "./dist/connections.d.ts",
       "import": "./dist/connections.js",
       "default": "./dist/connections.js"
+    },
+    "./connections/bluesky": {
+      "types": "./dist/connections/bluesky.d.ts",
+      "import": "./dist/connections/bluesky.js",
+      "default": "./dist/connections/bluesky.js"
     },
     "./connections/chatgpt": {
       "types": "./dist/connections/chatgpt.d.ts",
@@ -402,6 +422,11 @@
       "import": "./dist/content/database.js",
       "default": "./dist/content/database.js"
     },
+    "./content/database/postgres": {
+      "types": "./dist/content/database/postgres.d.ts",
+      "import": "./dist/content/database/postgres.js",
+      "default": "./dist/content/database/postgres.js"
+    },
     "./content/editor": {
       "types": "./dist/content/editor.d.ts",
       "import": "./dist/content/editor.js",
@@ -427,10 +452,50 @@
       "import": "./dist/content/sqlite.js",
       "default": "./dist/content/sqlite.js"
     },
+    "./daemon": {
+      "types": "./dist/daemon.d.ts",
+      "import": "./dist/daemon.js",
+      "default": "./dist/daemon.js"
+    },
+    "./daemon/cloudflare": {
+      "types": "./dist/daemon/cloudflare.d.ts",
+      "import": "./dist/daemon/cloudflare.js",
+      "default": "./dist/daemon/cloudflare.js"
+    },
+    "./daemon/database": {
+      "types": "./dist/daemon/database.d.ts",
+      "import": "./dist/daemon/database.js",
+      "default": "./dist/daemon/database.js"
+    },
+    "./daemon/operations": {
+      "types": "./dist/daemon/operations.d.ts",
+      "import": "./dist/daemon/operations.js",
+      "default": "./dist/daemon/operations.js"
+    },
+    "./daemon/runtime": {
+      "types": "./dist/daemon/runtime.d.ts",
+      "import": "./dist/daemon/runtime.js",
+      "default": "./dist/daemon/runtime.js"
+    },
     "./database": {
       "types": "./dist/database.d.ts",
       "import": "./dist/database.js",
       "default": "./dist/database.js"
+    },
+    "./database/cloudflare": {
+      "types": "./dist/database/cloudflare.d.ts",
+      "import": "./dist/database/cloudflare.js",
+      "default": "./dist/database/cloudflare.js"
+    },
+    "./database/postgres": {
+      "types": "./dist/database/postgres.d.ts",
+      "import": "./dist/database/postgres.js",
+      "default": "./dist/database/postgres.js"
+    },
+    "./database/schedule-storage": {
+      "types": "./dist/database/schedule-storage.d.ts",
+      "import": "./dist/database/schedule-storage.js",
+      "default": "./dist/database/schedule-storage.js"
     },
     "./device": {
       "types": "./dist/device.d.ts",
@@ -637,6 +702,21 @@
       "import": "./dist/queue.js",
       "default": "./dist/queue.js"
     },
+    "./queue/cloudflare": {
+      "types": "./dist/queue/cloudflare.d.ts",
+      "import": "./dist/queue/cloudflare.js",
+      "default": "./dist/queue/cloudflare.js"
+    },
+    "./queue/netlify": {
+      "types": "./dist/queue/netlify.d.ts",
+      "import": "./dist/queue/netlify.js",
+      "default": "./dist/queue/netlify.js"
+    },
+    "./queue/vercel": {
+      "types": "./dist/queue/vercel.d.ts",
+      "import": "./dist/queue/vercel.js",
+      "default": "./dist/queue/vercel.js"
+    },
     "./rate-limit": {
       "types": "./dist/rate-limit.d.ts",
       "import": "./dist/rate-limit.js",
@@ -677,6 +757,11 @@
       "import": "./dist/realtime/client.js",
       "default": "./dist/realtime/client.js"
     },
+    "./realtime/editor": {
+      "types": "./dist/realtime/editor.d.ts",
+      "import": "./dist/realtime/editor.js",
+      "default": "./dist/realtime/editor.js"
+    },
     "./realtime/server": {
       "types": "./dist/realtime/server.d.ts",
       "import": "./dist/realtime/server.js",
@@ -697,6 +782,11 @@
       "import": "./dist/runtime.js",
       "default": "./dist/runtime.js"
     },
+    "./runtime/body": {
+      "types": "./dist/runtime/body.d.ts",
+      "import": "./dist/runtime/body.js",
+      "default": "./dist/runtime/body.js"
+    },
     "./runtime/durability": {
       "types": "./dist/runtime/durability.d.ts",
       "import": "./dist/runtime/durability.js",
@@ -706,6 +796,11 @@
       "types": "./dist/runtime/event-loop.d.ts",
       "import": "./dist/runtime/event-loop.js",
       "default": "./dist/runtime/event-loop.js"
+    },
+    "./runtime/fetch": {
+      "types": "./dist/runtime/fetch.d.ts",
+      "import": "./dist/runtime/fetch.js",
+      "default": "./dist/runtime/fetch.js"
     },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
@@ -721,21 +816,6 @@
       "types": "./dist/schedule/os.d.ts",
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
-    },
-    "./schedule/runtime": {
-      "types": "./dist/schedule/runtime.d.ts",
-      "import": "./dist/schedule/runtime.js",
-      "default": "./dist/schedule/runtime.js"
-    },
-    "./schedule/runtime/kv": {
-      "types": "./dist/schedule/runtime/kv.d.ts",
-      "import": "./dist/schedule/runtime/kv.js",
-      "default": "./dist/schedule/runtime/kv.js"
-    },
-    "./schedule/runtime/process": {
-      "types": "./dist/schedule/runtime/process.d.ts",
-      "import": "./dist/schedule/runtime/process.js",
-      "default": "./dist/schedule/runtime/process.js"
     },
     "./shell": {
       "types": "./dist/shell.d.ts",
@@ -947,16 +1027,6 @@
       "import": "./dist/workspace/checkout.js",
       "default": "./dist/workspace/checkout.js"
     },
-    "./workspace/cloudflare": {
-      "types": "./dist/workspace/cloudflare.d.ts",
-      "import": "./dist/workspace/cloudflare.js",
-      "default": "./dist/workspace/cloudflare.js"
-    },
-    "./workspace/files": {
-      "types": "./dist/workspace/files.d.ts",
-      "import": "./dist/workspace/files.js",
-      "default": "./dist/workspace/files.js"
-    },
     "./workspace/lineage": {
       "types": "./dist/workspace/lineage.d.ts",
       "import": "./dist/workspace/lineage.js",
@@ -1065,6 +1135,8 @@
     "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs",
+    "jiti": "catalog:unjs",
+    "my-bad": "catalog:runtime",
     "nostics": "catalog:runtime",
     "ocache": "catalog:runtime",
     "pkg-types": "^2.4.0",
@@ -1081,6 +1153,7 @@
     "@aws-sdk/s3-request-presigner": "catalog:storage",
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@better-auth/passkey": "catalog:auth",
     "@cloudflare/sandbox": "catalog:sandbox",
@@ -1123,6 +1196,7 @@
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
+    "@vite-hub/daemon": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
@@ -1193,6 +1267,7 @@
     "@aws-sdk/s3-request-presigner": "^3.700.0",
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@cloudflare/workers-types": ">=4",
     "@formisch/vue": "^1.2.0",
@@ -1212,6 +1287,7 @@
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
+    "@vite-hub/daemon": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
@@ -1274,6 +1350,9 @@
     "@azure/storage-blob": {
       "optional": true
     },
+    "@better-auth/drizzle-adapter": {
+      "optional": true
+    },
     "@better-auth/oauth-provider": {
       "optional": true
     },
@@ -1329,6 +1408,9 @@
       "optional": true
     },
     "@vite-hub/content": {
+      "optional": true
+    },
+    "@vite-hub/daemon": {
       "optional": true
     },
     "@vite-hub/database": {

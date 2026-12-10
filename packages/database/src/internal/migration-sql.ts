@@ -396,6 +396,18 @@ export interface DataLossMigration {
 const alterTable = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})`, "i")
 const referencedTable = new RegExp(String.raw`^\s*(${qualifiedName})`)
 const createTable = new RegExp(String.raw`^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?(${qualifiedName})`, "i")
+const createPostgresTable = new RegExp(String.raw`^CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(${qualifiedName})`, "i")
+
+/** Lists public or unqualified Postgres tables declared by top-level CREATE TABLE statements. */
+export function publicPostgresTablesCreatedBySql(sql: string): string[] {
+  return splitSqlStatements(sql, "postgresql").flatMap((statement) => {
+    const name = statement.match(createPostgresTable)?.[1]
+    if (!name) return []
+    const key = tableKey(name)
+    if (!schemaQualifiedTable.test(key)) return [key]
+    return key.startsWith("public.") ? [key.slice("public.".length)] : []
+  })
+}
 const renameTo = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})\s+RENAME\s+TO\s+(${qualifiedName})`, "i")
 const setSchema = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${qualifiedName}\s+SET\s+SCHEMA\b`, "i")
 const writeInto = new RegExp(String.raw`^(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?(?:\s+ONLY)?)\s+(${qualifiedName})`, "i")

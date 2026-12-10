@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { defineAgent, defineCapability, runAgent, startAgentInvocation, agentWorkflow } from "../src/index.ts"
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 import { runAgentInline } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
@@ -20,21 +20,23 @@ afterEach(() => {
 
 function discoveredWorkflowHost(onStart?: (payload: AgentWorkflowInvocationPayload) => void) {
   const started: Array<{ inline: boolean, name: string }> = []
+  const inline = new Set<string>()
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({
       ...await import("@vite-hub/workflow/runtime/state"),
       getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
-      getWorkflowRuntimeRegistry: () => ({ hello: async () => ({ handler: () => undefined }) }),
-      loadWorkflowDefinition: async () => ({ handler: () => undefined }),
+      getWorkflowRuntimeRegistry: () => ({ hello: async () => ({ run: () => undefined }) }),
+      loadWorkflowDefinition: async () => ({ run: () => undefined }),
+      registerInlineWorkflowDefinition: (name: string) => { inline.add(name) },
     }),
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      createWorkflow: ((name: string, handler?: unknown) => ({
+      useWorkflow: ((name: string) => ({
         name,
         start: async (payload: AgentWorkflowInvocationPayload) => {
-          started.push({ inline: Boolean(handler), name })
+          started.push({ inline: inline.has(name), name })
           onStart?.(payload)
-          return [undefined, { id: "hello-run", provider: "openworkflow", status: "queued" }]
+          return [undefined, { id: "hello-run", driver: "openworkflow", status: "queued" }]
         },
       })) as never,
     }),
@@ -73,7 +75,7 @@ it("keeps discovered Workflow ownership when the worker uses a Channel Driver", 
   expect(run).not.toHaveBeenCalled()
   expect(payload?.run?.channelId).toBe("support")
 
-  await runAgentWorkflowDefinition(agent, { id: "hello-run", name: "hello", payload, provider: "openworkflow" }, runAgentInline)
+  await runAgentWorkflowDefinition(agent, { id: "hello-run", name: "hello", payload, driver: "openworkflow" }, runAgentInline)
   expect(run).toHaveBeenCalledOnce()
 })
 

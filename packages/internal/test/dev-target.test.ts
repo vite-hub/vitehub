@@ -58,10 +58,6 @@ describe("dev target options", () => {
     expect(parseTarget(["--url=http://c", "--timeout=20", "--other"])).toEqual({ rest: ["--other"], timeout: 20, url: "http://c" })
   })
 
-  it("fails for the removed --server and names --url", () => {
-    expect(() => parseTarget(["--server", "http://b"])).toThrow(expect.objectContaining({ code: "unknown", message: expect.stringContaining("--server is now --url") }))
-  })
-
   it("uses the owner error factories", () => {
     expect(() => parseTarget(["--url="])).toThrow(expect.objectContaining({ code: "missing", message: "Missing value for --url=." }))
     expect(() => parseTarget(["--url"])).toThrow(expect.objectContaining({ code: "missing", message: "Missing value for --url." }))

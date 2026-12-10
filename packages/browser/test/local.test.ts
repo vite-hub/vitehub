@@ -1,16 +1,18 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
+import { ok } from "./result.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 
 import { createBrowser } from "../src/client.ts"
 import { cdp } from "../src/controllers/cdp.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
-import { findChromiumExecutable, localBrowser } from "../src/providers/local.ts"
+import { findChromiumExecutable, localBrowser } from "../src/drivers/local.ts"
 
-const busyRunnerStartupTimeout = 45_000
+const busyRunnerStartupTimeout = "45s"
+const markerExtension = join(import.meta.dirname, "fixtures", "marker-extension")
 
 const tempDirectories: string[] = []
 
@@ -30,11 +32,11 @@ describe("localBrowser", () => {
     await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
   })
 
-  it("rejects idleTimeoutMs, which a local Chromium cannot honor", async () => {
+  it("rejects idleTimeout, which a local Chromium cannot honor", async () => {
     const provider = localBrowser({ executablePath: "/vitehub/does-not-exist/chromium" })
 
-    await expect(provider.open({ idleTimeoutMs: 120_000 })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-    await expect(provider.open({ idleTimeoutMs: 120_000 })).rejects.toThrow("configure an idle timeout for a local Chromium")
+    await expect(provider.open({ idleTimeout: "2m" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await expect(provider.open({ idleTimeout: "2m" })).rejects.toThrow("configure an idle timeout for a local Chromium")
   })
 
   it("applies startupTimeout while the Chromium endpoint is unresponsive", async () => {
@@ -50,7 +52,7 @@ describe("localBrowser", () => {
       "",
     ].join("\n"))
     await chmod(executablePath, 0o755)
-    const provider = localBrowser({ executablePath, startupTimeout: 100 })
+    const provider = localBrowser({ executablePath, startupTimeout: "100ms" })
 
     const startedAt = Date.now()
     await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
@@ -77,10 +79,76 @@ describe("localBrowser", () => {
     })
   })
 
+  it("starts Chromium with only the extensions that the session asks for", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const executablePath = join(root, "chromium")
+    await writeFile(executablePath, `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(join(root, "args.json"))}, JSON.stringify(process.argv.slice(2)))\n`)
+    await chmod(executablePath, 0o755)
+    const provider = localBrowser({ executablePath, startupTimeout: "2s" })
+    const args = async () => JSON.parse(await readFile(join(root, "args.json"), "utf8")) as string[]
+
+    await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    expect(await args()).toEqual(expect.arrayContaining(["--disable-extensions", "--password-store=basic", "--use-mock-keychain"]))
+
+    await expect(provider.open({ extensions: { paths: [markerExtension] } })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    expect(await args()).toEqual(expect.arrayContaining([
+      `--disable-extensions-except=${markerExtension}`,
+      `--load-extension=${markerExtension}`,
+    ]))
+    expect(await args()).not.toContain("--disable-extensions")
+  })
+
+  it("rejects an extension folder without a manifest and the Chromium headless shell", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const headlessShell = join(root, "chrome-headless-shell")
+    await writeFile(headlessShell, "")
+
+    await expect(localBrowser({ executablePath: headlessShell }).open({ extensions: { paths: [root] } })).rejects.toMatchObject({
+      code: "BROWSER_EXTENSIONS_INVALID",
+      message: expect.stringContaining("manifest.json"),
+    })
+    await expect(localBrowser({ executablePath: headlessShell }).open({ extensions: { paths: [markerExtension] } })).rejects.toMatchObject({
+      code: "BROWSER_OPERATION_UNSUPPORTED",
+      message: expect.stringContaining("headless shell"),
+    })
+  })
+
+  it("rejects a comma in an extension folder path", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const folder = join(root, "first,second")
+    await mkdir(folder)
+    await writeFile(join(folder, "manifest.json"), "{}")
+
+    await expect(Promise.resolve(localBrowser().open({ extensions: { paths: [folder] } }))).rejects.toMatchObject({
+      code: "BROWSER_EXTENSIONS_INVALID",
+      message: expect.stringContaining("comma"),
+    })
+  })
+
+  it.skipIf(process.platform === "win32")("starts an explicit headless shell without optional extensions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const executablePath = join(root, "chrome-headless-shell")
+    const argsFile = join(root, "args.json")
+    await writeFile(executablePath, `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)))\n`)
+    await chmod(executablePath, 0o755)
+
+    await expect(localBrowser({ executablePath }).open({ extensions: { paths: [markerExtension], required: false } })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    const args = await readFile(argsFile, "utf8")
+    expect(args).toContain('"--disable-extensions"')
+    expect(args).not.toContain("--load-extension=")
+  })
+
   it("rejects invalid startup timeouts before opening a browser", () => {
-    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: 0 })).toThrow("startupTimeout must be greater than zero")
-    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: Number.NaN })).toThrow("startupTimeout must be greater than zero")
-    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: 2_147_483_648 })).toThrow("no greater than 2147483647ms")
+    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: "0ms" })).toThrow("startupTimeout must be greater than zero")
+    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: "2147483648ms" })).toThrow("no greater than 2147483647ms")
+    expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: 15_000 as never })).toThrow(expect.objectContaining({
+      code: "RUNTIME_DURATION_INVALID",
+      fix: expect.stringContaining("\"15s\""),
+    }))
   })
 })
 
@@ -124,8 +192,10 @@ describe("findChromiumExecutable", () => {
     await install("chromium-1200", "chrome-linux64/chrome")
     await install("chromium_headless_shell-1255", "chrome-headless-shell-linux64/chrome-headless-shell")
     await install("chromium-1300", "chrome-linux64/chrome", false)
+    await install("chromium-815036", "chrome-linux/chrome")
 
     expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache })).toBe(join(cache, "chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell"))
+    expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache }, { extensions: true })).toBe(join(cache, "chromium-1200/chrome-linux64/chrome"))
   })
 
   it("names BROWSER_EXECUTABLE_PATH when the configured Chromium does not exist", async () => {
@@ -141,9 +211,9 @@ describe("findChromiumExecutable", () => {
 
 describe.skipIf(!findChromiumExecutable())("localBrowser with the Chromium of this machine", () => {
   it("finds Chromium, opens a page, and reads its title and HTML", async () => {
-    const session = await createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: busyRunnerStartupTimeout }) }).open()
+    const session = await ok(createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: busyRunnerStartupTimeout }) }).open())
     try {
-      const control = await session.attach(cdp())
+      const control = await ok(session.attach(cdp()))
       try {
         const { page } = await attachCDPPage(control.client)
         await page.goto("data:text/html,<!doctype html><title>Local title</title><p>hi</p>")

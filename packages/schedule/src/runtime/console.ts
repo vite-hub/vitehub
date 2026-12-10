@@ -1,3 +1,5 @@
+import { scheduleCapabilities } from "../internal/capabilities.ts"
+import { listStartedSchedules } from "../started.ts"
 import { getProcessScheduleDefinitions, getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./state.ts"
 import { resolveManualSchedule } from "./execute.ts"
 
@@ -31,7 +33,7 @@ function startedScheduleRecord(schedule: StartedSchedule): ViteHubConsoleRecord 
 
 /**
  * The cron and time zone of each Schedule that this process runs, read from the loaded Definitions on each Console
- * request, and one record for each Schedule that code started with `startSchedule()`. Each Definition record updates the
+ * request, and one record for each Schedule that code started with `useSchedule(name).start()`. Each Definition record updates the
  * build-time record of its Schedule. Without a Process Runtime, provider cron output uses the static UTC cron that the
  * build checked.
  */
@@ -56,7 +58,8 @@ export async function readScheduleConsoleRecords(): Promise<ViteHubConsoleRecord
       ...(canRun ? { runnable: true } : {}),
     }
   })
-  const started = getStartedScheduleRuntime()
-  if (!started) return records
-  return [...records, ...(await started.store.list()).map(startedScheduleRecord)]
+  if (!getStartedScheduleRuntime() || !scheduleCapabilities().list) return records
+  const [error, schedules] = await listStartedSchedules()
+  if (error) throw error
+  return [...records, ...schedules.map(startedScheduleRecord)]
 }

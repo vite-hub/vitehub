@@ -31,7 +31,7 @@ describe("hubQueue", () => {
   it.each([undefined, "JOBS"])("inspects the effective Cloudflare producer binding %s", async (binding) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-binding-inspection-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ binding, namePrefix: "preview-", driver: "cloudflare" })
     const config = { command: "build", nitro: { preset: "cloudflare_module" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -88,7 +88,7 @@ describe("hubQueue", () => {
     const nitro = {}
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-disabled-inspection-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue(options)
     const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
     await configResolved({ root, nitro, command: "build" })
@@ -120,7 +120,7 @@ describe("hubQueue", () => {
       await mkdir(viteRoot)
       await mkdir(join(serverDir, "queues"), { recursive: true })
       await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
-      await writeFile(join(serverDir, "queues", `${name}.ts`), "export default { handler: async () => undefined }\n")
+      await writeFile(join(serverDir, "queues", `${name}.ts`), "export default { run: async () => undefined }\n")
       const config = { root: viteRoot, command: "build", build: { outDir: "dist" }, nitro: { preset: "vercel" }, plugins: [], resolve: { alias: [] } }
       const configureNitro = () => createQueueNitroConfig(plugin, { nitro: config.nitro, projectRoot: root, root: viteRoot, serverDirs: [serverDir] })
       if (order === "before") await configureNitro()
@@ -150,8 +150,8 @@ describe("hubQueue", () => {
     const viteRoot = join(root, "app")
     await mkdir(viteRoot)
     await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "sync.ts"), "export default { handler: async () => undefined }\n")
-    await writeFile(join(viteRoot, "sync.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "export default { run: async () => undefined }\n")
+    await writeFile(join(viteRoot, "sync.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "cloudflare" })
     const nitro = { preset: "cloudflare_module" }
     const configureNitro = () => createQueueNitroConfig(plugin, { development: true, nitro, projectRoot: root, root })
@@ -185,7 +185,7 @@ describe("hubQueue", () => {
   it("registers absolute generated paths when Nitro owns the Vite config", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-owned-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     const plugin = hubQueue({ driver: "cloudflare" })
     const config = plugin.config as unknown as (config: Record<string, unknown>) => Promise<unknown>
@@ -216,7 +216,7 @@ describe("hubQueue", () => {
   it("registers and generates the Nitro queue runtime", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     const plugin = hubQueue({ driver: "cloudflare" })
     const config = plugin.config as unknown as (config: Record<string, unknown>) => Promise<unknown>
@@ -260,16 +260,15 @@ describe("hubQueue", () => {
     expect(nitroPlugin).toContain("startLocalQueue(queueConfig)")
     expect(nitroPlugin).toContain("setQueueRuntimeRegistry(queueRegistry)")
     expect(nitroPlugin).not.toContain("createCloudflareQueueRuntimeClient")
-    expect(nitroPlugin).not.toContain("enterQueueRuntimeEvent")
+    expect(nitroPlugin).not.toContain("runWithQueueRequestEvent")
     expect(nitroPlugin).not.toContain("hooks.hook('request'")
     expect(nitroPlugin).not.toContain("cloudflare:workers")
     expect(nitroPlugin).not.toContain("cloudflare:queue")
     expect(nitroPlugin).not.toContain("setQueueRuntimeEventDefaults({")
-    expect(nitroMiddleware).toContain("defineMiddleware((event) =>")
+    expect(nitroMiddleware).toContain("defineMiddleware((event, next) =>")
     expect(nitroMiddleware).not.toContain("cloudflare:workers")
     expect(nitroMiddleware).not.toContain("runtimeEvent")
-    expect(nitroMiddleware).toContain("enterQueueRuntimeEvent(event)")
-    expect(nitroMiddleware).not.toContain("next")
+    expect(nitroMiddleware).toContain("return runWithQueueRequestEvent(event, next)")
     expect(registry).toContain("welcome.queue.ts")
 
     await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
@@ -294,7 +293,7 @@ describe("hubQueue", () => {
     await execFileAsync(process.execPath, [join(workspaceRoot, "node_modules/typescript/bin/tsc"), "-p", root], { cwd: root })
 
     const addedDefinition = join(root, "follow-up.queue.ts")
-    await writeFile(addedDefinition, "export default { handler: async () => undefined }\n")
+    await writeFile(addedDefinition, "export default { run: async () => undefined }\n")
     await (plugin.handleHotUpdate as (context: unknown) => Promise<void>)({
       file: addedDefinition,
       server: { config: resolved },
@@ -306,7 +305,7 @@ describe("hubQueue", () => {
   it("keeps Cloudflare globals in generated production runtime", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-production-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     const plugin = hubQueue({ driver: "cloudflare" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({
@@ -358,7 +357,7 @@ describe("hubQueue", () => {
   it("runs Vercel jobs in vite dev with the Vercel rules, and keeps the Vercel runtime in a build", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-dev-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const pluginFile = join(root, ".vitehub", "nitro", "queue", "plugin.ts")
     const middlewareFile = join(root, ".vitehub", "nitro", "queue", "middleware.ts")
 
@@ -393,7 +392,7 @@ describe("hubQueue", () => {
   it("keeps inferred Cloudflare queue prefixes aligned across bindings and runtime definitions", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-prefix-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     const plugin = hubQueue({ namePrefix: "preview-" })
     const userConfig = { nitro: { preset: "cloudflare_module" }, root }
@@ -416,8 +415,8 @@ describe("hubQueue", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-max-batch-size-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, \"maxBatchSize\": 5 })\n")
-    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\n// maxBatchSize stays at the Cloudflare default.\nexport default defineQueue<{ maxBatchSize: number }>({ handler: async ({ payload }) => payload.maxBatchSize })\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, \"maxBatchSize\": 5 })\n")
+    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\n// maxBatchSize stays at the Cloudflare default.\nexport default defineQueue<{ maxBatchSize: number }>({ run: async ({ payload }) => payload.maxBatchSize })\n")
 
     const userConfig = { nitro: { preset: "cloudflare_module" }, root }
     await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
@@ -427,12 +426,42 @@ describe("hubQueue", () => {
     ]))
   })
 
+  it("writes the batch timeout, dead letter queue and retry delay on the Cloudflare consumer", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-consumer-options-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, deadLetter: 'failed', maxBatchTimeout: '10s', retries: { delay: '30s', limit: 2 } })\n")
+    await writeFile(join(root, "server", "queues", "failed.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      { dead_letter_queue: "queue--6661696c6564", max_batch_timeout: 10, max_retries: 2, queue: "queue--73796e63", retry_delay: 30 },
+    ]))
+  })
+
+  it.each([
+    ["a dead letter queue that is not a Queue Definition", "export default defineQueue({ run: async () => undefined, deadLetter: 'missing' })", "QUEUE_DEAD_LETTER_INVALID"],
+    ["a dead letter queue from a variable that is not a const", "let target = 'failed'\nexport default defineQueue({ run: async () => undefined, deadLetter: target })", "QUEUE_DEAD_LETTER_INVALID"],
+    ["a batch timeout above 60 seconds", "export default defineQueue({ run: async () => undefined, maxBatchTimeout: '2m' })", "QUEUE_BATCH_TIMEOUT_INVALID"],
+    ["a retry delay above 12 hours", "export default defineQueue({ run: async () => undefined, retries: { delay: '13h' } })", "QUEUE_RETRIES_DELAY_INVALID"],
+  ])("fails the Cloudflare build for %s", async (_, source, code) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-consumer-invalid-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
+    await writeFile(join(root, "server", "queues", "failed.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await expect((hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)).rejects.toMatchObject({ code })
+  })
+
   it("runs one batch at a time on the Cloudflare consumer when the Definition sets concurrency", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-concurrency-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, concurrency: 2, maxBatchSize: 5 })\n")
-    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined })\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, concurrency: 2, maxBatchSize: 5 })\n")
+    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined })\n")
 
     const userConfig = { nitro: { preset: "cloudflare_module" }, root }
     await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
@@ -443,10 +472,10 @@ describe("hubQueue", () => {
   })
 
   it.each([
-    ["a variable", "const limit = 2\nexport default defineQueue({ handler: async () => undefined, concurrency: limit })"],
-    ["zero", "export default defineQueue({ handler: async () => undefined, concurrency: 0 })"],
-    ["a fraction", "export default defineQueue({ handler: async () => undefined, concurrency: 1.5 })"],
-    ["a call that is not the default export", "const queue = defineQueue({ handler: async () => undefined, concurrency: 2 })\nexport default queue"],
+    ["a variable that is not a const", "let limit = 2\nexport default defineQueue({ run: async () => undefined, concurrency: limit })"],
+    ["zero", "export default defineQueue({ run: async () => undefined, concurrency: 0 })"],
+    ["a fraction", "export default defineQueue({ run: async () => undefined, concurrency: 1.5 })"],
+    ["a call that is not the default export", "const queue = defineQueue({ run: async () => undefined, concurrency: 2 })\nexport default queue"],
   ])("fails the Cloudflare build when it cannot read concurrency from %s", async (_, source) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-concurrency-"))
     roots.push(root)
@@ -461,7 +490,7 @@ describe("hubQueue", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-concurrency-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, concurrency: 2 })\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, concurrency: 2 })\n")
     const userConfig = { nitro: { cloudflare: { wrangler: { queues: { consumers: [{ max_concurrency: 10, queue: "queue--73796e63" }] } } }, preset: "cloudflare_module" }, root }
 
     const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
@@ -469,14 +498,14 @@ describe("hubQueue", () => {
   })
 
   it.each([
-    ["a variable", "const size = 5\nexport default defineQueue({ handler: async () => undefined, maxBatchSize: size })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
-    ["an options variable", "const options = { handler: async () => undefined, maxBatchSize: 5 }\nexport default defineQueue(options)", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
-    ["a spread object", "const options = { maxBatchSize: 5 }\nexport default defineQueue({ handler: async () => undefined, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
-    ["a spread after the option", "const options = { maxBatchSize: 20 }\nexport default defineQueue({ handler: async () => undefined, maxBatchSize: 5, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
-    ["a call that is not the default export", "const queue = defineQueue({ handler: async () => undefined, maxBatchSize: 5 })\nexport default queue", "QUEUE_MAX_BATCH_SIZE_INVALID"],
-    ["a spread in a call that is not the default export", 'const options = { "maxBatchSize": 5 }\nconst queue = defineQueue({ handler: async () => undefined, ...options })\nexport default queue', "QUEUE_BUILD_OPTIONS_UNREADABLE"],
-    ["a computed key in a call that is not the default export", 'const key = "maxBatchSize"\nconst queue = defineQueue({ handler: async () => undefined, [key]: 5 })\nexport default queue', "QUEUE_BUILD_OPTIONS_UNREADABLE"],
-    ["a value above 100", "export default defineQueue({ handler: async () => undefined, maxBatchSize: 200 })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["a variable that is not a const", "let size = 5\nexport default defineQueue({ run: async () => undefined, maxBatchSize: size })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["an options call result", "const options = Object.freeze({ run: async () => undefined, maxBatchSize: 5 })\nexport default defineQueue(options)", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a spread of a call result", "const options = Object.freeze({ maxBatchSize: 5 })\nexport default defineQueue({ run: async () => undefined, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a spread after the option", "const options = { maxBatchSize: 200 }\nexport default defineQueue({ run: async () => undefined, maxBatchSize: 5, ...options })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["a call that is not the default export", "const queue = defineQueue({ run: async () => undefined, maxBatchSize: 5 })\nexport default queue", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["a spread in a call that is not the default export", 'const options = { "maxBatchSize": 5 }\nconst queue = defineQueue({ run: async () => undefined, ...options })\nexport default queue', "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["a computed key in a call that is not the default export", 'const key = "maxBatchSize"\nconst queue = defineQueue({ run: async () => undefined, [key]: 5 })\nexport default queue', "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a value above 100", "export default defineQueue({ run: async () => undefined, maxBatchSize: 200 })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
   ])("fails the Cloudflare build when it cannot read maxBatchSize from %s", async (_, source, code) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-max-batch-size-"))
     roots.push(root)
@@ -495,7 +524,7 @@ describe("hubQueue", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-max-batch-size-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, maxBatchSize: 5 })\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, maxBatchSize: 5 })\n")
     const userConfig = { nitro: { cloudflare: { wrangler: { queues: { consumers: [{ queue: "queue--73796e63", ...consumer }] } } }, preset: "cloudflare_module" }, root }
 
     const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
@@ -511,8 +540,8 @@ describe("hubQueue", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, retries: { limit: 10, delay: '1 minute' } })\n")
-    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, retries: { backoff: 'constant' } })\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, retries: { limit: 10, delay: '1 minute' } })\n")
+    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, retries: { backoff: 'constant' } })\n")
     await writeFile(join(root, "server", "queues", "alias.ts"), "import { defineQueue as queue } from 'vite-hub/queue'\nexport default queue({ handler() {}, retries: { limit: 1 } })\n")
     await writeFile(join(root, "server", "queues", "plain.ts"), "export default { handler() {}, retries: { limit: 0 } }\n")
 
@@ -520,22 +549,80 @@ describe("hubQueue", () => {
     await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
     expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
       { queue: "queue--6d61696c" },
-      { max_retries: 10, queue: "queue--73796e63" },
+      { max_retries: 10, queue: "queue--73796e63", retry_delay: 60 },
       { max_retries: 1, queue: "queue--616c696173" },
       { max_retries: 0, queue: "queue--706c61696e" },
     ]))
   })
 
+  it("reads retries from shared constants, imports, and spreads", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-shared-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "lib"), { recursive: true })
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "lib", "retries.ts"), "export const RETRY_LIMIT = 9\nexport const retries = { limit: RETRY_LIMIT, delay: '5s', backoff: 'exponential' } as const\n")
+    await writeFile(join(root, "server", "lib", "index.ts"), "export { retries as sharedRetries } from './retries.ts'\n")
+    await writeFile(join(root, "server", "queues", "imported.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { retries } from '../lib/retries.ts'\nexport default defineQueue({ run: async () => undefined, retries })\n")
+    await writeFile(join(root, "server", "queues", "reexport.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { sharedRetries } from '../lib/index.js'\nexport default defineQueue({ run: async () => undefined, retries: sharedRetries })\n")
+    await writeFile(join(root, "server", "queues", "spread.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { retries } from '../lib/retries'\nexport default defineQueue({ run: async () => undefined, retries: { ...retries, limit: 3 } })\n")
+    await writeFile(join(root, "server", "queues", "local.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { RETRY_LIMIT } from '../lib/retries.ts'\nconst options = { concurrency: 2, retries: { limit: RETRY_LIMIT } }\nexport default defineQueue({ run: async () => undefined, ...options })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      { max_retries: 9, queue: "queue--696d706f72746564", retry_delay: 5 },
+      { max_retries: 9, queue: "queue--72656578706f7274", retry_delay: 5 },
+      { max_retries: 3, queue: "queue--737072656164", retry_delay: 5 },
+      { max_concurrency: 1, max_retries: 9, queue: "queue--6c6f63616c" },
+    ]))
+  })
+
+  it("reads a shared constant that two spreads use more than once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-repeated-spread-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "repeat.ts"), "import { defineQueue } from 'vite-hub/queue'\nconst shared = { limit: 6 }\nconst defaults = { ...shared }\nexport default defineQueue({ run: async () => undefined, retries: { ...defaults, ...shared, ...shared } })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      expect.objectContaining({ max_retries: 6 }),
+    ]))
+  })
+
+  it("fails the build when two files match an extensionless import of retries", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-ambiguous-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "lib"), { recursive: true })
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "lib", "retries.js"), "export const retries = { limit: 9 }\n")
+    await writeFile(join(root, "server", "lib", "retries.mjs"), "export const retries = { limit: 2 }\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nimport { retries } from '../lib/retries'\nexport default defineQueue({ run: async () => undefined, retries })\n")
+
+    const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config({ nitro: { preset: "cloudflare_module" }, root })).rejects.toMatchObject({ code: "QUEUE_RETRIES_LIMIT_INVALID" })
+  })
+
   it.each([
-    ["a variable", "const retries = { limit: 5 }\nexport default defineQueue({ handler: async () => undefined, retries })"],
-    ["a spread", "const retry = { limit: 5 }\nexport default defineQueue({ handler: async () => undefined, retries: { ...retry } })"],
-    ["a limit variable", "const limit = 5\nexport default defineQueue({ handler: async () => undefined, retries: { limit } })"],
-    ["a call that is not the default export", "const queue = defineQueue({ handler: async () => undefined, retries: { limit: 5 } })\nexport default queue"],
-    ["a limit above 100", "export default defineQueue({ handler: async () => undefined, retries: { limit: 101 } })"],
+    ["a constant object with a property assigned later", "const retries = { limit: 1 }\nretries.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a constant object changed through an alias", "const retries = { limit: 1 }\nconst alias = retries\nalias.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["an imported constant object with a property assigned later", "import { shared as retries } from '../retries.ts'\nretries.limit = 9\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a circular re-export", "import { cycle } from '../retries.ts'\nexport default defineQueue({ run: async () => undefined, retries: cycle })"],
+    ["a circular spread", "const retries = { ...retries }\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a constant object changed by Object.assign", "const retries = { limit: 1 }\nObject.assign(retries, { limit: 9 })\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a spread of a constant object with a property assigned later", "const shared = { limit: 1 }\nshared.limit = 9\nexport default defineQueue({ run: async () => undefined, retries: { ...shared } })"],
+    ["a call result", "const retries = Object.freeze({ limit: 5 })\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a spread of a call result", "const retry = Object.freeze({ limit: 5 })\nexport default defineQueue({ run: async () => undefined, retries: { ...retry } })"],
+    ["a limit variable that is not a const", "let limit = 5\nexport default defineQueue({ run: async () => undefined, retries: { limit } })"],
+    ["a limit from a package", "import { limit } from 'some-package'\nexport default defineQueue({ run: async () => undefined, retries: { limit } })"],
+    ["a shared constant above 100", "const retries = { limit: 101 }\nexport default defineQueue({ run: async () => undefined, retries })"],
+    ["a call that is not the default export", "const queue = defineQueue({ run: async () => undefined, retries: { limit: 5 } })\nexport default queue"],
+    ["a limit above 100", "export default defineQueue({ run: async () => undefined, retries: { limit: 101 } })"],
   ])("fails the Cloudflare build when it cannot read retries.limit from %s", async (_, source) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "retries.ts"), "export const shared = { limit: 1 }\nexport { cycle } from './retries.ts'\n")
     await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
 
     const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
@@ -546,7 +633,7 @@ describe("hubQueue", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, retries: { limit: 5 } })\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, retries: { limit: 5 } })\n")
     const userConfig = { nitro: { cloudflare: { wrangler: { queues: { consumers: [{ max_retries: 3, queue: "queue--73796e63" }] } } }, preset: "cloudflare_module" }, root }
 
     const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
@@ -581,7 +668,7 @@ describe("hubQueue", () => {
   it("maps the long Drop deployment to its existing legacy Queue", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-legacy-"))
     roots.push(root)
-    await writeFile(join(root, "image-optimization.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "image-optimization.queue.ts"), "export default { run: async () => undefined }\n")
 
     const namePrefix = "vitehub-drop-pm-20260719-"
     const plugin = hubQueue({ namePrefix, driver: "cloudflare" })
@@ -607,8 +694,8 @@ describe("hubQueue", () => {
     await mkdir(viteRoot)
     await mkdir(join(root, "server", "queues"), { recursive: true })
     await writeFile(join(root, "package.json"), "{}")
-    await writeFile(join(root, "server", "queues", "sync.ts"), "export default { handler: async () => undefined }\n")
-    await writeFile(join(viteRoot, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "server", "queues", "sync.ts"), "export default { run: async () => undefined }\n")
+    await writeFile(join(viteRoot, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     const plugin = hubQueue({ namePrefix: "preview-" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({
@@ -638,7 +725,7 @@ describe("hubQueue", () => {
   it("bounds Cloudflare physical queue names at the provider limit", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-prefix-limit-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     const config = { nitro: { preset: "cloudflare_module" }, root }
     const pluginConfig = hubQueue({ namePrefix: "x".repeat(80), driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<unknown>
@@ -650,7 +737,7 @@ describe("hubQueue", () => {
   it("rejects invalid Cloudflare queue prefixes during configuration", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-prefix-invalid-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     for (const namePrefix of ["-preview-", "preview_", "preview/"]) {
       const config = hubQueue({ namePrefix, driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<unknown>
@@ -661,7 +748,7 @@ describe("hubQueue", () => {
   it("writes Queue types for the internal import base", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-import-base-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const resolved = { [VITEHUB_FEATURES]: { queue: {} }, root, nitro: { preset: "vercel" } }
 
     await (hubQueue({}).configResolved as (config: unknown) => Promise<void>)(resolved as never)
@@ -676,7 +763,7 @@ describe("hubQueue", () => {
   it("infers providers for generated Nitro runtime imports", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({})
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ [VITEHUB_FEATURES]: { queue: {} }, root, nitro: { preset: "vercel" } } as never)
     const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
@@ -694,7 +781,7 @@ describe("hubQueue", () => {
   it("runs Queue in the server process on a Node preset", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     const config = { nitro: { preset: "node-server" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -723,10 +810,47 @@ describe("hubQueue", () => {
     }
   }
 
+  it.each([["with", "sqlite", true], ["without", undefined, false]] as const)("wires Cloudflare idempotencyKey storage %s a Default Database", async (_name, dialect, wired) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-cloudflare-idempotency-"))
+    roots.push(root)
+    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    const plugin = hubQueue({ driver: "cloudflare" })
+    const config = { command: "build", nitro: { preset: "cloudflare_module" }, plugins: [databasePlugin(dialect)], root }
+    await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
+    await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
+    const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
+    expect(nitroPlugin.includes("setQueueRuntimeIdempotency(")).toBe(wired)
+    expect(nitroPlugin.includes("setQueueRuntimeOutbox(() => useOutbox())")).toBe(wired)
+    expect(nitroPlugin.includes('from "@vite-hub/database"')).toBe(wired)
+  })
+
+  it("waits for the Default Database before generating Cloudflare dev and test settings", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-cloudflare-idempotency-"))
+    roots.push(root)
+    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    const database = databasePlugin()
+    let finishConfig = () => {}
+    const ready = new Promise<void>(resolve => { finishConfig = resolve })
+    let markWaiting = () => {}
+    const waiting = new Promise<void>(resolve => { markWaiting = resolve })
+    const plugin = hubQueue({ driver: "cloudflare" })
+    const config = {
+      command: "serve", nitro: { preset: "cloudflare_module" }, root,
+      plugins: [{ ...database, api: { ...database.api, whenConfigResolved: () => { markWaiting(); return ready } } }],
+    }
+    const write = (plugin.configResolved as (config: unknown) => Promise<void>)(config)
+    await Promise.race([write, waiting])
+    database.resolve("sqlite")
+    finishConfig()
+    await write
+    expect(await readFile(join(root, ".vitehub/nitro/queue/plugin.ts"), "utf8")).toContain('"defaultDatabase": true')
+    expect(await readFile(join(root, ".vitehub/queue/test-setup.mjs"), "utf8")).toContain('"defaultDatabase":true')
+  })
+
   it("runs Queue on Postgres on a Node preset with a Postgres Default Database", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-postgres-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     const config = { nitro: { preset: "node-server" }, plugins: [[databasePlugin("postgresql")]], root, [VITEHUB_FEATURES]: { queue: { cache: false } } }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -747,7 +871,7 @@ describe("hubQueue", () => {
     for (const [options, plugins] of [[undefined, []], [undefined, [databasePlugin("sqlite")]], [{ driver: "local" as const }, [databasePlugin("postgresql")]]] as const) {
       const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-local-"))
       roots.push(root)
-      await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+      await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
       const plugin = hubQueue(options)
       const config = { nitro: { preset: "node-server" }, plugins, root }
       await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -761,7 +885,7 @@ describe("hubQueue", () => {
   it("reads the Database config again at buildStart when the Database resolves after Queue", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-postgres-late-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const database = databasePlugin()
     const plugin = hubQueue()
     const config = { nitro: { preset: "node-server" }, plugins: [database], root }
@@ -787,7 +911,7 @@ describe("hubQueue", () => {
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
     await mkdir(join(root, "app"), { recursive: true })
-    await writeFile(join(root, "server", "queues", "welcome.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "server", "queues", "welcome.ts"), "export default { run: async () => undefined }\n")
     const database = databasePlugin()
     const plugin = hubQueue()
     await createQueueNitroConfig(plugin, { nitro: { preset: "node-server" }, projectRoot: root, root, viteConfig: { plugins: [database] } })
@@ -804,7 +928,7 @@ describe("hubQueue", () => {
   it("starts an explicit postgres provider without a Database on QUEUE_POSTGRES_URL", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-postgres-url-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "postgres" })
     const config = { nitro: { preset: "node-server" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -817,7 +941,7 @@ describe("hubQueue", () => {
   it("runs the jobs of a postgres app with the local engine in `vite dev`", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-postgres-dev-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "postgres" })
     const config = { nitro: { preset: "node-server" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -831,7 +955,7 @@ describe("hubQueue", () => {
   it.each(["node-server", "cloudflare", "vercel"])("keeps development disclosure disabled for %s in `vite preview`", async (preset) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-preview-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     const config = { nitro: { preset }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>, env: { command: string, isPreview: boolean }) => Promise<void>)(config, { command: "serve", isPreview: true })
@@ -844,7 +968,7 @@ describe("hubQueue", () => {
   it("marks the local provider of a Node app as development in `vite dev`", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-dev-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     const config = { nitro: { preset: "node-server" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -857,7 +981,7 @@ describe("hubQueue", () => {
   it("reads the host of `vitehub()` in `vite dev`, which has no Nitro preset", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-dev-host-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     const config = { [VITEHUB_DEPLOYMENT_HOST]: "node", root }
     await (plugin.config as unknown as (config: Record<string, unknown>, env: { command: string }) => Promise<void>)(config, { command: "serve" })
@@ -870,7 +994,7 @@ describe("hubQueue", () => {
   it("keeps an explicit hosted provider on a Node preset", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-vercel-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "vercel" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ nitro: { preset: "node-server" }, [VITEHUB_FEATURES]: { queue: { driver: "vercel" } }, root } as never)
     const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
@@ -881,7 +1005,7 @@ describe("hubQueue", () => {
   it("does not apply Cloudflare name limits to Vercel Nitro queues", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-vercel-name-"))
     roots.push(root)
-    await writeFile(join(root, `${"q".repeat(30)}.queue.ts`), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, `${"q".repeat(30)}.queue.ts`), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "vercel" })
 
     await expect((plugin.configResolved as (config: unknown) => Promise<void>)({
@@ -893,7 +1017,7 @@ describe("hubQueue", () => {
   it("uses the Nitro host instead of a mismatched explicit provider", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-host-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "cloudflare" })
     const config = { nitro: { preset: "vercel" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -917,7 +1041,7 @@ describe("hubQueue", () => {
   it("enables inferred queue config when hubQueue options are omitted", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     const userConfig = { nitro: { preset: "cloudflare_module" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
@@ -948,7 +1072,7 @@ describe("hubQueue", () => {
     const resolved = { root, nitro: { preset: "vercel" } }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(resolved as never)
     const definition = join(root, "welcome.queue.ts")
-    await writeFile(definition, "export default { handler: async () => undefined }\n")
+    await writeFile(definition, "export default { run: async () => undefined }\n")
     await (plugin.handleHotUpdate as (context: unknown) => Promise<void>)({
       file: definition,
       server: { config: resolved },
@@ -959,7 +1083,7 @@ describe("hubQueue", () => {
   it("uses the final Nitro preset and skips disabled runtime registration", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     const initial = { nitro: {}, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(initial)
@@ -980,9 +1104,9 @@ describe("hubQueue", () => {
   it("registers one Nitro route with a Vercel queue trigger per Queue Definition", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-consumers-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     await mkdir(join(root, "emails"), { recursive: true })
-    await writeFile(join(root, "emails", "digest.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "emails", "digest.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "vercel" })
     const config = {
       build: { outDir: "dist" },
@@ -1020,8 +1144,8 @@ describe("hubQueue", () => {
   it("limits the Vercel trigger with maxConcurrency and maxDeliveries from the Queue Definition", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-concurrency-"))
     roots.push(root)
-    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ concurrency: 2, retries: { limit: 9 }, handler: async () => undefined })\n")
-    await writeFile(join(root, "notify.queue.ts"), "export default { retries: { limit: 0 }, handler: async () => undefined }\n")
+    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ concurrency: 2, retries: { limit: 9 }, run: async () => undefined })\n")
+    await writeFile(join(root, "notify.queue.ts"), "export default { retries: { limit: 0 }, run: async () => undefined }\n")
     const config = { nitro: { preset: "vercel" }, root }
     await (hubQueue({ driver: "vercel" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
 
@@ -1040,7 +1164,7 @@ describe("hubQueue", () => {
   it("fails the Vercel build when it cannot read concurrency", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-concurrency-"))
     roots.push(root)
-    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nconst limit = 2\nexport default defineQueue({ concurrency: limit, handler: async () => undefined })\n")
+    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nlet limit = 2\nexport default defineQueue({ concurrency: limit, run: async () => undefined })\n")
     const config = hubQueue({ driver: "vercel" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
     await expect(config({ nitro: { preset: "vercel" }, root })).rejects.toMatchObject({ code: "QUEUE_CONCURRENCY_INVALID" })
   })
@@ -1052,7 +1176,7 @@ describe("hubQueue", () => {
   ])("registers Vercel queue consumers only for a Vercel host (preset $preset, VERCEL $vercel)", async ({ preset, vercel }) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-host-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     vi.stubEnv("VERCEL", vercel)
     try {
       const config = { nitro: preset ? { preset } : {}, root }
@@ -1103,7 +1227,7 @@ Server.prototype.listen = () => { process.exit(2) }
     roots.push(root)
     await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
     await writeFile(join(root, "package.json"), '{"type":"module"}\n')
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const config = await createQueueNitroConfig(hubQueue({ driver: "vercel" }), { nitro: { preset: "vercel", vercel: { entryFormat: "web" } }, projectRoot: root, root })
     const nitro = await createNitro({ ...config, rootDir: root, logLevel: 0 })
     try {
@@ -1137,7 +1261,7 @@ Server.prototype.listen = () => { process.exit(2) }
   it("preserves custom bindings and skips Cloudflare Pages consumers", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "cloudflare", binding: "JOBS" })
     const config = plugin.config as unknown as (config: Record<string, unknown>) => Promise<unknown>
     const moduleConfig = { nitro: { preset: "cloudflare_module" }, root }
@@ -1190,7 +1314,7 @@ Server.prototype.listen = () => { process.exit(2) }
       plugins: [{ name: "nitro:main" }],
       root,
     } as never)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     await expect(runBuildEnd(plugin)).rejects.toMatchObject({ code: "QUEUE_DEFINITIONS_CHANGED" })
   })
@@ -1206,7 +1330,7 @@ Server.prototype.listen = () => { process.exit(2) }
       plugins: [{ name: "nitro:main" }],
       root,
     } as never)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
 
     await expect(runBuildEnd(plugin)).rejects.toMatchObject({ code: "QUEUE_DEFINITIONS_CHANGED" })
   })
@@ -1215,7 +1339,7 @@ Server.prototype.listen = () => { process.exit(2) }
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-empty-final-"))
     roots.push(root)
     const definition = join(root, "welcome.queue.ts")
-    await writeFile(definition, "export default { handler: async () => undefined }\n")
+    await writeFile(definition, "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "cloudflare" })
     const config = { nitro: { preset: "cloudflare_module" }, root }
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -1237,7 +1361,7 @@ Server.prototype.listen = () => { process.exit(2) }
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-late-removed-"))
     roots.push(root)
     const definition = join(root, "welcome.queue.ts")
-    await writeFile(definition, "export default { handler: async () => undefined }\n")
+    await writeFile(definition, "export default { run: async () => undefined }\n")
     const plugin = hubQueue({ driver: "cloudflare" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({
       build: { outDir: "dist" },
@@ -1254,8 +1378,8 @@ Server.prototype.listen = () => { process.exit(2) }
   it("rejects ambiguous and conflicting custom Cloudflare bindings", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-"))
     roots.push(root)
-    await writeFile(join(root, "first.queue.ts"), "export default { handler: async () => undefined }\n")
-    await writeFile(join(root, "second.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "first.queue.ts"), "export default { run: async () => undefined }\n")
+    await writeFile(join(root, "second.queue.ts"), "export default { run: async () => undefined }\n")
     const custom = hubQueue({ driver: "cloudflare", binding: "JOBS" }).config as unknown as (config: Record<string, unknown>) => Promise<unknown>
     await expect(custom({ nitro: { preset: "cloudflare_module" }, root })).rejects.toThrow(expect.objectContaining({ code: "QUEUE_BINDING_CONFLICT" }))
 

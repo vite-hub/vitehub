@@ -71,7 +71,7 @@ export const supportMatrixHosts: SupportMatrixHost[] = [
     id: "nitro",
     label: "Nitro / UnJS",
     icon: "i-unjs-nitro-mark",
-    to: "/docs/frameworks-hosts/nitro-unjs",
+    to: "/docs/frameworks/nitro",
   },
   {
     id: "node",
@@ -164,6 +164,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the cache driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("daemon", "Long-running server work", cell(
+      "package",
+      "ViteHub generates a Nitro startup plugin for Node servers and a Durable Object for Cloudflare.",
+      "Nitro plugin",
+    )),
     featureRow("database", "Named SQL databases", cell(
       "available",
       "Nuxt can wire one Cloudflare D1 host resource for Nuxt Content and Nitro.",
@@ -181,12 +186,12 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("queue", "Message delivery", cell(
       "package",
-      "Cloudflare Queue bindings or the Vercel Queues runtime client can be composed through Nitro output.",
-      "Cloudflare / Vercel",
+      "Cloudflare Queue bindings, Netlify Async Workloads, or the Vercel Queues runtime client can be composed through Nitro output.",
+      "Cloudflare / Netlify / Vercel",
     )),
     featureRow("rateLimit", "Atomic request budgets", cell(
       "package",
-      "Cloudflare Nitro presets infer the Cloudflare binding. Vercel Nitro presets count in the KV store of the app.",
+      "Cloudflare Nitro presets count in a Durable Object. Vercel Nitro presets count in the KV store of the app.",
       "Cloudflare / KV",
     ), "rate-limit"),
     featureRow("realtime", "Authoritative collaborative rooms", cell(
@@ -194,14 +199,14 @@ const serverPrimitives: SupportMatrixGroup = {
       "Cloudflare Nitro output uses Durable Objects. Node servers and Vercel Functions share rooms through Postgres or Redis.",
       "Host driver",
     )),
-    featureRow("sandboxTask", "Isolated command execution", cell(
+    featureRow("sandbox", "Isolated command execution", cell(
       "package",
       "Uses Cloudflare Sandbox or Vercel Sandbox on those Nitro hosts, and a Docker container on the Node host.",
       "Cloudflare / Vercel / Docker",
-    ), "sandbox"),
+    )),
     featureRow("schedule", "Static schedules and schedules that code starts", cell(
       "available",
-      "Nitro Provider Wake, or the process runtime on a long-lived host. `startSchedule()` needs KV.",
+      "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
     featureRow("workflow", "Durable execution", cell(
@@ -302,7 +307,7 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
           netlify: cell(
             "package",
-            "Blob uses netlify-blobs. Agent HTTP routes and static Schedules have generated function output.",
+            "Blob uses netlify-blobs. Queue uses Netlify Async Workloads, so Netlify keeps the jobs. Agent HTTP routes and static Schedules have generated function output.",
           ),
           deno: cell(
             "package",

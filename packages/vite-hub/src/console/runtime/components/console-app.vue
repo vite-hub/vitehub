@@ -60,6 +60,7 @@ import ConsolePopover from "./console-popover.vue";
 import ConsoleCommandList from "./console-command-list.vue";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
+import { hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "./console-polling";
 import "./console-session.css";
 import ConsoleTooltip from "./console-tooltip.vue";
 import "./invocation/invocation.css";
@@ -183,7 +184,7 @@ if (detailsOpen.value || inspectorSelectedPath.value || inspectorTab.value !== "
 const inspectorWorkspaceIdentity = ref<string>();
 const selectedActivityId = ref<string>();
 const isDesktop = ref(false);
-const pageVisible = ref(!import.meta.env.SSR && document.visibilityState !== "hidden");
+const pageVisible = ref(!import.meta.env.SSR && !document.hidden && document.visibilityState !== "hidden");
 const refreshing = ref(false);
 let clock: ReturnType<typeof setInterval> | undefined;
 let agentsRetry: ReturnType<typeof setTimeout> | undefined;
@@ -197,7 +198,9 @@ const sessionPollingEnabled = computed(
     pageVisible.value &&
     route.name !== resolveConsoleRouteName(route.name, "vitehub-console-usage"),
 );
-const listPollInterval = computed(() => (sessionPollingEnabled.value ? 5_000 : false));
+const hasActiveListInvocations = ref(false);
+const listPollError = ref<unknown>();
+const listPollInterval = computed(() => resolveConsoleInvocationListPollInterval({ enabled: sessionPollingEnabled.value, error: listPollError.value, hasActiveInvocations: hasActiveListInvocations.value, retryableError: Boolean(listPollError.value) && isRetryableConsoleRequestError(listPollError.value) }));
 const isUsageRoute = computed(
   () => route.name === resolveConsoleRouteName(route.name, "vitehub-console-usage"),
 );
@@ -271,9 +274,11 @@ const detail = useAgentInvocation(selectedInvocationId, {
   request: requestConsole,
 });
 watch(
-  () => detail.error.value,
-  (error) => {
-    selectedDetailError.value = error;
+  [() => detail.error.value, () => list.error.value, () => list.invocations.value, () => list.remainingStatuses.value, selectedDetailStatus],
+  ([detailError, listError, invocations, remaining, detailStatus]) => {
+    selectedDetailError.value = detailError;
+    listPollError.value = listError;
+    hasActiveListInvocations.value = hasActiveConsoleInvocations(invocations, remaining, detailStatus?.status);
   },
   { flush: "sync", immediate: true },
 );
@@ -874,7 +879,7 @@ function syncClock(): void {
 
 function updatePageVisibility(): void {
   const wasVisible = pageVisible.value;
-  pageVisible.value = document.visibilityState !== "hidden";
+  pageVisible.value = !document.hidden && document.visibilityState !== "hidden";
   syncClock();
   if (!pageVisible.value) clearAgentsRetry();
   if (!wasVisible && pageVisible.value) void refresh();

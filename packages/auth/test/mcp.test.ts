@@ -2,17 +2,19 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 
 import { oauthProvider } from "@better-auth/oauth-provider"
-import { bearer, jwt } from "better-auth/plugins"
+import { admin, bearer, jwt } from "better-auth/plugins"
+import { createRequestLogger, initLogger } from "evlog"
+import { HTTPError } from "nitro/h3"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
 import { deleteUnusedMcpClients, mcpOAuth, mcpTokenInvalidReasons, serveMcpOAuthDiscovery, verifyMcpRequest } from "../src/mcp.ts"
-import { createAuthForRequest, requireCaller } from "../src/internal/server.ts"
+import { checkCaller, createAuthForRequest, requireAuthAccessRoutes, requireCaller } from "../src/internal/server.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
 
-import type { AuthAccessPolicy } from "../src/index.ts"
+import type { AuthAccessConfiguration, AuthAccessPolicy } from "../src/index.ts"
 import type { McpOAuthAuth, McpOAuthOptions, McpTokenInvalidReason } from "../src/mcp.ts"
 
 const app = "https://app.example.com"
@@ -25,7 +27,7 @@ afterEach(() => {
   for (const database of databases.splice(0)) database.close()
 })
 
-async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options })) {
+async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options }), routes?: AuthAccessConfiguration["routes"]) {
   const database = new DatabaseSync(":memory:")
   databases.push(database)
   const definition = defineAuth(() => ({
@@ -35,7 +37,7 @@ async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, 
     emailAndPassword: { enabled: true },
     plugins,
     ...(rateLimit ? { rateLimit: { enabled: true } } : {}),
-    ...(policy ? { access: { policy } } : {}),
+    ...(policy || routes ? { access: { policy, routes } } : {}),
     secret: "test-secret-at-least-32-bytes-long",
     user: { additionalFields: {
       internalNote: { type: "string", defaultValue: "private", input: false, returned: false },
@@ -412,14 +414,14 @@ describe("deleteUnusedMcpClients", () => {
   })
 })
 
-describe("requireCaller", () => {
+describe("checkCaller", () => {
   const apiRequest = (headers: Record<string, string>) => new Request(`${app}/api/notes`, { headers, method: "DELETE" })
 
   it("returns a person with a session as a browser caller", async () => {
     const auth = await setup()
     const { cookie } = await signInAgent(auth)
 
-    const [error, caller] = await requireCaller(apiRequest({ cookie }), auth.definition)
+    const [error, caller] = await checkCaller(apiRequest({ cookie }), auth.definition)
 
     expect(error).toBeUndefined()
     expect(caller).toMatchObject({ kind: "browser", session: { userId: caller?.user.id }, user: { email: "ada@example.com", nickname: "public" } })
@@ -431,7 +433,7 @@ describe("requireCaller", () => {
     const auth = await setup()
     const { accessToken, clientId } = await signInAgent(auth)
 
-    const [error, caller] = await requireCaller(apiRequest({ authorization: `Bearer ${accessToken}` }), auth.definition)
+    const [error, caller] = await checkCaller(apiRequest({ authorization: `Bearer ${accessToken}` }), auth.definition)
 
     expect(error).toBeUndefined()
     expect(caller).toEqual({
@@ -443,6 +445,42 @@ describe("requireCaller", () => {
     expect(caller?.user).not.toHaveProperty("internalNote")
   })
 
+  it("names the user of an MCP access token on the request's wide event", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const request = apiRequest({ authorization: `Bearer ${accessToken}` })
+    const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    Object.assign(request, { context: { log } })
+
+    const [, caller] = await checkCaller(request, auth.definition)
+    await checkCaller(request, auth.definition)
+
+    expect(caller?.kind).toBe("agent")
+    expect(log.set.mock.calls).toEqual([[{ user: { id: caller?.user.id } }]])
+  })
+
+  it.each([false, true])("keeps role-checked session attribution with an Agent token (Agent first: %s)", async (agentFirst) => {
+    const auth = await setup({}, false, undefined, false, [admin(), ...mcpOAuth({ loginPage: "/oauth", resource })], [{ route: "/api/notes", role: "admin" }])
+    const { accessToken } = await signInAgent(auth)
+    const browser = await auth.post("/sign-up/email", { email: "browser@example.com", name: "Browser", password: "test-password-123" })
+    expect(browser.status).toBe(200)
+    const { user } = v.parse(v.object({ user: v.object({ id: v.string() }) }), await browser.json())
+    auth.database.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(user.id)
+    auth.database.prepare("UPDATE session SET impersonatedBy = 'operator' WHERE userId = ?").run(user.id)
+    const cookie = browser.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    initLogger({ silent: true })
+    const log = createRequestLogger()
+    const request = Object.assign(apiRequest({ authorization: `Bearer ${accessToken}`, cookie }), { context: { log } })
+    const checkRole = () => requireAuthAccessRoutes(request, [0], auth.definition)
+    if (!agentFirst) await expect(checkRole()).resolves.toBeUndefined()
+    const [error, caller] = await checkCaller(request, auth.definition)
+    expect(error).toBeUndefined()
+    expect(caller).toMatchObject({ kind: "agent", user: { email: "ada@example.com" } })
+    expect(caller?.user.id).not.toBe(user.id)
+    if (agentFirst) await expect(checkRole()).resolves.toBeUndefined()
+    expect(log.emit()).toMatchObject({ user: { id: user.id, role: "admin" }, session: { impersonatedBy: "operator" } })
+  })
+
   it.each([true, false])("uses the forwarded origin only with trustedProxyHeaders=%s", async (trusted) => {
     const auth = await setup({}, false, undefined, trusted)
     const { accessToken } = await signInAgent(auth)
@@ -451,7 +489,7 @@ describe("requireCaller", () => {
       "x-forwarded-host": "app.example.com",
       "x-forwarded-proto": "https",
     } })
-    const [error, caller] = await requireCaller(request, auth.definition)
+    const [error, caller] = await checkCaller(request, auth.definition)
     expect(error?.code).toBe(trusted ? undefined : "AUTH_MCP_TOKEN_INVALID")
     expect(caller?.kind).toBe(trusted ? "agent" : undefined)
   })
@@ -460,16 +498,28 @@ describe("requireCaller", () => {
     const auth = await setup()
     const { accessToken, cookie } = await signInAgent(auth)
 
-    expect((await requireCaller(apiRequest({}), auth.definition))[0]?.code).toBe("AUTH_SIGNED_OUT")
-    const [invalid] = await requireCaller(apiRequest({ authorization: `Bearer ${accessToken.slice(0, -4)}AAAA`, cookie }), auth.definition)
+    expect((await checkCaller(apiRequest({}), auth.definition))[0]?.code).toBe("AUTH_SIGNED_OUT")
+    const [invalid] = await checkCaller(apiRequest({ authorization: `Bearer ${accessToken.slice(0, -4)}AAAA`, cookie }), auth.definition)
     expect(invalid?.code).toBe("AUTH_MCP_TOKEN_INVALID")
     const other = new Request("https://other.example.com/api/notes", { headers: { authorization: `Bearer ${accessToken}` } })
-    expect((await requireCaller(other, auth.definition))[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
+    expect((await checkCaller(other, auth.definition))[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
+  })
+
+  it("requireCaller() returns the caller or throws a 401 HTTPError with the code", async () => {
+    const auth = await setup()
+    const { accessToken, cookie } = await signInAgent(auth)
+
+    expect((await requireCaller(apiRequest({ authorization: `Bearer ${accessToken}` }), auth.definition)).kind).toBe("agent")
+    await expect(requireCaller(apiRequest({}), auth.definition)).rejects.toMatchObject({ data: { code: "AUTH_SIGNED_OUT" }, status: 401 })
+    const invalid = requireCaller(apiRequest({ authorization: `Bearer ${accessToken.slice(0, -4)}AAAA`, cookie }), auth.definition)
+    await expect(invalid).rejects.toMatchObject({ data: { code: "AUTH_MCP_TOKEN_INVALID" }, status: 401 })
+    const thrown: unknown = await invalid.catch((error: unknown) => error)
+    expect(thrown instanceof HTTPError && thrown.headers?.get("www-authenticate")).toBe("Bearer error=\"invalid_token\"")
   })
 
   const notes = `${app}/api/review/notes`
   const callerAt = async (auth: Setup, path: string, token: string) => {
-    const [error] = await requireCaller(new Request(`${app}${path}`, { headers: { authorization: `Bearer ${token}` } }), auth.definition)
+    const [error] = await checkCaller(new Request(`${app}${path}`, { headers: { authorization: `Bearer ${token}` } }), auth.definition)
     if (!error) return "agent"
     return error.code === "AUTH_MCP_TOKEN_INVALID" ? error.data.reason : error.code
   }
@@ -534,7 +584,7 @@ describe("requireCaller", () => {
   it("reads each request once", async () => {
     const auth = await setup()
     const request = apiRequest({})
-    expect(requireCaller(request, auth.definition)).toBe(requireCaller(request, auth.definition))
+    expect(checkCaller(request, auth.definition)).toBe(checkCaller(request, auth.definition))
   })
 
   it("reads only the session when the Auth has no mcpOAuth()", async () => {
@@ -543,7 +593,7 @@ describe("requireCaller", () => {
     const definition = defineAuth(() => ({ baseURL: app, database, secret: "test-secret-at-least-32-bytes-long" }))
     await (await createAuthForRequest(definition, new Request(app)).$context).runMigrations()
 
-    const [error] = await requireCaller(apiRequest({ authorization: "Bearer not-an-mcp-token" }), definition)
+    const [error] = await checkCaller(apiRequest({ authorization: "Bearer not-an-mcp-token" }), definition)
 
     expect(error?.code).toBe("AUTH_SIGNED_OUT")
   })
@@ -574,12 +624,12 @@ describe("requireCaller", () => {
     const { accessToken, clientId } = await signInAgent(auth)
     expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]).toBeUndefined()
 
-    const [error, caller] = await requireCaller(apiRequest({ authorization: `Bearer ${accessToken}` }), auth.definition)
+    const [error, caller] = await checkCaller(apiRequest({ authorization: `Bearer ${accessToken}` }), auth.definition)
 
     expect(error).toBeUndefined()
     expect(caller).toMatchObject({ client: { id: clientId, name: "Claude Code" }, kind: "agent", user: { email: "ada@example.com" } })
     const { cookie } = await signInAgent(auth, "bob@example.com")
-    const [invalid] = await requireCaller(apiRequest({ authorization: `Bearer ${accessToken.slice(0, -4)}AAAA`, cookie }), auth.definition)
+    const [invalid] = await checkCaller(apiRequest({ authorization: `Bearer ${accessToken.slice(0, -4)}AAAA`, cookie }), auth.definition)
     expect(invalid?.code).toBe("AUTH_MCP_TOKEN_INVALID")
   })
 
@@ -587,21 +637,21 @@ describe("requireCaller", () => {
     const auth = await setup({}, false, undefined, false, plainProvider())
     const token = await sessionBearer(auth)
 
-    const [error, caller] = await requireCaller(apiRequest({ authorization: `Bearer ${token}` }), auth.definition)
+    const [error, caller] = await checkCaller(apiRequest({ authorization: `Bearer ${token}` }), auth.definition)
 
     expect(error).toBeUndefined()
     expect(caller).toMatchObject({ kind: "browser", user: { email: "grace@example.com" } })
   })
 
-  it("has no MCP OAuth with opaque access tokens (disableJwtPlugin), in verifyMcpRequest() and requireCaller()", async () => {
+  it("has no MCP OAuth with opaque access tokens (disableJwtPlugin), in verifyMcpRequest() and checkCaller()", async () => {
     const auth = await setup({}, false, undefined, false, plainProvider({ disableJwtPlugin: true }))
     const token = await sessionBearer(auth)
 
     await expect(verifyMcpRequest(mcpRequest("a.b.c"), { auth: auth.auth })).rejects.toMatchObject({ code: "AUTH_MCP_OAUTH_MISSING" })
-    const [error, caller] = await requireCaller(apiRequest({ authorization: `Bearer ${token}` }), auth.definition)
+    const [error, caller] = await checkCaller(apiRequest({ authorization: `Bearer ${token}` }), auth.definition)
     expect(error).toBeUndefined()
     expect(caller).toMatchObject({ kind: "browser", user: { email: "grace@example.com" } })
-    expect((await requireCaller(apiRequest({ authorization: "Bearer a.b.c" }), auth.definition))[0]?.code).toBe("AUTH_SIGNED_OUT")
+    expect((await checkCaller(apiRequest({ authorization: "Bearer a.b.c" }), auth.definition))[0]?.code).toBe("AUTH_SIGNED_OUT")
   })
 
   it("accepts a session bearer when the OAuth provider is not configured by mcpOAuth()", async () => {
@@ -624,7 +674,7 @@ describe("requireCaller", () => {
     expect(signup.status).toBe(200)
     const token = signup.headers.get("set-auth-token")
     expect(token).toBeTruthy()
-    const [error, caller] = await requireCaller(apiRequest({ authorization: `Bearer ${token}` }), definition)
+    const [error, caller] = await checkCaller(apiRequest({ authorization: `Bearer ${token}` }), definition)
     expect(error).toBeUndefined()
     expect(caller).toMatchObject({ kind: "browser", user: { email: "ada@example.com" } })
   })

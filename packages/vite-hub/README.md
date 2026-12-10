@@ -17,50 +17,65 @@ Use it for a Vite or Nuxt application that needs Server Primitives, Agents, or b
 pnpm add vite-hub
 ```
 
-`vite-hub` includes Env, Source, Logs, and the Console endpoint. Every other feature is an optional peer, so an app installs and loads only what it enables. An app without features installs no feature package. Add their packages before you enable them:
+`vite-hub` includes Env, Source, Logs, and the Console endpoint. Every other feature is an optional peer, so an app installs and loads only what it enables. An app without features installs no feature package.
 
+The CLI supports the features listed by `pnpm vitehub catalog`.
+
+To turn on a feature, run `vitehub add`. It shows the plan, then installs the packages of the feature and edits the config:
+
+```sh
+pnpm vitehub add <feature>
+```
+
+Some features, such as Content, use a starter file instead of a config edit. For entries not listed by the CLI, such as Forms and Presets, install by hand.
+
+To install by hand, add the packages in this table before you enable the feature:
+
+<!-- install-table:start -->
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
-| `auth` | `@vite-hub/auth better-auth` |
+| `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
 | `channels` | `@vite-hub/channels`, and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters` |
-| `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| `database`, and Connections or Comments, which turn Database on | `@vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| `email` | `@vite-hub/email` |
-| Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.5 valibot` |
-| `i18n` | `@vite-hub/i18n` |
-| `kv`, and `cache: { driver: "kv" }` | `@vite-hub/kv` |
-| `queue` | `@vite-hub/queue` |
-| `rateLimit` | `@vite-hub/rate-limit` |
-| `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
-| `realtime` | `@vite-hub/realtime` |
-| `sandboxTask` | `@vite-hub/sandbox` |
-| `schedule` | `@vite-hub/schedule` |
-| Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| Webhooks | `@vite-hub/webhooks @vite-hub/queue @vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| `workflow` | `@vite-hub/workflow` |
-| `workspace` | `@vite-hub/workspace`, and `@vite-hub/shell` for shell commands |
-| `server/content.ts` | `@vite-hub/content`, and `@vite-hub/cms` for the `cms` preset |
 | `server/comments.ts` | `@vite-hub/comments` |
-| `.template.md` imports | `@vite-hub/markdown-template` |
-| Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.5` |
+| `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6` |
+| Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.6` |
+| `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
+| `server/content.ts` | `@vite-hub/content`, and `@vite-hub/cms` for the store of `collections`. Content uses the app's `comark`, `@comark/html`, and `comark-ui`, which pnpm and npm install with it |
+| `daemon` | `@vite-hub/daemon` |
+| `database`, and a Database Definition, Connections, or Comments, which turn Database on | `@vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/choices` | `@vite-hub/choices` |
 | `vite-hub/device` | `@vite-hub/device` |
+| `email` | `@vite-hub/email` |
 | `vite-hub/forge` | `@vite-hub/forge` |
+| Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.6 valibot` |
 | `vite-hub/gateways` | `@vite-hub/gateways` |
+| `i18n` | `@vite-hub/i18n` |
+| `kv`, and `cache: { driver: "kv" }` | `@vite-hub/kv` |
+| `.template.md` imports | `@vite-hub/markdown-template` |
+| `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
+| `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
+| `queue` | `@vite-hub/queue` |
+| `rateLimit` | `@vite-hub/rate-limit` |
+| `realtime` | `@vite-hub/realtime` |
+| `sandbox` | `@vite-hub/sandbox` |
+| `schedule` | `@vite-hub/schedule` |
+| Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
 | `vite-hub/web-container` | `@vite-hub/web-container` |
-| `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
+| Webhooks | `@vite-hub/webhooks @vite-hub/queue @vite-hub/database drizzle-orm@1.0.0-rc.6` |
+| `workflow` | `@vite-hub/workflow` |
+| `workspace` | `@vite-hub/workspace`, and `@vite-hub/shell` for shell commands |
 | `vite-hub/docs/*` | `@vite-hub/docs` |
-| `vite-hub/presets/*` | `@vite-hub/presets` |
 
-If you use Database, including for Connections, Comments, Forms, Sync, or Webhooks, run `pnpm add -D drizzle-kit@1.0.0-rc.5` to generate migrations. With npm, pass `--save-exact` for pinned Drizzle RC packages so `package.json` keeps the exact version instead of a `^` range. For example, run `npm install --save-exact drizzle-orm@1.0.0-rc.5` and `npm install -D --save-exact drizzle-kit@1.0.0-rc.5`.
+If you use Database, including for Connections, Comments, Forms, Sync, or Webhooks, run `pnpm add -D drizzle-kit@1.0.0-rc.6` to generate migrations. With npm, pass `--save-exact` for pinned Drizzle RC packages so `package.json` keeps the exact version instead of a `^` range. For example, run `npm install --save-exact drizzle-orm@1.0.0-rc.6` and `npm install -D --save-exact drizzle-kit@1.0.0-rc.6`.
+<!-- install-table:end -->
 
 A build with an enabled feature whose package is missing fails with the `pnpm add` command to run. Incompatible ViteHub packages fail the build; most other out-of-range peers only warn. An unsupported `drizzle-orm` version also fails the build with `VITE_HUB_PEER_VERSION_UNSUPPORTED` when Database is enabled or the build loads the Drizzle query adapter for Agent Invocations. Agent builds that do not load the adapter can keep an unrelated Drizzle version.
 
-Vercel Workflow requires `@vercel/functions` for all definitions; add `workflow` and `@workflow/builders` for native durable definitions. See the [Workflow hosts guide](https://vitehub.dev/docs/workflows/hosts) for installation. Other provider SDKs, such as `@vercel/sandbox` for Sandbox Tasks, stay with their feature guides.
+Vercel Workflow requires `@vercel/functions` for all definitions; add `workflow` and `@workflow/builders` to run discovered Workflows durably. See the [Workflow hosts guide](https://vitehub.dev/docs/workflows/hosts) for installation. Other provider SDKs, such as `@vercel/sandbox` for Sandbox Tasks, stay with their feature guides.
 
 You need Node.js 24.15 or newer, Vite 8 or newer, and an ESM package with `"type": "module"` or a `vite.config.mts` file. Hosted primitives and model providers can also require credentials, network access, and billed accounts. Their feature guides list those requirements before the first provider call.
 
@@ -78,9 +93,11 @@ export default defineConfig({
 });
 ```
 
+The options can also live in an optional `vitehub.config.{ts,mts,js,mjs}` in the project root: `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. `vitehub()` and `vite-hub/nuxt` load it. Inline options win over `vitehub:` in `nuxt.config.ts`, which wins over the file. `vitehub inspect config` prints the final options and the source of each one, and `loadVitehubConfig(root)` returns `{ file, options }`. Read [Config file](https://vitehub.dev/docs/reference/config-file).
+
 This registers ViteHub's build integration. Your application still needs a server entry or a framework such as Nuxt. For Nuxt, use the `vite-hub/nuxt` module shown in the [installation guide](https://vitehub.dev/docs/getting-started/installation).
 
-On Nuxt 5, server code imports ViteHub helpers such as `kv`, `db`, and `sendQueue` from their `vite-hub/*` paths. When the app turns on Nuxt's `experimental: { nitroAutoImports: true }`, the module also auto-imports the server helpers of each enabled feature. A name that the app or another module already gives keeps that source, and ViteHub logs one warning. Read [Nuxt server auto-imports](https://vitehub.dev/docs/frameworks-hosts/nuxt-server-auto-imports).
+On Nuxt 5, server code imports ViteHub helpers such as `kv`, `db`, and `useQueue` from their `vite-hub/*` paths. When the app turns on Nuxt's `experimental: { nitroAutoImports: true }`, the module also auto-imports the server helpers of each enabled feature. A name that the app or another module already gives keeps that source, and ViteHub logs one warning. Read [Nuxt server auto-imports](https://vitehub.dev/docs/frameworks/nuxt-server-auto-imports).
 
 On a Node host with persistent storage, set `dataDir` once. Enabled Agent State, Agent Invocation journal, KV, Blob, and Workspace integrations derive local paths from it. For example, `vitehub({ host: "node", dataDir: "/var/lib/app", agent: true, kv: true, blob: true, workspace: true })` uses that directory without per-store environment variables. Relative paths resolve from the configuration process's working directory. The host must mount persistent storage there; `dataDir` does not create a volume. Other hosts require their own storage providers.
 
@@ -126,7 +143,7 @@ vitehub({
   },
   kv: true,
   rateLimit: true,
-  sandboxTask: true,
+  sandbox: { tasks: true },
 });
 ```
 
@@ -134,7 +151,7 @@ See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support
 
 A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. Pass Database options as `vitehub({ database: { ... } })`. A separate `hubDatabase()` in `plugins` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. To turn Database on without options, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`.
 
-If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandboxTask: { driver: "vercel" }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
+If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandbox: { tasks: { driver: "vercel" } }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
 
 On the Deno host, `schedule: true` writes static Schedules as `Deno.cron` registrations. The generated `.output/main.ts` loads them before the Nitro server. Use the default Agent runtime for deployed routes. The host rejects `agent.runtime: "deno"` because it generates a separate server outside the deployed entrypoint. See the [Deno host guide](https://vitehub.dev/docs/frameworks-hosts/deno).
 
@@ -173,7 +190,7 @@ Built output sends `Strict-Transport-Security: max-age=31536000`, `X-Content-Typ
 
 A tab that is open during a deploy asks for files of the old build when it loads a lazy page or component. `vitehub()` and `vite-hub/nuxt` reload the page once when such a file is missing, and not again within 10 seconds. Call `preventDefault()` on the `vite:preloadError` event to handle it yourself. See [Open tabs after a deploy](https://vitehub.dev/docs/frameworks-hosts/production#open-tabs-after-a-deploy).
 
-`vitehub()` and `vite-hub/nuxt` register ViteHub rules with [Vite Doctor](https://github.com/onmax/vite-doctor) when the app runs it. The rules report misuse of every Server Primitive, for example internal or server-only imports, unchecked `[error, value]` results, secret Server Env values used as strings, unknown Definition names, and removed APIs. Read [Doctor rules](https://vitehub.dev/docs/reference/doctor-rules).
+`vitehub()` and `vite-hub/nuxt` register ViteHub rules with [Vite Doctor](https://github.com/onmax/vite-doctor) when the app runs it. The rules report misuse of every Server Primitive, for example internal or server-only imports, unchecked `[error, value]` results, secret Server Env values used as strings, unknown Definition names. Read [Doctor rules](https://vitehub.dev/docs/reference/doctor-rules).
 
 ## Run tasks
 
@@ -246,6 +263,8 @@ Vite config resolution and builds also refresh the entry. Defining `files` in th
 ## Write server routes
 
 `vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major.
+
+If you already import from `h3`, check the APIs you use against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`.
 
 ```ts
 // server/api/notes/[id].get.ts
@@ -331,9 +350,9 @@ The Console **Skills** page shows the bundled files of each discovered Agent Def
 
 The Console **Usage** page provides session history with date, Agent, status, and search filters. Open a row to inspect that session in the existing Agents view. History keeps completed, failed, and cancelled Agent Invocations visible even when token or cost evidence is unavailable. Totals use the same filters as the history table. See [Session history and usage](https://vitehub.dev/docs/console/agents#skills-and-usage) for the identity, coverage, and pagination contract.
 
-Apps do not serve the Console UI or its MCP server. The lazy `/_vitehub` routes open the Comments pill when it is enabled, or redirect to the configured Console otherwise. Apps with the pill also serve Site access at `/_vitehub/site`. In an app with Content, the pill also has a **Content** tool with **Draft** and **Published** views of the page. A page link with `?vitehub=content` opens it in Draft view after Console sign-in, if the person may read the draft; the document editor copies this link with **Copy share link**. See [Draft and Published on the page](https://vitehub.dev/docs/content/preview#draft-and-published-on-the-page). At startup, the app registers a loader for Agent operations without loading the Console runtime. The runtime loads on the first Console request or when another feature first needs it.
+Apps do not serve the Console UI or its MCP server. The lazy `/_vitehub` routes open the Comments pill when it is enabled, or redirect to the configured Console otherwise. Apps with the pill also serve Site access at `/_vitehub/site`. In an app with Content, the pill also has a **Content** tool with a **Draft** action that switches the page between its draft and its published view. A page link with `?vitehub=content` opens it in Draft view after Console sign-in, if the person may read the draft; the document editor copies a shorter link, `/_vitehub/site?kind=preview&…`, with **Copy share link**. See [Draft and Published on the page](https://vitehub.dev/docs/content/preview#draft-and-published-on-the-page). At startup, the app registers a loader for Agent operations without loading the Console runtime. The runtime loads on the first Console request or when another feature first needs it.
 
-The hosted Console and the CLI send signed requests to `POST /_vitehub/rpc`. `console: true` takes only requests signed with an Ed25519 key whose public key is in a `VITEHUB_CONSOLE_KEY_<NAME>` runtime env var. A dev server without such a var also answers this machine without a signature, so the local `vitehub` CLI works. `console: { auth: false }` takes calls without a signature from this machine, for development; a production build with it fails with `VITE_HUB_B0022`, even with `authorize` set. `console.auth: "token"`, `console.auth: "app"`, `console.auth: { ... }` (Console Auth), `console.origins`, `console.mcp`, `console.signInPage`, and `console.embed` are removed, and fail the build with `VITE_HUB_B0020` and the fix. See [Move from auth: "app" or Console Auth](https://vitehub.dev/docs/console/migrate#move-from-auth-app-or-console-auth).
+The hosted Console and the CLI send signed requests to `POST /_vitehub/rpc`. `console: true` takes only requests signed with an Ed25519 key whose public key is in a `VITEHUB_CONSOLE_KEY_<NAME>` runtime env var. A dev server without such a var also answers this machine without a signature, so the local `vitehub` CLI works. `console: { auth: false }` takes calls without a signature from this machine, for development; a production build with it fails with `VITE_HUB_B0022`, even with `authorize` set.
 
 Without a `console` option, `vite dev` serves the operation RPC, so `vitehub <command>` works. `console: false` turns the Console endpoint off completely: no `/_vitehub` route in development or production.
 

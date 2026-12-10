@@ -17,6 +17,7 @@ export const featureIds = [
   "connections",
   "console",
   "content",
+  "daemon",
   "database",
   "email",
   "env",
@@ -27,7 +28,7 @@ export const featureIds = [
   "queue",
   "rateLimit",
   "realtime",
-  "sandboxTask",
+  "sandbox",
   "schedule",
   "workflow",
   "workspace",
@@ -87,11 +88,6 @@ export interface FeatureStarter {
   file: (name: string) => string
   /** The source of a minimal Definition named `name`. */
   template: (name: string) => string
-  /**
-   * Earlier versions of `template`. `vitehub remove` deletes a file only when it equals the current or an earlier
-   * starter, so keep the old template here when you change one.
-   */
-  previousTemplates?: readonly ((name: string) => string)[]
   /**
    * Other files, relative to the project root, that already define the Definition `name` or that the owner rejects
    * next to it. The starter is not written when one exists.
@@ -203,7 +199,7 @@ export default defineAgent({
     enabledByDiscovery: sourceFiles("auth"),
     hosts: everywhere("better-auth", "Better Auth"),
     id: "auth",
-    packages: ["@vite-hub/auth", "better-auth", "drizzle-orm"],
+    packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm"],
     summary: "Better Auth sign-in, sessions, and organizations, with tables that ViteHub owns.",
     title: "Auth",
   }),
@@ -294,6 +290,31 @@ export default defineAgent({
     summary: "The Operations endpoint and MCP at `/_vitehub`, which the hosted Console at console.vitehub.dev and the CLI call.",
     title: "Console",
   }),
+  daemon: feature({
+    definition: starter("server/daemons", name => `import { setInterval } from "node:timers/promises"
+import { defineDaemon } from "vite-hub/daemon"
+
+export default defineDaemon({
+  async run({ signal }) {
+    for await (const _ of setInterval(60_000, undefined, { signal })) console.log("${name} is running")
+  },
+})
+`, { suffix: "daemon" }),
+    docs: "/docs/daemon",
+    enabledByDiscovery: ["daemons"],
+    hosts: {
+      cloudflare: native("durable-object", "Durable Object", "One SQLite Durable Object `ViteHubDaemon` per Daemon runs it. Each Worker isolate calls `ensure()` once, and an alarm every 30 s starts `run()` again after a deploy or an eviction. A deploy or an eviction stops it without `onStop()`."),
+      deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
+      dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
+      netlify: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
+      node: native("process", "process", "A Nitro plugin runs each Daemon on one server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases`, so one server runs it and another takes over within about 30 s. Without one, run one server. `DAEMONS=false` keeps a server from running Daemons."),
+      vercel: native("vercel-daemon", "Vercel Daemon", "A Vercel Daemon runs each Daemon in its own container on production deployments. `vitehub prepare` writes the `daemons` of `vercel.json` and `Dockerfile.vitehub`. A Database is required. Preview deployments run no Daemon."),
+    },
+    id: "daemon",
+    packages: ["@vite-hub/daemon"],
+    summary: "Long-running server processes in `server/daemons/`, such as a stream reader, that one server runs at a time.",
+    title: "Daemon",
+  }),
   content: feature({
     configKey: false,
     definition: {
@@ -301,13 +322,11 @@ export default defineAgent({
       dir: "server",
       file: () => "server/content.ts",
       named: false,
-      template: () => `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+      template: () => `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -333,7 +352,7 @@ export default defineContent({
     id: "content",
     nextSteps: ["Run `vitehub database generate` to write the migration for the Content tables. The dev server applies it on start."],
     packages: ["@vite-hub/content", "@vite-hub/cms", "zod"],
-    summary: "Editable Markdown documents in `server/content.ts`, with drafts, publishing, and the CMS preset.",
+    summary: "Editable Markdown documents in `server/content.ts`, with drafts and publishing.",
     title: "Content",
   }),
   database: feature({
@@ -446,7 +465,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"
 
 export default defineQueue<{ id: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log("${name}", payload.id)
   },
 })
@@ -457,7 +476,7 @@ export default defineQueue<{ id: string }>({
       cloudflare: native("cloudflare", "Queues", "Cloudflare Queues bindings and consumers."),
       deno: unsupported("No Deno Queue driver is provided."),
       dev: native("local", "Local driver", "The local driver stores jobs in .vitehub/data/queue and runs them in the dev server process.", "single-host"),
-      netlify: unsupported("Netlify has no Queue driver, so `vitehub({ queue })` fails on Netlify."),
+      netlify: native("netlify", "Async Workloads", "Netlify Async Workloads events and one generated workload function for each Queue Definition. A person turns on the Async Workloads extension."),
       node: native("local", "Postgres / local driver", "With a Postgres Default Database, the postgres driver keeps jobs in Postgres and every instance runs them. Else the local driver keeps jobs on the disk of one host.", "single-host"),
       vercel: native("vercel", "Vercel Queues", "Vercel Queues callbacks and runtime client."),
     },
@@ -472,7 +491,7 @@ export default defineQueue<{ id: string }>({
     developmentOverrides: ["cloudflare"],
     docs: "/docs/rate-limit",
     hosts: {
-      cloudflare: native("cloudflare", "Cloudflare", "Native Cloudflare Rate Limiting binding."),
+      cloudflare: native("durable-object", "Durable Object", "Counts in the `ViteHubRateLimit` Durable Object. Every Worker isolate and location shares one exact counter for each Rate Limit ID and key."),
       deno: unsupported("ViteHub has no native Deno Rate Limit driver."),
       dev: native("memory", "memory", "Process-local memory driver for development and tests.", "process-local"),
       netlify: unsupported("ViteHub has no native Netlify Rate Limit driver."),
@@ -510,18 +529,18 @@ export default defineRealtime({
     summary: "Shared rooms with presence and Yjs documents.",
     title: "Realtime",
   }),
-  sandboxTask: feature({
+  sandbox: feature({
     developmentOverrides: ["cloudflare", "vercel"],
     docs: "/docs/sandbox",
     hosts: {
       cloudflare: native("cloudflare", "CF Sandbox", "Cloudflare Sandbox execution provider."),
       deno: unsupported("No Deno Sandbox driver is provided."),
-      dev: native("container", "Docker", "`vite dev` runs each Sandbox Task in a local Docker container. Without Docker, the run fails with a fix. `sandboxTask: { remote: true }` uses the host's Sandbox instead, and `unsafeHostProcess: true` runs trusted tasks on this machine with no isolation.", "single-host"),
-      netlify: explicit("sandboxTask.driver", "Vercel Sandbox", "The Netlify host has no Sandbox, so `sandboxTask: true` fails. Set `sandboxTask: { driver: \"vercel\" }` and Vercel credentials to use Vercel Sandbox."),
-      node: native("container", "Docker", "Each run starts a Docker container on the daemon that the `docker` CLI reaches. In the generated Docker image, mount `/var/run/docker.sock` or set `DOCKER_HOST`. `sandboxTask: { driver: \"vercel\" }` uses Vercel Sandbox instead.", "single-host"),
+      dev: native("container", "Docker", "`vite dev` runs each Sandbox Task in a local Docker container. Without Docker, the run fails with a fix. `sandbox: { tasks: { remote: true } }` uses the host's Sandbox instead, and `tasks.unsafeHostProcess: true` runs trusted tasks on this machine with no isolation.", "single-host"),
+      netlify: explicit("sandbox.tasks.driver", "Vercel Sandbox", "The Netlify host has no Sandbox, so `sandbox: { tasks: true }` fails. Set `sandbox: { tasks: { driver: \"vercel\" } }` and Vercel credentials to use Vercel Sandbox."),
+      node: native("container", "Docker", "Each run starts a Docker container on the daemon that the `docker` CLI reaches. In the generated Docker image, mount `/var/run/docker.sock` or set `DOCKER_HOST`. `sandbox: { tasks: { driver: \"vercel\" } }` uses Vercel Sandbox instead.", "single-host"),
       vercel: native("vercel", "Vercel Sandbox", "Vercel Sandbox execution provider."),
     },
-    id: "sandboxTask",
+    id: "sandbox",
     packages: ["@vite-hub/sandbox"],
     service: "sandbox",
     summary: "Sandbox Tasks in `server/sandbox-tasks/`. Each run starts an isolated Cloudflare Sandbox, Vercel Sandbox, or Docker container.",
@@ -532,7 +551,7 @@ export default defineRealtime({
 
 export default defineSchedule({
   cron: "0 * * * *",
-  handler: () => {
+  run: () => {
     console.log("${name}")
   },
 })
@@ -557,8 +576,8 @@ export default defineSchedule({
     definition: starter("server/workflows", () => `import { defineWorkflow } from "vite-hub/workflow"
 
 export default defineWorkflow<{ id: string }>({
-  handler: async ({ payload }) => {
-    return { id: payload.id }
+  async run(event, step) {
+    return await step.do("load", async () => ({ id: event.payload.id }))
   },
 })
 `, { folder: "index", suffix: "workflow" }),
@@ -625,15 +644,18 @@ export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost
   }))
   if (id === "observability" && typeof options?.service === "string") selected.push("@vite-hub/agent")
   if (id === "observability" && options?.posthog) selected.push("posthog-node")
-  const sandboxDriver = typeof options?.driver === "string" ? options.driver : host
-  if (id === "sandboxTask" && (sandboxDriver === "vercel" || sandboxDriver === "cloudflare")) selected.push(sandboxDriverPackages[sandboxDriver])
+  const sandboxTasks: unknown = options?.tasks
+  const sandboxTaskDriver = sandboxTasks && typeof sandboxTasks === "object" ? Reflect.get(sandboxTasks, "driver") : undefined
+  const sandboxDriver = typeof sandboxTaskDriver === "string" ? sandboxTaskDriver : host
+  if (id === "sandbox" && (sandboxDriver === "vercel" || sandboxDriver === "cloudflare")) selected.push(sandboxDriverPackages[sandboxDriver])
   if ((id === "queue" || id === "workflow") && host === "vercel" && (options?.driver ?? "vercel") === "vercel") selected.push(...vercelProviderPackages[id])
+  if (id === "queue" && host === "netlify" && (options?.driver ?? "netlify") === "netlify") selected.push("@netlify/async-workloads")
   if (id === "email" && options?.driver === "smtp" && host !== "cloudflare") selected.push(...ownerCheckedPackages.email ?? [])
   if (id === "console" && enabled.includes("agent")) selected.push(...consoleFeaturePackages.agents)
   return [...new Set([...definition.packages, ...selected])]
 }
 
-const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"] }
+const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"], queue: ["@netlify/async-workloads"] }
 
 /**
  * Whether `vitehub add` installs `name` for feature `id`, but the feature's owner package checks it itself, because only

@@ -2,8 +2,8 @@
 title: Console endpoint on a development server
 description: How the Operations endpoint of vite dev answers only this machine, how to share a dev server safely, and which user dev calls run as.
 navigation.title: Development server
-navigation.order: 22
-navigation.group: Secure it
+navigation.order: 39
+navigation.group: Reference
 icon: i-lucide-laptop
 ---
 

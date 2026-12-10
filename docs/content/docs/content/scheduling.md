@@ -11,13 +11,11 @@ icon: i-lucide-calendar-clock
 The examples on this page schedule documents of this `posts` collection:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({ path: 'posts/**/*.md', fields: { title: z.string() } }),
   },
@@ -51,7 +49,7 @@ import content from '../content'
 
 export default defineSchedule({
   cron: '* * * * *',
-  handler: () => content.publishDue(),
+  run: () => content.publishDue(),
 })
 ```
 
@@ -140,7 +138,9 @@ Each schedule is one JSON file, named by its id, on the `schedules` ref of the C
 ```ts
 import { useWorkspace } from 'vite-hub/workspace'
 
-const { revisions } = await useWorkspace('content').history.list({ ref: 'schedules' })
+const [error, page] = await useWorkspace('content').history.list({ ref: 'schedules' })
+if (error) throw error
+const { revisions } = page
 ```
 
 Schedules need no other storage and are as durable as the Workspace history. Each change is a compare-and-swap on the `schedules` head, so concurrent writers retry instead of overwriting.

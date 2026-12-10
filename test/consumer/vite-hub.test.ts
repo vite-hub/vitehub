@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
 
@@ -245,7 +246,7 @@ export default defineEval({
       ])
       await installApp(nuxtApp, "--no-strict-peer-dependencies")
       const build = await run("pnpm", ["exec", "nuxt", "build"], nuxtApp, { ...process.env, CI: "1", NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" })
-      expect(`${build.stdout}${build.stderr}`, "a bare h3 import turns on the Nitro 2 layer of Nuxt 5").not.toContain("B9003")
+      expect(`${build.stdout}${build.stderr}`, "Nuxt must not report module imports that require Nitro 2 compatibility").not.toContain("B9003")
       await expectNotFound(nuxtApp)
     }
     finally {
@@ -397,7 +398,7 @@ export default {
         writeFile(join(appDir, "server/queues/welcome.ts"), [
           'import { blob } from "vite-hub/blob"',
           'import { defineQueue } from "vite-hub/queue"',
-          "export default defineQueue<{ name: string }>({ handler: async ({ payload }) => {",
+          "export default defineQueue<{ name: string }>({ run: async ({ payload }) => {",
           "  const [error] = await blob.put(`welcome/${payload.name}.txt`, payload.name)",
           "  if (error) throw error",
           "} })",
@@ -436,7 +437,7 @@ export default {
       await expect(run("pnpm", ["exec", "vite", "build"], appDir)).rejects.toThrow('pnpm add @vite-hub/comments @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
       await rm(join(appDir, "server/comments.ts"))
       await writeFile(join(appDir, "server/content.cts"), 'export { default } from "./definition"\n', "utf8")
-      await writeFile(join(appDir, "server/definition.ts"), 'import { cms } from "vite-hub/cms"\nexport default { extends: cms }\n', "utf8")
+      await writeFile(join(appDir, "server/definition.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n', "utf8")
       await expect(run("pnpm", ["exec", "vite", "build"], appDir)).rejects.toThrow('pnpm add @vite-hub/content @vite-hub/cms @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0" @vite-hub/workspace')
     }
     finally {
@@ -727,7 +728,7 @@ export default {
           }
         `),
         writeFile(join(appDir, "server/queues/welcome.ts"), `
-          export default defineQueue<{ id: string }>({ handler: async ({ payload }) => {
+          export default defineQueue<{ id: string }>({ run: async ({ payload }) => {
             const [error] = await kv.set(\`welcome:\${payload.id}\`, "done")
             if (error) throw error
           } })
@@ -737,15 +738,15 @@ export default {
 
           export default defineEventHandler(async (event) => {
             const id = String(getQuery(event).id)
-            const [error, result] = await sendQueue("welcome", { id })
+            const [error, result] = await useQueue("welcome").send({ id })
             if (error) throw error
             return { queued: Boolean(result), env: typeof useServerEnv() }
           })
 
           // Each line fails the typecheck when its auto-import is \`any\`, because the directive is then unused.
           export function typeChecks() {
-            // @ts-expect-error sendQueue needs a Queue name.
-            void sendQueue()
+            // @ts-expect-error useQueue needs a Queue name.
+            void useQueue()
             // @ts-expect-error kv.get needs a key.
             void kv.get()
             // @ts-expect-error useServerEnv takes at most one event.
@@ -793,7 +794,7 @@ export default {
       await installApp(appDir, "--no-strict-peer-dependencies")
       await run("pnpm", ["run", "typecheck"], appDir)
       const declarations = await readFile(join(appDir, ".nuxt/types/server-imports.d.ts"), "utf8")
-      for (const name of ["defineQueue", "kv", "sendQueue", "useServerEnv"]) expect(declarations).toContain(name)
+      for (const name of ["defineQueue", "kv", "useQueue", "useServerEnv"]) expect(declarations).toContain(name)
       await run("pnpm", ["run", "build"], appDir)
       await withNodeServer(join(appDir, ".output/server/index.mjs"), appDir, async (origin) => {
         const queued = await fetch(`${origin}/api/welcome?id=first`, { method: "POST" })
@@ -838,7 +839,7 @@ export default {
         `, "utf8"),
         writeFile(join(appDir, "server/agents/disabled.ts"), `
           import { defineAgent } from "vite-hub/agent"
-          import { webChat } from "vite-hub/channels/adapters"
+          import { webChat } from "vite-hub/agent/channels"
 
           export default defineAgent({
             channels: { web: webChat({ route: false }) },
@@ -848,7 +849,7 @@ export default {
         writeFile(join(appDir, "server/agents/contract.ts"), `
           import { defineAgent } from "vite-hub/agent"
           import { progressSummary, title } from "vite-hub/agent/capabilities"
-          import { webChat } from "vite-hub/channels/adapters"
+          import { webChat } from "vite-hub/agent/channels"
 
           class HybridResult {
             async *[Symbol.asyncIterator]() {
@@ -892,6 +893,7 @@ export default {
             "@vite-hub/agent": specs["@vite-hub/agent"],
             "@vite-hub/channels": specs["@vite-hub/channels"],
             "@vite-hub/database": specs["@vite-hub/database"],
+            "@vite-hub/sandbox": specs["@vite-hub/sandbox"],
             "@vite-hub/workflow": specs["@vite-hub/workflow"],
             "drizzle-orm": "1.0.0-rc.6",
             h3: "2.0.8",
@@ -924,7 +926,7 @@ export default {
       ])
 
       await installApp(appDir, "--no-strict-peer-dependencies")
-      await assertOnlyViteHubDependencies(appDir, ["@vite-hub/agent", "@vite-hub/channels", "@vite-hub/database", "@vite-hub/workflow", "vite-hub"])
+      await assertOnlyViteHubDependencies(appDir, ["@vite-hub/agent", "@vite-hub/channels", "@vite-hub/database", "@vite-hub/sandbox", "@vite-hub/workflow", "vite-hub"])
       await run("pnpm", ["run", "typecheck"], appDir)
       await run("pnpm", ["run", "build"], appDir)
 
@@ -1190,9 +1192,9 @@ export default {
       ]))
       await Promise.all([
         writeFile(join(appDir, "index.ts"), `
-          import { runBrowserContent } from "@vite-hub/browser"
+          import { useBrowser } from "@vite-hub/browser"
           export async function load() {
-            return await runBrowserContent("https://example.com")
+            return await useBrowser().content("https://example.com")
           }
         `, "utf8"),
         writeFile(join(appDir, "package.json"), JSON.stringify({
@@ -1267,7 +1269,7 @@ export default {
           void history.checkpoint(checkpointOptions)
           const workspace = createWorkspace({ name: "packed-consumer" })
           void workspace.startSession({
-            abortSignal: new AbortController().signal,
+            signal: new AbortController().signal,
             host,
             onProgress(event: WorkspacePrepareSessionProgressEvent) {
               console.log(event.id, event.durationMs, event.data?.bytes, event.data?.files)
@@ -1346,6 +1348,12 @@ export default {
       await usePackedPeerManifests(appDir, specs)
       await writeFile(join(appDir, "pnpm-workspace.yaml"), workspaceConfig(specs), "utf8")
       await installApp(appDir, "--strict-peer-dependencies")
+
+      const appRequire = createRequire(join(appDir, "package.json"))
+      const authRequire = createRequire(appRequire.resolve("@vite-hub/auth/package.json"))
+      for (const peer of ["better-auth", "@better-auth/drizzle-adapter/relations-v2"]) {
+        expect(authRequire.resolve(peer), `packed Auth must resolve the app's ${peer}`).toBe(appRequire.resolve(peer))
+      }
 
       await run("node", [
         "--input-type=module",

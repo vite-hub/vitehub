@@ -2,6 +2,7 @@ import { posix } from "node:path";
 
 import type {
   SandboxFileEntry,
+  SandboxNetworkPolicy,
   SandboxProcess,
   SandboxResolvedToolchain,
   SandboxRuntimeOpenOptions,
@@ -11,6 +12,7 @@ import type {
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 import { writeCommandInput } from "./command-input.ts";
 import { shellQuote } from "./shell-quote.ts";
+import { stdinUnsupported } from "./driver-capabilities.ts";
 
 export interface RuntimeProcess {
   readonly pid?: number;
@@ -28,6 +30,9 @@ export interface RuntimeSession {
   readonly ports?: readonly number[];
   readonly workspaceTarget?: string;
   destroy?(): Promise<void>;
+  snapshot?(options: { expiration?: number }): Promise<string>;
+  extend?(milliseconds: number): Promise<void>;
+  setNetworkPolicy?(policy: SandboxNetworkPolicy): Promise<void>;
   existsFile(options: { abortSignal?: AbortSignal; path: string }): Promise<boolean>;
   getPortUrl?(options: {
     port: number;
@@ -131,6 +136,7 @@ export function createSandboxSession(
   cwd: string = runtime.defaultWorkingDirectory,
 ): SandboxSession {
   let closePromise: Promise<void> | undefined;
+  let destroyPromise: Promise<void> | undefined;
   let closed = false;
 
   const assertOpen = () => {
@@ -159,7 +165,7 @@ export function createSandboxSession(
     cwd,
     ...(runtime.workspaceTarget === undefined ? {} : { workspaceTarget: runtime.workspaceTarget }),
     executionAuthority: openOptions.executionAuthority,
-    files: {
+    fs: {
       async exists(path, options) {
         return await runtime.existsFile({
           abortSignal: operationSignal(options?.signal),
@@ -178,7 +184,7 @@ export function createSandboxSession(
       },
       ...(runtime.moveFile
         ? {
-            async move(source: string, destination: string, options?: { signal?: AbortSignal }) {
+            async rename(source: string, destination: string, options?: { signal?: AbortSignal }) {
               await runtime.moveFile!({
                 abortSignal: operationSignal(options?.signal),
                 destination,
@@ -187,21 +193,21 @@ export function createSandboxSession(
             },
           }
         : {}),
-      async read(path, options) {
+      async readFile(path, options) {
         const contents = await runtime.readBinaryFile({
           abortSignal: operationSignal(options?.signal),
           path,
         });
         return contents === null ? null : new Uint8Array(contents);
       },
-      async remove(path, options) {
+      async rm(path, options) {
         await runtime.removeFile({
           abortSignal: operationSignal(options?.signal),
           path,
           recursive: options?.recursive,
         });
       },
-      async write(path, contents, options) {
+      async writeFile(path, contents, options) {
         await runtime.writeBinaryFile({
           abortSignal: operationSignal(options?.signal),
           content: contents,
@@ -243,10 +249,30 @@ export function createSandboxSession(
           },
         }
       : {}),
+    ...(runtime.extend ? { extend: runtime.extend.bind(runtime) } : {}),
+    ...(runtime.setNetworkPolicy ? { setNetworkPolicy: runtime.setNetworkPolicy.bind(runtime) } : {}),
+    ...(runtime.snapshot
+      ? {
+          async snapshot(options: { expiration?: number } = {}) {
+            assertOpen();
+            return await runtime.snapshot!(options);
+          },
+        }
+      : {}),
+    async destroy() {
+      closed = true;
+      destroyPromise ??= runtime.destroy ? runtime.destroy() : runtime.stop();
+      try {
+        await destroyPromise;
+      } catch (error) {
+        destroyPromise = undefined;
+        throw error;
+      }
+    },
     async close() {
       if (closePromise) return await closePromise;
       closed = true;
-      closePromise = runtime.destroy ? runtime.destroy() : runtime.stop();
+      closePromise = openOptions.resume || !runtime.destroy ? runtime.stop() : runtime.destroy();
       try {
         await closePromise;
       } catch (error) {
@@ -273,7 +299,7 @@ export function createSandboxSession(
       };
 
       async function runWithInput(input: string | Uint8Array) {
-        if (!runtime.runWithInput) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+        if (!runtime.runWithInput) throw stdinUnsupported("runtime", "The runtime cannot forward stdin to exec().");
         return await runtime.runWithInput(commandOptions, typeof input === "string" ? new TextEncoder().encode(input) : input);
       }
     },
@@ -283,7 +309,7 @@ export function createSandboxSession(
 
 export async function collectProcessWithInput(process: RuntimeProcess, input: Uint8Array) {
   try {
-    if (!process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+    if (!process.stdin) throw stdinUnsupported("custom", "The process has no writable stdin.");
     const [stdout, stderr, { exitCode }] = await Promise.all([
       new Response(process.stdout).text(),
       new Response(process.stderr).text(),

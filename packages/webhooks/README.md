@@ -180,6 +180,7 @@ The Webhooks section of the Console shows each webhook with its host, signature,
 | `@vite-hub/webhooks/runtime` | The delivery functions above, `installWebhooks()` for tests, and the Queue handler |
 | `@vite-hub/webhooks/operations` | `webhooksOperations`, the operations of the Console, `vitehub webhooks`, and MCP |
 | `@vite-hub/webhooks/database` | The tables as `webhooksSchema` and `webhookEndpointsSchema`, as SQL in `webhooksTables`, `createDrizzleWebhookStore(db)`, and `createDrizzleWebhookEndpointStore(db)` |
+| `@vite-hub/webhooks/verify` | `checkInboundWebhook(sources, request, { context })` checks a received webhook: it resolves each secret (a server variable name, a function, or a sealed secret; commas separate rotated secrets), reads the header, and returns the source that passed or the reason it failed. A request without the signature header fails by default; pass `allowUnsigned: true` only for a route that also accepts unsigned requests. `verifyInboundWebhook({ signature, secret, header, rawBody })` checks one bearer, token, GitHub, Stripe, or HMAC signature. Channels and Agent use both. |
 | `@vite-hub/webhooks/vite` | `hubWebhooks()`, which `vitehub()` adds for you, and `webhooksConsoleSection`. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 
 In a ViteHub app, import the same functions from `vite-hub/webhooks`.

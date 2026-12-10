@@ -4,11 +4,16 @@ import { viteHubErrorDiagnostics } from "./error-diagnostics.ts";
 import { assertFeaturePackages } from "./internal/optional-owners.ts";
 
 import type { ViteHubCliCommandNamespace, ViteHubCliContext } from "@vite-hub/internal/cli";
+import type { SandboxHandle } from "@vite-hub/sandbox";
 
 const serveUsage =
   "vitehub sandbox serve --user <name> --host-key <file> --authorized-key <file> [--host <address>] [--port <port>] [--cwd <dir>] [--drain-timeout <ms>]";
 const checkUsage =
   "vitehub sandbox check --user <name> --identity-file <file> [--host-key-file <file> | --known-hosts-file <file>] [--host <address>] [--port <port>] [--driver <codex|claude-code>] [--timeout <ms>]";
+
+const statusUsage = "vitehub sandbox status <id> [--driver <cloudflare|container|crabbox|trusted-host|vercel>] [--json]";
+
+const sandboxDriverNames = ["cloudflare", "container", "crabbox", "trusted-host", "vercel"] as const;
 
 type Values = Record<string, string | boolean | undefined>;
 
@@ -87,7 +92,7 @@ async function serve(args: string[], context: ViteHubCliContext): Promise<number
   }
   const { env } = context;
   const drainTimeoutMs = drainTimeout(values, env);
-  assertFeaturePackages(["sandboxTask"]);
+  assertFeaturePackages(["sandbox"]);
   const { serveSsh } = await import("@vite-hub/sandbox/ssh");
   const server = await serveSsh({
     authorizedKeyFile: required(values, "authorized-key", env, "SSH_AUTHORIZED_KEY"),
@@ -153,7 +158,7 @@ async function check(args: string[], context: ViteHubCliContext): Promise<number
   const timeout = Number(option(values, "timeout", env) ?? 25_000);
   if (!Number.isInteger(timeout) || timeout < 1)
     throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_CLI_TIMEOUT_INVALID();
-  assertFeaturePackages(["agent", "gateways", "sandboxTask"]);
+  assertFeaturePackages(["agent", "gateways", "sandbox"]);
   const [{ claudeCodeDriver, codexDriver, defineAgent }, { cliproxy }, { createAgentStatusReader }, { sshLaunch }] = await Promise.all([
     import("@vite-hub/agent"),
     import("@vite-hub/gateways"),
@@ -225,10 +230,49 @@ fi
   return installed === true && (authenticated !== undefined || (gateway !== undefined && readiness !== "unavailable")) ? 0 : 1;
 }
 
+async function status(args: string[], context: ViteHubCliContext): Promise<number> {
+  const { positionals, values } = parseArgs({
+    args,
+    options: { driver: { type: "string" }, help: { type: "boolean", short: "h" }, json: { type: "boolean" } },
+    strict: true,
+    allowPositionals: true,
+  });
+  if (values.help) {
+    context.stdout.write(
+      `Usage: ${statusUsage}\n\nPrints what \`useSandbox(id).status()\` returns: the id, the driver, and the state of the ViteHub session.\nWithout --driver, it uses the Sandbox of the host, as \`useSandbox()\` does.\n`,
+    );
+    return 0;
+  }
+  const [id, extra] = positionals;
+  const driver = sandboxDriverNames.find(name => name === values.driver);
+  const problem = !id ? "Pass the id of the Sandbox." : extra ? `Unexpected argument: ${extra}` : values.driver !== undefined && !driver ? `Unknown driver: ${values.driver}` : undefined;
+  if (problem) {
+    context.stderr.write(`${problem}\nUsage: ${statusUsage}\n`);
+    return 1;
+  }
+  assertFeaturePackages(["sandbox"]);
+  const { useSandbox } = await import("@vite-hub/sandbox");
+  const fail = (error: unknown) => {
+    const code = typeof error === "object" && error !== null && "code" in error ? `${String(error.code)}: ` : "";
+    context.stderr.write(`${code}${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  };
+  let report: Awaited<ReturnType<SandboxHandle["status"]>>;
+  try {
+    report = await useSandbox(id, driver ? { driver } : {}).status();
+  } catch (cause) {
+    return fail(cause);
+  }
+  const [error, result] = report;
+  if (error) return fail(error);
+  context.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : `id      ${result.id}\ndriver  ${result.driver}\nstate   ${result.state}\n`);
+  return 0;
+}
+
 /** Commands that run inside a Sandbox runner container, without the project config. */
 export function createSandboxCliNamespace(): ViteHubCliCommandNamespace {
   return {
-    description: "Serve and check an SSH Sandbox runner. Does not load the project config.",
+    description: "Serve and check an SSH Sandbox runner, and print the status of a Sandbox. Does not load the project config.",
     features: [
       {
         description: "Serve authenticated SSH commands for provider Drivers.",
@@ -241,6 +285,12 @@ export function createSandboxCliNamespace(): ViteHubCliCommandNamespace {
         name: "check",
         run: check,
         usage: checkUsage,
+      },
+      {
+        description: "Print the id, the driver, and the state of a Sandbox, as useSandbox(id).status() returns them.",
+        name: "status",
+        run: status,
+        usage: statusUsage,
       },
     ],
     name: "sandbox",

@@ -58,8 +58,8 @@ describe("Connection request policy", () => {
   })
 
   it.each([
-    [{ intervalMs: 100 }, [0, 100, 200]],
-    [{ limit: 5, perMs: 1000 }, [0, 200, 400]],
+    [{ interval: "100ms" }, [0, 100, 200]],
+    [{ limit: 5, per: "1s" }, [0, 200, 400]],
   ] as const)("spaces request starts evenly (%o)", async (rate, expected) => {
     const provider = fakeFetch()
     const items = transport(provider.request, { rate })
@@ -72,9 +72,9 @@ describe("Connection request policy", () => {
   it("shares one schedule between Connections with the same bucket", async () => {
     const scheduler = createRequestScheduler()
     const provider = fakeFetch()
-    const first = transport(provider.request, { bucket: "base", rate: { intervalMs: 100 } }, { name: "first", scheduler })
-    const second = transport(provider.request, { bucket: "base", rate: { intervalMs: 100 } }, { name: "second", scheduler })
-    const own = transport(provider.request, { rate: { intervalMs: 100 } }, { name: "own", scheduler })
+    const first = transport(provider.request, { bucket: "base", rate: { interval: "100ms" } }, { name: "first", scheduler })
+    const second = transport(provider.request, { bucket: "base", rate: { interval: "100ms" } }, { name: "second", scheduler })
+    const own = transport(provider.request, { rate: { interval: "100ms" } }, { name: "own", scheduler })
     const sent = Promise.all([first.send(ITEMS, TOKEN, {}), second.send(ITEMS, TOKEN, {}), own.send(ITEMS, TOKEN, {})])
     await vi.runAllTimersAsync()
     await sent
@@ -84,16 +84,16 @@ describe("Connection request policy", () => {
   it("rejects conflicting intervals in a shared bucket", () => {
     const scheduler = createRequestScheduler()
     const provider = fakeFetch()
-    transport(provider.request, { bucket: "base", rate: { intervalMs: 1000 } }, { name: "slow", scheduler })
-    expect(() => transport(provider.request, { bucket: "base", rate: { intervalMs: 1 } }, { name: "fast", scheduler }))
+    transport(provider.request, { bucket: "base", rate: { interval: "1s" } }, { name: "slow", scheduler })
+    expect(() => transport(provider.request, { bucket: "base", rate: { interval: "1ms" } }, { name: "fast", scheduler }))
       .toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_DEFINITION", message: 'Connections that share request bucket "base" use different rate intervals.' }))
   })
 
   it("accepts equivalent intervals expressed with different rate forms", () => {
     const scheduler = createRequestScheduler()
     const provider = fakeFetch()
-    transport(provider.request, { bucket: "base", rate: { intervalMs: 0.1 } }, { name: "decimal", scheduler })
-    expect(() => transport(provider.request, { bucket: "base", rate: { limit: 7, perMs: 0.7 } }, { name: "ratio", scheduler }))
+    transport(provider.request, { bucket: "base", rate: { interval: "0.1ms" } }, { name: "decimal", scheduler })
+    expect(() => transport(provider.request, { bucket: "base", rate: { limit: 7, per: "0.7ms" } }, { name: "ratio", scheduler }))
       .not.toThrow()
   })
 
@@ -119,7 +119,7 @@ describe("Connection request policy", () => {
       status(429, { "retry-after": new Date(5000).toUTCString() }),
       status(429, { "retry-after": "1" }),
     ])
-    const sent = transport(provider.request, { retry: { on429: { minDelayMs: 30_000 } } }).send(ITEMS, TOKEN, {})
+    const sent = transport(provider.request, { retry: { on429: { minDelay: "30s" } } }).send(ITEMS, TOKEN, {})
     await vi.runAllTimersAsync()
     expect((await sent).status).toBe(200)
     expect(provider.starts.map(start => start.at)).toEqual([0, 30_000, 60_000])
@@ -139,7 +139,7 @@ describe("Connection request policy", () => {
 
     vi.setSystemTime(0)
     const posts = fakeFetch([status(500)])
-    const listed = transport(posts.request, { retry: { delayMs: 100, methods: ["post"] } }).send(ITEMS, TOKEN, { method: "POST" })
+    const listed = transport(posts.request, { retry: { delay: "100ms", methods: ["post"] } }).send(ITEMS, TOKEN, { method: "POST" })
     await vi.runAllTimersAsync()
     expect((await listed).status).toBe(200)
     expect(posts.starts.map(start => start.at)).toEqual([0, 100])
@@ -174,9 +174,9 @@ describe("Connection request policy", () => {
     expect(provider.starts).toHaveLength(3)
   })
 
-  it("aborts each attempt after timeoutMs", async () => {
+  it("aborts each attempt after timeout", async () => {
     const provider = fakeFetch(["hang", "hang"])
-    const items = transport(provider.request, { retry: { attempts: 2, delayMs: 0 }, timeoutMs: 1000 })
+    const items = transport(provider.request, { retry: { attempts: 2, delay: "0ms" }, timeout: "1s" })
     const sent = items.send(ITEMS, TOKEN, {})
     const failed = expect(sent).rejects.toMatchObject({ name: "TimeoutError" })
     await vi.advanceTimersByTimeAsync(1000)
@@ -188,7 +188,7 @@ describe("Connection request policy", () => {
 
   it("stops at once when the caller aborts, without a retry", async () => {
     const provider = fakeFetch(["hang"])
-    const items = transport(provider.request, { rate: { intervalMs: 1000 }, retry: { attempts: 5 }, timeoutMs: 10_000 })
+    const items = transport(provider.request, { rate: { interval: "1s" }, retry: { attempts: 5 }, timeout: "10s" })
     const caller = new AbortController()
     const sent = items.send(ITEMS, TOKEN, { signal: caller.signal })
     const failed = expect(sent).rejects.toBe("stopped")
@@ -207,7 +207,7 @@ describe("Connection request policy", () => {
 
   it("does not apply the policy to the provider's mcp endpoint", async () => {
     const provider = fakeFetch([status(503), status(503), "hang"])
-    const items = transport(provider.request, { rate: { intervalMs: 1000 }, retry: {}, timeoutMs: 100 }, { mcp: "https://mcp.example.com/mcp" })
+    const items = transport(provider.request, { rate: { interval: "1s" }, retry: {}, timeout: "100ms" }, { mcp: "https://mcp.example.com/mcp" })
     const responses = await Promise.all([
       items.send("https://mcp.example.com/mcp", TOKEN, { method: "POST" }),
       items.send("https://mcp.example.com/mcp/", TOKEN, { method: "GET" }),
@@ -230,25 +230,34 @@ describe("Connection request policy", () => {
 describe("Connection request policy definitions", () => {
   it.each<unknown>([
     { bucket: "" },
-    { rate: { intervalMs: 0 } },
-    { rate: { intervalMs: -1 } },
-    { rate: { limit: 1.5, perMs: 1000 } },
-    { rate: { intervalMs: 100, limit: 5 } },
+    { rate: { interval: "0ms" } },
+    { rate: { limit: 1.5, per: "1s" } },
+    { rate: { interval: "100ms", limit: 5 } },
+    { rate: { intervalMs: "100ms" } },
     { retry: { attempts: 0 } },
-    { retry: { delayMs: Number.POSITIVE_INFINITY } },
     { retry: { methods: ["GET /"] } },
-    { retry: { on429: { minDelayMs: -1 } } },
+    { retry: { delayMs: 250 } },
     { retry: { attempt: 3 } },
-    { timeoutMs: 0 },
-    { timeout: 1000 },
+    { timeout: "0s" },
+    { timeoutMs: 1000 },
   ])("rejects %o", (requests) => {
     const policy = requests as ConnectionRequestPolicy
     expect(() => defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], requests: policy }) })).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_DEFINITION" }))
     expect(() => defineConnection({ provider: { ...testProvider(), requests: policy }, scopes: [] })).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_DEFINITION" }))
   })
 
+  it.each<[unknown, string]>([
+    [{ timeout: 1000 }, '"1s"'],
+    [{ rate: { interval: -1 } }, "one unit"],
+    [{ retry: { delay: Number.POSITIVE_INFINITY } }, "one unit"],
+    [{ retry: { on429: { minDelay: 30_000 } } }, '"30s"'],
+  ])("rejects the number durations in %o with RUNTIME_DURATION_INVALID", (requests, fix) => {
+    const policy = requests as ConnectionRequestPolicy
+    expect(() => defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], requests: policy }) })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining(fix) }))
+  })
+
   it("accepts a full policy on both provider kinds", () => {
-    const requests: ConnectionRequestPolicy = { bucket: "base", rate: { limit: 5, perMs: 1000 }, retry: { attempts: 4, delayMs: 0, methods: ["GET"], on429: { minDelayMs: 30_000 } }, timeoutMs: 15_000 }
+    const requests: ConnectionRequestPolicy = { bucket: "base", rate: { limit: 5, per: "1s" }, retry: { attempts: 4, delay: "0ms", methods: ["GET"], on429: { minDelay: "30s" } }, timeout: "15s" }
     expect(defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], requests }) }).provider.requests).toEqual(requests)
     expect(defineConnection({ provider: { ...testProvider(), requests }, scopes: [] }).provider.requests).toEqual(requests)
   })
@@ -257,7 +266,7 @@ describe("Connection request policy definitions", () => {
 it("applies the policy to Connection fetch calls", async () => {
   const provider = fakeFetch([status(503)])
   const runtime = createConnectionsRuntime({
-    definitions: { items: defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], requests: { retry: { delayMs: 0 } } }) }) },
+    definitions: { items: defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], requests: { retry: { delay: "0ms" } } }) }) },
     fetch: provider.request,
     store: createStore(),
   })

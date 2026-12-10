@@ -43,7 +43,7 @@ it.each(["fetch", "queue", "scheduled"] as const)("scopes generated %s bindings 
     defaultHandler: handle,
     queueConfig: { driver: "cloudflare" },
     queueDefinitionNames: { welcome: "welcome" },
-    loadQueueDefinition: async () => ({ options: {}, handler: handle }),
+    loadQueueDefinition: async () => ({ options: {}, run: handle }),
     createQueueJob,
     runQueueJob,
     createCloudflareQueueBatchHandler: (options: { onMessage: (message: CloudflareQueueMessageBatch["messages"][number], batch: CloudflareQueueMessageBatch) => Promise<unknown> }) =>

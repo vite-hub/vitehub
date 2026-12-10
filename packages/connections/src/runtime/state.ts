@@ -20,7 +20,7 @@ let runtime: ConnectionsRuntime | undefined
 let defaultRuntime: ConnectionsRuntime | undefined
 
 /** Replace the Connections runtime, for example with a custom store in tests. Pass `undefined` to reset it. */
-export function setConnectionsRuntime(options: ConnectionsRuntimeOptions | undefined): void {
+export function setConnectionsRuntimeConfig(options: ConnectionsRuntimeOptions | undefined): void {
   runtime = options ? createConnectionsRuntime(options) : undefined
   defaultRuntime = undefined
 }
@@ -120,7 +120,7 @@ export function useConnection(name: string, options: UseConnectionOptions = {}):
     get(target, property) {
       if (property === "name") return target.name
       if (property === "fetch") return (input: string | URL, init?: ConnectionFetchInit) => connectionResult(() => resolveClient().fetch(input, init))
-      if (property === "status") return () => connectionStatus(name)
+      if (property === "status") return () => connectionResult(() => connectionStatus(name))
       const key = v.safeParse(v.string(), property)
       if (!key.success || key.output === "then" || key.output === "toJSON") return undefined
       return methodProxy({

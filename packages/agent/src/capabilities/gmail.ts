@@ -1,9 +1,9 @@
 import * as v from "valibot"
 
-import { defineCapability, workspaceRetirementPathsSymbol } from "../capability-runtime.ts"
+import { defineCapability } from "../capability-runtime.ts"
 import { connectionNameSchema, useAgentConnectionClient } from "./connection.ts"
 import { defineInternalTool } from "./internal.ts"
-import { decodeText } from "../internal/windows-1252.ts"
+import { decodeText } from "@vite-hub/internal/windows-1252"
 
 import type { AgentCapabilityContext, AgentCapabilityDefinition, AgentToolSchema } from "../types.ts"
 import type { AgentConnectionClient } from "./connection.ts"
@@ -412,13 +412,11 @@ export function gmail(options: GmailCapabilityOptions = {}): AgentCapabilityDefi
   }
   const { connection, operations } = parsed.output
   const enabled = new Set(operations)
-  return Object.assign(defineCapability({
+  return defineCapability({
     id: "gmail",
     metadata: { connection, operations: [...enabled] },
     mode: enabled.has("draft") ? "write" : "read",
     requires: [{ primitive: "connections" }],
     tools: context => gmailTools(context, connection, enabled),
-  }), {
-    [workspaceRetirementPathsSymbol]: [".agents/skills/gmail/SKILL.md", "skills/gmail/SKILL.md"],
   })
 }

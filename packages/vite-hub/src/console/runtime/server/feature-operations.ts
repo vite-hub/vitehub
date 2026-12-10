@@ -42,11 +42,11 @@ export const consoleFeatureOperations = {
   },
   contentOperations: {
     fix: "Add a Content Definition in `server/content.ts`.",
-    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "remove", "resolve", "restore", "revisions", "save", "schedule", "schedules", "share", "show", "sitemap", "status", "unpin", "unschedule"] },
+    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "remove", "rename", "render", "resolve", "restore", "revisions", "save", "schedule", "schedules", "schema", "share", "show", "sitemap", "status", "unpin", "unschedule"] },
   },
   databaseConsoleOperations: {
     fix: setFeature("database"),
-    operations: { databases: ["browse", "tables"] },
+    operations: { databases: ["browse", "migrations", "tables"] },
   },
   documentConsoleOperations: {
     fix: "Add a document editor owner, such as Content: define document collections in `server/content.ts`.",
@@ -82,7 +82,7 @@ export const consoleFeatureOperations = {
   },
   queueOperations: {
     fix: setFeature("queue"),
-    operations: { queue: ["jobs-clear", "jobs-list", "jobs-retry", "jobs-show", "list", "send"] },
+    operations: { queue: ["jobs-clear", "jobs-list", "jobs-retry", "jobs-show", "list", "outbox-list", "outbox-retry", "outbox-sweep", "send"] },
   },
   rateLimitOperations: {
     fix: setFeature("rateLimit"),
@@ -114,7 +114,7 @@ export const consoleFeatureOperations = {
   },
   workflowOperations: {
     fix: setFeature("workflow"),
-    operations: { workflow: ["cancel", "get", "resume", "runs-clear", "runs-list", "start"] },
+    operations: { workflow: ["cancel", "get", "list", "pause", "restart", "resume", "runs-clear", "send-event", "start", "start-batch"] },
   },
   workspaceConsoleOperations: {
     fix: setFeature("workspace"),

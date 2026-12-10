@@ -77,7 +77,7 @@ async function executePackageEntry(definitionSource: string, options: {
 describe("package entry result transport", () => {
   it.each(['definition', 'module'] as const)("defaults omitted context for a %s handler", async (execution) => {
     const handler = "(payload, context) => ({ keys: Object.keys(context), omittedPayload: payload === undefined })"
-    const definition = execution === 'module' ? handler : `{ handler: ${handler} }`
+    const definition = execution === 'module' ? handler : `{ run: ${handler} }`
     const result = await executePackageEntry(`export default ${definition}`, { execution, input: {} })
 
     expect(result.code).toBe(0)
@@ -86,7 +86,7 @@ describe("package entry result transport", () => {
 
   it.each(['definition', 'module'] as const)("preserves supplied context for a %s handler", async (execution) => {
     const handler = "(_payload, context) => context.requestId"
-    const definition = execution === 'module' ? handler : `{ handler: ${handler} }`
+    const definition = execution === 'module' ? handler : `{ run: ${handler} }`
     const result = await executePackageEntry(`export default ${definition}`, {
       execution,
       input: { context: { requestId: 'request-42' } },
@@ -804,7 +804,7 @@ describe("output transfer limits", () => {
         : { [SANDBOX_VALUE_MARKER]: first, second }
     const mkdir = vi.fn()
     const write = vi.fn()
-    const sandbox = { files: { mkdir, write } } as unknown as Parameters<typeof encodeSandboxTaskValue>[0]
+    const sandbox = { fs: { mkdir, writeFile: write } } as unknown as Parameters<typeof encodeSandboxTaskValue>[0]
     await expect(encodeSandboxTaskValue(sandbox, value, "/assets", "payload", undefined, {
       maxDepth: 32,
       maxSidecars: 2,
@@ -841,7 +841,7 @@ describe("output transfer limits", () => {
       await Promise.resolve()
       return new Uint8Array([1, 2])
     })
-    const sandbox = { files: { read } } as unknown as Parameters<typeof decodeSandboxTaskValue>[0]
+    const sandbox = { fs: { readFile: read } } as unknown as Parameters<typeof decodeSandboxTaskValue>[0]
     await expect(decodeSandboxTaskValue(sandbox, value, "/assets", "result", undefined, {
       maxDepth: 32,
       maxSidecars: 1,
@@ -857,7 +857,7 @@ describe("output transfer limits", () => {
 
   it("bounds depth during result recovery", async () => {
     const read = vi.fn(async () => new Uint8Array([1]))
-    const sandbox = { files: { read } } as unknown as Parameters<typeof decodeSandboxTaskValue>[0]
+    const sandbox = { fs: { readFile: read } } as unknown as Parameters<typeof decodeSandboxTaskValue>[0]
     await expect(decodeSandboxTaskValue(sandbox, [[1]], "/assets", "result", undefined, {
       maxDepth: 1,
       maxSidecars: 1,

@@ -70,7 +70,7 @@ export interface OperationContext {
   /** Operations set a success status here, such as 202 for an accepted call. */
   response?: { status?: number }
   /**
-   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, and `content.restore`
+   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
    */
   overrideLeases?: boolean
@@ -81,17 +81,13 @@ export interface OperationContext {
   conversations?: "all" | "participant"
 }
 
-export interface OperationDefinition<Input, Output> {
-  /** `<section>.<verb>`, such as `content.publish`. Unique per app. */
-  name: string
+/** Console section that grants access: an id, `false` for any Console user, or a function that reads it from the input. */
+export type OperationSection<Input> = string | false | ((input: Input) => string | undefined)
+
+/** The fields of an operation that do not depend on where the file lives. */
+export interface OperationFields<Input, Output> {
   /** One sentence. Becomes the CLI help line and the MCP tool description. */
   description: string
-  /**
-   * Console section that grants access, such as `content`. `false`: any Console user. A function reads the section
-   * from the input, for operations that serve several sections. Section ids cannot contain `:`; it is reserved for
-   * scope and read-only grants. A function that returns an invalid id denies the call.
-   */
-  section: string | false | ((input: Input) => string | undefined)
   /**
    * The part of a string `section` that one call uses, such as the Blob store that the input names. The call then needs
    * the section (every scope) or `"<section>:<scope>"` (only this scope). A scope that is empty, is `read`, or has a
@@ -115,6 +111,8 @@ export interface OperationDefinition<Input, Output> {
     format?: (output: Output) => string
     /** `vitehub <namespace>` runs this command when no command is named. */
     default?: boolean
+    /** Skip the default 30-second CLI deadline for the app request. `--timeout <ms>` still sets a deadline, and transport and host limits still apply. */
+    longRunning?: boolean
   }
   /** Largest request body in bytes. It can raise the 64 KiB default but not lower it. */
   maxRequestBytes?: number
@@ -140,10 +138,30 @@ export interface OperationDefinition<Input, Output> {
   run: (input: Input, context: OperationContext) => Output | Promise<Output>
 }
 
+export interface OperationDefinition<Input, Output> extends OperationFields<Input, Output> {
+  /** `<section>.<verb>`, such as `content.publish`. Unique per app. */
+  name: string
+  /**
+   * Console section that grants access, such as `content`. Defaults to the part of `name` before the dot. `false`: any
+   * Console user. A function reads the section from the input, for operations that serve several sections. Section ids
+   * cannot contain `:`; it is reserved for scope and read-only grants. A function that returns an invalid id denies the call.
+   */
+  section: OperationSection<Input>
+}
+
+/**
+ * An operation in `server/operations/<section>/<verb>.ts`. Without `name`, the path gives `<section>.<verb>`, and
+ * without `section`, the folder gives the section. The build fills both before anything calls the operation.
+ */
+export interface AppOperationDefinition<Input, Output> extends OperationFields<Input, Output> {
+  name?: undefined
+  section?: OperationSection<Input>
+}
+
 /** An operation of any input and output, as a registry holds it. */
 export interface AnyOperation extends Omit<OperationDefinition<unknown, unknown>, "cli" | "input" | "mcp" | "output" | "readOnlyWhen" | "run" | "scope" | "section"> {
   readOnlyWhen?: (input: never) => boolean
-  cli?: false | { namespace?: string, command?: string, default?: boolean, positional?: string[], format?: (output: never) => string }
+  cli?: false | { namespace?: string, command?: string, default?: boolean, longRunning?: boolean, positional?: string[], format?: (output: never) => string }
   mcp?: false | { title?: string, format?: (output: never) => string }
   input: StandardSchemaV1
   output?: StandardSchemaV1
@@ -173,14 +191,15 @@ export function invalidDefinition(name: unknown, reason: string): Error {
   return internalErrorDiagnostics.INTERNAL_R0020({ message: `[vitehub] Operation ${JSON.stringify(name)} is invalid: ${reason}` })
 }
 
-function checkDefinition(definition: unknown): void {
+function checkDefinition(definition: unknown, pending = false): void {
   if (!isObject(definition)) throw invalidDefinition(undefined, "defineOperation() takes an object.")
   const { name } = definition
-  if (String(name) !== name || !nameFormat.test(name)) throw invalidDefinition(name, "the name must look like `section.verb`, in lower case.")
+  const unnamed = pending && name === undefined
+  if (!unnamed && (String(name) !== name || !nameFormat.test(name))) throw invalidDefinition(name, "the name must look like `section.verb`, in lower case.")
   if (String(definition.description) !== definition.description || !definition.description) throw invalidDefinition(name, "add a one sentence description.")
   const { section } = definition
-  if (section !== false && !(section instanceof Function) && !isSectionId(section)) throw invalidDefinition(name, "section must be a Console section id, a function, or false; section ids cannot contain ':'.")
-  if (definition.scope !== undefined && (!(definition.scope instanceof Function) || String(section) !== section)) throw invalidDefinition(name, "scope must be a function, and it needs a section id.")
+  if (!(unnamed && section === undefined) && section !== false && !(section instanceof Function) && !isSectionId(section)) throw invalidDefinition(name, "section must be a Console section id, a function, or false; section ids cannot contain ':'.")
+  if (definition.scope !== undefined && (!(definition.scope instanceof Function) || (!unnamed && String(section) !== section))) throw invalidDefinition(name, "scope must be a function, and it needs a section id.")
   if (!kinds.has(String(definition.kind))) throw invalidDefinition(name, 'kind must be "read", "write", or "destructive".')
   const input = definition.input
   if (!isObject(input) || !isObject(input["~standard"]) || !(input["~standard"].validate instanceof Function)) throw invalidDefinition(name, "input must be a Standard Schema, such as a valibot object.")
@@ -209,28 +228,59 @@ export const setupCommandNames: readonly string[] = ["init", "add", "remove", "s
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]
 
 /** Input keys that the generated CLI commands read themselves. */
-export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "url", "yes"]
+export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "yes"]
+
+type OperationOptions = { flags?: readonly string[] }
 
 /**
  * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
  * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
- * use; they default to `reservedOperationFlags`.
+ * use; they default to `reservedOperationFlags`. A positional key, such as `json` in `cli: { positional: ['json'] }`,
+ * is not a flag, so it may have one of these names. If `url` is not positional, `--url` after the command name is
+ * the input. Otherwise `--url` always names the app. An operation with `cli: false` has no flags.
  */
-export function defineOperation<Input, Output>(definition: OperationDefinition<Input, Output>, options: { flags?: readonly string[] } = {}): OperationDefinition<Input, Output> {
+export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output>
+/** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */
+export function defineOperation<Input, Output>(definition: AppOperationDefinition<Input, Output>, options?: OperationOptions): AppOperationDefinition<Input, Output>
+export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name?: string, section?: OperationSection<Input> }, options: OperationOptions = {}) {
   const { flags = reservedOperationFlags } = options
-  checkDefinition(definition)
-  const defined = { ...definition, input: withValibotJsonSchema(definition.input) }
+  const named = typeof definition.name === "string" && definition.section === undefined ? { ...definition, section: definition.name.split(".")[0] } : definition
+  checkDefinition(named, true)
+  const defined = { ...named, input: withValibotJsonSchema(definition.input) }
   const properties = operationInputJsonSchema(defined as unknown as AnyOperation).properties
-  const clashes = isObject(properties) ? Object.keys(properties).filter(key => flags.includes(key)) : []
+  const positional = definition.cli === false ? undefined : definition.cli?.positional ?? []
+  const clashes = isObject(properties) && positional ? Object.keys(properties).filter(key => flags.includes(key) && !positional.includes(key)) : []
   if (clashes.length) {
-    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it.`)
+    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it, add it to \`cli.positional\`, or set \`cli: false\`.`)
   }
   return defined
 }
 
+/**
+ * Gives an operation without a name its name and section from its file, `path` relative to `operations/` without the
+ * extension: `reports/list` is `reports.list` in the section `reports`. An explicit `name` or `section` wins, so the
+ * path is not checked against them. A file that holds a list names each operation itself.
+ */
+export function nameOperationFromPath(item: unknown, path: string | undefined, listed: boolean): unknown {
+  if (!isObject(item) || item.name !== undefined) return item
+  const [folder, file] = path?.split("/") ?? []
+  if (listed || !file) {
+    throw invalidDefinition(undefined, listed
+      ? "an operation in a list needs a `name`."
+      : "add a `name`, or put the file in `server/operations/<section>/<verb>.ts`, where the path gives the name.")
+  }
+  const name = `${folder}.${file}`
+  if (!nameFormat.test(name)) throw invalidDefinition(name, "the folder and the file must be lower case words, such as `reports/list-all.ts`, or set `name`.")
+  return { ...item, name, section: item.section ?? folder }
+}
+
 export function isOperation(value: unknown): value is AnyOperation {
+  return hasOperationDefinition(value, false)
+}
+
+export function hasOperationDefinition(value: unknown, pending: boolean): boolean {
   try {
-    checkDefinition(value)
+    checkDefinition(value, pending)
     return true
   }
   catch {
@@ -244,6 +294,8 @@ export interface OperationContributionEntry {
   module: string
   /** Named export that holds an operation or an array of operations. Defaults to `default`. */
   export?: string
+  /** For a file in `server/operations/`: its path inside that folder without the extension, such as `reports/list`. It names an operation that has no `name`. */
+  path?: string
   /** Loads the export in the tool process, for a module that the tool cannot resolve by name. */
   load?: () => Promise<unknown>
   /** `false`: the app already has these operations at runtime. Only tools such as the CLI and `vitehub inspect` read the entry. */

@@ -13,6 +13,7 @@ import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { withWorkspaceFileCheckpoint, recordWorkspaceFileOwner, readWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile, writeWorkspaceOwnedFiles } from "./file-ownership.ts"
 import { createWorkspaceSourceMountAuthority, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
+import { listSnapshotScope, type SourceSnapshotScope } from "./snapshot-scope.ts"
 import type { ResolvedWorkspaceSource } from "./config.ts"
 import type { ResolvedSourcePath } from "./resolver.ts"
 import type {
@@ -111,7 +112,7 @@ function isSnapshotFresh(meta: SourceSnapshotMetadata | undefined, source: Resol
   return Date.now() - Date.parse(meta.materializedAt) <= maxAge * 1000
 }
 
-async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">, workspace: string, sourceKey: string, source?: SourceConfiguration) {
+async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">, workspace: string, sourceKey: string) {
   const volatile = volatileSnapshots.get(workspaceStoreIdentity(store))
   const key = sourceSnapshotMetaKey(workspace, sourceKey)
   if (volatile?.has(key)) return volatile.get(key)
@@ -124,10 +125,7 @@ async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">
   if (recovery?.status === "ready" && snapshot?.status !== "ready") return recovery
   if (recovery?.status === "ready" && snapshot?.ownsMount === false && recovery.ownsMount !== false) return recovery
   if (snapshot?.status === "ready") return snapshot
-  if (snapshot || !source) return snapshot
-  // SAFETY: Older releases wrote SourceSnapshotMetadata under this private key.
-  const legacy = await store.getMeta?.(`source:${sourceKey}:snapshot`) as SourceSnapshotMetadata | undefined
-  return legacy?.configHash === await sourceConfigHash(source, store) ? legacy : undefined
+  return snapshot
 }
 
 export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace: string, sourceKey: string) {
@@ -135,44 +133,33 @@ export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace:
   if (snapshot) await writeSourceSnapshotMetadata(store, workspace, { ...snapshot, status: "updating" })
 }
 
-/** A file path checks that item only. A directory checks the items below it. Without a scope, every item is checked. */
-export type SourceSnapshotScope = string | { directory: string }
-
-function scopedSnapshotPaths(items: SourceSnapshotMetadata["items"], scope: SourceSnapshotScope | undefined) {
-  const all = items || {}
-  if (scope === undefined) return Object.keys(all)
-  if (typeof scope === "string") return Object.hasOwn(all, scope) ? [scope] : []
-  const prefix = scope.directory ? `${scope.directory}/` : ""
-  return Object.keys(all).filter(path => path.startsWith(prefix))
-}
-
 export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, verifyOwnership: boolean | "workspace" = false, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   const configHash = await sourceConfigHash(source, store)
-  const meta = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+  const meta = await readSourceSnapshotMetadata(store, workspace, source.key)
   if (meta?.status !== "ready" || meta.configHash !== configHash) return false
-  if (verifyOwnership === "workspace") {
-    if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-    for (const path of scopedSnapshotPaths(meta.items, scope)) {
-      const file = await store.readFile(path)
-      if (!file) return false
-      const inlineOwner = file.metadata?.workspaceSourceOwner
-      if (inlineOwner !== undefined && inlineOwner !== workspace) return false
-      const owner = await readWorkspaceFileOwner(store, path)
-      if (!owner || owner.workspace === workspace || !owner.digest) continue
-      if (await sha256(file.content) === owner.digest) return false
-    }
-    return true
+  if (verifyOwnership !== "workspace") return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources, scope)
+  if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
+  const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
+  if (!scoped) return false
+  for (const path of scoped.files) {
+    const entry = await scoped.stat(path)
+    if (entry?.type !== "file") return false
+    const inlineOwner = (entry.metadata ?? (await store.readFile(path))?.metadata)?.workspaceSourceOwner
+    if (inlineOwner !== undefined && inlineOwner !== workspace) return false
+    const owner = await readWorkspaceFileOwner(store, path)
+    if (!owner || owner.workspace === workspace || !owner.digest) continue
+    const file = await store.readFile(path)
+    if (!file || await sha256(file.content) === owner.digest) return false
   }
-  return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources, scope)
+  return true
 }
 
 async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, meta: SourceSnapshotMetadata, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   if (Object.keys(meta.items || {}).length === 0 && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-  const listed = typeof scope !== "string" && source.mountPath
-    ? new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry]))
-    : undefined
-  for (const path of scopedSnapshotPaths(meta.items, scope)) {
-    const stat = listed?.get(path) ?? await store.stat(path)
+  const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
+  if (!scoped) return false
+  for (const path of scoped.files) {
+    const stat = await scoped.stat(path)
     if (await materializedFileHasCurrentOwner(store, workspace, source.key, path, stat)) continue
     const owner = await readWorkspaceFileOwner(store, path)
     const currentSource = activeSources.find(item => item.key === owner?.source && item.materialize === "startup")
@@ -199,13 +186,13 @@ async function materializedFileHasCurrentOwner(store: WorkspaceStore, workspace:
 
 export async function hasFreshSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource) {
   const configHash = await sourceConfigHash(source, store)
-  const meta = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+  const meta = await readSourceSnapshotMetadata(store, workspace, source.key)
   return !!meta && isSnapshotFresh(meta, source, configHash) && await snapshotHasCurrentOwners(store, workspace, source, meta)
 }
 
 export async function readCurrentSourceSnapshot(store: Pick<WorkspaceStore, "getMeta">, workspace: string, source: SourceConfiguration) {
   const configHash = await sourceConfigHash(source, store)
-  const snapshot = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+  const snapshot = await readSourceSnapshotMetadata(store, workspace, source.key)
   return snapshot?.configHash === configHash ? snapshot : undefined
 }
 
@@ -886,7 +873,7 @@ async function materializeWorkspaceSourcesInternal(
 ): Promise<WorkspaceMaterializeSourcesResult> {
   const workspace = definition.name
   const assertCurrent = () => {
-    if (!control.isCurrent()) throw options.abortSignal?.reason ?? workspaceError("[vitehub] Workspace source materialization was superseded.")
+    if (!control.isCurrent()) throw options.signal?.reason ?? workspaceError("[vitehub] Workspace source materialization was superseded.")
   }
   const started = Date.now()
   const configuredSources = normalizeWorkspaceSources(definition.sources)
@@ -904,14 +891,14 @@ async function materializeWorkspaceSourcesInternal(
   let bytes = 0
 
   for (const source of sources) {
-    throwIfAborted(options.abortSignal)
+    throwIfAborted(options.signal)
     const sourceStarted = Date.now()
     await reportMaterializationProgress(options, source, { status: "started" })
     let configHash: string
     let existing: SourceSnapshotMetadata | undefined
     try {
       configHash = await sourceConfigHash(source, store)
-      existing = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+      existing = await readSourceSnapshotMetadata(store, workspace, source.key)
       if (existing && !await store.getMeta?.(sourceSnapshotMetaKey(workspace, source.key))) {
         const adopted = existing
         await control.checkpoint(() => writeSourceSnapshotMetadata(store, workspace, adopted))
@@ -926,7 +913,7 @@ async function materializeWorkspaceSourcesInternal(
       }
       resultSources.push(failed)
       await reportMaterializationProgress(options, source, { counts: failed.counts, durationMs, error: message, status: "failed" })
-      if (options.abortSignal?.aborted) throw error
+      if (options.signal?.aborted) throw error
       continue
     }
     const completeSource = materializesCompleteSource(source, options)
@@ -974,7 +961,7 @@ async function materializeWorkspaceSourcesInternal(
           revision: existing?.revision,
           status: "failed",
         })
-        if (options.abortSignal?.aborted) throw error
+        if (options.signal?.aborted) throw error
       }
       continue
     }
@@ -1017,11 +1004,11 @@ async function materializeWorkspaceSourcesInternal(
     const paths: WorkspaceSourceMaterializationPathResult[] = []
     let preparedContext: SourceContext | undefined
     try {
-      const ctx = createSourceContext(definition, source, store, { abortSignal: options.abortSignal })
+      const ctx = createSourceContext(definition, source, store, { abortSignal: options.signal })
       preparedContext = ctx
-      throwIfAborted(options.abortSignal)
+      throwIfAborted(options.signal)
       await prepareWorkspaceSource(source.source, ctx)
-      throwIfAborted(options.abortSignal)
+      throwIfAborted(options.signal)
       if (source.mountPath) {
         await control.mutate(async () => {
           const mountExists = Boolean(await store.stat(source.mountPath))
@@ -1169,7 +1156,7 @@ async function materializeWorkspaceSourcesInternal(
             })
             fresh.push({ entry, item, fileMetadata, digest: await sha256(entry.content), size: contentSize(entry.content) })
           }
-          throwIfAborted(options.abortSignal)
+          throwIfAborted(options.signal)
           if (fresh.length) {
             await writeWorkspaceOwnedFiles(sourceStore, fresh.map(({ entry, item, fileMetadata, digest }) => ({
               file: { path: entry.path, content: entry.content, mediaType: item.mediaType, metadata: fileMetadata },
@@ -1201,7 +1188,7 @@ async function materializeWorkspaceSourcesInternal(
         for (const { entry, item } of replaced) await writeOne(entry, item)
       }
       for await (const entry of iterateMaterializationEntries(source, ctx, store, existing, configHash, options, workspace)) {
-        throwIfAborted(options.abortSignal)
+        throwIfAborted(options.signal)
         const path = entry.path
         nextPaths.add(path)
         const parts = path.split("/")
@@ -1230,7 +1217,7 @@ async function materializeWorkspaceSourcesInternal(
         await writeOne(entry, item)
       }
       await flush()
-      throwIfAborted(options.abortSignal)
+      throwIfAborted(options.signal)
       const removedDirectories = await removeStaleMaterializedSourceFiles(store, grant, workspace, source, configuredSources, nextPaths, options, control, existing, ownedDirectories, async (path, owned) => {
         const previouslyOwned = ownedDirectories.has(path)
         const previouslyOwnedMount = ownsMount
@@ -1350,7 +1337,7 @@ async function materializeWorkspaceSourcesInternal(
         items: checkpointItemsMetadata,
         cacheMaxAge: source.cache ? source.cache.maxAge : undefined,
       }
-      const checkpoint = options.abortSignal?.aborted
+      const checkpoint = options.signal?.aborted
         ? completeSource
           ? { ...failed, status: "updating" as const, error: undefined }
           : existing?.configHash === configHash
@@ -1375,7 +1362,7 @@ async function materializeWorkspaceSourcesInternal(
         revision,
         status: "failed",
       })
-      if (options.abortSignal?.aborted) throw error
+      if (options.signal?.aborted) throw error
     }
   }
 

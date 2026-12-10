@@ -38,6 +38,36 @@ it("prepares names from the Vite root and Nuxt server directory, then clears the
   await expect(readFile(typesEntry, "utf8")).resolves.not.toContain("./types/agents.d.ts")
 })
 
+it.each(["prepare", "build"] as const)("writes the generated Agent files again after Nuxt clears the build directory in nuxt %s", async (command) => {
+  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-clear-"))
+  roots.push(rootDir)
+  const serverDir = join(rootDir, "server")
+  const buildDir = join(rootDir, ".nuxt")
+  await mkdir(join(serverDir, "agents"), { recursive: true })
+  await writeFile(join(serverDir, "agents", "support.ts"), "export default {}\n", "utf8")
+  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "vitehub-nuxt-agent-clear" }), "utf8")
+
+  const hooks = new Map<string, Array<(config: Record<string, unknown>) => Promise<void> | void>>()
+  const nuxt = {
+    hook(name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) {
+      hooks.set(name, [...hooks.get(name) ?? [], callback])
+    },
+    options: { _prepare: command === "prepare", buildDir, dev: false, rootDir, serverDir, srcDir: rootDir, vite: { define: {} } },
+  }
+  const call = async (name: string, config: Record<string, unknown> = {}) => {
+    for (const callback of hooks.get(name) ?? []) await callback(config)
+  }
+  const handler = join(buildDir, "vitehub/agent/http-route.ts")
+
+  await viteHubNuxtModule({ agent: true, host: "node" }, nuxt)
+  await call("nitro:config")
+  await expect(readFile(handler, "utf8")).resolves.toContain("export")
+
+  await rm(buildDir, { force: true, recursive: true })
+  await call("build:before")
+  await expect(readFile(handler, "utf8")).resolves.toContain("export")
+})
+
 it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals => ({ dev, noExternals }))))("registers Agent handlers and applies Nitro 3 inlining (dev: $dev, noExternals: $noExternals)", async ({ dev, noExternals }) => {
   const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-root-"))
   roots.push(rootDir)

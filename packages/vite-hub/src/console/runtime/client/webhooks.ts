@@ -119,8 +119,7 @@ export async function readWebhookDeliveries(query: ConsoleWebhookLogQuery, signa
 }
 
 /**
- * The member endpoints, or `undefined` when the app has them off: no feature of the app uses them, or the app is older
- * than the operation.
+ * The member endpoints, or `undefined` when the app has them off: no feature of the app uses them.
  */
 export async function readMemberEndpoints(signal?: AbortSignal): Promise<ConsoleMemberEndpoint[] | undefined> {
   try {
@@ -138,7 +137,7 @@ export async function readMemberEndpoints(signal?: AbortSignal): Promise<Console
     }
   }
   catch (error) {
-    if (error instanceof ConsoleRequestError && (error.code === "WEBHOOKS_ENDPOINTS_OFF" || error.code === "CONSOLE_NOT_FOUND")) return undefined
+    if (error instanceof ConsoleRequestError && error.code === "WEBHOOKS_ENDPOINTS_OFF") return undefined
     throw error
   }
 }

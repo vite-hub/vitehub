@@ -1,4 +1,4 @@
 {
-  "packages/auth/src/console-runtime.ts": 1300,
-  "packages/auth/src/internal/server.ts": 1500
+  "packages/auth/src/console-runtime.ts": 1200,
+  "packages/auth/src/internal/server.ts": 1100
 }

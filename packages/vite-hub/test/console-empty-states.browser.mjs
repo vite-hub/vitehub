@@ -10,7 +10,7 @@ const cases = [
     path: "blob",
     title: "No media yet",
     operation: "blob.list",
-    value: () => ({ blobs: [], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] }),
+    value: () => ({ cursor: null, folders: [], items: [], limit: 100, prefix: "", store: "default", stores: ["default"] }),
   },
   { path: "email", title: "No Email yet", operation: "definitions.list", value: (fixture) => ({ ...fixture, records: [] }) },
   { path: "workspaces", title: "No definition selected", operation: "definitions.list", value: (fixture) => ({ ...fixture, definitions: [] }) },

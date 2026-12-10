@@ -9,9 +9,6 @@ const consolePrefix = `${vitehubOwnedPrefix}console/`
 export const consoleAttachmentPrefix = `${consolePrefix}attachments/`
 export const consoleAttachmentCleanupPrefix = `${consolePrefix}cleanup/`
 export const consoleAttachmentQuarantinePrefix = `${consolePrefix}quarantine/`
-const cleanupPrefixes = [consoleAttachmentCleanupPrefix, "vitehub-console-attachment-cleanup/"] as const
-const quarantinePrefixes = [consoleAttachmentQuarantinePrefix, "vitehub-console-attachment-quarantine/"] as const
-export const legacyConsoleAttachmentPrefix = "vitehub-console-attachments/"
 const cleanupPrefix = consoleAttachmentCleanupPrefix
 const idSchema = v.pipe(v.string(), v.uuid())
 
@@ -52,40 +49,25 @@ export async function rollbackConsoleAttachments(storage: Pick<BlobStorage, "put
 
 /** Drain a bounded page before accepting another upload, including after restart. */
 export async function retryConsoleAttachmentCleanup(storage: Pick<BlobStorage, "list" | "delete" | "get" | "put">): Promise<void> {
-  const pages = await Promise.all(cleanupPrefixes.map(async (cleanupPrefix, index) => {
-    const [failure, result] = await storage.list({ prefix: cleanupPrefix, limit: 100 })
-    if (failure) throw failure
-    return result.blobs.map(marker => ({ marker, cleanupPrefix, quarantinePrefix: quarantinePrefixes[index]! }))
-  }))
-  let processed = 0
-  for (let offset = 0; processed < 100; offset++) {
-    let visited = false
-    for (const page of pages) {
-      const entry = page[offset]
-      if (!entry) continue
-      visited = true
-      if (processed >= 100) break
-      const { marker, cleanupPrefix, quarantinePrefix } = entry
-      if (!marker.pathname.startsWith(cleanupPrefix)) continue
-      const ids = await cleanupIds(storage, marker.pathname, cleanupPrefix)
-      if (ids && "corrupt" in ids) {
-        const [writeError] = await storage.put(`${quarantinePrefix}${marker.pathname.slice(cleanupPrefix.length)}`, ids.corrupt, { contentType: "application/json" })
-        if (writeError) throw writeError
-        const [deleteError] = await storage.delete(marker.pathname)
-        if (deleteError) throw deleteError
-        continue
-      }
-      if (!ids) continue
-      processed++
-      for (const id of ids) {
-        const attachmentPrefix = cleanupPrefix === cleanupPrefixes[1] ? legacyConsoleAttachmentPrefix : consoleAttachmentPrefix
-        const [deleteError] = await storage.delete(`${attachmentPrefix}${id}`)
-        if (deleteError) throw deleteError
-      }
-      const [recordError] = await storage.delete(marker.pathname)
-      if (recordError) throw recordError
+  const [failure, result] = await storage.list({ prefix: cleanupPrefix, limit: 100 })
+  if (failure) throw failure
+  for (const marker of result.items) {
+    if (!marker.pathname.startsWith(cleanupPrefix)) continue
+    const ids = await cleanupIds(storage, marker.pathname, cleanupPrefix)
+    if (ids && "corrupt" in ids) {
+      const [writeError] = await storage.put(`${consoleAttachmentQuarantinePrefix}${marker.pathname.slice(cleanupPrefix.length)}`, ids.corrupt, { contentType: "application/json" })
+      if (writeError) throw writeError
+      const [deleteError] = await storage.delete(marker.pathname)
+      if (deleteError) throw deleteError
+      continue
     }
-    if (!visited) break
+    if (!ids) continue
+    for (const id of ids) {
+      const [deleteError] = await storage.delete(`${consoleAttachmentPrefix}${id}`)
+      if (deleteError) throw deleteError
+    }
+    const [recordError] = await storage.delete(marker.pathname)
+    if (recordError) throw recordError
   }
 }
 
@@ -110,26 +92,24 @@ async function cleanupIds(storage: Pick<BlobStorage, "get">, pathname: string, c
 
 /** Batch records must also prevent an abandoned image from gaining a new owner. */
 export async function isConsoleAttachmentPendingCleanup(storage: Pick<BlobStorage, "get" | "list">, id: string): Promise<boolean> {
-  for (const [index, cleanupPrefix] of cleanupPrefixes.entries()) {
-    const [failure, marker] = await storage.get(`${cleanupPrefix}${id}`)
-    if (failure) throw failure
-    if (marker) return true
-    let cursor: string | undefined
-    do {
-      const [listError, result] = await storage.list({ prefix: `${cleanupPrefix}batch/`, limit: 100, cursor })
-      if (listError) throw listError
-      for (const blob of result.blobs) {
-        if (!blob.pathname.startsWith(`${cleanupPrefix}batch/`)) continue
-        const ids = await cleanupIds(storage, blob.pathname, cleanupPrefix)
-        if (ids && ("corrupt" in ids || ids.includes(id))) return true
-      }
-      if (!result.hasMore) break
-      invariant(result.cursor && result.cursor !== cursor, "a Blob listing with more pages returns a new cursor")
-      cursor = result.cursor
-    } while (cursor)
-    const [quarantineError, quarantine] = await storage.list({ prefix: quarantinePrefixes[index], limit: 1 })
-    if (quarantineError) throw quarantineError
-    if (quarantine.blobs.length) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
-  }
+  const [failure, marker] = await storage.get(`${cleanupPrefix}${id}`)
+  if (failure) throw failure
+  if (marker) return true
+  let cursor: string | undefined
+  do {
+    const [listError, result] = await storage.list({ prefix: `${cleanupPrefix}batch/`, limit: 100, cursor })
+    if (listError) throw listError
+    for (const blob of result.items) {
+      if (!blob.pathname.startsWith(`${cleanupPrefix}batch/`)) continue
+      const ids = await cleanupIds(storage, blob.pathname, cleanupPrefix)
+      if (ids && ("corrupt" in ids || ids.includes(id))) return true
+    }
+    if (result.cursor === null) break
+    invariant(result.cursor !== cursor, "a Blob listing with more pages returns a new cursor")
+    cursor = result.cursor
+  } while (cursor)
+  const [quarantineError, quarantine] = await storage.list({ prefix: consoleAttachmentQuarantinePrefix, limit: 1 })
+  if (quarantineError) throw quarantineError
+  if (quarantine.items.length) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
   return false
 }

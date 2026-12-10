@@ -282,6 +282,18 @@ function isFunction(value: unknown): value is (...args: unknown[]) => unknown {
   return typeof value === "function"
 }
 
+async function headRevision(definition: GitHubDefinition): Promise<SourceRevision | undefined> {
+  const [error, revision] = await useSource(definition).revision()
+  if (error) throw error.cause ?? error
+  return revision
+}
+
+async function revisionItems(definition: GitHubDefinition, revision: SourceRevision): Promise<SourceItem[]> {
+  const [error, items] = await useSource(definition, { revision }).items()
+  if (error) throw error.cause ?? error
+  return items
+}
+
 function isGitHubDefinition(definition: Source<string, unknown, object> | undefined): definition is GitHubDefinition {
   return definition?.name === "github" && "authenticated" in definition && typeof definition.authenticated === "function"
 }
@@ -392,7 +404,8 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
   }
 
   async function read(state: HeadState): Promise<StoredHead | null> {
-    const stored = await kvCall(state, store => store.get<StoredHead>(headKey(state.name)))
+    // SAFETY: Content wrote this value under this key as StoredHead.
+    const stored = await kvCall(state, store => store.get(headKey(state.name)).then(([error, value]) => [error, value as StoredHead | null | undefined] as const))
     return stored && stored.origin === origin(state) ? stored : null
   }
 
@@ -401,7 +414,8 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
   }
 
   async function lastCheck(state: HeadState, head: StoredHead): Promise<string | null> {
-    const stored = await kvCall(state, store => store.get<StoredCheck>(checkedKey(state.name)))
+    // SAFETY: Content wrote this value under this key as StoredCheck.
+    const stored = await kvCall(state, store => store.get(checkedKey(state.name)).then(([error, value]) => [error, value as StoredCheck | null | undefined] as const))
     const at = head.checkedAt ?? head.movedAt
     return stored?.origin === origin(state) && Date.parse(stored.at) >= (Date.parse(at ?? "") || 0) ? stored.at : at ?? null
   }
@@ -454,14 +468,16 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
   async function readCommit(key: string): Promise<ContentCommit | undefined> {
     const store = contentKV()
     if (!store) return
-    let result: readonly [unknown, CacheArtifact | null | undefined]
+    let result: readonly [unknown, unknown]
     try {
-      result = await store.get<CacheArtifact>(key)
+      result = await store.get(key)
     }
     catch {
       return
     }
-    const [error, artifact] = result
+    const [error, value] = result
+    // SAFETY: Content wrote this value under this key as CacheArtifact.
+    const artifact = value as CacheArtifact | null | undefined
     if (error || !artifact) return
     try {
       return await decodeCommit(artifact)
@@ -506,7 +522,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
         return reuseParsed ? { files: stored.files, commit: stored } : await parseCommit(state, stored.files)
       }
       state.stats.misses++
-      const loaded = await parseCommit(state, await useSource(state.definition, { revision }).items())
+      const loaded = await parseCommit(state, await revisionItems(state.definition, revision))
       if (loaded.commit) await writeCommit(state, key, loaded.commit)
       return loaded
     })()
@@ -540,7 +556,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
   async function move(state: HeadState, recheck = false, onMove?: (move: ContentHeadMove) => void): Promise<StoredHead | null> {
     const before = await read(state)
     if (before?.pinned) return before
-    const revision = await useSource(state.definition).revision()
+    const revision = await headRevision(state.definition)
     if (!revision?.immutable) {
       state.limited ??= diagnosticOf("CONTENT_R0035", contentErrorDiagnostics.CONTENT_R0035({ source: state.name, head: before?.sha ?? null }), true)
       return before
@@ -585,7 +601,8 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
     if (head.pinned) return head
     const checkedAt = Date.parse(await lastCheck(state, head) ?? "")
     if (Date.now() - (Number.isNaN(checkedAt) ? 0 : checkedAt) < CHECK_MS) return head
-    const lease = await kvCall(state, store => store.get<{ at: number }>(checkKey(state.name)))
+    // SAFETY: Content wrote this value under this key as { at: number }.
+    const lease = await kvCall(state, store => store.get(checkKey(state.name)).then(([error, value]) => [error, value as { at: number } | null | undefined] as const))
     if (lease && Date.now() - lease.at < CHECK_LEASE_MS) return head
     await kvCall(state, store => store.set(checkKey(state.name), { at: Date.now() }))
     return await move(state, true)
@@ -637,9 +654,10 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
   async function lastDelivery(state: HeadState): Promise<ContentSourceWebhookDelivery | null> {
     const store = contentKV()
     if (!store) return null
-    const [error, delivery] = await store.get<ContentSourceWebhookDelivery>(webhookKey(state.name))
+    const [error, delivery] = await store.get(webhookKey(state.name))
     if (error) throw error
-    return delivery ?? null
+    // SAFETY: Content wrote this value under this key as ContentSourceWebhookDelivery.
+    return (delivery as ContentSourceWebhookDelivery | null | undefined) ?? null
   }
 
   /**
@@ -984,9 +1002,9 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
     async snapshot(name) {
       const state = stateOf(name)
       if (!await state.definition.authenticated()) return
-      const revision = await useSource(state.definition).revision()
+      const revision = await headRevision(state.definition)
       if (!revision?.immutable) return `GitHub gave no commit for the branch of Content source ${JSON.stringify(name)}.`
-      const loaded = await parseCommit(state, await useSource(state.definition, { revision }).items())
+      const loaded = await parseCommit(state, await revisionItems(state.definition, revision))
       if (!loaded.commit) return `Commit ${revision.id} of Content source ${JSON.stringify(name)} failed validation: ${loaded.reason}`
       return { sha: revision.id, ref: revision.ref ?? null, origin: origin(state), json: commitJson(loaded.commit) }
     },
@@ -1003,7 +1021,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
           if (state.served) return state.served.sha
         }
       }
-      const revision = await useSource(state.definition).revision()
+      const revision = await headRevision(state.definition)
       return revision?.immutable ? revision.id : null
     },
     attach(name: string, instance: ComarkContent): void {
@@ -1104,7 +1122,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
         revision = { id: sha.toLowerCase(), immutable: true }
       }
       else {
-        revision = await useSource(state.definition).revision()
+        revision = await headRevision(state.definition)
         if (!revision?.immutable) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] GitHub gave no commit for the branch of Content source ${JSON.stringify(name)}, so there is nothing to check. Try again, or pass a sha.` })
       }
       let loaded: LoadedCommit

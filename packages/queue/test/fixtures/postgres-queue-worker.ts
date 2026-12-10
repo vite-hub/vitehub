@@ -2,7 +2,7 @@
 // records each start and end of a handler in `<table>_runs` with its own client.
 import postgres from "postgres"
 
-import { createPostgresQueueEngine } from "../../src/providers/postgres.ts"
+import { createPostgresQueueEngine } from "../../src/drivers/postgres.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL ?? ""
 const table = process.env.QUEUE_TABLE ?? ""
@@ -15,7 +15,7 @@ async function record(key: string, attempts: number, phase: "done" | "start") {
 
 const engine = createPostgresQueueEngine({
   load: async () => ({
-    async handler({ attempts, payload }) {
+    async run({ attempts, payload }) {
       const { hold, key } = payload as { hold?: boolean, key: string }
       await record(key, attempts, "start")
       // The test kills this process while it holds the job.

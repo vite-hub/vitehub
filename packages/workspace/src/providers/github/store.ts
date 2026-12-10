@@ -1,3 +1,4 @@
+import { githubStoreCapabilities } from "../../core/capabilities.ts"
 import { posix } from "node:path";
 
 import { assertWorkspaceDigest, isWorkspaceConflict, workspaceConflict, workspaceError } from "../../core/errors.ts";
@@ -16,7 +17,6 @@ import { provideWorkspaceStoreTarget } from "../../storage/target.ts";
 import { replaceStorePath, type WorkspaceReplacement } from "../../storage/replacement.ts";
 import { provideWorkspaceRevisionMaterializer, type WorkspaceRevisionMaterializer } from "../../storage/materialization.ts";
 import {
-  assertNoGitHubRepositoryKey,
   commitGitHubChanges,
   connectGitHubRepository,
   githubBranchMovedConflict,
@@ -212,6 +212,7 @@ async function waitForGitHubOperation<T>(read: Promise<T>, signal?: AbortSignal)
 }
 
 class GitHubWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = githubStoreCapabilities
   #sessionArchive: { revision: string; read: Promise<Uint8Array> } | undefined;
   #baseline: WorkspaceSnapshot | undefined;
   #baselineRefSha: string | undefined;
@@ -919,6 +920,5 @@ export function createGitHubWorkspaceStore(
   options: GitHubWorkspaceStoreOptions,
   workspaceName: string,
 ): WorkspaceStore {
-  assertNoGitHubRepositoryKey(options);
   return new GitHubWorkspaceStore(options, workspaceName);
 }

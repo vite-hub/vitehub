@@ -107,37 +107,7 @@ A custom driver must implement an atomic `consume()`. ViteHub has no generic KV 
 | `onAllowed` | `function` | none | Callback after an allowed decision. |
 | `onRejected` | `function` | none | Callback after a rejected decision. |
 
-Decision callbacks get a limiter with `consume()`, `peek()`, and `reset()`. A limiter with only `consume()` still works. Then `peek()` or `reset()` returns `status: "unsupported"` with a reason.
-
-## Migrate from an inline store
-
-The Capability no longer owns `limit`, `window`, `action`, or `store`. Move the policy into a direct `RateLimiter`, then replace `store` with `limiter`.
-
-```ts [Before] fails=TS2561
-import { rateLimit } from 'vite-hub/agent/capabilities'
-
-rateLimit({
-  limit: 20,
-  store: 'memory',
-  window: '1m',
-})
-```
-
-```ts [After]
-import { rateLimit } from 'vite-hub/agent/capabilities'
-import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
-import { createRateLimiter } from 'vite-hub/rate-limit'
-
-const invocations = createRateLimiter({
-  driver: memoryRateLimitDriver(),
-  limit: 20,
-  window: '1m',
-})
-
-rateLimit({
-  limiter: invocations,
-})
-```
+Decision callbacks get a limiter with `consume()`, `peek()`, and `reset()`. A limiter with only `consume()` still works. Then `peek()` or `reset()` returns a `RATE_LIMIT_OPERATION_UNSUPPORTED` error with a reason.
 
 ## Verify it
 

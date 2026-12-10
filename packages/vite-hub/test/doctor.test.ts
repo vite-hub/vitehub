@@ -123,8 +123,8 @@ describe("vitehub/no-server-imports-in-client", () => {
         "<script setup lang=\"ts\">",
         'import { kv } from "vite-hub/kv"',
         'import { runAgent } from "vite-hub/agent"',
-        'import { sendQueue } from "@vite-hub/queue"',
-        'import { runSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useQueue } from "@vite-hub/queue"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         "</script>",
       ].join("\n"),
     }, "nuxt")).toEqual(["VHUB0002", "VHUB0002", "VHUB0002", "VHUB0002"])
@@ -174,12 +174,12 @@ describe("vitehub/destructure-result-tuples", () => {
   it("reports Browser and Sandbox Task results used as values", async () => {
     expect(await codes(destructureResultTuples, {
       "server/api/render.post.ts": [
-        'import { runBrowser, runBrowserContent } from "vite-hub/browser"',
-        'import { runSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useBrowser } from "vite-hub/browser"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         "export default async () => {",
-        '  const html = await runBrowserContent("https://example.com")',
-        '  const notes = await runSandboxTask("release-notes", {})',
-        '  return { html, notes, page: await runBrowser("page-html", { url: "https://example.com" }) }',
+        '  const html = await useBrowser().content("https://example.com")',
+        '  const notes = await useSandboxTask("release-notes").run({})',
+        '  return { html, notes, page: await useBrowser("page-html").run({ url: "https://example.com" }) }',
         "}",
       ].join("\n"),
     })).toEqual(["VHUB0003", "VHUB0003", "VHUB0003"])
@@ -296,7 +296,7 @@ describe("vitehub/destructure-result-tuples", () => {
 
   it("follows every ViteHub server auto-import in Nuxt server files", async () => {
     expect(await nuxtAutoImportCodes(destructureResultTuples, {
-      "server/api/welcome.post.ts": "export default async () => {\n  const sent = await sendQueue(\"welcome\", { id: \"1\" })\n  return sent\n}\n",
+      "server/api/welcome.post.ts": "export default async () => {\n  const sent = await useQueue(\"welcome\").send({ id: \"1\" })\n  return sent\n}\n",
     })).toEqual(["VHUB0003"])
   })
 
@@ -485,30 +485,30 @@ describe("vitehub/destructure-result-tuples beyond KV and Blob", () => {
       "server/api/send.post.ts": [
         'import { blob } from "vite-hub/blob"',
         'import { email } from "vite-hub/email"',
-        'import { dynamicQueue, sendQueue, useQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         'import { useChannel } from "vite-hub/channels/server"',
         'import { callMcpTool } from "vite-hub/agent/mcp"',
         'import { runAgent } from "vite-hub/agent"',
-        'import { cancelWorkflow, getWorkflowRun, resumeWorkflow, startWorkflow } from "vite-hub/workflow"',
-        'import { runSchedule } from "vite-hub/schedule"',
+        'import { useWorkflow } from "vite-hub/workflow"',
+        'import { useSchedule } from "vite-hub/schedule"',
         "import support from \"../agents/support\"",
         "export async function send() {",
         '  const record = await blob.media.put("a.png", body)',
         '  const sent = await email.send({ to: "a@b.c" })',
-        '  if (await sendQueue("welcome", {})) return',
+        '  if (await useQueue("welcome").send({})) return',
         '  const delivery = await useChannel("alerts").send("hi", {})',
         '  const queue = useQueue("welcome")',
         "  const receipt = await queue.send({})",
         '  const awaited = await useQueue("welcome")',
         "  const late = await awaited.send({})",
-        '  const batch = await (await dynamicQueue.use("welcome")).sendBatch([])',
+        '  const batch = await useQueue("welcome").sendBatch([])',
         '  const tool = await callMcpTool({ connection: "crm" }, "search", {})',
         '  const answer = await runAgent(support, { prompt: "hi" })',
-        '  const run = await startWorkflow("onboard", {})',
-        '  await cancelWorkflow("onboard", "run-1")',
-        '  if ((await getWorkflowRun("onboard", "run-1")).status) return',
-        '  const signal = await resumeWorkflow("token", {})',
-        '  const report = await runSchedule("report")',
+        '  const run = await useWorkflow("onboard").start({})',
+        '  await useWorkflow("onboard").cancel("run-1")',
+        '  if ((await useWorkflow("onboard").get("run-1")).status) return',
+        '  const signal = await useWorkflow("onboard").resume("run-1")',
+        '  const report = await useSchedule("report").run()',
         "  return { record, sent, delivery, receipt, late, batch, tool, answer, run, signal, report }",
         "}",
       ].join("\n"),
@@ -564,12 +564,12 @@ describe("vitehub/destructure-result-tuples dropped results", () => {
         'import { kv } from "vite-hub/kv"',
         'import { blob } from "vite-hub/blob"',
         'import { email } from "vite-hub/email"',
-        'import { sendQueue, useQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         'import { useChannel } from "vite-hub/channels/server"',
         'import { callMcpTool } from "vite-hub/agent/mcp"',
         'import { cancelChannelTask, enqueueChannelTask } from "vite-hub/agent/server"',
         "export async function dispatch() {",
-        '  await sendQueue("sync", { id: 1 })',
+        '  await useQueue("sync").send({ id: 1 })',
         '  await kv.set("state", { id: 1 })',
         '  await email.send({ to: "a@b.c" })',
         '  await blob.put("a.txt", "a")',
@@ -587,25 +587,25 @@ describe("vitehub/destructure-result-tuples dropped results", () => {
 
   it("names the operation and the way to ignore a failure on purpose", async () => {
     const result = await runRuleFixture({
-      files: { "server/utils/dispatch.ts": 'import { sendQueue } from "vite-hub/queue"\nexport async function dispatchSync(id) {\n  await sendQueue("sync", { id })\n}\n' },
+      files: { "server/utils/dispatch.ts": 'import { useQueue } from "vite-hub/queue"\nexport async function dispatchSync(id) {\n  await useQueue("sync").send({ id })\n}\n' },
       framework: "vite",
       rule: destructureResultTuples,
     })
     expect(result.diagnostics).toEqual([expect.objectContaining({
       code: "VHUB0003",
       diagnostic: expect.objectContaining({
-        fix: "Read the error: `const [error] = await sendQueue(...)`, then `if (error) throw error`. To ignore a failure on purpose, write `void await sendQueue(...)`.",
+        fix: "Read the error: `const [error] = await send(...)`, then `if (error) throw error`. To ignore a failure on purpose, write `void await send(...)`.",
       }),
-      message: "`sendQueue()` returns an `[error, value]` tuple and does not throw on failures. This statement drops the tuple, so a failure is silent.",
+      message: "`send()` returns an `[error, value]` tuple and does not throw on failures. This statement drops the tuple, so a failure is silent.",
     })])
   })
 
   it("reports the dropped Results of Finance and formula-100", async () => {
     expect(await codes(destructureResultTuples, {
       "server/dispatch/queue.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export async function dispatchSync(connectionId: string, trigger: SyncTrigger) {",
-        '  await sendQueue("sync", { connectionId, trigger })',
+        '  await useQueue("sync").send({ connectionId, trigger })',
         "}",
       ].join("\n"),
       "server/utils/connections.ts": [
@@ -625,11 +625,11 @@ describe("vitehub/destructure-result-tuples dropped results", () => {
         "}",
       ].join("\n"),
       "server/queues/daily-lessons.ts": [
-        "import { defineQueue, sendQueue } from 'vite-hub/queue'",
+        "import { defineQueue, useQueue } from 'vite-hub/queue'",
         "async function enqueueNext(subscriber: Subscriber) {",
         "  if (!subscriber.next_lesson_day || !subscriber.next_send_at)",
         "    return",
-        "  await sendQueue('daily-lessons', { day: subscriber.next_lesson_day, email: subscriber.email }, { delay: '1m' })",
+        "  await useQueue('daily-lessons').send({ day: subscriber.next_lesson_day, email: subscriber.email }, { delay: '1m' })",
         "}",
       ].join("\n"),
     }, "nuxt")).toEqual(["VHUB0003", "VHUB0003"])
@@ -675,16 +675,33 @@ describe("ViteHub Project Inventory", () => {
     return root
   }
 
-  it("keeps the other Workflows when a folder Workflow has no index file", async () => {
+  it("lists numbered Workflow step files without failing discovery", async () => {
+    const { rm } = await import("node:fs/promises")
+    const { viteHubInventoryContributor } = await import("../src/doctor/inventory.ts")
+    const root = await project({
+      "server/workflows/import/index.ts": "export default 1\n",
+      "server/workflows/import/01.read.ts": "export default async function () {}\n",
+      "server/workflows/import/02-write.ts": "export default async function () {}\n",
+    })
+    try {
+      const inventory = await viteHubInventoryContributor.contribute({ root, framework: "vite", ssr: false, vueVersion: "", isMonorepo: false })
+      expect(inventory).toMatchObject({ workflowStepFiles: [{ name: "import", files: ["server/workflows/import/01.read.ts", "server/workflows/import/02-write.ts"] }] })
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the Workflows of a folder that has no index file", async () => {
     const { rm } = await import("node:fs/promises")
     const { viteHubInventoryContributor } = await import("../src/doctor/inventory.ts")
     const root = await project({
       "server/workflows/onboard.ts": "export default 1\n",
-      "server/workflows/import/01.read.ts": "export default async function () {}\n",
+      "server/workflows/import/helpers.ts": "export default async function () {}\n",
     })
     try {
       const inventory = await viteHubInventoryContributor.contribute({ root, framework: "vite", ssr: false, vueVersion: "", isMonorepo: false })
-      expect(inventory).toMatchObject({ definitions: { workflow: expect.arrayContaining([expect.objectContaining({ name: "onboard" }), expect.objectContaining({ name: "import" })]) } })
+      expect(inventory).toMatchObject({ definitions: { workflow: expect.arrayContaining([expect.objectContaining({ name: "onboard" }), expect.objectContaining({ name: "import/helpers" })]) } })
     }
     finally {
       await rm(root, { recursive: true, force: true })

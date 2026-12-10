@@ -9,6 +9,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { readStartMigrations } from "../internal/migrate-on-start.ts"
 import { migratePostgres, toPgliteMigrationClient } from "./migrate-on-start.ts"
 import { runsOnPglite } from "./postgres-env.ts"
+import { addPostgresQuery, trackPostgresTransactionScopes } from "./postgres-transaction.ts"
 import { keepOwnClient, trackPgliteClient } from "./request-stats.ts"
 
 import type { PGlite as PgliteClient } from "@electric-sql/pglite"
@@ -24,6 +25,10 @@ export interface PgliteOptions {
 }
 
 const queryMethods = new Set<PropertyKey>(["exec", "query", "sql", "transaction"])
+
+const int8Oid = 20
+const int8AsString = { [int8Oid]: (value: string) => value }
+const int8AsBigint = { [int8Oid]: (value: string) => BigInt(value) }
 
 const folderClientsKey = Symbol.for("vitehub.database.pglite")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
@@ -50,18 +55,22 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   definition: PostgresDatabaseDefinition<TSchema, TRelations>,
   url: DatabaseConfigValue | undefined,
   options: PgliteOptions,
-): LocalPostgresDatabase<TRelations> | undefined {
-  if (!runsOnPglite(definition.driver, resolveConfigValue(definition.connection?.url ?? url))) return
+): LocalPostgresDatabase<TRelations> {
+  const fallback = runsOnPglite(definition.driver, resolveConfigValue(definition.connection?.url ?? url))
   const always = definition.driver === "pglite"
 
   const { relations } = definition
+  const parsers = definition.driver === "drizzle-postgres" ? int8AsBigint : int8AsString
 
   function open(drizzle: typeof import("drizzle-orm/pglite").drizzle, client: PgliteClient): PostgresDrizzle<TRelations> {
-    return keepOwnClient(drizzle({ client: trackPgliteClient(client), relations }), client)
+    const db = drizzle({ client: trackPgliteClient(client), relations })
+    trackPostgresTransactionScopes(db)
+    addPostgresQuery(db, db)
+    return keepOwnClient(db, client)
   }
 
   function openTestDatabase({ drizzle, PGlite }: Exclude<PgliteModules, { error: unknown }>) {
-    const client = new PGlite("memory://")
+    const client = new PGlite("memory://", { parsers })
     const ready = existsSync(options.migrationsDir)
       ? Promise.resolve().then(() => migratePostgres(
           [{ client: toPgliteMigrationClient(client), createSchema: true, database: { migrations: readStartMigrations(options.migrationsDir, "postgresql", definition.name), migrationsSchema: definition.migrationsSchema, name: definition.name } }],
@@ -83,19 +92,20 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
 
   let folderDatabase: PostgresDrizzle<TRelations> | undefined
   return {
-    always,
+    always: () => always || Boolean(getViteHubTestMode()),
+    fallback,
     get() {
+      const test = getViteHubTestMode()
       const modules = loadModules()
       if ("error" in modules) {
-        throw databaseErrorDiagnostics.DATABASE_PGLITE_NOT_INSTALLED({ cause: modules.error, database: definition.name, reason: always ? "driver" : "no-connection" })
+        throw databaseErrorDiagnostics.DATABASE_PGLITE_NOT_INSTALLED({ cause: modules.error, database: definition.name, reason: test ? "test" : always ? "driver" : "no-connection" })
       }
-      const test = getViteHubTestMode()
       if (test) return test.backend(`database:${definition.name}`, () => openTestDatabase(modules), ({ client }) => client.close()).db
       if (!folderDatabase) {
         let client = folderClients.get(options.dataDir)
         if (!client || client.closed) {
           mkdirSync(dirname(options.dataDir), { recursive: true })
-          client = new modules.PGlite(options.dataDir)
+          client = new modules.PGlite(options.dataDir, { parsers })
           folderClients.set(options.dataDir, client)
           const replicas = definition.connection?.replicas?.length ? " It ignores `connection.replicas`, so `db.$replica` queries PGlite too." : ""
           console.info(`[vitehub] Database "${definition.name}" runs on PGlite in ${options.dataDir}${always ? "" : ", because it has no `connection.url` or PG* variables"}.${replicas}`)

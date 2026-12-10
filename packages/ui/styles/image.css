@@ -1,0 +1,169 @@
+/*
+ * The image dialog darkens the page with the media scrim of the theme, at 80% so the toolbar text stays readable. Without
+ * the theme it uses the Nuxt UI overlay, and the toolbar takes the ink color instead of white.
+ */
+.vh-image-overlay {
+  background: rgb(from var(--vh-media-scrim, var(--vh-bg-elevated)) r g b / 80%);
+  border: 0;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  position: fixed;
+  transition: opacity 150ms;
+  z-index: 59;
+}
+
+/* The page shows again while a comment's picture travels back to its tile. */
+.vh-image-overlay--closing {
+  opacity: 0;
+}
+
+.vh-image-dialog {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: fit-content;
+  inset: 0;
+  margin: auto;
+  max-height: 92dvh;
+  max-width: 92vw;
+  overflow: visible;
+  padding: 0;
+  position: fixed;
+  width: max-content;
+  z-index: 60;
+}
+
+.vh-image-dialog__action {
+  color: var(--vh-on-media, var(--vh-highlighted));
+  flex: none;
+}
+
+.vh-image-dialog__action:hover {
+  background: color-mix(in oklab, var(--vh-on-media, var(--vh-highlighted)) 10%, transparent);
+}
+
+@layer components {
+  .vh-image-preview {
+    appearance: none;
+    aspect-ratio: 4 / 3;
+    background: var(--vh-bg-elevated);
+    border: 1px solid var(--vh-border);
+    border-radius: var(--vh-radius);
+    color: var(--vh-muted);
+    cursor: zoom-in;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 0;
+    vertical-align: top;
+    width: 13rem;
+  }
+
+  .vh-image-preview img {
+    display: block;
+    height: 100%;
+    object-fit: cover;
+    width: 100%;
+  }
+
+  .vh-image-preview--compact {
+    aspect-ratio: 1;
+    border: 0;
+    height: 100%;
+    width: 100%;
+  }
+
+  .vh-image-unavailable {
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+    padding: 0.5rem;
+  }
+
+  .vh-image-dialog__toolbar {
+    align-items: center;
+    border: 0;
+    color: var(--vh-on-media, var(--vh-highlighted));
+    display: flex;
+    flex: none;
+    gap: 0.25rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .vh-image-dialog__name {
+    flex: 1;
+    font-size: 0.75rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .vh-image-dialog__image {
+    border-radius: var(--vh-radius);
+    display: block;
+    max-height: calc(92dvh - 3rem);
+    max-width: 92vw;
+    object-fit: contain;
+  }
+
+  /* The preview of a comment's pictures: the toolbar with the name and the count, and the picture between its arrows. */
+  .vh-image-gallery__body {
+    display: contents;
+  }
+
+  .vh-image-gallery .vh-image-dialog__toolbar {
+    transition: opacity 150ms;
+
+    &[data-closing="true"] {
+      opacity: 0;
+    }
+  }
+
+  .vh-image-gallery__count {
+    color: var(--vh-on-media, var(--vh-muted));
+    display: inline-flex;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    margin-inline-end: 0.25rem;
+    opacity: 0.8;
+    white-space: pre;
+  }
+
+  .vh-image-gallery__stage {
+    display: flex;
+    justify-content: center;
+    position: relative;
+  }
+
+  .vh-image-gallery__step {
+    border-radius: 9999px;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 1;
+
+    &.vh-image-gallery__step--previous {
+      left: 0.5rem;
+    }
+
+    &.vh-image-gallery__step--next {
+      right: 0.5rem;
+    }
+  }
+
+  .vh-image-dialog__error {
+    background: var(--vh-media-scrim, var(--vh-bg-elevated));
+    border-radius: var(--vh-radius);
+    color: var(--vh-on-media, var(--vh-highlighted));
+    font-size: 0.875rem;
+    max-width: 24rem;
+    padding: 2rem;
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/connections",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "Provider OAuth and API key connections with typed, governed, and audited calls for ViteHub.",
   "keywords": [
     "api-key",
@@ -44,6 +44,11 @@
       "types": "./dist/agent.d.ts",
       "import": "./dist/agent.js",
       "default": "./dist/agent.js"
+    },
+    "./bluesky": {
+      "types": "./dist/bluesky.d.ts",
+      "import": "./dist/bluesky.js",
+      "default": "./dist/bluesky.js"
     },
     "./chatgpt": {
       "types": "./dist/chatgpt.d.ts",
@@ -99,6 +104,7 @@
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",
     "miniflare": "4.20260730.0",
+    "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",

@@ -227,7 +227,7 @@ export async function inspect() {
 it('checks the workspace key of folder Agents that the registry loads without the Vite transform', async () => {
   const { root, plugin, config } = await fixture(false)
   const sources = {
-    review: "import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/agent/channels'\nexport default defineAgent({ channels: { github: github({ pullRequest: true }) }, driver: { run: () => 'ok' }, runtime: false })",
+    review: "import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/channels/adapters'\nexport default defineAgent({ channels: { github: github({ pullRequest: true }) }, driver: { run: () => 'ok' }, runtime: false })",
     docs: "import { defineAgent } from '@vite-hub/agent'\nconst options = () => ({ driver: { run: () => 'ok' }, runtime: false, workspace: {} })\nexport default defineAgent(options())",
     plain: "import { defineAgent } from '@vite-hub/agent'\nexport default defineAgent({ driver: { run: () => 'ok' }, runtime: false })",
   }
@@ -421,7 +421,7 @@ export async function inspect() {
   const content = useWorkspace('content', { mode: 'write' })
   await content.fs.writeFile('guide.md', '# Edited guide')
   return {
-    text: await content.fs.readFile('guide.md'),
+    text: (await content.fs.readFile('guide.md'))[1],
     ${withWorkspace ? "agent: (await resolveRegisteredWorkspaceDefinition('review')).name," : ''}
   }
 }`)
@@ -458,14 +458,14 @@ it('replaces owned Workspaces after route reloads without removing application W
     await server.ssrLoadModule(route)
     await expect(runtime.resolveRegisteredWorkspaceDefinition('review')).rejects.toThrow('not registered')
     expect((await runtime.resolveRegisteredWorkspaceDefinition('renamed')).name).toBe('renamed')
-    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toBe('# Preserved guide')
+    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toEqual([undefined, '# Preserved guide'])
 
     await writeFile(join(root, 'server/agents/renamed/agent.ts'), "import { defineAgent } from '@vite-hub/agent'; export default defineAgent({ driver: { run: () => 'unused' }, runtime: false })")
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
     server.moduleGraph.invalidateAll()
     await server.ssrLoadModule(route)
     await expect(runtime.resolveRegisteredWorkspaceDefinition('renamed')).rejects.toThrow('not registered')
-    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toBe('# Preserved guide')
+    expect(await runtime.useWorkspace('content').fs.readFile('guide.md')).toEqual([undefined, '# Preserved guide'])
   } finally { await server.close() }
 }, 30_000)
 

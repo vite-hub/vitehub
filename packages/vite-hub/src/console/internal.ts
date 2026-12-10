@@ -1,7 +1,7 @@
 import type { ServerEnvDescription } from "@vite-hub/env"
 import type { AgentInvocations } from "@vite-hub/agent"
 import type { BlobStorage } from "@vite-hub/blob"
-import type { RuntimeDatabaseEntry } from "@vite-hub/database"
+import type { DatabaseMigrationStatus, RuntimeDatabaseEntry } from "@vite-hub/database"
 import type { ConsoleSectionCatalog } from "./runtime/definitions.ts"
 import type { ConsoleDocumentEditors } from "./runtime/server/documents.ts"
 import type { ConsoleProjectBuild } from "./runtime/server/project.ts"
@@ -22,14 +22,19 @@ export const consoleSchedulesKey: unique symbol = Symbol.for("vitehub.console.sc
 
 /** The Console reads each database with `db` and lists its tables from `schema`. A Definition is SQLite or Postgres. */
 export type ConsoleDatabaseEntry =
-  | Pick<RuntimeDatabaseEntry<Record<string, unknown>>, "db" | "schema">
   | {
-    db: Omit<RuntimeDatabaseEntry<Record<string, unknown>, "postgresql">["db"], "$replica">
+    db: Pick<RuntimeDatabaseEntry<Record<string, unknown>>["db"], "all" | "run" | "select">
+    schema: Record<string, unknown>
+  }
+  | {
+    db: Pick<RuntimeDatabaseEntry<Record<string, unknown>, "postgresql">["db"], "select" | "execute">
     schema: Record<string, unknown>
   }
 
 export interface ConsoleDatabaseInspection {
   databases: Record<string, ConsoleDatabaseEntry>
+  /** Reads the migration status of one Database, or of every Database. Only the generated Console output installs it. */
+  migrationStatus?: (name?: string) => Promise<DatabaseMigrationStatus[]>
   names: readonly string[]
 }
 

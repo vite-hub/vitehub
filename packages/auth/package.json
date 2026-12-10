@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/auth",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "Better Auth-powered authentication primitives and Vite integration for ViteHub.",
   "keywords": [
     "auth",
@@ -148,13 +148,11 @@
     "test": "vp run --cache -t @vite-hub/auth#build && vp run --cache -t @vite-hub/cms#build && vp test"
   },
   "dependencies": {
-    "@better-auth/drizzle-adapter": "catalog:auth",
     "@noble/hashes": "catalog:auth",
     "@types/node": "catalog:tooling",
     "@vite-hub/env": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
     "@vite-hub/web-container": "workspace:*",
-    "better-auth": "catalog:auth",
     "better-auth-rou3": "npm:rou3@0.9.2",
     "h3": "catalog:unjs",
     "nostics": "catalog:runtime",
@@ -166,6 +164,7 @@
   },
   "devDependencies": {
     "@better-auth/api-key": "catalog:auth",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@better-auth/passkey": "catalog:auth",
     "@better-auth/stripe": "catalog:auth",
@@ -176,6 +175,7 @@
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "better-auth": "catalog:auth",
     "bun-types": "^1.4.5",
     "evlog": "2.37.1",
     "fast-check": "catalog:tooling",
@@ -195,11 +195,13 @@
     "postgres": "catalog:database"
   },
   "peerDependencies": {
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@types/json-schema": "catalog:ai",
     "@types/mdast": "catalog:markdown",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/database": "workspace:*",
+    "better-auth": "catalog:auth",
     "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat",
     "vue": "catalog:vue-compat",

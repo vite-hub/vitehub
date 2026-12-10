@@ -1,4 +1,4 @@
-import { defineEventHandler } from "nitro/h3"
+import { defineEventHandler } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 
 import { repositories } from "../../databases/default"

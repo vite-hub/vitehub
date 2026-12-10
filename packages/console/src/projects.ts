@@ -5,6 +5,8 @@ import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { consoleApiKeys, consoleDeviceCodes } from "./api-keys.ts"
+import { consoleInvitationApps } from "./invitation-apps.ts"
+import { consoleMemberApps, memberReaches, removeMemberApp } from "./member-apps.ts"
 import { openProjectKey, sealProjectKey } from "./token-box.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
@@ -55,7 +57,7 @@ export const consoleMcpClients = sqliteTable("console_mcp_clients", {
 })
 
 /** The tables of the Console, for `defineDatabase({ schema })`. `deviceCode` is the key that Better Auth looks up. */
-export const consoleSchema = { consoleProjects, consoleApiKeys, deviceCode: consoleDeviceCodes, consoleMcpConnections, consoleMcpClients }
+export const consoleSchema = { consoleProjects, consoleApiKeys, deviceCode: consoleDeviceCodes, consoleMcpConnections, consoleMcpClients, consoleMemberApps, consoleInvitationApps }
 
 /** A Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app. */
 export type ConsoleDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
@@ -97,11 +99,11 @@ export async function listConsoleProjects(db: ConsoleDatabase, teamId: string): 
   return (await db.select().from(consoleProjects).where(eq(consoleProjects.teamId, teamId)).orderBy(asc(consoleProjects.createdAt), asc(consoleProjects.id))).map(toProject)
 }
 
-/** A linked project in any team that the person is a member of, whatever team the session has open. */
+/** A linked project in any team that the person is a member of and may reach, whatever team the session has open. */
 export async function memberConsoleProject(db: ConsoleDatabase, userId: string, id: string): Promise<ConsoleProject | undefined> {
   const [row] = await db.select({ project: consoleProjects }).from(consoleProjects)
     .innerJoin(authSqliteSchema.member, and(eq(authSqliteSchema.member.organizationId, consoleProjects.teamId), eq(authSqliteSchema.member.userId, userId)))
-    .where(eq(consoleProjects.id, id)).limit(1)
+    .where(and(eq(consoleProjects.id, id), memberReaches(consoleProjects.id))).limit(1)
   return row ? toProject(row.project) : undefined
 }
 
@@ -178,6 +180,7 @@ export function createConsoleProjectStore(database: ConsoleDatabase | (() => Con
     },
     async remove(id) {
       const removed = await db().delete(consoleProjects).where(and(inTeam, eq(consoleProjects.id, id))).returning({ id: consoleProjects.id })
+      if (removed.length) await removeMemberApp(db(), teamId, id)
       return removed.length > 0
     },
   }
@@ -193,6 +196,7 @@ export interface ConsoleProjectMove {
 /**
  * Move a project to another team. It keeps its id, key pair, and hosted comments. The API keys of the old team lose the
  * project from `project_ids`, and a key left with no project is deleted, because an empty list means every project. The
+ * app lists of the old team's members lose the project too, and a list left empty stays, so its member reaches no app. The
  * Console connections of people who are not in the new team go too. Returns `"exists"` when the new team linked the same
  * URL, and `undefined` when the old team has no such project.
  */
@@ -214,6 +218,7 @@ export async function moveConsoleProject(db: ConsoleDatabase, id: string, fromTe
       revokedKeys++
     }
   }
+  await removeMemberApp(db, fromTeamId, id)
   const { member } = authSqliteSchema
   const stay = db.select({ userId: member.userId }).from(member).where(eq(member.organizationId, toTeamId))
   await db.delete(consoleMcpConnections).where(and(eq(consoleMcpConnections.projectId, id), notInArray(consoleMcpConnections.userId, stay)))

@@ -1,6 +1,9 @@
+import { parseDuration } from "./duration.ts"
+import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { getInstanceId } from "./instance.ts"
-import { defineErrors } from "./result.ts"
+import { defineErrors, toResultError } from "./result.ts"
 
+import type { Duration } from "./duration.ts"
 import type { Result } from "./result.ts"
 
 const leaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
@@ -8,8 +11,8 @@ const leaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
   codes: {
     // Runtime errors.
     RUNTIME_LEASE_INVALID_TTL: {
-      why: "`ttl` must be a positive number of seconds.",
-      fix: "Pass the TTL in seconds, for example `leases.acquire('report:daily', { ttl: 30 })`.",
+      why: "`ttl` must be a duration longer than 0.",
+      fix: "Pass the TTL as a duration string, for example `leases.acquire('report:daily', { ttl: '30s' })`.",
     },
     RUNTIME_LEASE_FAILED: {
       why: ({ key, operation }: { key: string, operation: LeaseOperation }) => `The lease store could not ${operation} the lease ${JSON.stringify(key)}.`,
@@ -21,7 +24,7 @@ const leaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
 export type LeaseOperation = "acquire" | "get" | "release" | "renew"
 
 /** The codes that lease operations return. */
-export type LeaseErrorCode = "RUNTIME_LEASE_FAILED" | "RUNTIME_LEASE_INVALID_TTL"
+export type LeaseErrorCode = "RUNTIME_DURATION_INVALID" | "RUNTIME_LEASE_FAILED" | "RUNTIME_LEASE_INVALID_TTL"
 
 /** One live lease as the store keeps it. */
 export interface LeaseRecord {
@@ -38,19 +41,19 @@ export interface LeaseRecord {
 /** A lease that this caller holds. */
 export interface Lease extends LeaseRecord {
   /**
-   * Moves the end of the lease to `ttl` seconds from now. The default is the TTL of `acquire()`. A renew never moves the
+   * Moves the end of the lease to `ttl` from now, a duration such as `"30s"`. The default is the TTL of `acquire()`. A renew never moves the
    * end earlier. Use `release()` to end early. Resolves `false` when the lease expired or another caller holds it now.
    * An expired lease stays ended, also when no other caller took the key. On `true`, `expiresAt` has the new end. On an
    * error, the store can have the new end or the old one, and `expiresAt` keeps the old one.
    */
-  renew(options?: { ttl?: number }): Promise<Result<boolean, LeaseErrorCode>>
+  renew(options?: { ttl?: Duration }): Promise<Result<boolean, LeaseErrorCode>>
   /** Frees the lease. Resolves `false` and changes nothing when another caller holds the key now. */
   release(): Promise<Result<boolean, "RUNTIME_LEASE_FAILED">>
 }
 
 export interface LeaseAcquireOptions {
-  /** Seconds until the lease ends when the holder does not renew or release it. Fractions are allowed. */
-  ttl: number
+  /** How long until the lease ends when the holder does not renew or release it, such as `"30s"` or `"1m"`. A number is refused. */
+  ttl: Duration
   /** A label for the holder. The default is `getInstanceId()`. Acquire does not compare it. */
   owner?: string
 }
@@ -76,10 +79,15 @@ interface LeaseBackend {
 
 const sweepIntervalMs = 60_000
 
-function toTtlMs(ttl: unknown): number | undefined {
-  if (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl <= 0) return undefined
-  const ms = Math.ceil(ttl * 1000)
-  return Number.isSafeInteger(ms) ? ms : undefined
+function readTtl(ttl: Duration): Result<number, "RUNTIME_DURATION_INVALID" | "RUNTIME_LEASE_INVALID_TTL"> {
+  try {
+    const ms = parseDuration(ttl, "ttl", "ceil")
+    return ms > 0 && Number.isSafeInteger(ms) ? [undefined, ms] : [leaseErrorDiagnostics.RUNTIME_LEASE_INVALID_TTL(), undefined]
+  }
+  catch (error) {
+    if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return [toResultError(error), undefined]
+    throw error
+  }
 }
 
 async function attempt<T>(operation: LeaseOperation, key: string, run: () => Promise<T>): Promise<Result<T, "RUNTIME_LEASE_FAILED">> {
@@ -96,8 +104,8 @@ function createLeaseStore(backend: LeaseBackend): LeaseStore {
     const held: Lease = {
       ...record,
       async renew(options) {
-        const ttlMs = options?.ttl === undefined ? defaultTtlMs : toTtlMs(options.ttl)
-        if (ttlMs === undefined) return [leaseErrorDiagnostics.RUNTIME_LEASE_INVALID_TTL(), undefined]
+        const [ttlError, ttlMs = defaultTtlMs] = options?.ttl === undefined ? [] : readTtl(options.ttl)
+        if (ttlError) return [ttlError, undefined]
         return attempt("renew", held.key, async () => {
           const expiresAt = await backend.renew(held.key, held.id, ttlMs)
           if (expiresAt === undefined) return false
@@ -112,8 +120,8 @@ function createLeaseStore(backend: LeaseBackend): LeaseStore {
 
   return {
     async acquire(key, options) {
-      const ttlMs = toTtlMs(options?.ttl)
-      if (ttlMs === undefined) return [leaseErrorDiagnostics.RUNTIME_LEASE_INVALID_TTL(), undefined]
+      const [ttlError, ttlMs] = readTtl(options?.ttl)
+      if (ttlError) return [ttlError, undefined]
       const id = crypto.randomUUID()
       const owner = options.owner ?? getInstanceId()
       return attempt("acquire", key, async () => {

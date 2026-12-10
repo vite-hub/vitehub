@@ -33,13 +33,15 @@ describe("Console document files", () => {
     expect(consoleDocumentText({ body: "", data: {} }, "yaml")).toBe("{}\n")
   })
 
-  it("reads singletons and formats from the collections an owner returns", () => {
+  it("reads singletons, formats and the default sort from the collections an owner returns", () => {
     const base = { access: { read: true }, label: "Settings", name: "settings", path: "settings.json", schema: { type: "object" } }
     expect(parseConsoleDocumentCollections([{ ...base, kind: "singleton", document: "settings", format: "json" }])[0]).toMatchObject({ kind: "singleton", document: "settings", format: "json" })
     expect(parseConsoleDocumentCollections([base])[0]).not.toHaveProperty("kind")
     expect(parseConsoleDocumentCollections([base])[0]).not.toHaveProperty("format")
     expect(parseConsoleDocumentCollections([{ ...base, kind: "singleton" }])[0]).not.toHaveProperty("kind")
     expect(parseConsoleDocumentCollections([{ ...base, kind: "documents", format: "yaml" }])[0]).toMatchObject({ kind: "documents", format: "yaml" })
+    expect(parseConsoleDocumentCollections([{ ...base, sort: { field: "date", direction: "desc" } }])[0]).toMatchObject({ sort: { field: "date", direction: "desc" } })
+    expect(parseConsoleDocumentCollections([{ ...base, sort: { field: "date", direction: "down" } }])[0]).not.toHaveProperty("sort")
     expect(consoleDocumentHasBody({ format: "yaml" })).toBe(false)
     expect(consoleDocumentHasBody({})).toBe(true)
   })

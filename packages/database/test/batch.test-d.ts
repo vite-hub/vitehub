@@ -23,3 +23,11 @@ describe("db.batch()", () => {
     expectTypeOf(names).toEqualTypeOf<Array<{ name: string }>>()
   })
 })
+
+describe("db.$query()", () => {
+  it("types the rows on SQLite, libSQL, and D1", async () => {
+    expectTypeOf(await db.$query<{ name: string }>("select name from events where name = ?", ["signup"])).toEqualTypeOf<Array<{ name: string }>>()
+    expectTypeOf(await db.$query("select 1")).toEqualTypeOf<Record<string, unknown>[]>()
+    expectTypeOf(await db.transaction(async tx => await tx.$query<{ name: string }>("select name from events"))).toEqualTypeOf<Array<{ name: string }>>()
+  })
+})

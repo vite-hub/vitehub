@@ -209,19 +209,19 @@ export default defineChannel({
 
 Some providers wait briefly. GitHub closes the connection after 10 seconds and never sends the request again. A trigger that reads the provider API first, or a starting process, can take longer.
 
-With durable webhook State that survives restarts, such as SQLite, libSQL, or Cloudflare Durable Objects, ViteHub stores the verified request before the trigger runs. It answers within `ackTimeoutMs` of arrival. The default is 5000 ms.
+With durable webhook State that survives restarts, such as SQLite, libSQL, or Cloudflare Durable Objects, ViteHub stores the verified request before the trigger runs. It answers within the acknowledgement timeout. The default is 5 seconds. Set `ackTimeout` to a duration such as `'8s'` in the `webhook()` adapter, or set `ackTimeoutMs` to a number of milliseconds in a direct `webhooks` registration. In either form, `false` waits for admission.
 
 - If admission finishes in time, the provider gets the answer of the trigger.
 - If not, the provider gets `202 { accepted: true, deferred: true, ok: true }`, and admission continues in the background. The provider never sees the answer of the trigger, such as `ignored()` or a returned `Response`.
 - ViteHub removes the stored request when admission ends. If the process stops first, or admission ends in a 5xx, the next process replays the request through the route at startup.
 - A replay checks the signature again. ViteHub checks a timestamped signature such as `stripe` against the first arrival, so late replays still pass.
 - A request has at most 3 admissions.
-- A second delivery of a request that is still in admission gets `202` when ViteHub has stored the copy of the first delivery. If that copy is not stored within `ackTimeoutMs` of arrival, the second delivery gets `503` with `retry-after`.
+- A second delivery of a request that is still in admission gets `202` when ViteHub has stored the copy of the first delivery. If that copy is not stored within the acknowledgement timeout after the second delivery arrives, the second delivery gets `503` with `retry-after`.
 
 ```ts [server/agents/support.ts] fragment
 webhooks: {
   path: '/api/github/webhook',
-  ackTimeoutMs: 8_000, // `false` waits for admission
+  ackTimeoutMs: 8_000,
 }
 ```
 

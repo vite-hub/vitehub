@@ -34,7 +34,7 @@ function readonlyWorkspaceTestFixture(value: object): ReadonlyWorkspaceFacade {
   return value as ReadonlyWorkspaceFacade
 }
 
-const useWorkspace = vi.fn<(name: string, options?: Record<string, unknown>) => ReadonlyWorkspaceFacade | WritableWorkspaceFacade>(() => writableWorkspaceFixture({
+const useWorkspaceFacade = vi.fn<(name: string, options?: Record<string, unknown>) => ReadonlyWorkspaceFacade | WritableWorkspaceFacade>(() => writableWorkspaceFixture({
   diff,
   fs: { exists, list, readFile, stat, writeFile },
   history: { rebase },
@@ -82,13 +82,13 @@ vi.mock("@vite-hub/workspace", async (importOriginal) => {
     ...actual,
     createWorkspaceTools,
     resolveRegisteredWorkspaceDefinition,
-    useWorkspace,
   }
 })
 
 vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => ({
   ...await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>(),
   resolveWorkspaceAutoCommit,
+  useWorkspaceFacade,
 }))
 
 vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
@@ -100,7 +100,6 @@ vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
     isWorkspaceSourceRequestOnly,
     resolveRegisteredWorkspaceDefinition,
     workspaceSourceRequestDescriptorPath,
-    useWorkspace,
   }
 })
 
@@ -150,9 +149,9 @@ describe("defineAgent workspace option", () => {
     const tasks: Promise<unknown>[] = []
     const facade = readonlyWorkspaceFacade()
     const head = vi.spyOn(facade.history, "head").mockResolvedValue({
-      id: "run-revision", ref: "run-1", parentId: null, createdAt: "2026-11-07T09:00:00.000Z", files: 1, bytes: 4,
+      id: "run-revision", ref: "run-1", parentId: null, createdAt: new Date("2026-11-07T09:00:00.000Z"), files: 1, bytes: 4,
     })
-    useWorkspace.mockReturnValueOnce(facade)
+    useWorkspaceFacade.mockReturnValueOnce(facade)
     const agent = defineAgent({
       name: "revision-test",
       workspace: { name: "docs" },
@@ -175,7 +174,7 @@ describe("defineAgent workspace option", () => {
     const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const telemetry = vi.fn()
     const tasks: Promise<unknown>[] = []
-    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    useWorkspaceFacade.mockReturnValueOnce(readonlyWorkspaceFacade())
     const driver = vi.fn(() => "ok")
     const agent = defineAgent({
       name: "no-history-test",
@@ -194,7 +193,7 @@ describe("defineAgent workspace option", () => {
     const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const facade = readonlyWorkspaceFacade()
     vi.spyOn(facade.history, "head").mockRejectedValue(new Error("history provider unavailable"))
-    useWorkspace.mockReturnValueOnce(facade)
+    useWorkspaceFacade.mockReturnValueOnce(facade)
     const driver = vi.fn(() => "ok")
     const agent = defineAgent({
       name: "history-outage-test",
@@ -253,7 +252,7 @@ describe("defineAgent workspace option", () => {
     getWorkspaceSourceRequestDescriptor.mockReturnValue(undefined)
     isWorkspaceSourceRequestOnly.mockReset()
     isWorkspaceSourceRequestOnly.mockReturnValue(false)
-    useWorkspace.mockClear()
+    useWorkspaceFacade.mockClear()
     workspaceSourceRequestDescriptorPath.mockReset()
     workspaceSourceRequestDescriptorPath.mockImplementation((source: string) => `.vitehub/sources/${source}.json`)
   })
@@ -399,7 +398,7 @@ describe("defineAgent workspace option", () => {
   it("does not add generated model instructions for mounted skills", async () => {
     const { defineAgent } = await import("../src/index.ts")
     const { skills } = await import("../src/capabilities.ts")
-    useWorkspace.mockReturnValueOnce(writableWorkspaceFixture({
+    useWorkspaceFacade.mockReturnValueOnce(writableWorkspaceFixture({
       diff,
       fs: { exists, list, readFile, writeFile },
       snapshot,
@@ -594,7 +593,7 @@ describe("defineAgent workspace option", () => {
 
     expect(registeredDefinition.sources?.instructions).toEqual({ path: "AGENTS.md" })
     expect(registeredDefinition.sources?.["skill.agent-browser"]).toBeUndefined()
-    expect(useWorkspace).toHaveBeenCalledWith(workspaceName, {
+    expect(useWorkspaceFacade).toHaveBeenCalledWith(workspaceName, {
       definition: expect.objectContaining({
         sources: {
           instructions: { path: "AGENTS.md" },
@@ -633,7 +632,7 @@ describe("defineAgent workspace option", () => {
 
     await agent.run!(context())
 
-    const options = useWorkspace.mock.calls.at(-1)?.[1] as { definition?: { sources?: Record<string, unknown> }, mode?: string } | undefined
+    const options = useWorkspaceFacade.mock.calls.at(-1)?.[1] as { definition?: { sources?: Record<string, unknown> }, mode?: string } | undefined
     expect(options?.mode).toBe("write")
     expect(Object.keys(options?.definition?.sources ?? {})).toContain("__proto__")
   })
@@ -652,7 +651,7 @@ describe("defineAgent workspace option", () => {
     let validated = false
     exists.mockImplementationOnce(async (path) => {
       expect(path).toBe("skills/agent-browser/SKILL.md")
-      expect(useWorkspace).toHaveBeenCalledWith(workspaceName, {
+      expect(useWorkspaceFacade).toHaveBeenCalledWith(workspaceName, {
         definition: expect.objectContaining({
           sources: {
             "skill.agent-browser": {
@@ -739,7 +738,7 @@ describe("defineAgent workspace option", () => {
     writeTools.mockReturnValueOnce({
       workspace_write: { name: "workspace_write" },
     })
-    useWorkspace.mockReturnValueOnce(writableWorkspaceFixture({
+    useWorkspaceFacade.mockReturnValueOnce(writableWorkspaceFixture({
       diff,
       fs: { exists, list, readFile, writeFile },
       snapshot,
@@ -821,7 +820,7 @@ describe("defineAgent workspace option", () => {
 
     await agent.run!(context())
 
-    expect(useWorkspace).toHaveBeenCalledWith("docs", { mode: "write" })
+    expect(useWorkspaceFacade).toHaveBeenCalledWith("docs", { mode: "write" })
   })
 
   it("rejects mixed named workspace references and colocated definitions", async () => {
@@ -837,7 +836,6 @@ describe("defineAgent workspace option", () => {
   })
 
   it("creates a workspace and agent definition without resolving workspace until run", async () => {
-    const { useWorkspace } = await import("@vite-hub/workspace")
     const { defineAgent } = await import("../src/index.ts")
 
     const agent = defineAgent({
@@ -850,7 +848,7 @@ describe("defineAgent workspace option", () => {
 
     expect(agent.description).toBe("Answer from workspace context")
     expect(agent.sources).toEqual({})
-    expect(useWorkspace).not.toHaveBeenCalled()
+    expect(useWorkspaceFacade).not.toHaveBeenCalled()
   })
 
   it("rejects unknown colocated Workspace Definition options", async () => {
@@ -918,7 +916,7 @@ describe("defineAgent workspace option", () => {
 
     await expect(runAgentWithContext(agent, context(), { messages: [] })).resolves.toBe("ok")
 
-    expect(useWorkspace).toHaveBeenCalledWith("docs", {
+    expect(useWorkspaceFacade).toHaveBeenCalledWith("docs", {
       definition: {
         mode: "write",
         name: "docs",
@@ -1275,7 +1273,7 @@ describe("defineAgent workspace option", () => {
     await writeLocalFile(join(sourceRootDir, "instructions.md"), "Use colocated workspace instructions.\n")
     readFile.mockResolvedValueOnce("Use colocated workspace instructions.\n")
     agentGenerate.mockResolvedValueOnce({ finishReason: "stop", text: "{\"title\":\"ok\"}" })
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { defineAgent } = await import("../src/index.ts")
     const { createMessage } = await import("../src/messages.ts")
     const schema = {
@@ -1627,7 +1625,7 @@ describe("defineAgent workspace option", () => {
 
     await agent.run!(context())
 
-    expect(useWorkspace).toHaveBeenCalledWith("docs", {
+    expect(useWorkspaceFacade).toHaveBeenCalledWith("docs", {
       definition: { mode: "read", name: "docs" },
       mode: "read",
     })
@@ -1738,7 +1736,7 @@ describe("defineAgent workspace option", () => {
 
     await agent.run!(context())
 
-    expect(useWorkspace).toHaveBeenCalledWith(workspaceName, { mode: "write" })
+    expect(useWorkspaceFacade).toHaveBeenCalledWith(workspaceName, { mode: "write" })
   })
 
   it("applies model Agent Driver instructions and execution settings", async () => {
@@ -1774,7 +1772,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes an answer when tool loop stops without text after tool results", async () => {
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { defineAgent } = await import("../src/index.ts")
     agentGenerate.mockResolvedValueOnce({
       finishReason: "stop",
@@ -2989,7 +2987,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("keeps Channel guidance in materialized Agent inspection metadata", async () => {
-    const { telegram } = await import("../src/channels.ts")
+    const { telegram } = await import("@vite-hub/channels/adapters")
     const { defineAgent } = await import("../src/index.ts")
     const { materializeAgentInspectionSourceMetadata } = await import("../src/workspace-agent.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -3376,7 +3374,7 @@ describe("defineAgent workspace option", () => {
     const { defineAgent } = await import("../src/index.ts")
     const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
-    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    useWorkspaceFacade.mockReturnValueOnce(readonlyWorkspaceFacade())
     const resolveSource = vi.fn(() => false)
     const resolveCapabilities = vi.fn(() => [
       access({
@@ -3872,7 +3870,7 @@ Report unexpected failures and wasted work, then continue the task.
         ? { role: "admin", scope: "support" }
         : { role: "viewer", scope: "customer" }
     })
-    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    useWorkspaceFacade.mockReturnValueOnce(readonlyWorkspaceFacade())
     list.mockResolvedValue([
       { path: "customers", type: "directory" },
       { path: "customers/acme", type: "directory" },
@@ -3927,7 +3925,7 @@ Report unexpected failures and wasted work, then continue the task.
     const { defineAgent } = await import("../src/index.ts")
     const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
-    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    useWorkspaceFacade.mockReturnValueOnce(readonlyWorkspaceFacade())
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
         sources: {
@@ -3953,7 +3951,7 @@ Report unexpected failures and wasted work, then continue the task.
     const { defineAgent } = await import("../src/index.ts")
     const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
-    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    useWorkspaceFacade.mockReturnValueOnce(readonlyWorkspaceFacade())
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
         sources: {
@@ -3979,7 +3977,7 @@ Report unexpected failures and wasted work, then continue the task.
     const { defineAgent } = await import("../src/index.ts")
     const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
-    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    useWorkspaceFacade.mockReturnValueOnce(readonlyWorkspaceFacade())
     exists.mockImplementation(async path => path === "ingestion/acme")
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -4032,7 +4030,7 @@ Report unexpected failures and wasted work, then continue the task.
     const { access } = await import("../src/capabilities.ts")
     exists.mockResolvedValue(false)
     list.mockResolvedValue([])
-    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    useWorkspaceFacade.mockReturnValueOnce(readonlyWorkspaceFacade())
     const metadataWorkspace = readonlyWorkspaceFacade()
     metadataWorkspace.fs.exists = vi.fn(async path => path === "pull-request")
     createWorkspaceSourceResolutionFacade.mockImplementationOnce(async (workspace, definition) => ({

@@ -15,7 +15,7 @@ Install this owner package alongside `vite-hub`, turn it on with `vitehub({ conn
 pnpm add vite-hub @vite-hub/connections drizzle-orm@1.0.0-rc.6
 ```
 
-The package requires Node.js 24.15 or newer. Vite is an optional peer and is needed only for Connection Definition discovery. The default store needs `drizzle-orm` and a SQLite Drizzle database.
+The package requires Node.js 24.15 or newer. Vite is an optional peer and is needed only for Connection Definition discovery. The default store needs `drizzle-orm` and a SQLite or Postgres Drizzle database.
 
 ## Define a Connection
 
@@ -62,7 +62,9 @@ Typed catalog methods and `useConnection().fetch()` can send the Connection toke
 
 An actor that only uses the provider's MCP endpoint can have the `"mcp"` preset instead of a rule object: `access: { "agent:support": "mcp" }`. It allows every method on the provider's `mcp` endpoint without approval, because MCP sends every protocol message as a POST and cannot wait for an approval. It denies every other request, including typed API methods. A Definition with the preset and no provider `mcp` is invalid.
 
-`useConnection(name).status()` resolves the Connection status, for example `"connected"`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, is `"disconnected"`. Other failures, such as a database that cannot open, reject. Use it to skip work that needs a Connection.
+`inspect()` returns `connectedAt`, `refreshedAt` and `expiresAt` as `Date` values, and an approval has `createdAt` and `decidedAt` as `Date` values. Over JSON they are ISO strings.
+
+`useConnection(name).status()` returns `[error, status]`, for example `[undefined, "connected"]`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, is `"disconnected"`. Other failures, such as a database that cannot open, reject. Use it to skip work that needs a Connection.
 
 ## Use an API key
 
@@ -129,24 +131,24 @@ apiKey({
   origins: ["https://api.airtable.com"],
   requests: {
     bucket: "airtable-base", // Connections with the same bucket share one schedule and one 429 pause. Default: the Connection name.
-    rate: { limit: 5, perMs: 1000 }, // or { intervalMs: 200 }: request starts are spaced evenly.
-    retry: { attempts: 4, methods: ["GET"], delayMs: 250, on429: { minDelayMs: 30_000 } },
-    timeoutMs: 15_000, // Aborts each attempt.
+    rate: { limit: 5, per: "1s" }, // or { interval: "200ms" }: request starts are spaced evenly.
+    retry: { attempts: 4, methods: ["GET"], delay: "250ms", on429: { minDelay: "30s" } },
+    timeout: "15s", // Aborts each attempt.
   },
 });
 ```
 
-`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delayMs` (default `250`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). A `429` is retried for every method after `Retry-After`, at least `on429.minDelayMs`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate.
+`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delay` (default `"250ms"`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). A `429` is retried for every method after `Retry-After`, at least `on429.minDelay`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate. Each time is a Duration string. A number fails with `RUNTIME_DURATION_INVALID`.
 The `fallback` key applies only when no key was ever set for the Connection, or when the store cannot open, for example without `VITEHUB_CONNECTIONS_KEY`. A key set in the Console or with `set-key` always wins, and so does a revoke: a revoked Connection does not fall back. The fallback key must pass the stored key format check. Requests with it use the same access rules and approvals and are recorded as activity while the store is open. An approval requested with the fallback key does not run after an admin sets a key. `inspect()` reports `keySource: "fallback"` or `"stored"` for a connected API key Connection. When the fallback throws, `inspect()` reports `keySource: "fallback"`, the error code in `keyError`, and `"disconnected"`.
 
 ## Use a custom store
 
-`useConnection()` uses the ViteHub Database and `VITEHUB_CONNECTIONS_KEY` by default. Call `setConnectionsRuntime()` to use another database or key:
+`useConnection()` uses the ViteHub Database and `VITEHUB_CONNECTIONS_KEY` by default. Call `setConnectionsRuntimeConfig()` to use another database or key:
 
 ```ts fragment
-import { createDatabaseConnectionStore, setConnectionsRuntime } from "@vite-hub/connections/server";
+import { createDatabaseConnectionStore, setConnectionsRuntimeConfig } from "@vite-hub/connections/server";
 
-setConnectionsRuntime({
+setConnectionsRuntimeConfig({
   definitions: { google: () => import("./server/connections/google.ts") },
   store: createDatabaseConnectionStore({ db, encryptionKeys: [currentKey, previousKey] }),
 });
@@ -169,11 +171,11 @@ Rejected or superseded OAuth callbacks do not revoke their issued token at the p
 
 The default store serializes authorization-code exchange and persistence, token refresh, and provider revocation through one durable per-Connection mutation lease shared by all runtimes. Callback exchange waits until grant-wide revocation has finished. Waiting refresh callers read the replacement token instead of sending the same rotating grant again. Provider requests have a 30-second abort signal and a 60-second lease.
 
-An expired unresolved lease blocks every token revision. A replacement token cannot prove that an earlier provider request has stopped. Confirm the provider outcome before repairing the lease in the application's store, then connect again. The default SQLite store exposes lease metadata in `vitehub_connection_refresh_leases`, with `name`, `owner`, `revision`, and `expires_at` columns. Inspect those columns without reading secrets. After confirming that the former operation can no longer affect the provider grant, remove only the matching `name` and `owner` row. Do not delete a lease solely because it expired. A request that settles normally releases its own lease.
+An expired unresolved lease blocks every token revision. A replacement token cannot prove that an earlier provider request has stopped. Confirm the provider outcome before repairing the lease in the application's store, then connect again. The default store exposes lease metadata in `vitehub_connection_refresh_leases`, with `name`, `owner`, `revision`, and `expires_at` columns. Inspect those columns without reading secrets. After confirming that the former operation can no longer affect the provider grant, remove only the matching `name` and `owner` row. Do not delete a lease solely because it expired. A request that settles normally releases its own lease.
 
-Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The name remains for compatibility, but the lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
+Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
 
-The default store prunes activity in the `connections` namespace of `vitehub_env_activity` after each event. One `DELETE` drops events older than `maxAgeMs` and events past the newest `maxRecords`. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
+The default store prunes activity in the `connections` namespace of `vitehub_env_activity` after each event. One `DELETE` drops events older than `maxAge` and events past the newest `maxRecords`. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
 
 A custom Connections store must supply the token revision as the second `bridge.use()` callback argument. Revocation requires a provider `revocationEndpoint` and uses that revision to replace the token with a revoked marker. A provider without that endpoint rejects revocation and keeps the stored grant. The default Env Bridge supplies it. Connections has no standing administrator access to its bridge. For each call, Env gives it a context for one Connection token and one permission.
 
@@ -185,20 +187,21 @@ These are the options of `connections`:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `activityRetention` | `{ maxAgeMs: 1209600000, maxRecords: 10000 }` | How long the database keeps activity, one event per provider request: 14 days and 10,000 events. Each limit is a positive integer. `false` keeps all activity. |
+| `activityRetention` | `{ maxAge: "14d", maxRecords: 10000 }` | How long the database keeps activity, one event per provider request: 14 days and 10,000 events. `maxAge` is a Duration and `maxRecords` is a positive integer. `false` keeps all activity. |
 | `actor` | none | Module whose default export is the access policy of the management API, in development and production. |
-| `database` | `false` | Module that exports the SQLite Drizzle database as `db`. |
-| `management` | `false` | Mount the management API in production. Production requires an actor module, from `actor` or `management: { actor }`. |
+| `database` | `false` | Module that exports the SQLite or Postgres Drizzle database as `db`. |
+| `management` | `false` | Mount the management API in production. Without an actor module, from `actor` or `management: { actor }`, it accepts requests that a Console key signed. |
 | `projectRoot` | Vite root | Project root for discovery. |
 
 The actor module default-exports one of these policies:
 
 - A function `(request) => string | Response | undefined`. It authenticates the `Request` and returns `user:<id>` for an authorized manager, `undefined` to reject the request (`403`), or a `Response` to reject it with that response. In a ViteHub app, the `Request` carries the Standard Context of the event, so `getStandardContext(request)` and the Auth helpers accept it. Relative module paths resolve from the project root.
+- The string `"console-key"`. It accepts a request that a Console key signed, as operations do: the app has `VITEHUB_CONSOLE_KEY_<NAME>`, and the CLI signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. The manager is `user:<id>` of the Console user, or `user:cli:<NAME>`. `management: true` uses it in production.
 - The string `"development"`. It allows a request from this machine as `user:local`, but only when `NODE_ENV` is `development`. A request from another machine, such as a LAN address of `vite --host` or a tunnel, returns `403` with `CONNECTIONS_FORBIDDEN`. Any other runtime returns `500` with `CONNECTIONS_AUTH_REQUIRED`.
 
-Without an actor module, the development server uses `"development"`. `management: true` in a production build without an actor module fails.
+Without an actor module, the development server uses `"development"` and a production build with `management: true` uses `"console-key"`.
 
-The management API belongs to the app, not to the Console. Set `connections: { management: { actor: "./server/connections-auth.ts" } }` in `vitehub()` to mount it in production. It does not need the Console.
+The management API belongs to the app, not to the Console. Set `connections: { management: true }` in `vitehub()` to mount it in production behind a Console key, or `management: { actor: "./server/connections-auth.ts" }` for your own check.
 
 Without `management`, a production build mounts only `GET /_vitehub/connections/callback`. It finishes the sign-ins that the ViteHub Console starts with the `connections.connect` operation, from `@vite-hub/connections/operations`: the signed Console call names the manager, and the callback needs no app session. The Console's Connections section lists, connects, reconnects, and revokes Connections with `connections.list`, `connections.connect`, and `connections.revoke`.
 
@@ -242,6 +245,62 @@ An approved write that was sent to the provider can have an uncertain outcome af
 A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, keeps the stored credential and Connection state unchanged, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.
 
 After confirmed provider revocation, local recovery reads the current token revision. A persisted revoked marker restores `revoked` state. If the original token remains, recovery marks it `reauth_required` and retains its mutation fence. A newer replacement token is not changed.
+
+## Bluesky app passwords
+
+`bluesky({ handle, service? })` from `@vite-hub/connections/bluesky` signs in to an AT Protocol PDS with a handle and an app password. `service` is the PDS origin and defaults to `https://bsky.social`. `handle` is a string or a function, for example `() => useServerEnv().bluesky.handle`.
+
+```ts
+import { defineConnection } from "@vite-hub/connections"
+import { bluesky } from "@vite-hub/connections/bluesky"
+
+export default defineConnection({
+  provider: bluesky({ handle: "alice.bsky.social" }),
+  access: { "schedule:mentions": { read: true, write: ["atproto.repo.createRecord", "atproto.repo.uploadBlob"] } },
+})
+```
+
+Set the app password like an API key. Create it in the Bluesky settings, never use the account password:
+
+```sh
+printf %s "$BLUESKY_APP_PASSWORD" | vitehub connections set-key bluesky
+```
+
+`set-key` calls `com.atproto.server.createSession` on `service`. The session must belong to `handle`. Another handle fails with `CONNECTIONS_KEY_REJECTED`, which names both handles, and ViteHub stores nothing. A wrong password also fails with `CONNECTIONS_KEY_REJECTED`.
+
+ViteHub seals the app password, the access JWT, and the refresh JWT. Before the access token expires, or when the PDS answers `400 ExpiredToken`, it calls `com.atproto.server.refreshSession` under the durable mutation lease, so concurrent callers cause one refresh. When the refresh token is rejected, it signs in again with the stored app password. A rejected app password or a different DID sets the Connection to `reauth_required`.
+
+The app password and the JWTs go only to `service`. Calls to another origin fail with `CONNECTIONS_ORIGIN_NOT_ALLOWED`. A redirect that leaves `service` drops the `authorization` header, and a redirect from `createSession` or `refreshSession` fails.
+
+The typed catalog has the XRPC methods that a social Agent needs:
+
+| Action id | XRPC method |
+| --- | --- |
+| `atproto.repo.createRecord`, `atproto.repo.deleteRecord` | `com.atproto.repo.*`. Post and reply with `collection: "app.bsky.feed.post"`. |
+| `atproto.repo.uploadBlob` | `com.atproto.repo.uploadBlob`. The body is a `Blob`, `ArrayBuffer`, or `Uint8Array`. A `Blob` sends its own content type. |
+| `atproto.identity.resolveHandle` | `com.atproto.identity.resolveHandle` |
+| `bsky.feed.getPosts` | `app.bsky.feed.getPosts` |
+| `bsky.notification.listNotifications`, `bsky.notification.updateSeen` | `app.bsky.notification.*` |
+
+```ts fragment
+const { atproto, bsky } = useConnection("bluesky", { actor: "schedule:mentions" })
+const [error, page] = await bsky.notification.listNotifications({ reasons: ["mention"] })
+if (error) throw error
+for (const mention of page.notifications) {
+  const post = { cid: mention.cid, uri: mention.uri }
+  await atproto.repo.createRecord({
+    requestBody: {
+      collection: "app.bsky.feed.post",
+      record: { $type: "app.bsky.feed.post", createdAt: new Date().toISOString(), reply: { parent: post, root: post }, text: "Thanks!" },
+      repo: "did:plc:example",
+    },
+  })
+}
+```
+
+`repo` is the DID that `inspect()` shows. The example treats each mention as the thread root. For a mention inside a thread, take `root` from the `reply.root` of the mention record.
+
+`uploadBlob` cannot wait for an approval, because an approval stores the call as JSON. An actor that needs approval for it gets `CONNECTIONS_DENIED`. `inspect()` shows the DID, the handle, and `credential: "app-password"`. It never shows the password or the tokens. `revoke` calls `com.atproto.server.deleteSession` and deletes the stored credential. Revoke the app password in the Bluesky settings too.
 
 ## ChatGPT plan grants
 

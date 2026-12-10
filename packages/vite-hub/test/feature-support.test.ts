@@ -19,10 +19,10 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
   email: { at: "config", code: "VITE_HUB_R0089" },
   queue: { at: "config", code: "INTERNAL_R0002" },
   rateLimit: { at: "config", code: "INTERNAL_R0002" },
-  sandboxTask: { at: "config", code: "INTERNAL_R0002" },
+  sandbox: { at: "config", code: "INTERNAL_R0002" },
 }
 
-const ownerChecked: FeatureId[] = ["realtime"]
+const ownerChecked: FeatureId[] = ["daemon", "realtime"]
 
 const warned: Partial<Record<FeatureId, string>> = {
   browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
@@ -38,11 +38,15 @@ function findPlugin(plugins: PluginOption[], name: string): Plugin {
   return plugin
 }
 
-function runConfigHook(plugin: Plugin, config = {}): void {
+function runConfigHook(plugin: Plugin, config = {}): unknown {
   const hook = plugin.config
   const handler = isCallable(hook) ? hook : hook?.handler
   if (!isCallable(handler)) throw new TypeError("Expected a callable config hook.")
-  Reflect.apply(handler, undefined, [config, { command: "build", mode: "production" }])
+  return Reflect.apply(handler, undefined, [config, { command: "build", mode: "production" }])
+}
+
+function enable(id: FeatureId): Record<string, unknown> {
+  return { [id]: id === "sandbox" ? { tasks: true } : true }
 }
 
 function build(host: ViteHubHost, options: Record<string, unknown>): void {
@@ -51,6 +55,26 @@ function build(host: ViteHubHost, options: Record<string, unknown>): void {
 }
 
 describe("feature catalog host checks", () => {
+  it("accepts explicit Daemon opt-in and opt-out", () => {
+    expect(findPlugin(vitehub({ daemon: true }), "@vite-hub/daemon/vite")).toBeDefined()
+    expect(() => findPlugin(vitehub({ daemon: false }), "@vite-hub/daemon/vite")).toThrow("Missing plugin")
+  })
+
+  it("activates a suffix-only Daemon and checks its deployment host", async () => {
+    const root = await mkdtemp(join(tmpdir(), "daemon-host-"))
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root)
+    try {
+      await mkdir(join(root, "src"))
+      await writeFile(join(root, "src/reader.daemon.ts"), "export default defineDaemon({ run() {} })\n")
+      const daemon = findPlugin(vitehub({ host: "netlify" }), "@vite-hub/daemon/vite")
+      await expect(runConfigHook(daemon, { root, nitro: { preset: "netlify" } })).rejects.toMatchObject({ code: "DAEMON_HOST_UNSUPPORTED" })
+    }
+    finally {
+      cwd.mockRestore()
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it.each(["node", "cloudflare", "vercel"] as const)("generates the Content prewarm integration for %s", async (host) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "content-prewarm-host-"))
     try {
@@ -65,7 +89,7 @@ describe("feature catalog host checks", () => {
         expect(queues).toEqual([])
       }
       else {
-        expect(webhook).toContain('dynamicQueue.send("vitehub-content-prewarm", job)')
+        expect(webhook).toContain('useQueue("vitehub-content-prewarm").send(job)')
         expect(queues).toMatchObject([{ name: "vitehub-content-prewarm" }])
       }
     }
@@ -80,7 +104,7 @@ describe("feature catalog host checks", () => {
         if (featureSupport(id, host).level !== "unsupported" || ownerChecked.includes(id) || warned[id]) continue
         const check = checks[id]
         expect(check, `${id} on ${host} has no vitehub() check`).toBeDefined()
-        expect(() => build(host, { [id]: true }), `${id} on ${host}`).toThrow(expect.objectContaining({ code: check?.code }))
+        expect(() => build(host, enable(id)), `${id} on ${host}`).toThrow(expect.objectContaining({ code: check?.code }))
       }
     }
   })
@@ -91,7 +115,7 @@ describe("feature catalog host checks", () => {
       for (const [id, code] of Object.entries(warned) as [FeatureId, string][]) {
         for (const host of hosts) {
           warn.mockClear()
-          expect(() => build(host, { [id]: true }), `${id} on ${host}`).not.toThrow()
+          expect(() => build(host, enable(id)), `${id} on ${host}`).not.toThrow()
           const native = featureSupport(id, host).level === "native"
           expect(warn.mock.calls.some(([message]) => String(message).includes(code)), `${id} on ${host}`).toBe(!native)
         }
@@ -111,7 +135,7 @@ describe("feature catalog host checks", () => {
     for (const id of [...Object.keys(checks), ...Object.keys(warned)] as FeatureId[]) {
       for (const host of hosts) {
         if (featureSupport(id, host).level !== "native") continue
-        expect(() => build(host, { [id]: true }), `${id} on ${host}`).not.toThrow()
+        expect(() => build(host, enable(id)), `${id} on ${host}`).not.toThrow()
       }
     }
   })
@@ -147,15 +171,15 @@ describe("feature catalog host checks", () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "queue-host-"))
     try {
       await mkdir(join(projectRoot, "server/queues"), { recursive: true })
-      await writeFile(join(projectRoot, "server/queues/welcome.ts"), "export default defineQueue({ handler() {} })\n")
+      await writeFile(join(projectRoot, "server/queues/welcome.ts"), "export default defineQueue({ run() {} })\n")
       const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectRoot)
-      vi.stubEnv("VITEHUB_HOST", "netlify")
+      vi.stubEnv("VITEHUB_HOST", "deno")
       vi.stubEnv("VITEHUB_HOST_SOURCE", "cli")
       try {
         expect(() => build("cloudflare", {})).toThrow(expect.objectContaining({
           code: "INTERNAL_R0002",
-          message: expect.stringContaining('The "netlify" host cannot provide `queue`'),
-          fix: expect.stringContaining('Build for "cloudflare", "node", or "vercel", or set `queue: false`.'),
+          message: expect.stringContaining('The "deno" host cannot provide `queue`'),
+          fix: expect.stringContaining('Build for "cloudflare", "netlify", "node", or "vercel", or set `queue: false`.'),
         }))
         expect(() => build("cloudflare", { queue: false })).not.toThrow()
       }
@@ -170,9 +194,11 @@ describe("feature catalog host checks", () => {
   })
 
   it.each([
+    { host: "node", driver: "netlify" },
     { host: "netlify", driver: "vercel" },
     { host: "netlify", driver: "cloudflare" },
     { host: "deno", driver: "vercel" },
+    { host: "vercel", driver: "netlify" },
     { host: "vercel", driver: "cloudflare" },
     { host: "cloudflare", driver: "vercel" },
   ] as const)("rejects queue.driver $driver on the $host host, where its Queue cannot deliver jobs", ({ host, driver }) => {
@@ -182,14 +208,15 @@ describe("feature catalog host checks", () => {
     }))
   })
 
-  it("keeps the inference error for queue: true on Netlify", () => {
-    expect(() => build("netlify", { queue: true })).toThrow(expect.objectContaining({ code: "INTERNAL_R0002" }))
+  it("builds queue: true on Netlify with the netlify driver", () => {
+    expect(() => build("netlify", { queue: true })).not.toThrow()
+    expect(() => build("netlify", { queue: { driver: "netlify" } })).not.toThrow()
   })
 
-  it("tells sandboxTask: true on Netlify to choose Vercel Sandbox or a host with a default driver", () => {
-    expect(() => build("netlify", { sandboxTask: true })).toThrow(expect.objectContaining({
+  it("tells sandbox: { tasks: true } on Netlify to choose Vercel Sandbox or a host with a default driver", () => {
+    expect(() => build("netlify", { sandbox: { tasks: true } })).toThrow(expect.objectContaining({
       code: "INTERNAL_R0002",
-      fix: expect.stringMatching(/Set `sandboxTask: \{ driver: "vercel" \}`.*Build for "cloudflare", "node", or "vercel"/),
+      fix: expect.stringMatching(/Set `sandbox: \{ tasks: \{ driver: "vercel" \} \}`.*Build for "cloudflare", "node", or "vercel"/),
     }))
   })
 
@@ -201,7 +228,7 @@ describe("feature catalog host checks", () => {
   })
 
   it("agrees with the Deployment Plan about the services that ViteHub selects", () => {
-    const services = { blob: "blob", browser: "browser", queue: "queue", rateLimit: "rateLimit", sandbox: "sandboxTask" } as const
+    const services = { blob: "blob", browser: "browser", queue: "queue", rateLimit: "rateLimit", sandbox: "sandbox" } as const
     for (const host of hosts) {
       const plan = resolveDeploymentPlan(host)
       for (const [service, id] of Object.entries(services) as [keyof typeof services, FeatureId][]) {

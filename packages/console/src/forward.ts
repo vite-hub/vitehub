@@ -73,7 +73,7 @@ export async function forwardProjectRequest(request: Request, target: ForwardTar
   catch {
     return problem(502, "CONSOLE_FORWARD_UNREACHABLE", `The Console could not reach ${base.host}.`)
   }
-  if (response.status >= 300 && response.status < 400) return redirectProblem(response, upstream)
+  if (response.status >= 300 && response.status < 400 && response.status !== 304) return redirectProblem(response, upstream)
 
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
   const out = new Headers({
@@ -86,5 +86,5 @@ export async function forwardProjectRequest(request: Request, target: ForwardTar
     const value = response.headers.get(name)
     if (value !== null) out.set(name, value)
   }
-  return new Response(request.method === "HEAD" ? null : response.body, { headers: out, status: response.status, statusText: response.statusText })
+  return new Response(request.method === "HEAD" || response.status === 304 ? null : response.body, { headers: out, status: response.status, statusText: response.statusText })
 }

@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { findDefaultExportCall, objectProperties, scanModule, staticValue } from "@vite-hub/internal/build/scan-module"
 import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -12,6 +12,7 @@ import { installStandaloneOperationRpc, publishStandaloneOperationServer } from 
 import { formsDiagnostics } from "./errors.ts"
 import { formsTableNames } from "./table-names.ts"
 
+import type { DatabaseContributionContext } from "@vite-hub/database/vite"
 import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { Plugin, UserConfig } from "vite"
 
@@ -72,6 +73,8 @@ export interface FormsImports {
   operations: string
   database: string
   databases?: string
+  /** The module that exports `useDatabaseRateLimit`. */
+  databaseRateLimit?: string
   email?: string
   auth?: string
   standard?: string
@@ -89,7 +92,10 @@ export interface HubFormsOptions {
   email?: boolean
   /** The app has ViteHub Auth: pass the signed-in user to `authorize`. */
   auth?: boolean
-  /** ViteHub Rate Limit counts in a KV store that every server process shares: count form messages there too. */
+  /**
+   * ViteHub Rate Limit counts in a KV store that every server process shares: count form messages there too. Without it,
+   * an app with a Database counts form messages in the Database, so every instance shares one budget.
+   */
   rateLimit?: boolean
 }
 
@@ -98,6 +104,7 @@ const defaultImports: FormsImports = {
   operations: "@vite-hub/forms/operations",
   database: "@vite-hub/forms/database",
   databases: "@vite-hub/database/runtime/registry",
+  databaseRateLimit: "@vite-hub/database",
   email: "@vite-hub/email",
   auth: "#vitehub/auth/server",
   standard: "@vite-hub/runtime",
@@ -108,6 +115,7 @@ const defaultImports: FormsImports = {
 export function renderFormsHandler(forms: readonly DiscoveredForm[], options: HubFormsOptions & { imports: FormsImports, memory?: boolean }): string {
   const { imports } = options
   const auth = options.auth && imports.auth
+  const databaseRateLimit = options.database && imports.databaseRateLimit && !(options.rateLimit && imports.rateLimit) ? imports.databaseRateLimit : undefined
   const lines = [
     `import { createFormsHandler } from ${JSON.stringify(imports.runtime)}`,
     ...imports.standard ? [`import { getStandardContext } from ${JSON.stringify(imports.standard)}`] : [],
@@ -117,6 +125,7 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
       'import definition from "#vitehub/auth/definition"',
       `import { sendSessionCookies, withAnonymousAuthorization } from ${JSON.stringify(auth)}`,
     ] : [],
+    ...databaseRateLimit ? [`import { useDatabaseRateLimit } from ${JSON.stringify(databaseRateLimit)}`] : [],
     ...options.rateLimit && imports.rateLimit ? [`import { checkRateLimit } from ${JSON.stringify(imports.rateLimit)}`] : [],
     ...forms.map((form, index) => `import form${index} from ${JSON.stringify(form.file)}`),
     "",
@@ -131,6 +140,7 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
     ...auth ? ["  ...definition ? { session } : {},"] : [],
     ...imports.standard ? ["  context: (request) => getStandardContext(request),"] : [],
     ...options.rateLimit && imports.rateLimit ? ["  rateLimit: checkRateLimit,"] : [],
+    ...databaseRateLimit ? ["  rateLimit: useDatabaseRateLimit(),"] : [],
     "})",
     ...auth ? [
       "export default {",
@@ -145,12 +155,32 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
   return lines.join("\n")
 }
 
+interface FormsDatabaseContext {
+  database?: DatabaseContributionContext["database"]
+  plugins?: readonly unknown[]
+  projectRoot?: string
+  root?: string
+  rootDir?: string
+  serverDirs?: readonly string[]
+}
+
+async function readDefaultDialect(context: FormsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
+  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
+  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+  const rootDir = context.rootDir ?? root
+  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
+  const dirs = (context.serverDirs ?? serverDirs)?.slice()
+  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: dirs })
+  const resolution = resolveDefaultDatabase([...databases.keys()])
+  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
+}
+
 /**
  * Forms in a ViteHub app: each `server/forms/<name>.ts` that default-exports `defineForm()` gets the route
  * `POST <base>_vitehub/forms/<name>`, and its submissions go to the `vitehub_form_submissions` table of the
- * default Database.
+ * default Database. The table is added only when a form stores submissions.
  */
-export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { databases: (context: { projectRoot?: string, root?: string, rootDir?: string }) => unknown[], operations: OperationContributions } } {
+export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { databaseTablesOnly: true, databases: (context: FormsDatabaseContext) => Promise<unknown[]>, operations: OperationContributions } } {
   const imports: FormsImports = { ...defaultImports, ...options.imports }
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
@@ -158,15 +188,17 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
     name: FORMS_VITE_PLUGIN_NAME,
     enforce: "pre",
     vitehub: {
+      databaseTablesOnly: true,
       operations: () => usesForms({ projectRoot: projectRoot ?? process.cwd(), ...(serverDirs ? { serverDirs } : {}) })
         ? [{ export: "formsOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).formsOperations, module: imports.operations }]
         : [],
-      databases(context) {
+      async databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        if (!options.database || !usesForms({ projectRoot: root, ...(serverDirs ? { serverDirs } : {}) })) return []
+        if (!options.database || !storingForms(discoverForms(root, serverDirs)).length) return []
+        const dialect = await readDefaultDialect(context, root, serverDirs)
         return [{
-          definition: { export: "formsSchema", module: imports.database },
-          dialect: "sqlite",
+          definition: { export: dialect === "postgresql" ? "formsPostgresSchema" : "formsSchema", module: imports.database },
+          dialect,
           tables: formsTableNames,
           name: "forms",
           reason: "Stores the submissions of `server/forms/`.",
@@ -201,6 +233,7 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
         const { mount } = viteHubPageToolsBase(config)
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addHandler({ handler, lazy: false, route: `${mount}${formsRoute}/**` })
+        addViteHubRouteBaseModule(kit, config)
         kit.addPlugin(plugin)
         Reflect.set(config, "nitro", kit.config)
         await installStandaloneOperationRpc(config, env?.command ?? "build", imports.operations)

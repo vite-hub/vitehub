@@ -82,7 +82,7 @@ export const accessSiteRevokeInvite = defineConsoleOperation<{ revoked: boolean 
 export const accessSiteRevokeSession = defineConsoleOperation<{ revoked: boolean, removedUser?: boolean }>()({
   name: "access.site-revoke-session",
   kind: "destructive",
-  description: "Revoke the pass of a browser that opened the site of an app. That browser signs out of the site. Ask the user first.",
+  description: "Stop the Console from renewing this browser's Site access. The browser keeps access until its app cookie expires, up to 12 hours. Ask the user first.",
   input: v.object({ team: teamInput, id: appId, session: itemId("session"), confirm: v.optional(confirmInput) }),
   mcp: { name: "revoke_site_session", title: "Revoke a site session", idempotent: true },
   cli: { namespace: "access", command: "site-revoke-session", positional: ["id", "session"] },
@@ -93,7 +93,8 @@ export const accessSitePhoneLink = defineConsoleOperation<ConsoleAccessLink>()({
   kind: "write",
   description: "Make a short-lived, single-use link that signs you in to the site of an app on another device, such as a phone. Open the link, or show it as a QR code, on that device within ten minutes.",
   input: v.object({ team: teamInput, id: appId, path: v.optional(v.pipe(v.string(), v.description("The page to open, such as /runs/42. Defaults to /."))) }),
-  mcp: { name: "create_site_phone_link", title: "Create a site phone link" },
+  mcp: false,
+  reason: "The link signs in as you. Keep it out of the model's context and logs. Create it in the Console or with `vitehub access site-phone-link`.",
   cli: { namespace: "access", command: "site-phone-link", positional: ["id"] },
 })
 

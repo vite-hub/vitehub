@@ -56,7 +56,7 @@ const attempts = defineScheduleOperation<{ id: string }, ScheduleAttemptsResult>
 })
 
 const run = defineScheduleOperation<{ at?: string, name: string }, ScheduleRunResult>({
-  cli: { command: "run", format: formatRun, namespace: "schedule", positional: ["name"] },
+  cli: { command: "run", format: formatRun, longRunning: true, namespace: "schedule", positional: ["name"] },
   description: "Run a Static Schedule Definition now, unless it sets `manual: false`. `at` runs it as if the cron fired at that ISO 8601 date-time.",
   input: v.object({ at: v.optional(v.string()), name: id }),
   invoke: true,
@@ -97,7 +97,7 @@ function formatStartedSchedule(verb: string) {
 
 const list = defineScheduleOperation<{ name?: string }, ScheduleListResult>({
   cli: { command: "list", format: formatSchedules, namespace: "schedule", positional: ["name"] },
-  description: "List the Static Schedule Definitions with their cron, and the Schedules that code started with startSchedule(), oldest first. `name` keeps one Definition and its started Schedules.",
+  description: "List the Static Schedule Definitions with their cron, and the Schedules that code started with useSchedule(name).start(), oldest first. `name` keeps one Definition and its started Schedules.",
   input: v.object({ name: v.optional(id) }),
   kind: "read",
   name: "schedule.list",

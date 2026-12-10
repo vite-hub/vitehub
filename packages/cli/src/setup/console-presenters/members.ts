@@ -1,22 +1,27 @@
 import { table } from "../envelope.ts"
 import { callConsole, write } from "./call.ts"
 
-import type { ConsoleInvitation } from "@vite-hub/internal/console-operations"
+import type { ConsoleInvitation, ConsoleMemberEntry } from "@vite-hub/internal/console-operations"
 import type { ConsoleNamespaceDescriptions, ConsolePresenters } from "./call.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
   invitations: "List, create, resend, cancel, and accept the invitations of a team in the ViteHub Console. The Console sends no email: give the invited person the link. Needs `vitehub login`.",
-  members: "List the members of a team in the ViteHub Console, and change or remove them. Needs `vitehub login`.",
+  members: "List the members of a team in the ViteHub Console, change their role or apps, and remove them. Needs `vitehub login`.",
+}
+
+function appsOf(member: Pick<ConsoleMemberEntry, "projectIds">): string {
+  if (!member.projectIds) return "all"
+  return `${member.projectIds.length} app${member.projectIds.length === 1 ? "" : "s"}`
 }
 
 function invitationRows(invitations: readonly ConsoleInvitation[]): string {
-  return `${table([["id", "invitee", "role", "expires", "link"], ...invitations.map(item => [item.id, item.invitee, item.role, item.expiresAt, item.link])])}\n`
+  return `${table([["id", "invitee", "role", "apps", "expires", "link"], ...invitations.map(item => [item.id, item.invitee, item.role, appsOf(item), item.expiresAt, item.link])])}\n`
 }
 
 export const presenters: ConsolePresenters = {
   "invitations.accept": async (call) => {
     const result = await callConsole(call, "invitations.accept")
-    return write(call, result, `Joined ${result.team.name} as ${result.member.role}.\n`)
+    return write(call, result, `Joined ${result.team.name} as ${result.member.role}${result.member.projectIds ? `, with access to ${appsOf(result.member)} of the team` : ""}.\n`)
   },
   "invitations.cancel": async (call) => {
     const result = await callConsole(call, "invitations.cancel")
@@ -24,7 +29,7 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.create": async (call) => {
     const result = await callConsole(call, "invitations.create")
-    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}.\n${result.next}\n`)
+    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}${result.invitation.projectIds ? ` for ${appsOf(result.invitation)} of the team` : ""}.\n${result.next}\n`)
   },
   "invitations.list": async (call) => {
     const { invitations, team } = await callConsole(call, "invitations.list")
@@ -42,7 +47,7 @@ export const presenters: ConsolePresenters = {
   },
   "members.list": async (call) => {
     const { members, team } = await callConsole(call, "members.list")
-    return write(call, { members, team }, `${table([["id", "name", "email", "role"], ...members.map(item => [item.id, item.name, item.email ?? "", item.role])])}\n`)
+    return write(call, { members, team }, `${table([["id", "name", "email", "role", "apps"], ...members.map(item => [item.id, item.name, item.email ?? "", item.role, appsOf(item)])])}\n`)
   },
   "members.remove": async (call) => {
     const result = await callConsole(call, "members.remove")
@@ -50,6 +55,6 @@ export const presenters: ConsolePresenters = {
   },
   "members.update": async (call) => {
     const { member } = await callConsole(call, "members.update")
-    return write(call, { member }, `${member.name} is now ${member.role}.\n`)
+    return write(call, { member }, `${member.name} is now ${member.role}${member.projectIds ? ` and reaches ${appsOf(member)} of the team` : ""}.\n`)
   },
 }

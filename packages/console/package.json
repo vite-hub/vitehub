@@ -21,7 +21,6 @@
     "drizzle-orm": "catalog:database",
     "nitro": "catalog:unjs",
     "nostics": "catalog:runtime",
-    "undici": "8.12.2",
     "vite-hub": "workspace:*",
     "zod": "catalog:runtime"
   },

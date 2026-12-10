@@ -12,8 +12,12 @@ import * as vue from "vue"
 import { compileScript, parse } from "vue/compiler-sfc"
 import { renderToString } from "vue/server-renderer"
 
+import { comarkCssLinks, comarkCssTiers } from "../runtime/app/utils/comark-css.ts"
+import { comarkStylesheets } from "../src/docs-styles.ts"
 import { createDocsParser } from "../src/markdown.ts"
 import { docsSeoProblems, readDocsSeoPage } from "../src/seo-audit.ts"
+
+import type { Node as ComarkNode } from "comark"
 
 const filename = resolve(import.meta.dirname, "../runtime/app/components/DocsMarkdown.vue")
 const { descriptor } = parse(readFileSync(filename, "utf8"), { filename })
@@ -21,11 +25,14 @@ const script = compileScript(descriptor, { id: "docs-markdown", inlineTemplate: 
 const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
 const parseMarkdown = createDocsParser()
 
-function renderer(content: Record<string, () => Promise<{ default: vue.Component }>> = {}, custom: Record<string, vue.Component> = {}, blockMap: Record<string, vue.Component> = lazyBlocks) {
+type UseDocsComarkCss = (nodes: vue.ComputedRef<ComarkNode[]>, overrides: vue.ComputedRef<Record<string, vue.Component>>, blocks: Record<string, vue.Component>) => void
+
+function renderer(content: Record<string, () => Promise<{ default: vue.Component }>> = {}, custom: Record<string, vue.Component> = {}, blockMap: Record<string, vue.Component> = lazyBlocks, useDocsComarkCss: UseDocsComarkCss = () => {}) {
   const exports: { default?: vue.Component } = {}
   runInNewContext(outputText, {
     ...vue,
     exports,
+    useDocsComarkCss,
     require: (id: string) => {
       if (id === "vue") return vue
       if (id === "@vite-hub/ui") return viteHubUI
@@ -46,6 +53,30 @@ function block(name: string) {
 }
 
 describe("DocsMarkdown", () => {
+  it.each([
+    ["Plain prose.", "Plain prose.", false, false],
+    ["Keep {++this++}{>>Review note<<}.", "ccm-comment", false, true],
+    ['::div{as="CardTitle"}\nTitle\n::', "ccr-title", true, false],
+    ["```mermaid\ngraph TD; A-->B;\n```", 'class="cmm"', false, true],
+    ["::file-tree\n```text\nindex.ts\n```\n::", 'class="ci', true, true],
+  ])("selects the first-render stylesheet links for %j", async (markdown, markup, base, extra) => {
+    const manifest = comarkStylesheets()
+    const useHead = vi.fn<(links: ReturnType<typeof comarkCssLinks>) => void>()
+    const useStyles: UseDocsComarkCss = (nodes, overrides, blocks) => {
+      useHead(comarkCssLinks("/", manifest, comarkCssTiers(nodes.value, overrides.value, blocks)))
+    }
+    const parseWithFileIcons = createDocsParser({ comarkUi: { fileTree: { iconResolver: {
+      resolve: async names => new Map([...names].map(name => [name, { name, src: "/icons/file.svg", ratio: 1, mask: true }])),
+    } } } })
+    const document = await parseWithFileIcons(markdown)
+    const html = await renderToString(vue.createSSRApp(renderer({}, {}, lazyBlocks, useStyles), { document }))
+    expect(html).toContain(markup)
+    expect(useHead.mock.calls[0]?.[0].map(link => link.href)).toEqual([
+      ...(base ? [`/_docs/${manifest.base?.file}`] : []),
+      ...(extra ? [`/_docs/${manifest.extra?.file}`] : []),
+    ])
+  })
+
   it.each([undefined, false])("respects the app's motion setting (%s) without changing parsed nodes", async (motion) => {
     const loadMotion = vi.fn(async () => block("motion-runtime"))
     const component = renderer({}, {}, { ...lazyBlocks, MotionRuntime: vue.defineAsyncComponent(loadMotion) })

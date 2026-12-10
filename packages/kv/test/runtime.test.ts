@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -261,8 +261,8 @@ describe("kv runtime", () => {
     upstashEval = vi.fn(async () => 2)
     const { kv } = await import("../src/runtime/storage.ts")
 
-    expect(expectKVSuccess(await kv.getAndDelete<{ singleUse: boolean }>("verification"))).toEqual({ singleUse: true })
-    expect(expectKVSuccess(await kv.increment("attempts", 60))).toBe(2)
+    expect(expectKVSuccess(await kv.getAndDelete("verification"))).toEqual({ singleUse: true })
+    expect(expectKVSuccess(await kv.increment("attempts", { ttl: "1m" }))).toBe(2)
     expect(upstashGetdel).toHaveBeenCalledWith("verification")
     expect(upstashEval).toHaveBeenCalledWith("attempts", 60)
   })
@@ -292,7 +292,7 @@ describe("kv runtime", () => {
     upstashSetIfAbsent = vi.fn(async () => true)
     const { kv } = await import("../src/runtime/storage.ts")
 
-    expect(expectKVSuccess(await kv.setIfAbsent("uploads/ticket", { user: "a" }, { ttl: 60 }))).toBe(true)
+    expect(expectKVSuccess(await kv.setIfAbsent("uploads/ticket", { user: "a" }, { ttl: "60s" }))).toBe(true)
     expect(upstashSetIfAbsent).toHaveBeenCalledWith("uploads:ticket", "{\"user\":\"a\"}", 60)
     upstashSetIfAbsent.mockResolvedValueOnce(false)
     expect(expectKVSuccess(await kv.setIfAbsent("uploads/ticket", 1))).toBe(false)
@@ -300,7 +300,7 @@ describe("kv runtime", () => {
     expectKVSuccess(await kv.setIfAbsent("uploads/ticket", 1, { ttl: "2m" }))
     expect(upstashSetIfAbsent).toHaveBeenLastCalledWith("uploads:ticket", "1", 120)
 
-    expect((await kv.setIfAbsent("uploads/ticket", 1, { ttl: 0 }))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
+    expect((await kv.setIfAbsent("uploads/ticket", 1, { ttl: "0s" }))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
     expect(upstashSetIfAbsent).toHaveBeenCalledTimes(3)
   })
 
@@ -310,7 +310,7 @@ describe("kv runtime", () => {
     upstashEval = vi.fn(async () => 1)
     const { kv } = await import("../src/runtime/storage.ts")
 
-    const [ttlError, count] = await kv.increment("attempts", 0)
+    const [ttlError, count] = await kv.increment("attempts", { ttl: "0s" })
     expect(count).toBeUndefined()
     expect(ttlError).toMatchObject({
       code: "KV_INVALID_TTL",
@@ -322,14 +322,14 @@ describe("kv runtime", () => {
     expect(upstashEval).not.toHaveBeenCalled()
   })
 
-  it("rejects a legacy clear argument without deleting any keys", async () => {
+  it("rejects a string clear argument without deleting any keys", async () => {
     process.env.VITEHUB_HOST = "local"
     fsLiteDriver = createDriverWithoutOptionalMethods()
     const { kv } = await import("../src/runtime/storage.ts")
     expectKVSuccess(await kv.set("drafts:1", true))
     expectKVSuccess(await kv.set("settings:1", true))
 
-    // @ts-expect-error Exercise a legacy JavaScript caller.
+    // @ts-expect-error Exercise a JavaScript caller that passes a string.
     const [error] = await kv.clear("drafts")
     expect(error).toMatchObject({ code: "KV_INVALID_CLEAR_OPTIONS" })
     expect(expectKVSuccess(await kv.get("drafts:1"))).toBe(true)
@@ -341,13 +341,13 @@ describe("kv runtime", () => {
     process.env.KV_REST_API_TOKEN = "upstash-token"
     const { kv } = await import("../src/runtime/storage.ts")
 
-    expectKVSuccess(await kv.set("session", "value", { ttl: 60 }))
+    expectKVSuccess(await kv.set("session", "value", { ttl: "60s" }))
     expectKVSuccess(await kv.set("session", "value", { ttl: "1h" }))
     for (const ttl of [0, -1, Number.NaN, "0s", "60", "soon"]) expect((await kv.set("session", "value", { ttl: ttl as never }))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
-    const cloudflareOptions = { expirationTtl: 60 } as { ttl?: number }
+    const cloudflareOptions = { expirationTtl: 60 } as never
     expect((await kv.set("session", "value", cloudflareOptions))[0]).toMatchObject({
       code: "KV_INVALID_OPTION",
-      why: "kv.set() does not accept the option `expirationTtl`. It accepts only `ttl`.",
+      why: expect.stringContaining("the option `expirationTtl`"),
     })
     expect((await kv.setIfAbsent("claim", "value", cloudflareOptions))[0]).toMatchObject({ code: "KV_INVALID_OPTION" })
   })
@@ -368,12 +368,11 @@ describe("kv runtime", () => {
     await expect(driver.getAndDeleteItem?.("verification")).resolves.toBe('"single-use"')
     await expect(driver.incrementItem?.("attempts", 60)).resolves.toBe(1)
     expect(upstashGetdel).toHaveBeenCalledWith("app:verification")
-    expect(upstashEval).toHaveBeenCalledWith(expect.stringContaining("redis.call('INCR'"), ["app:attempts"], ["60"])
+    expect(upstashEval).toHaveBeenCalledWith(expect.stringContaining("redis.call('INCRBY'"), ["app:attempts"], ["1", "60"])
     const script = String(upstashEval?.mock.calls[0]?.[0])
     expect(script).toContain("redis.call('EXISTS'")
-    expect(script).toContain("negative and '9007199254740992' or '9007199254740991'")
-    expect(script).toContain("local at_positive_boundary = not negative and digits == boundary")
-    expect(script.indexOf("if beyond or at_positive_boundary")).toBeLessThan(script.indexOf("redis.call('INCR'"))
+    expect(script).toContain("math.abs(number + step) > 9007199254740991")
+    expect(script.indexOf("math.abs(number + step)")).toBeLessThan(script.indexOf("redis.call('INCRBY'"))
     expect(script).toContain("if existed == 0")
     expect(script).toContain("redis.call('EXPIRE'")
     await expect(driver.incrementItem?.("attempts", 0)).rejects.toMatchObject({ code: "KV_INVALID_TTL" })
@@ -393,20 +392,20 @@ describe("kv runtime", () => {
     const { kv } = await import("../src/runtime/storage.ts")
 
     await kv.getAndDelete("token/path")
-    await kv.increment("attempt/path", 60)
+    await kv.increment("attempt/path", { ttl: "1m" })
     expect(upstashGetdel).toHaveBeenCalledWith("token:path")
     expect(upstashEval).toHaveBeenCalledWith("attempt:path", 60)
   })
 
-  it("runs atomic operations on the default local store, and rejects them on Deno KV", async () => {
+  it("runs atomic operations on the default local store, and has no increment on Deno KV", async () => {
     process.env.VITEHUB_HOST = "local"
     const { default: createFsLiteDriver } = await vi.importActual<typeof import("unstorage/drivers/fs-lite")>("unstorage/drivers/fs-lite")
     fsLiteDriver = createFsLiteDriver({ base: ".vitehub/data/kv" })
     const { kv } = await import("../src/runtime/storage.ts")
     const id = crypto.randomUUID()
 
-    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 1])
-    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 2])
+    expect(await kv.increment(`attempts:${id}`, { ttl: "1m" })).toEqual([undefined, 1])
+    expect(await kv.increment(`attempts:${id}`, { ttl: "1m" })).toEqual([undefined, 2])
     expectKVSuccess(await kv.set(`verification:${id}`, { user: "ada" }))
     expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, { user: "ada" }])
     expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, null])
@@ -415,7 +414,7 @@ describe("kv runtime", () => {
 
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const denoStorage = createHostedKVStorage({ store: { driver: "deno-kv" } })
-    expect(denoStorage.getAndDeleteItem).toBeUndefined()
+    expect(denoStorage.getAndDeleteItem).toBeTypeOf("function")
     expect(denoStorage.incrementItem).toBeUndefined()
   })
 
@@ -547,7 +546,7 @@ describe("kv runtime", () => {
     for (const key of ["", ":", "/", "a/../b", "./a"]) {
       const [error] = await kv.set(key, "empty key")
       expect(error).toMatchObject({ code: "KV_INVALID_KEY", message: expect.stringContaining(JSON.stringify(key)), fix: expect.stringContaining("users:alice") })
-      for (const [keyError] of [await kv.get(key), await kv.has(key), await kv.delete(key), await kv.getMany(["ok", key]), await kv.setMany([{ key, value: 1 }]), await kv.setIfAbsent(key, 1), await kv.increment(key, 60), await kv.getAndDelete(key), await kv.deleteIfEquals(key, 1), await kv.lock(key, { ttl: 60 }).acquire()]) {
+      for (const [keyError] of [await kv.get(key), await kv.has(key), await kv.delete(key), await kv.getMany(["ok", key]), await kv.setMany([{ key, value: 1 }]), await kv.setIfAbsent(key, 1), await kv.increment(key, { ttl: "1m" }), await kv.getAndDelete(key), await kv.deleteIfEquals(key, 1), await kv.lock(key, { ttl: "60s" }).acquire()]) {
         expect(keyError).toMatchObject({ code: "KV_INVALID_KEY" })
       }
     }
@@ -671,9 +670,8 @@ describe("kv runtime", () => {
   it("bounds and resumes fs-lite listing", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-list-"))
     try {
-      await mkdir(join(root, "a"))
-      await writeFile(join(root, "a", "x"), "x")
-      await writeFile(join(root, "a0"), "a0")
+      await writeFile(join(root, "key-a%3Ax"), "x")
+      await writeFile(join(root, "key-a0"), "a0")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
 
@@ -709,8 +707,8 @@ describe("kv runtime", () => {
   it("releases the oldest abandoned fs-lite listing when continuation capacity is full", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-continuations-"))
     try {
-      await writeFile(join(root, "one"), "one")
-      await writeFile(join(root, "two"), "two")
+      await writeFile(join(root, "key-one"), "one")
+      await writeFile(join(root, "key-two"), "two")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
       const cursors: string[] = []
@@ -738,8 +736,8 @@ describe("kv runtime", () => {
   it("resumes fs-lite listing across canonically equivalent Unicode names", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-unicode-"))
     try {
-      await writeFile(join(root, "e\u0301"), "decomposed")
-      await writeFile(join(root, "é"), "composed")
+      await writeFile(join(root, "key-e\u0301"), "decomposed")
+      await writeFile(join(root, "key-é"), "composed")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
 
@@ -757,9 +755,9 @@ describe("kv runtime", () => {
   it("resumes fs-lite listing after the cursor file is deleted", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-deleted-cursor-"))
     try {
-      await writeFile(join(root, "a"), "a")
-      await writeFile(join(root, "b"), "b")
-      await writeFile(join(root, "c"), "c")
+      await writeFile(join(root, "key-a"), "a")
+      await writeFile(join(root, "key-b"), "b")
+      await writeFile(join(root, "key-c"), "c")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
 
@@ -779,12 +777,12 @@ describe("kv runtime", () => {
   })
 
   it("uses one bounded Upstash scan with a literal prefix", async () => {
-    upstashScan = vi.fn(async () => ["7", ["app:user:*literal"]])
+    upstashScan = vi.fn(async () => ["7", ["app:user:*literal", "app:user:*other"]])
     const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
     const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
 
     await expect(driver.listKeys({ limit: 2, prefix: "user:*?[\\" })).resolves.toMatchObject({
-      keys: ["user:*literal"],
+      keys: ["user:*literal", "user:*other"],
       cursor: expect.any(String),
     })
     expect(upstashScan).toHaveBeenCalledOnce()
@@ -806,8 +804,8 @@ describe("kv runtime", () => {
 
   it("keeps ordinary Upstash scan cursors portable across driver instances", async () => {
     upstashScan = vi.fn()
-      .mockResolvedValueOnce([7, ["app:one", "app:one"]])
-      .mockResolvedValueOnce([0, ["app:one", "app:two"]])
+      .mockResolvedValueOnce([7, ["app:one", "app:two"]])
+      .mockResolvedValueOnce([0, ["app:three", "app:four"]])
     const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
     const firstDriver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
 
@@ -815,8 +813,8 @@ describe("kv runtime", () => {
     const secondDriver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
     const second = await secondDriver.listKeys({ cursor: first.cursor, limit: 2 })
 
-    expect(first).toMatchObject({ keys: ["one"], cursor: expect.any(String) })
-    expect(second).toEqual({ keys: ["one", "two"] })
+    expect(first).toMatchObject({ keys: ["one", "two"], cursor: expect.any(String) })
+    expect(second).toEqual({ keys: ["four", "three"] })
     expect(upstashScan).toHaveBeenNthCalledWith(2, "7", { count: 2, match: "app:*" })
   })
 

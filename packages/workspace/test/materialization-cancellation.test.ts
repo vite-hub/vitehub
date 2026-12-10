@@ -58,7 +58,7 @@ it.each([false, true])("cleans committed files after cancellation with streaming
     },
   }
 
-  await expect(materializeWorkspaceSources(definition, store, { abortSignal: abort.signal }, control)).rejects.toBe(canceled)
+  await expect(materializeWorkspaceSources(definition, store, { signal: abort.signal }, control)).rejects.toBe(canceled)
   await expect(store.readFile("committed.txt")).resolves.toMatchObject({ metadata: undefined })
   await expect(store.getMeta!(sourceSnapshotMetaKey(definition.name, "docs"))).resolves.toMatchObject({
     status: "updating",

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { baseSha, createFakeGitHub, fakeSha, textBytes, textSha } from "./fake-github.ts"
-import { createWorkspace, file as sourceFile, useWorkspace } from "../src/index.ts"
+import { createWorkspace, file as sourceFile } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { normalizeWorkspaceStoreOptions } from "../src/config.ts"
 import { createGitHubWorkspaceStore } from "../src/providers/github/store.ts"
 
@@ -350,7 +351,7 @@ describe("GitHub history commit", () => {
     expect(fake.commits.get(snapshot.id)).toMatchObject({ message: "docs: update a", author: { name: "Grace Hopper", email: "grace@example.com" } })
     expect(fake.tree("main").map(entry => [entry.path, entry.sha])).toEqual([["posts/a.md", textSha("snapshot edit")]])
 
-    const workspace = useWorkspace("content", { mode: "write", definition: { name: "content", store } })
+    const workspace = useWorkspaceFacade("content", { mode: "write", definition: { name: "content", store } })
     await workspace.fs.writeFile("posts/b.md", "b")
     const checkpoint = await workspace.history.checkpoint({ message: "docs: add b", author: { name: "Katherine Johnson", email: "katherine@example.com" } })
     expect(fake.commits.get(snapshot.id)?.committer).toMatchObject({ name: "Bot", email: "bot@example.com" })
@@ -424,14 +425,14 @@ describe("GitHub history commit", () => {
     const number = fake.openPull("private/change", "main", "Private change")
     const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token", root: "" }, "content")
     const definition = { name: "content", store }
-    const base = useWorkspace("content", { mode: "write", definition })
+    const base = useWorkspaceFacade("content", { mode: "write", definition })
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const complete = await createWorkspaceSourceResolutionFacade(base, definition, { invocation })
     await expect(complete.workspace.history.pullRequests!({ headPrefix: "private/" })).resolves.toMatchObject([{ number, title: "Private change" }])
 
     const scoped = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, selectedWorkspaceScope: { all: false, name: "posts", paths: ["posts/a.md"] } })
     const requestCount = fake.requests.length
-    await expect(scoped.workspace.history.pullRequests!({ headPrefix: "private/" })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(scoped.workspace.history.pullRequests!({ headPrefix: "private/" })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
     expect(fake.requests).toHaveLength(requestCount)
   })
 
@@ -443,7 +444,7 @@ describe("GitHub history commit", () => {
     const validate = vi.fn((input: WorkspaceWriteInput) => ({ ...input, content: "normalized" }))
     const after = vi.fn(() => { expect(fake.tree("main")[0]?.sha).toBe(textSha("normalized")) })
     const definition = { name: "content", store, rules: { "**": { validate } }, hooks: { "write:after": after } }
-    const base = useWorkspace("content", { mode: "write", definition })
+    const base = useWorkspaceFacade("content", { mode: "write", definition })
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
     const workspace = resolved.workspace as WritableWorkspaceFacade

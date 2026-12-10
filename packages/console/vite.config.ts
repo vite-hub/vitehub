@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 
 import { nitro } from "nitro/vite"
 import { defineConfig } from "vite"
@@ -9,6 +8,8 @@ import { detectHost, vitehub } from "vite-hub"
 import { env } from "vite-hub/env"
 
 import { readConsoleAssets } from "./src/assets-build.ts"
+import { consoleMcpInstructions } from "./src/mcp-instructions.ts"
+import { selfHostedDatabase } from "./src/self-hosted-database.ts"
 
 const host = detectHost() ?? "node"
 const dataDir = resolve(process.env.VITEHUB_DATA_DIR ?? ".data")
@@ -18,10 +19,14 @@ const fromViteHub = createRequire(resolve(import.meta.dirname, "../vite-hub/pack
 const fontFiles = (name: string) => resolve(fromViteHub.resolve(`@fontsource-variable/${name}/package.json`), "../files")
 const pageModule = "#console-page"
 const assetsModule = "#console-assets"
-const outboundFetchModule = "#console-outbound-fetch"
+const publicAssets = [
+  { baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 },
+  { baseURL: "/fonts/geist", dir: fontFiles("geist"), maxAge: 604_800 },
+  { baseURL: "/fonts/geist-mono", dir: fontFiles("geist-mono"), maxAge: 604_800 },
+]
 
 function database() {
-  if (host === "node") return { migrateOnStart: true, connection: { url: pathToFileURL(resolve(dataDir, "database/sqlite.db")).href } }
+  if (host === "node") return selfHostedDatabase(dataDir)
   if (host === "vercel") {
     return {
       connection: {
@@ -42,7 +47,7 @@ export default defineConfig({
       console: true,
       realtime: host !== "vercel",
       publicUrl: process.env.VITEHUB_CONSOLE_PUBLIC_URL,
-      mcp: { publicRoute: "/mcp", route: "/mcp/account" },
+      mcp: { instructions: consoleMcpInstructions, publicRoute: "/mcp", route: "/mcp/account" },
       env: {
         server: {
           auth: {
@@ -70,18 +75,12 @@ export default defineConfig({
     {
       name: "vitehub-console-assets",
       resolveId: id => id === assetsModule ? `\0${assetsModule}` : undefined,
-      load: id => id === `\0${assetsModule}` ? `export default ${JSON.stringify(readConsoleAssets())}` : undefined,
-    },
-    {
-      name: "vitehub-console-outbound-fetch",
-      resolveId: id => id === outboundFetchModule ? resolve(import.meta.dirname, host === "cloudflare" ? "src/outbound-fetch-worker.ts" : "src/outbound-fetch.ts") : undefined,
+      load: id => id === `\0${assetsModule}` ? `export default ${JSON.stringify({ ...readConsoleAssets(), compress: host !== "cloudflare" })}` : undefined,
     },
     nitro({
-      publicAssets: [
-        { baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 },
-        { baseURL: "/fonts/geist", dir: fontFiles("geist"), maxAge: 604_800 },
-        { baseURL: "/fonts/geist-mono", dir: fontFiles("geist-mono"), maxAge: 604_800 },
-      ],
+      compressPublicAssets: host === "node" ? { brotli: true, gzip: true } : false,
+      publicAssets,
+      routeRules: host === "node" ? Object.fromEntries(publicAssets.map(({ baseURL }) => [`${baseURL}/**`, { headers: { vary: "Accept-Encoding" } }])) : {},
     }),
   ],
 })

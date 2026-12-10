@@ -6,7 +6,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { browserSkillContent } from "../src/internal/browser-skill.ts"
 
 import { createMessage, type AgentCapabilityContext } from "@vite-hub/agent"
-import { defineWorkspace, useWorkspace } from "@vite-hub/workspace"
+import { defineWorkspace } from "@vite-hub/workspace"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 
@@ -82,7 +83,7 @@ const workspaceWithFiles = (files: Record<string, string>) => {
 const writableWorkspace = () => {
   const name = `capability-write-${crypto.randomUUID()}`
   registerWorkspace(name, defineWorkspace({ store: { driver: "memory" } }))
-  return useWorkspace(name, { mode: "write" })
+  return useWorkspaceFacade(name, { mode: "write" })
 }
 
 function schema<T>(validate: (value: unknown) => T) {
@@ -103,7 +104,7 @@ function schema<T>(validate: (value: unknown) => T) {
 describe("agent capability runtime", () => {
   it("mounts a pull request for .agents beside the built-in conflict-resolution Skill", async () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       app: {
         token: "test-token",
@@ -128,8 +129,8 @@ describe("agent capability runtime", () => {
     const name = `pr-skill-mount-${crypto.randomUUID()}`
     const definition = defineWorkspace({ store: { driver: "memory" } })
     registerWorkspace(name, definition)
-    const workspace = useWorkspace(name, { mode: "write" })
-    const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities] }, runtime(), delivery.input, workspace as never, "write", {
+    const workspace = useWorkspaceFacade(name, { mode: "write" })
+    const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities || []] }, runtime(), delivery.input, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
     })
     try {
@@ -169,7 +170,7 @@ describe("agent capability runtime", () => {
     })
     const definition = defineWorkspace({ store: { driver: "memory" }, sources: { portal: source("main", "support") } })
     registerWorkspace(name, definition)
-    const workspace = useWorkspace(name, { mode: "write" })
+    const workspace = useWorkspaceFacade(name, { mode: "write" })
     await expect(workspace.fs.readFile("portal/version.txt")).resolves.toBe("support")
     const contribution = { sources: { vitehubGitHubPullRequest: {
       ...source("pr-head", "pull request"), materialize: "lazy" as const, mount: { path: "portal" },
@@ -215,7 +216,7 @@ describe("agent capability runtime", () => {
     expect(Object.keys(sources).filter(key => key !== "portal").length).toBeGreaterThan(0)
     const definition = defineWorkspace({ store: { driver: "memory" }, sources })
     registerWorkspace(name, definition)
-    const workspace = useWorkspace(name, { mode: "write" })
+    const workspace = useWorkspaceFacade(name, { mode: "write" })
     const capability = trustGitHubPullRequestWorkspaceCapability({
       id: "github-pull-request-workspace",
       workspace: { sources: { vitehubGitHubPullRequest: { ...source("pr-head", "pull request", "lazy"), mount: { path: "portal" } } } },
@@ -245,7 +246,7 @@ describe("agent capability runtime", () => {
     })
     const definition = defineWorkspace({ store: { driver: "memory" }, sources: { portal: source("main", "support", options) } })
     registerWorkspace(name, definition)
-    const workspace = useWorkspace(name, { mode: "write" })
+    const workspace = useWorkspaceFacade(name, { mode: "write" })
     const capability = trustGitHubPullRequestWorkspaceCapability({
       id: "github-pull-request-workspace",
       workspace: { sources: { vitehubGitHubPullRequest: { ...source("pr-head", "pull request"), mount: { path: "portal" } } } },
@@ -285,7 +286,7 @@ describe("agent capability runtime", () => {
     })
     const definition = defineWorkspace({ store: { driver: "memory" }, sources: { portal: source("main", "support", true) } })
     registerWorkspace(name, definition)
-    const workspace = useWorkspace(name, { mode: "write" })
+    const workspace = useWorkspaceFacade(name, { mode: "write" })
     const capability = trustGitHubPullRequestWorkspaceCapability({
       id: "github-pull-request-workspace",
       workspace: { sources: { vitehubGitHubPullRequest: { ...source("pr-head", "pull request"), mount: { path: "portal" } } } },
@@ -1057,7 +1058,7 @@ describe("agent capability runtime", () => {
     const prepare = vi.spyOn(browserRuntime, "prepareBrowserRuntime").mockRejectedValue(new Error("unexpected browser installation"))
     const workspaceName = `launcher-browser-${crypto.randomUUID()}`
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     const write = vi.spyOn(workspace.fs, "writeFile")
     try {
       await expect(resolveAgentCapabilities({ capabilities: [browser({ runtime: "managed" })] }, runtime(), {}, workspace as never, "write", {
@@ -1107,7 +1108,7 @@ describe("agent capability runtime", () => {
     } })
     const definition = defineWorkspace({ store: provider === "local" ? { driver: provider, root } : { driver: provider }, sources: capability.workspaceSources })
     registerWorkspace(workspaceName, definition)
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     const resolve = () => resolveAgentCapabilities({
       capabilities: [capability, browser({ runtime: "external", skillContent: "# Browser" })],
     }, runtime(), {}, workspace as never, "write", {
@@ -1150,7 +1151,7 @@ describe("agent capability runtime", () => {
       rm(`${workspaceRoot}.meta.json`, { force: true }),
     ]).then(() => undefined))
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "local", root: workspaceRoot } }))
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     await workspace.fs.writeFile(".agents/skills/coding/SKILL.md", "# Coding\n")
     if (existingSkill) await workspace.fs.writeFile(skillPath, browserSkillContent("# Browser\nUse bash.\n", skillPath))
 
@@ -1205,7 +1206,7 @@ describe("agent capability runtime", () => {
 
   it("installs the merge conflict Skill for github() pull request runs and keeps it across runs", async () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { mergeConflictSkillContent } = await import("../src/internal/merge-conflict-skill.ts")
     const skillPath = ".agents/skills/vitehub-resolving-merge-conflicts/SKILL.md"
     const capability = github({ pullRequest: true }).capabilities?.find(item => item.id === "github-pull-request-skills")
@@ -1218,7 +1219,7 @@ describe("agent capability runtime", () => {
       rm(`${workspaceRoot}.meta.json`, { force: true }),
     ]).then(() => undefined))
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "local", root: workspaceRoot } }))
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     for (let run = 0; run < 2; run++) {
       const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
         driverKind: "provider",
@@ -1236,8 +1237,9 @@ describe("agent capability runtime", () => {
     const { browser } = await import("../src/capabilities.ts")
     const workspaceName = `nonconditional-browser-${crypto.randomUUID()}`
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
-    workspace.capabilities = async () => ({ conditionalWrites: false })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
+    const capabilities = await workspace.capabilities()
+    workspace.capabilities = async () => ({ ...capabilities, conditionalWrites: false })
     const write = vi.spyOn(workspace.fs, "writeFile").mockRejectedValue(new Error("conditional writes unavailable"))
     const skillPath = ".agents/skills/agent-browser/SKILL.md"
 
@@ -1262,7 +1264,7 @@ describe("agent capability runtime", () => {
     const workspaceName = `concurrent-browser-${crypto.randomUUID()}`
     const workspaceRoot = await mkdtemp(join(tmpdir(), "vitehub-concurrent-browser-"))
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "local", root: workspaceRoot } }))
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     const write = workspace.fs.writeFile.bind(workspace.fs)
     const spy = vi.spyOn(workspace.fs, "writeFile").mockImplementationOnce(async (path, content, options) => {
       await write(path, "# Concurrent developer edit\n")
@@ -1295,7 +1297,7 @@ describe("agent capability runtime", () => {
     const prepare = vi.spyOn(browserRuntime, "prepareBrowserRuntime").mockRejectedValue(new Error("inspection provisioned a browser"))
     const workspaceName = `inspection-browser-${crypto.randomUUID()}`
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     const write = vi.spyOn(workspace.fs, "writeFile")
     try {
       const resolved = await resolveAgentCapabilities({ capabilities: [browser()] }, runtime(), {}, workspace as never, "write", {
@@ -1322,7 +1324,7 @@ describe("agent capability runtime", () => {
     const { browser } = await import("../src/capabilities.ts")
     const workspaceName = `inspection-retained-${crypto.randomUUID()}`
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace(workspaceName, { mode: "write" })
+    const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     const options = {
       driverKind: "provider" as const,
       invocationKind: "run" as const,

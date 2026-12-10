@@ -84,11 +84,3 @@ export function webContainerVitePlugin(options: WebContainerOptions): Plugin {
     },
   }
 }
-
-/**
- * @deprecated Use `vitehub({ webContainer: { routes } })`. It sets the headers in dev, preview, and production, and
- * Nuxt pages load a new document when a link crosses into or out of these routes.
- */
-export function hubWebContainer(_options?: WebContainerOptions): never {
-  throw webContainerErrorDiagnostics.WEB_CONTAINER_PLUGIN_MOVED()
-}

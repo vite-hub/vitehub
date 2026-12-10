@@ -3,7 +3,8 @@ import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
-import { memberBodyLabel, readTrimmedString, sealedMemberBodyPrefix, serverEnv, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
+import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
+import { readTrimmedString, serverEnv } from "./server-env.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
 
 import type { LookupAddress } from "node:dns"
@@ -32,7 +33,7 @@ export interface WebhookWake {
   revision: number
 }
 
-/** Sends a wake to the `vitehub-webhooks` Queue. `dynamicQueue.send()` of `@vite-hub/queue` fits. */
+/** Sends a wake to the `vitehub-webhooks` Queue. `useQueue(name).send()` of `@vite-hub/queue` fits. */
 export type WebhookWakeSender = (wake: WebhookWake, options: { delay: Duration }) => Promise<readonly [unknown, unknown]>
 
 /** What the generated server code of a ViteHub app passes. */

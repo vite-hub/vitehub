@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest"
+
+import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
+
+import type { CapabilityCall } from "../../../internal/test-utils/conformance.ts"
+import type { Result } from "@vite-hub/runtime"
+import type { BlobCapabilities } from "../../src/capabilities.ts"
+import type { BlobErrorCode, BlobStorage } from "../../src/types.ts"
+
+const path = (name: string) => `conformance/${name}`
+
+function operations(storage: () => BlobStorage): Record<keyof BlobCapabilities, CapabilityCall> {
+  return {
+    cacheControl: () => storage().put(path("cache-control.txt"), "a", { cacheControl: "no-store" }),
+    createOnly: () => storage().put(path("create-only.txt"), "a", { overwrite: false }),
+    metadata: () => storage().put(path("metadata.txt"), "a", { metadata: { owner: "conformance" } }),
+    ifMatch: () => storage().put(path("if-match.txt"), "a", { ifMatch: "\"missing\"" }),
+    multipart: async () => {
+      const result = await storage().createMultipartUpload(path("multipart.bin"))
+      await result[1]?.abort()
+      return result
+    },
+    signContentLength: () => storage().sign(path("a.txt"), { contentLength: 1, expiresIn: 60, method: "PUT" }),
+    signCreateOnly: () => storage().sign(path("a.txt"), { createOnly: true, expiresIn: 60, method: "PUT" }),
+    signGet: () => storage().sign(path("a.txt"), { expiresIn: 60, method: "GET" }),
+    signMaxSize: () => storage().sign(path("a.txt"), { expiresIn: 60, maxSize: "1MB", method: "PUT" }),
+    signPut: () => storage().sign(path("a.txt"), { expiresIn: 60, method: "PUT" }),
+  }
+}
+
+export function defineBlobConformance(capabilities: BlobCapabilities, storage: () => BlobStorage): void {
+  it("exposes the declared capabilities on the store", () => {
+    expect(storage().capabilities).toBe(capabilities)
+  })
+  defineCapabilityConformance({ capabilities, operations: operations(storage), primitive: "BLOB" })
+}
+
+const partSize = 5 * 1024 * 1024
+
+function expectOk<T>(result: Result<T, BlobErrorCode>): T {
+  const [error, data] = result
+  expect(error).toBeUndefined()
+  return data as T
+}
+
+export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { signedLinksReachable?: boolean } = {}): void {
+  describe("round trips", () => {
+    it.runIf(capabilities.multipart)("uploads two parts, resumes the upload, and completes it", async () => {
+      const first = new Uint8Array(partSize).fill(1)
+      const upload = expectOk(await storage().createMultipartUpload(path("multipart-round-trip.bin"), { contentType: "application/octet-stream" }))
+      const firstPart = expectOk(await upload.uploadPart(1, first))
+      const resumed = expectOk(await storage().resumeMultipartUpload(upload.pathname, upload.uploadId))
+      const secondPart = expectOk(await resumed.uploadPart(2, "tail"))
+      const object = expectOk(await resumed.complete([secondPart, firstPart]))
+      expect(object.size).toBe(partSize + 4)
+      const body = expectOk(await storage().get(upload.pathname))
+      expect(body?.size).toBe(partSize + 4)
+      expect(new Uint8Array(await body!.arrayBuffer()).at(-1)).toBe("l".charCodeAt(0))
+    })
+
+    it.runIf(capabilities.multipart)("aborts a multipart upload and stores no object", async () => {
+      const upload = expectOk(await storage().createMultipartUpload(path("multipart-abort.bin")))
+      expectOk(await upload.uploadPart(1, "part"))
+      expectOk(await upload.abort())
+      expect(expectOk(await storage().head(upload.pathname))).toBeNull()
+    })
+
+    it("reads only the requested range", async () => {
+      expectOk(await storage().put(path("range.txt"), "abcdefghij", { contentType: "text/plain" }))
+      const read = async (range?: { offset: number, length?: number } | { suffix: number }) => {
+        const stream = expectOk(await storage().stream(path("range.txt"), { range }))
+        expect(stream?.object.size).toBe(10)
+        return await new Response(stream?.body).text()
+      }
+      expect(await read()).toBe("abcdefghij")
+      expect(await read({ offset: 2, length: 3 })).toBe("cde")
+      expect(await read({ offset: 7 })).toBe("hij")
+      expect(await read({ suffix: 4 })).toBe("ghij")
+      expect(await read({ offset: 20 })).toBe("")
+      expect(expectOk(await storage().stream(path("range-missing.txt"), { range: { offset: 0, length: 1 } }))).toBeNull()
+    })
+
+    it("gives a public URL or null", async () => {
+      const url = expectOk(await storage().url(path("range.txt")))
+      expect(url === null || typeof url === "string").toBe(true)
+    })
+
+    it.runIf(capabilities.signPut && capabilities.signGet && options.signedLinksReachable !== false)("uploads and reads through signed links", async () => {
+      const put = expectOk(await storage().sign(path("signed.txt"), { contentType: "text/plain", expiresIn: 60, method: "PUT" }))
+      const uploaded = await fetch(put.url, { body: "signed body", headers: put.headers, method: "PUT" })
+      expect(uploaded.ok).toBe(true)
+      const get = expectOk(await storage().sign(path("signed.txt"), { expiresIn: 60, method: "GET" }))
+      expect(await (await fetch(get.url, { headers: get.headers })).text()).toBe("signed body")
+    })
+  })
+}

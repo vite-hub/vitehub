@@ -6,7 +6,7 @@ import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { resolveSandbox } from "../src/index.ts"
+import { resolveSandbox } from "../src/internal/resolve.ts"
 import { createCrabboxRuntime, pruneWorkspaceForArchive, rejectSymlinkedArchiveParents } from "../src/internal/crabbox.ts"
 import { sandboxProvider } from "./helpers.ts"
 import { fixtureNodeVersion, fixturePnpmVersion, hostPlatformSuffix, startToolchainFixture, writeProject } from "./toolchain-fixtures.ts"
@@ -162,7 +162,7 @@ describe("createCrabboxRuntime", () => {
       const sandbox = await resolveSandbox({ runtime: createCrabboxRuntime({ profile: "babysitter" }), cwd: workspace }, {})
       const session = await sandbox.open()
       try {
-        await expect(session.exec("cat", [], { stdin: "input" })).rejects.toMatchObject({ code: "SANDBOX_EXEC_STDIN_UNSUPPORTED" })
+        await expect(session.exec("cat", [], { stdin: "input" })).rejects.toMatchObject({ code: "SANDBOX_OPERATION_UNSUPPORTED" })
         const child = await session.spawn!("sh", ["-c", "while read -r line; do printf 'got:%s\\n' \"$line\"; done"])
         const writer = child.stdin!.getWriter()
         await writer.write(new TextEncoder().encode("one\ntwo\n"))

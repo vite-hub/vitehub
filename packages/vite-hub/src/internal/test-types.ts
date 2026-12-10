@@ -1,4 +1,19 @@
-import type { SerializedResponse } from "@vite-hub/runtime"
+import type { StandardSchemaV1 } from "@standard-schema/spec"
+import type { Duration, SerializedResponse } from "@vite-hub/runtime"
+
+declare global {
+  interface ViteHubBrowserDefinitionModules {}
+}
+
+type BrowserDefinitionOf<TName extends string> = TName extends keyof ViteHubBrowserDefinitionModules
+  ? ViteHubBrowserDefinitionModules[TName] extends { default?: infer TDefinition } ? NonNullable<TDefinition> : never
+  : never
+
+/** The input of the Browser Definition with this name, or `unknown` when the app has no generated types for it. */
+export type TestBrowserInput<TName extends string> = BrowserDefinitionOf<TName> extends { run: (input: infer TInput, ...args: never[]) => unknown } ? TInput : unknown
+
+/** The value that `run` of the Browser Definition with this name returns, or `unknown` when the app has no generated types for it. */
+export type TestBrowserOutput<TName extends string> = BrowserDefinitionOf<TName> extends { run: (...args: never[]) => infer TResult } ? Awaited<TResult> : unknown
 
 export interface DeliverChannelOptions {
   /** The Agent name in the webhook URL and in each run. Defaults to `agent`. */
@@ -31,26 +46,24 @@ export type TestEmailMessage = EmailBody & {
   }[]
   tags?: readonly { name: string, value: string }[]
   idempotencyKey?: string
-  scheduledAt?: string | Date
+  delay?: Duration
   unsubscribe?: { url?: string, mailto?: string, oneClick?: boolean }
   metadata?: Record<string, string>
 }
 
 export interface TestScheduleContext {
+  attempt: number
   id: string
-  attemptId?: string
-  payload?: unknown
-  idempotencyKey: string
-  runId?: string
-  scheduleId?: string
+  payload: unknown
   scheduledAt: Date
-  target?: string
+  signal: AbortSignal
   waitUntil(promise: PromiseLike<unknown>): void
 }
 
 export interface TestScheduleDefinition {
   cron?: string
-  handler(context: TestScheduleContext): unknown
+  run(context: TestScheduleContext): unknown
+  schema?: StandardSchemaV1<unknown, unknown>
   timeZone?: string
   options?: { manual?: boolean }
 }
@@ -65,7 +78,7 @@ export interface TestScheduleRunRecord {
   response?: SerializedResponse
   scheduledAt: Date
   startedAt?: Date
-  status: "pending" | "running" | "succeeded" | "failed"
+  status: "queued" | "running" | "completed" | "failed"
   target: string
   updatedAt: Date
 }

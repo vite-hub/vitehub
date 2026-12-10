@@ -9,12 +9,12 @@ import * as Y from "yjs"
 import type { JSONContent } from "@tiptap/core"
 import type { RealtimeBus, RealtimeBusMessage, RealtimeRoomRecord } from "../src/bus-protocol.ts"
 import type { RealtimeControlMessage, RealtimeRequestFrame } from "../src/protocol.ts"
-import type { RealtimeHandlerOptions } from "../src/server.ts"
+import type { RealtimeHandlerOptions } from "../src/internal/server.ts"
 import type { RealtimeDefinition, RealtimeDocumentAdapter, RealtimeFieldValue, RealtimeIssue } from "../src/types.ts"
 import { RealtimeDocumentConflict } from "../src/conflict.ts"
 import { defineRealtimeEditor } from "../src/editor.ts"
 import { decodeRealtimeControlPayload, decodeRealtimeRequestFramePayload, messageAwareness, messageRealtimeControl, messageRealtimeRequest } from "../src/protocol.ts"
-import { createRealtimeHandler } from "../src/server.ts"
+import { createRealtimeHandler } from "../src/internal/server.ts"
 import { encodeSyncStep1, encodeSyncUpdate } from "../src/internal/server.ts"
 
 const messageSync = 0
@@ -277,16 +277,7 @@ export function nativeSqlCarrier(exec: (query: string, ...bindings: unknown[]) =
 export class FakeSql {
   documents = new Map<string, Record<string, unknown>>()
   updates: Array<{ room_key: string, sequence: number, update_blob: ArrayBuffer, client_update: number }> = []
-  readonly columns: Record<"vitehub_realtime_document_updates" | "vitehub_realtime_documents", Set<string>>
-  altered: string[] = []
   private sequence = 0
-
-  constructor(options: { intermediateJournal?: boolean } = {}) {
-    this.columns = {
-      vitehub_realtime_documents: new Set(["room_key", "epoch", "digest", "dirty", "update_blob", "editor_version"]),
-      vitehub_realtime_document_updates: new Set(["sequence", "room_key", "update_blob", ...options.intermediateJournal ? [] : ["client_update"]]),
-    }
-  }
 
   get carrier(): Record<string, unknown> {
     this.nativeCarrier ??= nativeSqlCarrier(this.exec)
@@ -298,23 +289,6 @@ export class FakeSql {
   exec = vi.fn((query: string, ...bindings: unknown[]) => {
     const rows = (value: Array<Record<string, unknown>>) => ({ toArray: () => value })
     if (query.startsWith("CREATE TABLE")) return rows([])
-    if (query.startsWith("SELECT name FROM pragma_table_info(?) WHERE name = ?")) {
-      const [table, column] = bindings.map(String) as [keyof FakeSql["columns"], string]
-      return rows(this.columns[table].has(column) ? [{ name: column }] : [])
-    }
-    if (query.startsWith("SELECT name FROM sqlite_master")) return rows([])
-    const alter = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(query)
-    if (alter) {
-      const columns = this.columns[alter[1] as keyof FakeSql["columns"]]
-      if (columns.has(alter[2]!)) throw new Error(`duplicate column name: ${alter[2]}`)
-      columns.add(alter[2]!)
-      this.altered.push(`${alter[1]}.${alter[2]}`)
-      return rows([])
-    }
-    if (query.startsWith("SELECT room_key FROM vitehub_realtime_documents")) {
-      const row = this.documents.get(String(bindings[0]))
-      return rows(row ? [{ room_key: bindings[0] }] : [])
-    }
     if (query.startsWith("SELECT epoch, digest, dirty, update_blob, editor_version FROM vitehub_realtime_documents")) {
       const row = this.documents.get(String(bindings[0]))
       return rows(row ? [row] : [])
@@ -332,9 +306,6 @@ export class FakeSql {
       return rows([])
     }
     if (query.startsWith("INSERT INTO vitehub_realtime_document_updates")) {
-      if (!this.columns.vitehub_realtime_document_updates.has("client_update")) {
-        throw new Error("table vitehub_realtime_document_updates has no column named client_update")
-      }
       this.updates.push({ room_key: String(bindings[0]), sequence: ++this.sequence, update_blob: bindings[1] as ArrayBuffer, client_update: Number(bindings[2]) })
       return rows([])
     }

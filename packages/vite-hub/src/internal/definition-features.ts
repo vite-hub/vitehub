@@ -1,7 +1,7 @@
 import { relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
+import { discoverDaemons, hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { features } from "@vite-hub/internal/features"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -10,7 +10,7 @@ import { ownerModules } from "./owner-modules.ts"
 
 import type { Plugin } from "vite"
 
-const definitionFeatureIds = ["agent", "auth", "browser", "channels", "connections", "database", "queue", "realtime", "schedule", "workflow", "workspace"] as const
+const definitionFeatureIds = ["agent", "auth", "browser", "channels", "connections", "daemon", "database", "queue", "realtime", "schedule", "workflow", "workspace"] as const
 
 type DefinitionFeature = (typeof definitionFeatureIds)[number]
 
@@ -42,23 +42,31 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
   const found = new Map<DefinitionFeature, string>()
   for (const id of definitionFeatureIds) {
     if (options[id] !== undefined) continue
+    if (id === "daemon") {
+      const daemon = discoverDaemons({ rootDir: project.projectRoot, serverDirs })[0]
+      if (daemon) found.set(id, relative(project.projectRoot, daemon.handler))
+      continue
+    }
     const file = id === "auth" ? findAuthActivationFile(project) : serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
       .find(id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles)
     if (file) found.set(id, relative(project.projectRoot, file))
   }
   const channels = found.has("channels") || (options.channels !== undefined && options.channels !== false)
-  if (channels && options.agent === undefined && !found.has("agent")) {
-    const channelRoot = typeof options.channels === "object" ? options.channels.projectRoot : undefined
-    const discovery = {
-      projectRoot: channelRoot ? resolve(project.viteRoot ?? project.projectRoot, channelRoot) : project.projectRoot,
-      serverDirs: channelRoot ? undefined : project.serverDirs?.map(directory => resolve(project.projectRoot, directory)),
-    }
-    const inbound = ownerModules.channelsVite?.findWebhookChannel(discovery)
-    if (inbound) found.set("agent", relative(project.projectRoot, inbound.handler))
-    else if (ownerModules.agentVite) {
+  if (!channels) return found
+  const channelRoot = typeof options.channels === "object" ? options.channels.projectRoot : undefined
+  const discovery = {
+    projectRoot: channelRoot ? resolve(project.viteRoot ?? project.projectRoot, channelRoot) : project.projectRoot,
+    serverDirs: channelRoot ? undefined : project.serverDirs?.map(directory => resolve(project.projectRoot, directory)),
+  }
+  if (options.agent === undefined && !found.has("agent")) {
+    if (ownerModules.agentVite) {
       const channel = ownerModules.channelsVite?.discoverChannelDefinitions?.({ rootDir: discovery.projectRoot, serverDirs: discovery.serverDirs })[0]
       if (channel) found.set("agent", relative(project.projectRoot, channel.handler))
     }
+  }
+  if (options.daemon === undefined && !found.has("daemon")) {
+    const gateway = ownerModules.agentVite?.findDiscordGatewayChannel(discovery)
+    if (gateway) found.set("daemon", relative(project.projectRoot, gateway.handler))
   }
   return found
 }

@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { collectWorkspaceStoreAssetBundle, createWorkspaceDefinitionLoader, loadDiscoveredWorkspaceDefinition, syncDiscoveredWorkspaceAssetBundles, writeWorkspaceAssetsRegistry } from "../src/build/assets.ts"
 import { initializeWorkspaceAssetRegistry, syncWorkspaceBuildAssets } from "../src/build/integration.ts"
 import { resetWorkspaceAssetsRegistry } from "../src/asset-registry.ts"
-import { custom, defineWorkspace, file, github, glob, markdown, useWorkspace } from "../src/index.ts"
+import { custom, defineWorkspace, file, github, glob, markdown } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import * as loader from "../src/loader.ts"
 import { registerWorkspace } from "../src/test.ts"
 import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
@@ -691,7 +692,7 @@ describe("sources and loaders", () => {
       loaders: [loader.files()],
     }))
 
-    const workspace = useWorkspace("github-loader", { mode: "write" })
+    const workspace = useWorkspaceFacade("github-loader", { mode: "write" })
 
     await expect(workspace.fs.readFile("docs/models/marts/orders.sql")).resolves.toBe("select 1\n")
   })
@@ -1195,9 +1196,9 @@ describe("sources and loaders", () => {
           async getKeys(ctx) {
             probing()
             await new Promise<void>((_resolve, reject) => {
-              const abort = () => reject(ctx.abortSignal?.reason)
-              if (ctx.abortSignal?.aborted) abort()
-              else ctx.abortSignal?.addEventListener("abort", abort, { once: true })
+              const abort = () => reject(ctx.signal?.reason)
+              if (ctx.signal?.aborted) abort()
+              else ctx.signal?.addEventListener("abort", abort, { once: true })
             })
             return []
           },
@@ -1222,9 +1223,9 @@ describe("sources and loaders", () => {
           async getKeys(ctx) {
             loading()
             await new Promise<void>((_resolve, reject) => {
-              const abort = () => reject(ctx.abortSignal?.reason)
-              if (ctx.abortSignal?.aborted) abort()
-              else ctx.abortSignal?.addEventListener("abort", abort, { once: true })
+              const abort = () => reject(ctx.signal?.reason)
+              if (ctx.signal?.aborted) abort()
+              else ctx.signal?.addEventListener("abort", abort, { once: true })
             })
             return []
           },
@@ -1898,7 +1899,7 @@ describe("sources and loaders", () => {
       ],
     }))
 
-    const workspace = useWorkspace("sources", { mode: "write" })
+    const workspace = useWorkspaceFacade("sources", { mode: "write" })
     await workspace.fs.list()
     await workspace.fs.list()
 

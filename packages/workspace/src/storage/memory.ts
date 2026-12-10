@@ -1,7 +1,8 @@
+import { memoryStoreCapabilities } from "../core/capabilities.ts"
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, type WorkspaceReplacement } from "./replacement.ts"
 
@@ -36,6 +37,7 @@ function now() {
 }
 
 class MemoryWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = memoryStoreCapabilities
   constructor() {
     provideWorkspaceStoreTarget(this, () => ({ provider: "memory" }))
   }
@@ -88,7 +90,7 @@ class MemoryWorkspaceStore implements WorkspaceStore {
       if (!options.recursive && normalizeWorkspacePath(path.slice(normalizedPrefix.length)).replace(/^\//, "").includes("/")) continue
       result.push(await this.#entry(path, node))
     }
-    return result.sort((a, b) => a.path.localeCompare(b.path))
+    return result.sort((a, b) => compareWorkspacePaths(a.path, b.path))
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
@@ -216,6 +218,10 @@ class MemoryWorkspaceStore implements WorkspaceStore {
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
+    if (value === undefined) {
+      this.#meta.delete(key)
+      return
+    }
     try {
       this.#meta.set(key, structuredClone(value))
     }
@@ -289,7 +295,7 @@ class MemoryWorkspaceStore implements WorkspaceStore {
     return {
       id: await sha256({ name, entries, createdAt: Date.now() }),
       name,
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(),
       entries,
     }
   }

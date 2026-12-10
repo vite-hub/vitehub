@@ -1,9 +1,11 @@
 import { defineNuxtRouteMiddleware, navigateTo } from "#imports";
-import { docsLegacyFragmentRedirects } from "~~/modules/vitehub-docs/redirects";
 
-export default defineNuxtRouteMiddleware((to) => {
+export default defineNuxtRouteMiddleware(async (to) => {
+  if (!to.hash || to.hash.length <= 1) return;
+
   const fragment = to.hash.slice(1);
   const path = to.path.replace(/\/+$/, "");
+  const { docsLegacyFragmentRedirects } = await import("~~/modules/vitehub-docs/legacy-fragments");
   const redirects: Partial<Record<string, Partial<Record<string, string>>>> = docsLegacyFragmentRedirects;
   const target = redirects[path]?.[fragment];
 
