@@ -216,6 +216,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - name: Download verified release metadata
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -264,10 +265,52 @@ jobs:
           if gh release view "$release_tag" >/dev/null 2>&1; then
             echo "GitHub release $release_tag already exists."
           else
-            notes="$(gh api "repos/${GH_REPO}/releases/generate-notes" -f "tag_name=${release_tag}" --jq .body)"
-            # GitHub rejects release bodies over 125000 characters. Keep only GitHub's compare line, which picks the previous tag, prereleases included.
+            repo_owner="${GH_REPO%%/*}"
+            release_prs_file="$(mktemp)"
+            trap 'rm -f "$release_prs_file"' EXIT
+            notes=""
+            if gh api "repos/${GH_REPO}/pulls?state=closed&base=main&head=${repo_owner}:release/${release_tag}&sort=updated&direction=desc&per_page=100" > "$release_prs_file" 2>/dev/null; then
+              notes="$(
+                RELEASE_PRS_FILE="$release_prs_file" RELEASE_REPO="$GH_REPO" RELEASE_TAG="$release_tag" ARTIFACT_COMMIT="$artifact_commit" node <<'NODE'
+          const { readFileSync } = require("node:fs")
+          let pulls = []
+          try {
+            const parsed = JSON.parse(readFileSync(process.env.RELEASE_PRS_FILE, "utf8"))
+            if (Array.isArray(parsed)) pulls = parsed
+          }
+          catch {
+            pulls = []
+          }
+          const repo = process.env.RELEASE_REPO
+          const branch = `release/${process.env.RELEASE_TAG}`
+          const commit = process.env.ARTIFACT_COMMIT
+
+          function extractChangelog(body) {
+            if (typeof body !== "string") return ""
+            const normalized = body.replaceAll("\r\n", "\n")
+            const heading = /^##\s+(?:[^\n]*\s+)?changelog[ \t]*$/im.exec(normalized)
+            if (!heading) return ""
+            return normalized.slice(heading.index + heading[0].length).trim()
+          }
+
+          const candidates = pulls
+            .filter(pr => pr && pr.merged_at && pr.head?.ref === branch && pr.head?.repo?.full_name === repo)
+            .map(pr => ({ commit: pr.merge_commit_sha, mergedAt: pr.merged_at, notes: extractChangelog(pr.body) }))
+            .filter(pr => pr.notes.length > 0)
+
+          const exact = candidates.find(pr => pr.commit === commit)
+          const selected = exact ?? candidates.sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt))[0]
+          if (selected) process.stdout.write(selected.notes)
+          NODE
+              )"
+            fi
+            rm -f "$release_prs_file"
+            if [[ -z "$notes" ]]; then
+              notes="$(gh api "repos/${GH_REPO}/releases/generate-notes" -f "tag_name=${release_tag}" --jq .body)"
+            fi
+            # GitHub rejects release bodies over 125000 characters. Keep only the compare line, which picks the previous tag, prereleases included.
             if (( ${#notes} > 120000 )); then
-              notes="$(grep -m1 '^\*\*Full Changelog\*\*: ' <<< "$notes" || echo "**Full Changelog**: https://github.com/${GH_REPO}/commits/${release_tag}")"
+              notes="$(grep -Em1 '^(\*\*Full Changelog\*\*: |\[compare changes\]\(https://[^)]+\)$)' <<< "$notes" || echo "**Full Changelog**: https://github.com/${GH_REPO}/commits/${release_tag}")"
             fi
             printf '%s\n' "$notes" | gh release create "$release_tag" "${args[@]}" --title "$release_tag" --notes-file -
           fi
