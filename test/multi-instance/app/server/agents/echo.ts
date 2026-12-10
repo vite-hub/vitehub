@@ -1,5 +1,5 @@
 import { defineAgent } from "vite-hub/agent"
-import { webChat } from "vite-hub/channels/adapters"
+import { webChat } from "vite-hub/agent/channels"
 import { emulate } from "vite-hub/gateways"
 import { languageModel } from "vite-hub/gateways/ai-sdk"
 

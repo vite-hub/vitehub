@@ -12,6 +12,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue }: { queue: string }) => `This worker lost the claim of a running "${queue}" job, so another worker can run it. ViteHub aborted the job's signal and failed this attempt, and the attempt's staged writes are dropped.`,
       fix: "Keep the event loop free and the jobs database reachable, so the worker renews the claim in time. Pass `job.signal` to `fetch()` and other calls, so they stop when the claim is lost. Delivery is at least once, so make side effects safe to repeat.",
     },
+    QUEUE_DEDUPE_NEEDS_KEY: {
+      why: "A send has `dedupeFor` but its `idempotencyKey` is missing or empty. The window belongs to a key, so there is nothing to hold. ViteHub sent nothing.",
+      fix: "Add an `idempotencyKey` to the send, such as `capture:example.com`, or remove `dedupeFor`.",
+    },
+    QUEUE_DEDUPE_WINDOW_TOO_LONG: {
+      why: ({ driver, max }: { driver: string, max: string }) => `The ${driver} driver holds an \`idempotencyKey\` for at most ${max}, and the send asks for a longer \`dedupeFor\`. ViteHub sent nothing.`,
+      fix: "Send with a shorter `dedupeFor`, and a `retention` that is at least as long as it. For a longer window, use a driver that keeps keys in your database: `postgres` or Cloudflare with a Default Database.",
+    },
     QUEUE_DELAY_TOO_LONG: {
       why: ({ driver, max, queue }: { driver: string, max: string, queue: string }) => `A "${queue}" job asked for a \`delay\` longer than the ${max} that the ${driver} driver keeps. ViteHub sent nothing.`,
       fix: "Send with a shorter `delay`, or start a Workflow and call `step.sleep()` for a longer wait. `useQueue(name).capabilities.delay.max` is the longest delay of the driver.",
@@ -51,11 +59,11 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_TRANSACTION_DATABASE_MISMATCH: {
       why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
-        database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
-        driver: "`transaction` is not a Drizzle transaction from a ViteHub Postgres Database on postgres.js or node-postgres. ViteHub sent nothing.",
+        database: "The transaction runs on another database than the Queue jobs table or the outbox of the Default Database. ViteHub sent nothing.",
+        driver: "`transaction` is not the `tx` of `db.transaction()` on a ViteHub Database. ViteHub sent nothing.",
         scope: "The transaction callback has already ended. ViteHub sent nothing.",
       }[reason]),
-      fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
+      fix: "Await the send inside `db.transaction()` on the Default Database and pass the callback's `tx` to the send. With the postgres driver, the transaction can also run on the database of `QUEUE_POSTGRES_URL`.",
     },
 
     // Provider cause errors.
@@ -104,6 +112,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_JOB_RUNNING: {
       why: "The job is running now.",
       fix: "Wait for the attempt to end, then run `vitehub queue jobs get` for its state.",
+    },
+    QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED: {
+      why: "The Queue outbox stores only JSON payloads and does not support `bytes` or `v8` content types. ViteHub saved nothing.",
+      fix: "Pass a JSON value to `stage()` or transactional `send()`. To send bytes or a v8 payload, use `send()` outside a transaction.",
+    },
+    QUEUE_OUTBOX_UNAVAILABLE: {
+      why: "The app has no Default Database, so it has no Queue outbox.",
+      fix: "Add a Default Database to the app. Sends with `transaction` on a driver other than postgres keep their jobs in its outbox.",
     },
 
     // Config errors.

@@ -2,7 +2,7 @@ import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { randomId } from "@vite-hub/internal/runtime/random"
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { getViteHubErrorShape, isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
-import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { unavailableCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { isValidId } from "@vite-hub/runtime/grammar"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
@@ -20,7 +20,7 @@ import { getWorkflowTestRun, listWorkflowTestRuns, recordWorkflowTestRun } from 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 import type { WorkflowProviderFailure } from "../errors.ts"
-import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, WorkflowClient, WorkflowDefinition, WorkflowListOptions, WorkflowName, WorkflowPayload, WorkflowRegistry, WorkflowResultErrorCode, WorkflowRun, WorkflowRunList, WorkflowStartOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, WorkflowCapabilities, WorkflowClient, WorkflowDefinition, WorkflowListOptions, WorkflowName, WorkflowPayload, WorkflowRegistry, WorkflowResultErrorCode, WorkflowRun, WorkflowRunList, WorkflowStartOptions } from "../types.ts"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
@@ -68,6 +68,22 @@ function getActiveWorkflowConfig(): ResolvedWorkflowOptions {
   if (config === false) throw createWorkflowError({ code: "WORKFLOW_DISABLED" })
   return config || normalizeWorkflowOptions(undefined, { hosting: "vercel" })!
 }
+
+const unavailableWorkflowCapabilities: WorkflowCapabilities = unavailableCapabilities({
+  backoffs: [],
+  cancel: false,
+  concurrency: false,
+  customId: false,
+  delay: false,
+  durable: false,
+  list: false,
+  pause: false,
+  restart: false,
+  resume: false,
+  retryMaxDelay: false,
+  sendEvent: false,
+  startBatch: false,
+}, "Workflow is disabled in this build. `start()` returns `WORKFLOW_DISABLED`.")
 
 async function loadRequiredWorkflowDefinition(name: string): Promise<WorkflowDefinition> {
   const definition = await loadWorkflowDefinition(name)
@@ -199,7 +215,7 @@ function createWorkflowClient<TName extends WorkflowName>(name: TName): Workflow
   const run = (operation: WorkflowOperation) => async (id: string) => await toWorkflowResult(() => operate(name, id, operation))
   const client = {
     get capabilities() {
-      return getWorkflowCapabilities(getActiveWorkflowConfig(), name, getWorkflowRuntimeEvent())
+      return getWorkflowRuntimeConfig() === false ? unavailableWorkflowCapabilities : getWorkflowCapabilities(getActiveWorkflowConfig(), name, getWorkflowRuntimeEvent())
     },
     cancel: run("cancel"),
     defer: (payload?: unknown, options?: WorkflowStartOptions) => deferWorkflowStart(name, async () => await startOne(name, payload, options, true)),

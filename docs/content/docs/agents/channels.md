@@ -33,10 +33,10 @@ Install the Channels package in the app. An Agent with a Channel needs it, also 
 pnpm add @vite-hub/channels
 ```
 
-Define the Channel in `server/channels` with an adapter from `vite-hub/channels/adapters`:
+Define the Channel in `server/channels`. Import Web Chat from `vite-hub/agent/channels` and host adapters like GitHub from `vite-hub/channels/adapters`:
 
 ```ts [server/channels/portal.ts]
-import { webChat } from 'vite-hub/channels/adapters'
+import { webChat } from 'vite-hub/agent/channels'
 import { defineChannel } from 'vite-hub/channels'
 
 export default defineChannel({ adapter: webChat() })
@@ -203,7 +203,8 @@ A Capability gives the Agent an ability, such as API tools. Channel Capabilities
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
 import { openapi } from 'vite-hub/agent/capabilities'
-import { teams, webChat } from 'vite-hub/channels/adapters'
+import { webChat } from 'vite-hub/agent/channels'
+import { teams } from 'vite-hub/channels/adapters'
 
 const portalApi = openapi({
   cli: { name: 'portal-api' },
@@ -248,7 +249,8 @@ A Channel can set `driver`. The Invocations that the Channel starts run with tha
 
 ```ts [server/agents/support.ts]
 import { claudeCodeDriver, codexDriver, defineAgent } from 'vite-hub/agent'
-import { channelAdapter, github, teams } from 'vite-hub/channels/adapters'
+import { channelAdapter } from 'vite-hub/agent/channels'
+import { github, teams } from 'vite-hub/channels/adapters'
 
 const claude = claudeCodeDriver({ model: 'claude-opus-5-5' })
 

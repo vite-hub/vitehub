@@ -57,6 +57,11 @@
       "import": "./dist/agent/capabilities.js",
       "default": "./dist/agent/capabilities.js"
     },
+    "./agent/channels": {
+      "types": "./dist/agent/channels.d.ts",
+      "import": "./dist/agent/channels.js",
+      "default": "./dist/agent/channels.js"
+    },
     "./agent/cloudflare": {
       "types": "./dist/agent/cloudflare.d.ts",
       "import": "./dist/agent/cloudflare.js",
@@ -766,6 +771,11 @@
       "types": "./dist/runtime.d.ts",
       "import": "./dist/runtime.js",
       "default": "./dist/runtime.js"
+    },
+    "./runtime/body": {
+      "types": "./dist/runtime/body.d.ts",
+      "import": "./dist/runtime/body.js",
+      "default": "./dist/runtime/body.js"
     },
     "./runtime/durability": {
       "types": "./dist/runtime/durability.d.ts",

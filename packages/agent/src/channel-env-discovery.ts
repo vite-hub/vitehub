@@ -3,15 +3,15 @@ import { resolve, sep } from "node:path"
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { discoverServerChannelModules, listMatchingFiles, listSourceFiles } from "@vite-hub/internal/definition-catalog"
 import { readSourceText } from "@vite-hub/internal/source-files"
-import { builtInChannelEnv } from "./channel-env.ts"
+import { builtInChannelEnv } from "@vite-hub/channels/server/internal"
 import { discoverAgentDefinitions, tokenizeAgentSource, valueModuleSpecifiers } from "./discovery.ts"
 import { simulatedChannelKinds } from "./internal/channel-simulation.ts"
 import { agentForges } from "./internal/forge-kind.ts"
 import { builtInGatewayEnv } from "./internal/gateway-env.ts"
 
-import type { ChannelEnvField } from "./channel-env.ts"
+import type { ChannelEnvField } from "@vite-hub/channels/server/internal"
 
-const channelFactoryModules = new Set(["@vite-hub/agent/channels", "vite-hub/channels/adapters", "vite-hub/agent/channels"])
+const channelFactoryModules = new Set(["@vite-hub/agent/channels", "@vite-hub/channels/adapters", "vite-hub/channels/adapters", "vite-hub/agent/channels"])
 const capabilityFactoryModules = new Set(["@vite-hub/agent/capabilities", "vite-hub/agent/capabilities"])
 const gatewayFactoryModules = new Set(["@vite-hub/gateways", "vite-hub/gateways"])
 const agentModules = new Set(["@vite-hub/agent", "vite-hub/agent"])
@@ -129,6 +129,11 @@ function staticOptionKeys(tokens: string[], start: number, empty: string, typesc
   if (tokens[start] !== "{") return undefined
   const keys = new Set<string>()
   if (!visitObjectProperties(tokens, start, (key, value, method) => {
+    if (kind === "discord" && key === "adapter") {
+      if (value === undefined || !isDiscordAdapterOptions(tokens, value, typescript)) keys.add("adapter")
+      else keys.delete("adapter")
+      return
+    }
     const omitted = value === undefined
       ? key === "botToken" && !method
       : isUndefinedValue(tokens, value, new Set([",", "}"])) || (key === "botToken" && canResolveUndefined(tokens, value))
@@ -140,6 +145,20 @@ function staticOptionKeys(tokens: string[], start: number, empty: string, typesc
   const after = closingDelimiter(tokens, start) + 1
   if (["as", "satisfies"].includes(tokens[after]!) && !isValueEnd(tokens, after, new Set([",", ")", "}"]))) return undefined
   return keys
+}
+
+function isDiscordAdapterOptions(tokens: string[], start: number, typescript: boolean): boolean {
+  const end = new Set([",", "}", ")"])
+  start = skipOptionAssertions(tokens, start, typescript)
+  while (tokens[start] === "(" && isValueEnd(tokens, closingDelimiter(tokens, start) + 1, end)) {
+    start = skipOptionAssertions(tokens, start + 1, typescript)
+  }
+  if (isUndefinedValue(tokens, start, end) || (tokens[start] === "true" && isValueEnd(tokens, start + 1, end))) return true
+  if (tokens[start] !== "{" || !isValueEnd(tokens, closingDelimiter(tokens, start) + 1, end)) return false
+  let custom = false
+  return visitObjectProperties(tokens, start, (key) => {
+    if (key === "postMessage" || key === "resolve") custom = true
+  }) && !custom
 }
 
 /**
@@ -878,17 +897,10 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
   const fields: Readonly<Record<string, Readonly<Record<string, ChannelEnvField>>>> = builtInChannelEnv
   const declared: AgentChannelEnv = {}
   const simulated = options.simulate === true
-  const serverDirs = options.serverDirs ?? [resolve(options.rootDir, "server")]
-  const channelDirectories = serverDirs.map(directory => `${resolve(directory, "channels")}${sep}`)
-  const handlers = new Set([
-    ...agentHandlers(options),
-    ...discoverServerChannelModules(serverDirs).map(definition => definition.handler),
-    ...listMatchingFiles(options.rootDir, name => /\.channel\.(?:c|m)?[jt]s$/i.test(name))
-      .filter(handler => !channelDirectories.some(directory => resolve(handler).startsWith(directory))),
-  ])
-  for (const handler of handlers) {
+  for (const handler of discoverAgentChannelHandlers(options)) {
     const source = readSourceText(handler)
-    const channelUses = discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })
+    const typescript = /\.(?:c|m)?ts$/i.test(handler)
+    const channelUses = discoverBuiltInChannelUses(source, Object.keys(fields), { typescript })
     if (valueModuleSpecifiers(source, handler).some(specifier => labellerPresetModules.has(specifier))) channelUses.push({ kind: "gmail" })
     for (const { kind, optionKeys } of channelUses) {
       const group = declared[kind] ??= {}
@@ -901,7 +913,7 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
     const uses = discoverBuiltInChannelUses(source, ["forge"], {
       modules: capabilityFactoryModules,
       shorthands: false,
-      typescript: /\.(?:c|m)?ts$/i.test(handler),
+      typescript,
     })
     for (const use of uses) {
       const selected = use.stringOptions?.get("forge") ?? (use.optionKeys && !use.optionKeys.has("forge") ? "github" : undefined)
@@ -915,6 +927,17 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
     }
   }
   return declared
+}
+
+export function discoverAgentChannelHandlers(options: { rootDir: string, serverDirs?: string[] }): Set<string> {
+  const serverDirs = options.serverDirs ?? [resolve(options.rootDir, "server")]
+  const channelDirectories = serverDirs.map(directory => `${resolve(directory, "channels")}${sep}`)
+  return new Set([
+    ...agentHandlers(options),
+    ...discoverServerChannelModules(serverDirs).map(definition => definition.handler),
+    ...listMatchingFiles(options.rootDir, name => /\.channel\.(?:c|m)?[jt]s$/i.test(name))
+      .filter(handler => !channelDirectories.some(directory => resolve(handler).startsWith(directory))),
+  ])
 }
 
 /**

@@ -67,7 +67,7 @@ it("retires successful removal even when the metadata checkpoint fails", async (
   await recordWorkspaceFileOwner(store, "owned.md", { workspace: "outage", source: "source", digest: (await store.stat("owned.md"))?.digest })
   const setMeta = store.setMeta!.bind(store)
   store.setMeta = async (key, value) => {
-    if (value === null) throw new Error("metadata unavailable")
+    if (value === undefined) throw new Error("metadata unavailable")
     await setMeta(key, value)
   }
   await expect(removeWorkspaceOwnedFile(store, "owned.md")).rejects.toThrow("metadata unavailable")

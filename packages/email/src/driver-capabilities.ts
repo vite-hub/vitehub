@@ -1,4 +1,4 @@
-import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
+import { defineDriverCapabilities, unavailableCapabilities } from "@vite-hub/runtime/capabilities"
 
 import type { EmailCapabilities } from "./capabilities.ts"
 
@@ -10,18 +10,10 @@ export const customEmailCapabilities: EmailCapabilities = defineDriverCapabiliti
   tags: true,
 })
 
-const pending = "The Email driver has not been resolved. Declare capabilities to make them available before the first send."
-
-export const unresolvedEmailCapabilities: EmailCapabilities = defineDriverCapabilities("custom", {
+export const unresolvedEmailCapabilities: EmailCapabilities = unavailableCapabilities({
   idempotencyKey: false,
   metadata: false,
   multipleRecipients: false,
   delay: false,
   tags: false,
-}, {
-  idempotencyKey: pending,
-  metadata: pending,
-  multipleRecipients: pending,
-  delay: pending,
-  tags: pending,
-})
+}, "The Email driver has not been resolved. Declare capabilities to make them available before the first send.")

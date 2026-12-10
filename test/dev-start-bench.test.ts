@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -6,6 +6,7 @@ import { createServer, normalizePath } from "vite"
 import { expect, it, vi } from "vitest"
 
 import { checkBudget, formatBudget, measureRouteUpdate } from "../scripts/bench/dev-start.mjs"
+import { summarize } from "../scripts/bench/lib.mjs"
 
 it("samples only the edited route after the last environment's hot update hooks", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-dev-start-"))
@@ -65,23 +66,57 @@ it("samples only the edited route after the last environment's hot update hooks"
   }
 })
 
-it("fails the budget when a median is above it or a size has no budget", () => {
-  const result = (definitions: number, response: number, rediscover: number) => ({ definitions, rediscover: { median: rediscover }, response: { median: response } })
-  const rows = checkBudget([result(10, 900, 40), result(100, 1300, 60), result(1000, 2000, 90)], {
-    10: { rediscover: 50, response: 1000 },
-    100: { rediscover: 50, response: 1300 },
-  })
+function stats(definitions: number, rediscover: number, pairs: [listenMs: number, responseMs: number][]) {
+  const samples = pairs.map(([listenMs, responseMs]) => ({ listenMs, responseMs }))
+  return {
+    definitions,
+    listen: summarize(samples.map(sample => sample.listenMs)),
+    rediscover: { median: rediscover },
+    response: summarize(samples.map(sample => sample.responseMs)),
+    samples,
+  }
+}
 
-  expect(rows.map(({ definitions, metric, ok }) => `${definitions} ${metric} ${ok}`)).toEqual([
-    "10 response true",
-    "10 rediscover true",
-    "100 response true",
-    "100 rediscover false",
-    "1000 response false",
-    "1000 rediscover false",
-  ])
+it("gates the response on its ratio to the listen time and fails with the raw times", () => {
+  const result = (definitions: number, listen: number, response: number, rediscover: number) => stats(definitions, rediscover, [[listen, response]])
+  const budget = {
+    10: { listen: 2100, rediscover: 50, response: 6000, responseOverListen: 2.8 },
+    100: { listen: 2100, rediscover: 50, response: 6000, responseOverListen: 2.8 },
+  }
+  const gate = (...results: ReturnType<typeof result>[]) => checkBudget(results, budget).map(({ definitions, metric, ok }) => `${definitions} ${metric} ${ok}`)
+
+  const passing = ["10 response/listen true", "10 listen true", "10 response true", "10 rediscover true"]
+  expect(gate(result(10, 1000, 2400, 10))).toEqual(passing)
+  expect(gate(result(10, 1900, 4560, 10))).toEqual(passing)
+  expect(gate(result(10, 1000, 2900, 10))).toContain("10 response/listen false")
+
+  const rows = checkBudget([result(10, 1000, 2400, 10), result(100, 1500, 4500, 60), result(1000, 1000, 2000, 5)], budget)
+  expect(rows.filter(row => !row.ok).map(({ definitions, metric }) => `${definitions} ${metric}`)).toEqual(["100 response/listen", "100 rediscover", "1000 response/listen", "1000 listen", "1000 response", "1000 rediscover"])
   const table = formatBudget(rows).split("\n")
-  expect(table[0]).toMatch(/Definitions\s+metric\s+median\s+budget\s+result/)
-  expect(table[4]).toMatch(/100\s+rediscover\s+60 ms\s+50 ms\s+over by 10 ms/)
-  expect(table[5]).toMatch(/1000\s+response\s+2000 ms\s+none\s+no budget/)
+  expect(table[0]).toMatch(/Definitions\s+metric\s+value\s+limit\s+result\s+raw times/)
+  expect(table[5]).toMatch(/100\s+response\/listen\s+3\s+2\.8\s+over by 0\.2\s+response 4500 ms, listen 1500 ms/)
+  expect(table[8]).toMatch(/100\s+rediscover\s+60 ms\s+50 ms\s+over by 10 ms/)
+  expect(table[9]).toMatch(/1000\s+response\/listen\s+2\s+none\s+no budget/)
+})
+
+it("compares the unrounded median of the paired ratios", () => {
+  const budget = { 10: { responseOverListen: 2.8 } }
+  const paired = stats(10, 10, [[1000, 2830], [1010, 2870], [1020, 2850], [1030, 2940], [1040, 2840]])
+  expect(paired.response.median / paired.listen.median).toBeLessThan(2.8)
+  expect(checkBudget([paired], budget)[0]).toMatchObject({ metric: "response/listen", value: 2.83, ok: false })
+
+  const rows = checkBudget([stats(10, 10, [[1000, 2804]])], budget)
+  expect(rows[0]).toMatchObject({ value: 2.804, ok: false })
+  expect(formatBudget([rows[0]])).toContain("over by <0.01")
+  expect(checkBudget([stats(10, 10, [[1000, 2800]])], budget)[0].ok).toBe(true)
+  expect(checkBudget([stats(10, 10, [[1000, 2700], [1000, 2900]])], budget)[0]).toMatchObject({ value: 2.8, ok: true })
+})
+
+it("catches a pre-listen regression even if the response ratio improves", async () => {
+  const budget = JSON.parse(await readFile(new URL("../scripts/bench/dev-start.budget.json", import.meta.url), "utf8"))
+  const baseline = checkBudget([stats(10, 10, [[1600, 3900]])], budget)
+  expect(baseline.every(row => row.ok)).toBe(true)
+  const regressed = checkBudget([stats(10, 10, [[2400, 4700]])], budget)
+  expect(regressed[0].value).toBeLessThan(baseline[0].value)
+  expect(regressed.filter(row => !row.ok).map(row => row.metric)).toEqual(["listen"])
 })

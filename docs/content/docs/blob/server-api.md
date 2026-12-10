@@ -107,8 +107,8 @@ Every async method except `serve()` returns a `Result` from `vite-hub/runtime`: 
 | Method | Description |
 | --- | --- |
 | `blob.put(pathname, body, options?)` | Stores text, bytes, streams, ArrayBuffers, or `Blob` objects. |
-| `blob.get(pathname)` | Reads a `Blob` or returns `null`. |
-| `blob.head(pathname)` | Reads metadata or returns `null`. |
+| `blob.get(pathname, { maxBytes }?)` | Reads a `Blob` or returns `null`. `maxBytes` must be a non-negative safe integer. Built-in drivers reject a known oversized object before buffering it. They count the bytes they read and stop if the count goes over the limit. An oversized object returns `BLOB_READ_TOO_LARGE` with status `413`. |
+| `blob.head(pathname)` | Reads metadata or returns `null`. `size` is set on every driver except Netlify Blobs, for an object that something other than ViteHub wrote; check `object.size !== undefined`. |
 | `blob.list(options?)` | Lists files with optional `prefix`, `limit`, `cursor`, and folded folders. Returns `{ items, folders, cursor }`. `cursor` is `null` on the last page. |
 | `blob.copy(from, to, options?)` | Copies a file in the same store, with its content type, cache control, and metadata. Read [Copy a file](#copy-a-file). |
 | `blob.delete(pathnames)` | Deletes one or more files. |

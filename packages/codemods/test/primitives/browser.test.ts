@@ -45,4 +45,8 @@ describe("primitives: browser", () => {
       "",
     ].join("\n"))
   })
+
+  it("lists the provider to driver rename of the session info", () => {
+    expect(renames).toContainEqual(expect.objectContaining({ kind: "renamed-result-field", module: "browser", from: "provider", to: "driver" }))
+  })
 })

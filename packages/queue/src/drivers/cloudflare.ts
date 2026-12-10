@@ -136,17 +136,19 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       const [optionsError, sendOptions] = toSendOptions(normalized.options)
       if (optionsError) return [optionsError, undefined]
       const key = normalized.options.idempotencyKey
+      if (!key && normalized.options.dedupeFor !== undefined) return [queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY(), undefined]
       const { idempotency } = provider
       if (key !== undefined && !idempotency) return [queueErrorDiagnostics.QUEUE_IDEMPOTENCY_NEEDS_DATABASE(), undefined]
       const { body, messageId } = wrapCloudflareQueueBody(normalized.id, normalized.payload, sendOptions.contentType)
-      const receipt: QueueSendResult = { status: "queued" }
+      const receipt: QueueSendResult = { status: "duplicate" }
       const send = async () => {
         await binding.send(body, sendOptions)
+        receipt.status = "queued"
         if (messageId !== undefined) receipt.messageId = messageId
       }
       const [error] = await queueProviderResult("cloudflare", "send", async () => {
         if (key === undefined || !idempotency) return send()
-        const [claimError] = await idempotency(`queue:${provider.queue ?? ""}:${key}`, send)
+        const [claimError] = await idempotency(`queue:${provider.queue ?? ""}:${key}`, send, normalized.options.dedupeFor === undefined ? undefined : { ttl: normalized.options.dedupeFor })
         if (claimError) throw claimError
       })
       if (error) return [error, undefined]

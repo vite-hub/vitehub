@@ -92,8 +92,13 @@ export interface DatabaseIntegrationOptions {
    * loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
-    /** Apply migrations that drop tables or columns or delete rows. */
-    allowDataLoss?: boolean
+    /**
+     * Apply migrations that drop tables or columns or delete rows. `true` allows every pending migration. A list of
+     * migration folder names allows only those migrations. Use `databaseName:folderName` if more than one Database
+     * ships the same folder name. Any other migration that loses data still stops the start.
+     * `VITEHUB_DATABASE_ALLOW_DATA_LOSS` adds names to the list, or `1` allows every migration.
+     */
+    allowDataLoss?: boolean | string[]
     /**
      * Copies each local SQLite file with `VACUUM INTO` before the server applies its pending migrations. A start with no
      * pending migration, or an empty database, makes no copy. A failed copy stops the start before any migration.
@@ -106,8 +111,11 @@ export interface DatabaseIntegrationOptions {
    * Adds `wrangler d1 migrations apply <binding> --remote` steps before the deploy command in `nitro.json`.
    * For the generated `wrangler deploy --config` command, `vitehub deploy` applies these steps without a prompt and
    * stops before deploying if one fails. `nitro deploy --prebuilt` and Workers Builds do not use the saved command:
-   * put the migration steps in their deploy command. The build fails with
-   * `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED` for another host, or for a database without a D1 binding.
+   * put the migration steps in their deploy command. For Postgres on Cloudflare and Vercel, a deploy build applies the
+   * pending migrations after it compiles: the build of `vitehub deploy`, or a Vercel production build. The migration URL is
+   * `connection.url` or the PG* variables of the build environment, and the build fails with
+   * `DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING` without one. The build fails with
+   * `DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED` for another host, D1 over HTTP, or PGlite.
    */
   migrateOnDeploy?: boolean
   projectRoot?: string
@@ -261,26 +269,28 @@ export type MergeDatabaseRelations<TSchema extends Record<string, unknown>, TPar
 
 /**
  * A Drizzle transaction of a ViteHub Postgres Database, with `$query()` for SQL that has positional parameters.
- * `$query()` is not `query`: Drizzle keeps `tx.query` for the relational API.
+ * `$query()` is not `query`: Drizzle keeps `tx.query` for the relational API. Name the transaction of a registered
+ * Database with `DatabaseTransaction<"name">`.
  */
-export type PostgresTransaction<TRelations extends AnyRelations = EmptyRelations> = {
-  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>) => Promise<T>
-} & PgAsyncTransaction<PgQueryResultHKT, TRelations> & {
+export interface PostgresTransaction<TRelations extends AnyRelations = EmptyRelations> extends PgAsyncTransaction<PgQueryResultHKT, TRelations> {
+  /** Runs `callback` in a savepoint of this transaction. */
+  transaction<T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>): Promise<T>
   /**
    * Runs one SQL statement with positional `$1`, `$2` parameters on this transaction and returns its rows as objects.
-   * It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. After the callback ends, it rejects with
-   * `DATABASE_TRANSACTION_ENDED`.
+   * `Row` names the columns that the SQL selects; ViteHub does not check it. It works on postgres.js, node-postgres,
+   * drizzle-postgres, and PGlite. After the callback ends, it rejects with `DATABASE_TRANSACTION_ENDED`.
    */
-  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The SQL text, not a schema, chooses the columns, so the caller names the row shape it selects.
+  $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
 }
 
-export type RuntimePostgresDatabase<
+export interface RuntimePostgresDatabase<
   TSchema extends Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
   TClient = unknown,
-> = {
-  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>, config?: PgTransactionConfig) => Promise<T>
-} & PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
+> extends PgAsyncDatabase<PgQueryResultHKT, TRelations> {
+  /** Runs `callback` in one transaction. It commits when `callback` resolves and rolls back when it throws. */
+  transaction<T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>, config?: PgTransactionConfig): Promise<T>
   /**
    * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, a Drizzle
    * Postgres Pool for `driver: "drizzle-postgres"`, or a PGlite instance for `driver: "pglite"`. In development, the
@@ -292,6 +302,13 @@ export type RuntimePostgresDatabase<
    * database when there are no replicas, or when Hyperdrive or PGlite serves the database. Writes belong on `db`.
    */
   readonly $replica: PgAsyncDatabase<PgQueryResultHKT, TRelations>
+  /**
+   * Runs one SQL statement with positional `$1`, `$2` parameters on the primary database, outside a transaction, and
+   * returns its rows as objects. It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. Use `tx.$query()`
+   * inside `db.transaction()`. `Row` names the columns that the SQL selects; ViteHub does not check it.
+   */
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Raw SQL has no schema, so the caller names the selected columns, as with a tagged SQL client.
+  $query<Row extends object = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<Row[]>
   /** Run the queries in order as one transaction: all of them commit, or none. A literal list types each result. */
   batch<U extends BatchItem<"pg">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
   /** Run a list of queries that the code builds. An empty list runs nothing and resolves `[]`. */

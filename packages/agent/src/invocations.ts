@@ -433,6 +433,8 @@ export function pendingAgentInvocationAnnotations(input: AgentRunMetadata["annot
 export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> {
   /** Aborts when a user requests cancellation of this Invocation. */
   abortSignal: AbortSignal
+  /** The Agent name that the record ID is derived from. */
+  readonly agentName?: string
   configuration?: TraceEventContentPolicy
   /** Whether this journal holds the store execution claim, lost it, or could not reach the store. */
   readonly createdNew: boolean
@@ -2739,6 +2741,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
           ownsRecord = false
         },
+        ...(agentName ? { agentName } : {}),
         configuration: options.configuration,
         id: recordId,
         get traceId() { return created ? traceId : undefined },

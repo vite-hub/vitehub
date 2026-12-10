@@ -211,7 +211,7 @@ export const jobs: PrimitiveRow[] = [
       `,
       "server/api/primitives/realtime.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
-        import { useRealtime } from "vite-hub/realtime/server"
+        import { useRealtime } from "vite-hub/realtime"
 
         export default defineEventHandler(async (event) => {
           const room = String(getQuery(event).room)
