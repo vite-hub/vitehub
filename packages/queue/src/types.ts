@@ -729,13 +729,21 @@ export interface QueueJobs {
 export interface QueueRegistry {}
 
 export type QueueName = Extract<keyof QueueRegistry, string>
-/** The payload of a Queue. For a union of names, it is the union of their payloads. */
-export type QueuePayload<TName extends QueueName> = TName extends QueueName
-  ? QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
+type QueuePayloadMap = {
+  [TName in QueueName]: QueueRegistry[TName] extends { schema: StandardSchemaV1<infer TInput, unknown> }
     ? TInput
     : QueueRegistry[TName] extends { run: (job: infer TJob) => unknown }
       ? TJob extends QueueJob<infer TPayload> ? TPayload : never
       : never
+}
+
+/**
+ * Looks up the payload of a Queue, including for a generic name. A union of names gives the union of their payloads.
+ */
+export type QueuePayload<TName extends QueueName> = QueuePayloadMap[TName]
+
+export type NamedQueueHandle<TName extends QueueName> = TName extends QueueName
+  ? QueueHandle<QueuePayload<TName>> & { readonly name: TName }
   : never
 
 export interface QueueDefinitionRegistry {

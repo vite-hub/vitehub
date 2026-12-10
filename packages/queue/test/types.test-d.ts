@@ -123,6 +123,25 @@ declare module "../src/types.ts" {
   }
 }
 
+interface TopicMessages {
+  welcome: { email: string }
+  audit: { payload: string, region: string, id: string }
+}
+
+it("looks up generic and union payloads without widening dispatch", () => {
+  function getPayload<TTopic extends keyof TopicMessages>(topic: TTopic, messages: TopicMessages): QueuePayload<TTopic> {
+    return messages[topic]
+  }
+  expectTypeOf(getPayload<"welcome">).returns.toEqualTypeOf<TopicMessages["welcome"]>()
+  expectTypeOf<QueuePayload<keyof TopicMessages>>().toEqualTypeOf<TopicMessages[keyof TopicMessages]>()
+
+  function publish<TTopic extends keyof TopicMessages>(topic: TTopic, payload: QueuePayload<TTopic>) {
+    // @ts-expect-error A generic topic could be a union and the payload could fit only one member.
+    return useQueue(topic).send(payload)
+  }
+  expectTypeOf(publish<"welcome">).parameter(1).toEqualTypeOf<TopicMessages["welcome"]>()
+})
+
 it("checks dispatch against the selected Queue Definition", async () => {
   const client = useQueue("welcome")
   await client.send({ email: "ada@example.test" }, { delay: "1s" })
@@ -167,30 +186,43 @@ it("checks dispatch against the selected Queue Definition", async () => {
   useQueue(name)
 })
 
-it("keeps union payload lookup separate from dispatch", async () => {
-  async function publish(topic: "welcome" | "audit") {
-    const welcomePayload = { email: "ada@example.test" }
-    const auditPayload = { payload: "event", region: "business", id: "row-1" }
-    const sharedPayload = { ...welcomePayload, ...auditPayload }
-    const queue = useQueue(topic)
-    await queue.send(sharedPayload)
-    await queue.sendBatch([{ payload: sharedPayload }])
-    queue.defer(sharedPayload)
-    await queue.stage(sharedPayload)
-    // @ts-expect-error The selected Queue could be audit.
-    await queue.send(welcomePayload)
-    // @ts-expect-error The selected Queue could be welcome.
-    await queue.sendBatch([{ payload: auditPayload }])
-    // @ts-expect-error The selected Queue could be audit.
-    queue.defer(welcomePayload)
-    // @ts-expect-error The selected Queue could be welcome.
-    await queue.stage(auditPayload)
+it("checks dispatch against all possible queues until the handle name is narrowed", async () => {
+  const selected: "welcome" | "audit" = Math.random() > 0.5 ? "welcome" : "audit"
+  const queue = useQueue(selected)
+  const welcomePayload = { email: "ada@example.test" }
+  const auditPayload = { payload: "event", region: "business", id: "row-1" }
+  // @ts-expect-error A union name cannot accept input for only one queue.
+  await queue.send(welcomePayload)
+  // @ts-expect-error Deferred sends must fit every possible queue too.
+  queue.defer(auditPayload)
+  // @ts-expect-error A batch goes to one queue, not both.
+  await queue.sendBatch([{ payload: welcomePayload }, { payload: auditPayload }])
+  // @ts-expect-error The selected Queue could be welcome.
+  await queue.sendBatch([{ payload: auditPayload }])
+  // @ts-expect-error Staged jobs must also fit every possible queue.
+  await queue.stage(welcomePayload)
 
-    if (topic === "welcome") await useQueue(topic).send(welcomePayload)
-    else await useQueue(topic).send(auditPayload)
+  const commonPayload = { ...welcomePayload, ...auditPayload }
+  await queue.send(commonPayload)
+  queue.defer(commonPayload)
+  await queue.sendBatch([{ payload: commonPayload }])
+  await queue.stage(commonPayload)
+
+  if (queue.name === "welcome") {
+    await queue.send(welcomePayload)
+    queue.defer(welcomePayload)
+    await queue.sendBatch([{ payload: welcomePayload }])
+    await queue.stage(welcomePayload)
+    // @ts-expect-error A narrowed handle still rejects the other queue's payload.
+    await queue.send(auditPayload)
+  } else {
+    await queue.send(auditPayload)
+    queue.defer(auditPayload)
+    await queue.sendBatch([{ payload: auditPayload }])
   }
-  expectTypeOf<QueuePayload<"welcome" | "audit">>().toEqualTypeOf<{ email: string } | { payload: string, region: string, id: string }>()
-  await publish("welcome")
+
+  if (selected === "welcome") await useQueue(selected).send(welcomePayload)
+  else await useQueue(selected).send(auditPayload)
 })
 
 it("types a staged job as a Drizzle batch item", () => {
