@@ -40,9 +40,11 @@ const send = defineQueueOperation<QueueSendOperationInput, QueueSendOperationRes
 const queueName = v.pipe(v.string(), v.minLength(1))
 const jobId = v.pipe(v.string(), v.minLength(1))
 
+const isoTime = (time: Date) => new Date(time).toISOString()
+
 function nextTime(job: LocalQueueJob): string {
-  if (job.state === "dead") return job.failedAt ?? "-"
-  return job.state === "running" ? "now" : job.availableAt
+  if (job.state === "dead") return job.failedAt ? isoTime(job.failedAt) : "-"
+  return job.state === "running" ? "now" : isoTime(job.availableAt)
 }
 
 function formatJobs(result: QueueJobsListResult): string {
@@ -60,9 +62,9 @@ function formatJob({ job }: { job: LocalQueueJobDetail }): string {
     `Queue: ${job.queue}`,
     `State: ${job.state}`,
     `Attempts: ${job.attempts}`,
-    `Enqueued at: ${job.enqueuedAt}`,
+    `Enqueued at: ${isoTime(job.enqueuedAt)}`,
     `${job.state === "dead" ? "Failed at" : "Next delivery"}: ${nextTime(job)}`,
-    ...(job.expiresAt ? [`Expires at: ${job.expiresAt}`] : []),
+    ...(job.expiresAt ? [`Expires at: ${isoTime(job.expiresAt)}`] : []),
     ...(job.idempotencyKey ? [`Idempotency key: ${job.idempotencyKey}`] : []),
     ...(job.error ? [`Error: ${job.error.code ? `${job.error.code} ` : ""}${job.error.message}`] : []),
     ...(job.error?.stack ? ["Stack:", job.error.stack] : []),

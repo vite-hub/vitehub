@@ -339,7 +339,7 @@ export interface WorkspaceStat extends WorkspaceEntry {
 export interface WorkspaceSnapshot {
   id: string
   name?: string
-  createdAt: string
+  createdAt: Date
   entries: Record<string, {
     type: "file" | "directory"
     digest?: string
@@ -353,7 +353,7 @@ export interface WorkspaceRevision {
   /** The history ref this revision was committed to. */
   ref: string
   parentId: string | null
-  createdAt: string
+  createdAt: Date
   message?: string
   metadata?: Record<string, unknown>
   /**
@@ -461,8 +461,8 @@ export interface WorkspaceRevisionView {
 export interface WorkspaceLastChange {
   /** The revision id: the commit sha for the GitHub Store. */
   id: string
-  /** When the revision was made, as an ISO date: the commit's author date for the GitHub Store. */
-  createdAt: string
+  /** When the revision was made, as a `Date`: the commit's author date for the GitHub Store. */
+  createdAt: Date
 }
 
 /** An open pull request on a forge, for a Store whose refs are branches. */

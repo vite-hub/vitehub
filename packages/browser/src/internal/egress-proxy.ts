@@ -131,8 +131,8 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
    * such as the `200` of a `CONNECT`, and `prelude` goes to the server first, such as the head of an upgrade request.
    */
   async function tunnel(url: URL, port: number, label: string, socket: Duplex, head: Buffer, { prelude = "", refuse, reply = "" }: { prelude?: string, refuse: () => void, reply?: string }): Promise<void> {
-    track(socket)
     const target = await checkedAddress(url)
+    if (socket.destroyed) return
     if ("reason" in target) {
       block(label, target.reason)
       refuse()
@@ -153,13 +153,15 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
       if (!connected && reply) socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n")
       else socket.destroy()
     })
-    socket.once("error", () => upstream.destroy())
     socket.once("close", () => upstream.destroy())
   }
 
   const server = createServer((request, response) => {
-    track(request.socket)
     void forward(request, response).catch(() => request.socket.destroy())
+  })
+  server.on("connection", (socket) => {
+    track(socket)
+    socket.on("error", () => socket.destroy())
   })
   server.on("connect", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const authority = /^(\[[\da-f:.]+\]|[^:/@[\]]+):(\d{1,5})$/i.exec(request.url ?? "")

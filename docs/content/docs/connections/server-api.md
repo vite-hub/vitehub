@@ -19,6 +19,8 @@ icon: i-lucide-code-2
 
 Existing imports of `useConnection` from `vite-hub/connections/server` still work.
 
+`inspect()` returns `connectedAt`, `refreshedAt` and `expiresAt` as `Date` values. An approval has `createdAt` and `decidedAt` as `Date` values. Over JSON they are ISO strings.
+
 The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. There is no default actor. Pass the signed-in user of your app:
 
 ```ts fragment

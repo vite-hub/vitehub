@@ -165,15 +165,14 @@ interface FormsDatabaseContext {
 }
 
 async function readDefaultDialect(context: FormsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect, resolveDefaultDatabase } = await import("@vite-hub/database/config")
+  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
   const rootDir = context.rootDir ?? root
   const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
   const dirs = (context.serverDirs ?? serverDirs)?.slice()
-  const definitions = discoverDatabaseDefinitions(rootDir, { contributions, options: context.database, serverDirs: dirs })
-  const resolution = resolveDefaultDatabase(definitions.map(definition => definition.name))
-  const target = resolution.status === "resolved" ? definitions.find(definition => definition.name === resolution.name) : undefined
-  return target ? readDatabaseDefinitionDialect(target.handler) : "sqlite"
+  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: dirs })
+  const resolution = resolveDefaultDatabase([...databases.keys()])
+  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
 }
 
 /**

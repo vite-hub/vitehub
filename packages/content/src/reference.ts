@@ -207,13 +207,18 @@ function referrer(collection: string, document: ContentDocumentSummary, field: s
  * `reference()` field to the collection of the document, so its cost grows with those collections.
  */
 export async function contentUsedIn(collections: readonly AnyContentCollection[], collection: string, id: string, ref?: ContentRef, canRead?: ReferenceReadPolicy): Promise<ContentReferrer[]> {
+  return await mapContentReferrers(collections, collection, id, ref, canRead, entry => entry)
+}
+
+export async function mapContentReferrers<T>(collections: readonly AnyContentCollection[], collection: string, id: string, ref: ContentRef | undefined, canRead: ReferenceReadPolicy | undefined, map: (entry: ContentReferrer, source: AnyContentCollection, document: ContentDocumentSummary) => T): Promise<T[]> {
   const found = await Promise.all(collections.map(async (source) => {
     const fields = contentReferenceFields(source.schema).filter(field => field.collection === collection)
     if (!fields.length || (canRead && !await canRead(source.name))) return []
     const documents = await documentsOf(source, ref)
-    return fields.flatMap(({ field }) => documents.filter(document => idsOf(fieldValue(document, field)).includes(id)).map(document => referrer(source.name, document, field)))
+    return fields.flatMap(({ field }) => documents.filter(document => idsOf(fieldValue(document, field)).includes(id)).map(document => ({ entry: referrer(source.name, document, field), source, document })))
   }))
-  return await readableEntries(found.flat(), entry => entry, canRead)
+  const readable = await readableEntries(found.flat(), match => match.entry, canRead)
+  return readable.map(({ entry, source, document }) => map(entry, source, document))
 }
 
 /** Every `reference()` value whose target does not exist, in the documents of `only` or of every collection. */

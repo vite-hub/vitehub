@@ -760,7 +760,7 @@ describe("vitehub inspect capabilities", () => {
     const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
     expect(reports.map(report => report.driver).sort()).toEqual(["cdp", "cdp", "cloudflare", "local"])
     const cdpReports = reports.filter(report => report.driver === "cdp")
-    expect(cdpReports.map(report => report.flags.publicNetwork)).toEqual(expect.arrayContaining([["requests"], ["connections"]]))
+    expect(cdpReports.map(report => report.flags.publicNetwork).sort()).toEqual([["connections"], ["requests"]])
     for (const report of cdpReports) {
       expect(report.flags).toMatchObject({ actions: ["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"], liveHandoff: false })
       expect(report.reasons.liveHandoff).toContain("Browser Context")

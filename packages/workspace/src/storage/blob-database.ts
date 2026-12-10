@@ -72,7 +72,7 @@ function publicRevision(row: HistoryRevisionRow): WorkspaceRevision {
     id: row.id,
     ref: row.ref,
     parentId: row.parentId,
-    createdAt: row.createdAt,
+    createdAt: new Date(row.createdAt),
     files: row.files,
     bytes: row.bytes,
   }
