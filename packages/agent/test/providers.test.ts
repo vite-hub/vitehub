@@ -9090,8 +9090,8 @@ describe("server helpers", () => {
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     let draft = true
     let head = "a".repeat(40)
-    const firstStarted = Promise.withResolvers<void>()
-    const first = Promise.withResolvers<void>()
+    const firstStarted = deferred<void>()
+    const first = deferred<void>()
     let calls = 0
     const run = vi.fn(async (_args: { input: AgentRunInput }) => {
       if (++calls === 1) {
