@@ -16,7 +16,8 @@ const siteOrigin = `http://localhost:${sitePort}`
 const hosted = new URL("../../dist/hosted/", import.meta.url)
 const appOverlay = new URL("../../dist/overlay/", import.meta.url)
 const appAssets = "/_vitehub/comments/assets/"
-const pageToolsLoader = "/_vitehub/page/assets/loader.js"
+const pageToolsAssets = "/_vitehub/page/assets/"
+const pageToolsLoader = `${pageToolsAssets}loader.js`
 const harness = fileURLToPath(new URL("../harness.ts", import.meta.url))
 const handlerFile = fileURLToPath(new URL("../../src/runtime/handler.ts", import.meta.url))
 const projects = { "p-1": siteOrigin, "p-2": "http://localhost:1", "p-3": siteOrigin, "p-4": siteOrigin, "p-5": siteOrigin }
@@ -175,7 +176,11 @@ async function fakeConsole({ script = readHosted } = {}) {
 async function fakeSite() {
   const pages = { "/app/": vueRouterHashHistoryPage, "/app-comments/": appCommentsPage, "/app-comments-later/": appCommentsLaterPage, "/app-comments-lazy/": lazyAppCommentsPage }
   const server = createServer(async (req, res) => {
-    if (req.url === pageToolsLoader) return send(res, 200, { "content-type": "text/javascript; charset=utf-8" }, await readFile(new URL("../../dist/page/loader.js", import.meta.url)))
+    const requestUrl = new URL(req.url, siteOrigin)
+    if (requestUrl.pathname.startsWith(pageToolsAssets)) {
+      const file = await readFile(new URL(`../../dist/page/${requestUrl.pathname.slice(pageToolsAssets.length)}`, import.meta.url)).catch(() => undefined)
+      return file ? send(res, 200, { "content-type": "text/javascript; charset=utf-8" }, file) : send(res, 404, {}, "")
+    }
     if (req.url.startsWith("/_vitehub/page/tools?")) return send(res, 200, { "content-type": "application/json" }, JSON.stringify({ tools: [{ id: "comments", label: "Comments", script: `${appAssets}overlay.js`, lazy: true }] }))
     if (req.url.startsWith("/_vitehub/comments/")) return void appComments(req, res)
     const base = req.url.startsWith("/linked/") ? "/linked" : req.url.startsWith("/stale/") ? "/stale" : ""

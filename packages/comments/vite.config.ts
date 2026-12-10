@@ -45,6 +45,7 @@ export default defineConfig({
       entry: { "page/loader": "src/overlay/loader.ts" },
       minify: true,
       outExtensions: () => ({ js: ".js" }),
+      outputOptions: { chunkFileNames: "page/[name]-[hash].js" },
       platform: "browser",
       target: browserTarget,
       tsconfig: "tsconfig.build.json",

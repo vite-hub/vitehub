@@ -89,7 +89,13 @@ describe("the Nitro middleware", () => {
     const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`
     return (await import(/* @vite-ignore */ moduleUrl)).default as (event: unknown, next?: () => unknown) => Promise<unknown>
   }
-  const event = (path = "/", method = "GET", type = "", extra: Record<string, string> = {}) => ({ "~standard": { vendor: "test", req: { method, url: `http://localhost${path}` }, res: { headers: new Headers({ ...(type ? { "content-type": type } : {}), ...extra }) } } })
+  const event = (path = "/", method = "GET", type = "", extra: Record<string, string> = {}, reqHeaders?: Record<string, string>) => ({
+    "~standard": {
+      vendor: "test",
+      req: { method, url: `http://localhost${path}`, ...(reqHeaders ? { headers: new Headers(reqHeaders) } : {}) },
+      res: { headers: new Headers({ ...(type ? { "content-type": type } : {}), ...extra }) },
+    },
+  })
   const page = "<html><body><h1>Hi</h1></body></html>"
   const html = (body: BodyInit, headers: Record<string, string> = {}, status = 200) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8", ...headers }, status })
   const stream = (chunks: string[]) => new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk)); controller.close() } })
@@ -103,7 +109,7 @@ describe("the Nitro middleware", () => {
     const whole = await run(inject, html(page, { "content-length": String(page.length), etag: "\"x\"" }, 201))
     expect(whole.status).toBe(201)
     expect(whole.headers.has("content-length")).toBe(false)
-    expect(whole.headers.has("etag")).toBe(false)
+    expect(whole.headers.get("etag")).toMatch(/^W\/"x-vh-[0-9a-z]+"$/)
     expect(whole.text).toBe(page.replace("</body>", `<script type="module" src="${url.replaceAll("&", "&amp;")}"></script></body>`))
     for (const cut of [4, 5, 6, 7, 11, 20, page.indexOf("</body>") + 3, page.indexOf("</body>") + 6]) {
       const split = await run(inject, html(stream([page.slice(0, cut), page.slice(cut)])))
@@ -176,7 +182,7 @@ describe("the Nitro middleware", () => {
     expect((await run(inject, html(stream([...source])))).text).toBe(source)
   })
 
-  it("drops string response validators only when the body changes", async () => {
+  it("derives weak ETags on string responses when the body changes and preserves them otherwise", async () => {
     const inject = await middleware()
     for (const source of [page, '<p>fragment</p>', `<body>${loaderTag(url)}</body>`]) {
       const ev = event("/", "GET", "text/html", { "content-length": String(source.length), etag: '"old"' })
@@ -184,8 +190,76 @@ describe("the Nitro middleware", () => {
       const changed = source === page
       expect(result !== source).toBe(changed)
       expect(ev["~standard"].res.headers.get("content-length")).toBe(changed ? null : String(source.length))
-      expect(ev["~standard"].res.headers.get("etag")).toBe(changed ? null : '"old"')
+      if (changed) expect(ev["~standard"].res.headers.get("etag")).toMatch(/^W\/"old-vh-[0-9a-z]+"$/)
+      else expect(ev["~standard"].res.headers.get("etag")).toBe('"old"')
     }
+  })
+
+  it("preserves a derived weak ETag and returns 304 Not Modified when If-None-Match matches", async () => {
+    const inject = await middleware()
+    const baseHeaders = {
+      "cache-control": "public, max-age=60",
+      "content-length": String(page.length),
+      etag: '"v1"',
+      vary: "Accept-Encoding",
+    }
+    const first = await run(inject, html(page, baseHeaders))
+    const derived = first.headers.get("etag")
+    expect(derived).toMatch(/^W\/"v1-vh-[0-9a-z]+"$/)
+    expect(first.headers.get("cache-control")).toBe("public, max-age=60")
+    expect(first.headers.get("vary")).toBe("Accept-Encoding")
+
+    const notModified = await run(inject, html(page, baseHeaders), event("/", "GET", "", {}, { "if-none-match": derived! }))
+    expect(notModified.status).toBe(304)
+    expect(notModified.text).toBe("")
+    expect(notModified.headers.get("etag")).toBe(derived)
+    expect(notModified.headers.get("cache-control")).toBe("public, max-age=60")
+    expect(notModified.headers.get("vary")).toBe("Accept-Encoding")
+    expect(notModified.headers.has("content-length")).toBe(false)
+
+    const strongMatch = await run(inject, html(page, baseHeaders), event("/", "GET", "", {}, { "if-none-match": `"other", ${derived!.slice(2)}` }))
+    expect(strongMatch.status).toBe(304)
+
+    const wildcard = await run(inject, html(page, baseHeaders), event("/", "GET", "", {}, { "if-none-match": "*" }))
+    expect(wildcard.status).toBe(304)
+
+    const upstreamOnly = await run(inject, html(page, baseHeaders), event("/", "GET", "", {}, { "if-none-match": '"v1"' }))
+    expect(upstreamOnly.status).toBe(200)
+    expect(upstreamOnly.headers.get("etag")).toBe(derived)
+
+    const created = await run(inject, html(page, baseHeaders, 201), event("/", "GET", "", {}, { "if-none-match": derived! }))
+    expect(created.status).toBe(201)
+
+    const weakUpstream = await run(inject, html(page, { etag: 'W/"v1"' }))
+    expect(weakUpstream.headers.get("etag")).toBe(derived)
+
+    const otherLoader = await middleware(loaderUrl("", { loader: "loader.zzz999.js", overlay: "overlay.def456.js" }))
+    const updated = await run(otherLoader, html(page, baseHeaders), event("/", "GET", "", {}, { "if-none-match": derived! }))
+    expect(updated.status).toBe(200)
+    expect(updated.headers.get("etag")).not.toBe(derived)
+
+    const withNonceA = await run(inject, html(page, { ...baseHeaders, "content-security-policy": "script-src 'nonce-aaa'" }))
+    const withNonceB = await run(inject, html(page, { ...baseHeaders, "content-security-policy": "script-src 'nonce-bbb'" }))
+    expect(withNonceA.headers.get("etag")).not.toBe(withNonceB.headers.get("etag"))
+    expect(withNonceA.headers.get("etag")).not.toBe(derived)
+
+    const noEtag = await run(inject, html(page), event("/", "GET", "", {}, { "if-none-match": "*" }))
+    expect(noEtag.status).toBe(200)
+    expect(noEtag.headers.has("etag")).toBe(false)
+
+    const malformedEtag = await run(inject, html(page, { etag: "not-quoted" }))
+    expect(malformedEtag.status).toBe(200)
+    expect(malformedEtag.headers.has("etag")).toBe(false)
+
+    const stringHit = await inject(
+      event("/", "GET", "text/html", { "cache-control": "public, max-age=60", etag: '"v1"', vary: "Accept-Encoding" }, { "if-none-match": derived! }),
+      async () => page,
+    )
+    expect(stringHit).toBeInstanceOf(Response)
+    expect((stringHit as Response).status).toBe(304)
+    expect((stringHit as Response).headers.get("etag")).toBe(derived)
+    expect((stringHit as Response).headers.get("cache-control")).toBe("public, max-age=60")
+    expect((stringHit as Response).headers.get("vary")).toBe("Accept-Encoding")
   })
 
   it("preserves Unicode at the retained tail and after injection", async () => {
