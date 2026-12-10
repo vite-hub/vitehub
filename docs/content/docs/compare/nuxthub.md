@@ -32,7 +32,7 @@ Neither has a 1.0 release yet, and ViteHub's public API still changes between re
 
 Missing something you need, such as MySQL or another KV driver? Those are not hard limits, just features I have not needed yet. Open an issue or pull request on [GitHub](https://github.com/vite-hub/vitehub) if one is blocking you.
 
-See the [support matrix](/docs/frameworks-hosts/support-matrix) for host providers and [Nuxt](/docs/frameworks-hosts/nuxt) for how `vite-hub/nuxt` works on Nuxt 4.7 and Nuxt 5.
+See the [support matrix](/docs/frameworks-hosts/support-matrix) for host providers and [Nuxt](/docs/frameworks/nuxt) for how `vite-hub/nuxt` works on Nuxt 4.7 and Nuxt 5.
 
 ## Migrate from NuxtHub
 
@@ -73,7 +73,7 @@ The codemod handles most rewrites and prints follow-ups for the rest:
 
 | Area | What changes |
 | --- | --- |
-| KV | Imports move to `vite-hub/kv` and methods return `[error, value]`. Replace `getItem`, `del`, and `getItemRaw` with `get`, `delete`, and `get(key, { type: "bytes" })`. Replace `getKeys("users")` with `kv.list({ prefix: "users:" })` and read `keys` from each result page. Set `kv: { driver: "redis" }` explicitly instead of relying on `REDIS_URL`. |
+| KV | Imports move to `vite-hub/kv` and methods return `[error, value]`. Replace `getItem`, `del`, and `getItemRaw` with `get`, `delete`, and `get(key, { type: "bytes" })`. Replace `getKeys("users")` with `kv.list({ prefix: "users:" })` and read `items` from each result page. Each item is `{ key, value? }`. Set `kv: { driver: "redis" }` explicitly instead of relying on `REDIS_URL`. |
 | Blob | Imports move to `vite-hub/blob`, methods return `[error, value]`, and `head()` returns `[undefined, null]` for a missing file instead of throwing. `useUpload()` returns an array by default, so pass `{ multiple: false }` for one object, and multipart uses `concurrency` instead of `concurrent`. |
 | Database | Uses Drizzle 1.0 in `server/databases/default/`. Replace `relations()` with `defineRelations()` and update `db.query` `where` callbacks to objects from the [Drizzle v1 to v2 guide](https://orm.drizzle.team/docs/relations-v1-v2). With `hub.db.casing`, the codemod declares each table with `snakeCase.table()` or `camelCase.table()`, because Drizzle 1.0 sets casing per table. Pass `TURSO_DATABASE_URL` or `DATABASE_URL` explicitly in `connection.url`. |
 | Migrations | ViteHub writes migrations to `server/databases/default/migrations/` and does not apply them during dev or build. Postgres keeps NuxtHub's migration files and reads `_hub_migrations`, also in `migrationsSchema`. For SQLite, libSQL, D1 HTTP, and Cloudflare D1 baselines, see [Keep an existing migrations table](/docs/database/migrations#keep-an-existing-migrations-table). |

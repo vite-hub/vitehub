@@ -14,6 +14,22 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
 
     // Published numbered errors.
+    RATE_LIMIT_ALGORITHM_INVALID: {
+      ...dynamicError,
+      fix: "Set `algorithm` to `\"fixed-window\"`, `\"sliding-window\"`, or `\"token-bucket\"`, or remove it to count fixed windows.",
+    },
+    RATE_LIMIT_ALGORITHM_UNSUPPORTED: {
+      ...dynamicError,
+      fix: "Set `rateLimit: { driver: 'memory' }` or `rateLimit: { driver: 'kv' }` for a Rate Limit that counts with another algorithm, or remove `algorithm` to count fixed windows. Read `capabilities.algorithms` of a driver to see what it counts with.",
+    },
+    RATE_LIMIT_COST_INVALID: {
+      ...dynamicError,
+      fix: "Pass `cost` as a positive whole number, such as `5` for a request that does the work of five, or remove it to use one request.",
+    },
+    RATE_LIMIT_POLICY_MISSING: {
+      ...dynamicError,
+      fix: "Declare the policy of this Rate Limit ID once: call `requireRateLimit()` or `checkRateLimit()` with it, or pass the options object as the second argument of `useRateLimit()`.",
+    },
     RATE_LIMIT_R0001: {
       ...dynamicError,
       fix: "Call `requireRateLimit()` or `checkRateLimit()` at the place that the message names with a static string ID and an object literal of static `limit`, `window`, `enforcement`, and `failure` options, without spreads. `key` can stay a runtime value.",
@@ -46,33 +62,21 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Set a larger `maxEntries` in `memoryRateLimitDriver()`, or use the `kv` driver, which keeps its counters out of process memory.",
     },
-    RATE_LIMIT_R0009: {
-      ...dynamicError,
-      fix: "Build the app for the Cloudflare host, so that the build adds the Rate Limiting bindings to the Wrangler config, and deploy the Worker with that config.",
-    },
     RATE_LIMIT_R0010: {
       ...dynamicError,
       fix: "Pass a non-empty static string ID, such as `\"image-upload\"`, as the second argument of `requireRateLimit()` or `checkRateLimit()`.",
     },
     RATE_LIMIT_R0011: {
       ...dynamicError,
-      fix: "Pass only `key`, `limit`, `window`, `enforcement`, and `failure` in the options of `checkRateLimit()`. `requireRateLimit()` also accepts `message` and `code`.",
+      fix: "Pass only `key`, `cost`, `limit`, `window`, `algorithm`, `enforcement`, and `failure` in the options of `checkRateLimit()`. `requireRateLimit()` also accepts `message` and `code`.",
     },
     RATE_LIMIT_R0012: {
       ...dynamicError,
       fix: "Pass `key` as a non-empty string, such as the user ID, or remove `key` to limit by the client address.",
     },
-    RATE_LIMIT_R0013: {
-      ...dynamicError,
-      fix: "Pass `key`, such as the user or tenant ID, to `requireRateLimit()` or `checkRateLimit()` when the request has no client address.",
-    },
     RATE_LIMIT_R0015: {
       ...dynamicError,
-      fix: "Set `rateLimit: { driver: \"kv\" }` with a default KV store that has a shared atomic increment, such as `kv: { driver: \"upstash\" }`, so every window counts in one shared counter. Or remove `enforcement: \"strict\"` to use the best-effort Cloudflare binding.",
-    },
-    RATE_LIMIT_R0016: {
-      ...dynamicError,
-      fix: "Give the app a KV store with a shared atomic increment, such as `kv: { driver: \"upstash\" }`, so that Rate Limit counts this window in KV. Cloudflare KV has no such increment. Or set `window` to \"10s\" or \"1m\" to use the Cloudflare binding.",
+      fix: "Remove `rateLimit.driver` to count in the default `durable-object` driver, which is strict and shared by every Worker isolate. Or remove `enforcement: \"strict\"` to keep the `cloudflare-binding` driver, which checks local counts for each location.",
     },
     RATE_LIMIT_R0019: {
       ...dynamicError,
@@ -192,8 +196,20 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_B0001: { ...dynamicError, fix: "Set `rateLimit: { namespace }` in `vitehub()`, or `namespace` in `hubRateLimit()`, to a name that is different for each Worker and environment, such as `\"acme-api-production\"`." },
     RATE_LIMIT_B0002: { ...dynamicError, fix: "Set `driver: \"kv\"` in `hubRateLimit()` with a Redis or Upstash KV store, or call `createRateLimiter()` with your own driver." },
-    RATE_LIMIT_B0003: { ...dynamicError, fix: "Set `driver` in `hubRateLimit()` to `\"cloudflare\"` or `\"kv\"`, or to `\"memory\"` only for a deploy with one server process." },
+    RATE_LIMIT_B0003: { ...dynamicError, fix: "Set `driver` in `hubRateLimit()` to `\"durable-object\"` on Cloudflare or `\"kv\"`, or to `\"memory\"` only for a deploy with one server process." },
     RATE_LIMIT_B0004: { ...dynamicError, fix: "Write every file that declares a Rate Limit before `vite build` starts. Do not create or change these files from a plugin during the build." },
+    RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED: {
+      why: "`rateLimit.driver` is \"cloudflare\". ViteHub renamed the Workers Rate Limiting binding driver to \"cloudflare-binding\". On Cloudflare, the default driver is now \"durable-object\", which counts in one exact counter that every Worker isolate shares.",
+      fix: "Remove `rateLimit.driver` to use the default `durable-object` driver. Set `rateLimit: { driver: \"cloudflare-binding\" }` only to keep the binding, which checks local cached counts for each location and lets calls pass the limit.",
+    },
+    RATE_LIMIT_DURABLE_OBJECT_BINDING_INVALID: {
+      why: "`durableObjectRateLimitDriver()` needs the `VITEHUB_RATE_LIMIT` Durable Object namespace binding, the object that has `idFromName()` and `get()`.",
+      fix: "Pass `durableObjectRateLimitDriver({ binding: env.VITEHUB_RATE_LIMIT })` from the Worker `env`. Build the app for the Cloudflare host so that the build adds the binding and exports the `ViteHubRateLimit` class.",
+    },
+    RATE_LIMIT_DURABLE_OBJECT_FAILED: {
+      why: "The Rate Limit Durable Object request failed.",
+      fix: "Read `error.cause` for the Durable Object error. A retry can help when Cloudflare reset or overloaded the object. Until it answers, `consume()` applies the `failure` policy of the Rate Limit.",
+    },
     RATE_LIMIT_KV_RUNTIME_STORE_UNSUPPORTED: {
       ...dynamicError,
       fix: "Use a KV driver that every server process shares: Redis, a Postgres Database, or Upstash. To count in the memory of each process instead, pass `memoryFallback: true` to `setRateLimitRuntimeConfig()`.",

@@ -1,3 +1,4 @@
+import { memoryStoreCapabilities } from "../core/capabilities.ts"
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
@@ -36,6 +37,7 @@ function now() {
 }
 
 class MemoryWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = memoryStoreCapabilities
   constructor() {
     provideWorkspaceStoreTarget(this, () => ({ provider: "memory" }))
   }
@@ -216,6 +218,10 @@ class MemoryWorkspaceStore implements WorkspaceStore {
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
+    if (value === undefined) {
+      this.#meta.delete(key)
+      return
+    }
     try {
       this.#meta.set(key, structuredClone(value))
     }
@@ -289,7 +295,7 @@ class MemoryWorkspaceStore implements WorkspaceStore {
     return {
       id: await sha256({ name, entries, createdAt: Date.now() }),
       name,
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(),
       entries,
     }
   }

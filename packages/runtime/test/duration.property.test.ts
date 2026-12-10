@@ -45,12 +45,12 @@ describe("parseDelay() properties", () => {
     }), propertyRuns())
   })
 
-  it("gives the fix of a bare number in its legacy unit", () => {
-    fc.assert(fc.property(fc.nat({ max: 10_000_000 }), fc.constantFrom("ms", "s"), (amount, legacyUnit: "ms" | "s") => {
-      const error = durationError(() => parseDelay(amount as never, { legacyUnit, option: "delay" }))
+  it("gives the fix of a bare number in milliseconds", () => {
+    fc.assert(fc.property(fc.nat({ max: 10_000_000 }), (amount) => {
+      const error = durationError(() => parseDelay(amount as never, { option: "delay" }))
       expect(error.code).toBe("RUNTIME_DURATION_INVALID")
       const suggestion = /is "([^"]+)"\.$/.exec(String(error.fix))?.[1]
-      expect(parseDelay(suggestion as never, { now: 0 })).toBe(amount * (legacyUnit === "s" ? 1_000 : 1))
+      expect(parseDelay(suggestion as never, { now: 0 })).toBe(amount)
     }), propertyRuns())
   })
 })

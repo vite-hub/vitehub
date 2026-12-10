@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { stripe, webhook } from "../src/adapters.ts"
+import { webhookCapabilities } from "../src/capabilities.ts"
 import { defineChannel } from "../src/index.ts"
 import { isChannelDefinition } from "../src/definition.ts"
 
@@ -67,9 +68,10 @@ describe("webhook adapters", () => {
     const event = (payload: { kind: string }) => payload.kind
     expect(webhook({ kind: "airtable", path: "/api/airtable/webhook", signature: "bearer", secret: "AIRTABLE_WEBHOOK_SECRET", event })).toEqual({
       kind: "airtable",
+      channelCapabilities: webhookCapabilities,
       webhook: { path: "/api/airtable/webhook", signature: "bearer", secret: "AIRTABLE_WEBHOOK_SECRET", event },
     })
-    expect(webhook({ secret: false })).toEqual({ kind: "webhook", webhook: { secret: false } })
+    expect(webhook({ secret: false })).toEqual({ kind: "webhook", channelCapabilities: webhookCapabilities, webhook: { secret: false } })
   })
 
   it("reads the Stripe event type and ID", () => {

@@ -1,10 +1,13 @@
 import * as v from "valibot"
 import { existsSync } from "node:fs"
+import { readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { viteHubEnvServerModulePath, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { collectDeploymentEnv, mergeDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
+import { getDeploymentHost, viteHubEnvServerModulePath, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { hostFromNitroPreset, resolveBuildHost } from "@vite-hub/internal/deployment"
 import { appUrlError, createCliDiscoveryNitroCloser, writeCliFailure } from "@vite-hub/internal/cli"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { loadAllEnv, withViteStageServer } from "@vite-hub/internal/vite-stage"
@@ -12,14 +15,15 @@ import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
 import type { ViteStageServerConfig } from "@vite-hub/internal/vite-stage"
 import type { ViteHubCliContext, ViteHubCliContributor } from "@vite-hub/internal/cli"
-import type { ServerEnvInspection, ServerEnvInspectionEntry } from "./types.ts"
+import type { ServerEnvDescription, ServerEnvInspection, ServerEnvInspectionEntry } from "./types.ts"
 import { envErrorDiagnostics } from "./error-diagnostics.ts"
 import { isBlockingServerEnvEntry } from "./server.ts"
+import { checkEnvExample, createEnvExample } from "./env-example.ts"
 import { secretCliFeatures } from "./secret-cli.ts"
 
 export { secretCliFeatures }
 
-type EnvCliCommand = "check" | "list"
+type EnvCliCommand = "check" | "example" | "list"
 
 export interface EnvCliInspectInput {
   applicationRoot?: string
@@ -32,10 +36,12 @@ export interface EnvCliInspectInput {
 export interface EnvCliOptions {
   /** Replaces stage loading in tests. */
   inspect?: (input: EnvCliInspectInput) => Promise<ServerEnvInspection>
+  describe?: (input: EnvCliInspectInput) => Promise<ServerEnvDescription>
   resolveProjectRoot: (viteRoot: string) => string
 }
 
 interface ParsedEnvCliArgs {
+  check: boolean
   help: boolean
   json: boolean
   stage?: string
@@ -51,21 +57,27 @@ export interface EnvCliReport {
 const defaultEnvCliStage = "development"
 
 function usage(command: EnvCliCommand): string {
+  if (command === "example") return "vitehub env example [--check] [--stage <name>] [--json]"
   return command === "list" ? "vitehub env list [--stage <name> | --url <app>] [--json]" : `vitehub env ${command} [--stage <name>] [--json]`
+}
+
+const commandHelp: Record<EnvCliCommand, string> = {
+  check: "Checks declared Server Env values. Exits with 1 when loadServerEnv() would fail.",
+  example: "Writes .env.example from the Server Env declarations. With --check, exits with 1 when .env.example lacks a declared variable.",
+  list: "Lists declared Server Env variables and their status. Values are never printed.",
 }
 
 function writeUsage(command: EnvCliCommand, stream: ViteHubCliContext["stdout"]): void {
   stream.write([
     `Usage: ${usage(command)}`,
     "",
-    command === "check"
-      ? "Checks declared Server Env values. Exits with 1 when loadServerEnv() would fail."
-      : "Lists declared Server Env variables and their status. Values are never printed.",
+    commandHelp[command],
     "",
     "Options:",
     `  --stage <name>  Load Vite env files for this mode. Defaults to ${defaultEnvCliStage}.`,
     "                  Variables from the current process take precedence.",
     ...(command === "list" ? ["  --url <app>     Ask the running app, such as a deployment, for the status of its values."] : []),
+    ...(command === "example" ? ["  --check         Compare .env.example with the declarations and write nothing."] : []),
     "  --json          Print machine-readable output.",
     "  -h, --help      Show this help.",
     "",
@@ -73,11 +85,12 @@ function writeUsage(command: EnvCliCommand, stream: ViteHubCliContext["stdout"])
 }
 
 function parseArgs(command: EnvCliCommand, args: string[]): ParsedEnvCliArgs {
-  const parsed: ParsedEnvCliArgs = { help: false, json: false }
+  const parsed: ParsedEnvCliArgs = { check: false, help: false, json: false }
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === "-h" || arg === "--help") parsed.help = true
     else if (arg === "--json") parsed.json = true
+    else if (command === "example" && arg === "--check") parsed.check = true
     else if (arg === "--stage" || arg.startsWith("--stage=")) {
       const value = arg === "--stage" ? args[++index] : arg.slice("--stage=".length)
       if (!value || value.startsWith("-")) throw envErrorDiagnostics.ENV_R0025({ message: "--stage requires a name." })
@@ -101,7 +114,7 @@ function isInspection(value: unknown): value is ServerEnvInspection {
   })) }), value)
 }
 
-async function createStageModuleLoader(vite: typeof import("vite"), config: import("vite").InlineConfig, allowNuxtFallback = false) {
+async function createStageModuleLoader(vite: typeof import("vite"), config: import("vite").InlineConfig, allowNuxtFallback = false, metadataOnly = false) {
   const nitro = createCliDiscoveryNitroCloser()
   // SAFETY: Vite's WebSocket type has a private brand. The headless CLI has no socket clients.
   const ws = {
@@ -135,8 +148,9 @@ async function createStageModuleLoader(vite: typeof import("vite"), config: impo
     }
   }
   try {
-    const inlineConfig: import("vite").InlineConfig & { vitehubCliDiscovery: true } = { ...config, plugins: [...config.plugins ?? [], nitro.plugin], vitehubCliDiscovery: true }
+    const inlineConfig = { ...config, plugins: [...config.plugins ?? [], nitro.plugin], vitehubCliDiscovery: true, vitehubEnvMetadataOnly: metadataOnly }
     const resolved = await vite.resolveConfig(inlineConfig, "serve")
+    if (metadataOnly) return { close, config: resolved, ssrLoadModule: undefined }
     const created = await resolved.environments.ssr!.dev.createEnvironment("ssr", resolved, { ws })
     environment = created
     await initEnvironment(created)
@@ -164,7 +178,7 @@ async function createStageModuleLoader(vite: typeof import("vite"), config: impo
   }
 }
 
-async function inspectStage(input: EnvCliInspectInput): Promise<ServerEnvInspection> {
+async function loadStage<T>(input: EnvCliInspectInput, metadataOnly: boolean, read: (server: Awaited<ReturnType<typeof createStageModuleLoader>>) => Promise<T>): Promise<T> {
   const explicitEnv = { ...input.env }
   const vite = await import("vite")
   const projectRoot = input.applicationRoot ?? input.rootDir
@@ -172,17 +186,17 @@ async function inspectStage(input: EnvCliInspectInput): Promise<ServerEnvInspect
   const stageVite = {
     loadEnv: vite.loadEnv,
     async createServer(config: ViteStageServerConfig) {
-      if (!hasNuxtConfig) return await createStageModuleLoader(vite, config)
+      if (!hasNuxtConfig) return await createStageModuleLoader(vite, config, false, metadataOnly)
       const require = createRequire(join(projectRoot, "package.json"))
       // SAFETY: nuxt/kit owns loadNuxt. Resolve the application-installed version.
       const kit = await import(pathToFileURL(require.resolve("nuxt/kit")).href) as {
-        loadNuxt: (options: { cwd: string, dev: true, envName: string, overrides: { devtools: { enabled: false }, vite: { mode: string }, vitehubCliDiscovery: true }, ready: true }) => Promise<{ close: () => Promise<void>, options: { vite?: import("vite").InlineConfig } }>
+        loadNuxt: (options: { cwd: string, dev: true, envName: string, overrides: { devtools: { enabled: false }, vite: { mode: string, vitehubEnvMetadataOnly: boolean }, vitehubCliDiscovery: true }, ready: true }) => Promise<{ close: () => Promise<void>, options: { vite?: import("vite").InlineConfig } }>
       }
       Object.assign(process.env, loadAllEnv(vite.loadEnv, input.stage, projectRoot))
       for (const [key, value] of Object.entries(explicitEnv)) if (value !== undefined) process.env[key] = value
-      const nuxt = await kit.loadNuxt({ cwd: projectRoot, dev: true, envName: input.stage, overrides: { devtools: { enabled: false }, vite: { mode: input.stage }, vitehubCliDiscovery: true }, ready: true })
+      const nuxt = await kit.loadNuxt({ cwd: projectRoot, dev: true, envName: input.stage, overrides: { devtools: { enabled: false }, vite: { mode: input.stage, vitehubEnvMetadataOnly: metadataOnly }, vitehubCliDiscovery: true }, ready: true })
       try {
-        const server = await createStageModuleLoader(vite, { ...nuxt.options.vite, ...config, configFile: false }, true)
+        const server = await createStageModuleLoader(vite, { ...nuxt.options.vite, ...config, configFile: false }, true, metadataOnly)
         const close = server.close.bind(server)
         server.close = async () => {
           try { await close() }
@@ -196,13 +210,34 @@ async function inspectStage(input: EnvCliInspectInput): Promise<ServerEnvInspect
       }
     },
   }
-  return await withViteStageServer(stageVite, { ...input, env: explicitEnv }, async (server) => {
+  return await withViteStageServer(stageVite, { ...input, env: explicitEnv }, read)
+}
+
+async function describeStage(input: EnvCliInspectInput): Promise<ServerEnvDescription> {
+  return await loadStage(input, true, async ({ config }) => {
+    const api: unknown = config.plugins.find(plugin => plugin.name === "@vite-hub/env/vite")?.api
+    const describe = v.safeParse(v.object({ describeServerEnv: v.function() }), api)
+    if (!describe.success) throw envErrorDiagnostics.ENV_R0027({ message: "[vitehub] The selected stage does not configure the Env plugin." })
+    const description = v.safeParse(v.object({ entries: v.array(v.object({
+      description: v.optional(v.string()), hasDefault: v.boolean(), names: v.optional(v.array(v.string())), required: v.boolean(),
+      secret: v.boolean(), source: v.picklist(["env", "literal", "provider"]),
+    })) }), describe.output.describeServerEnv())
+    if (!description.success) throw envErrorDiagnostics.ENV_R0028({ message: "[vitehub] describeServerEnv() returned an invalid result." })
+    const host = hostFromNitroPreset(getDeploymentHost(config)) ?? resolveBuildHost(undefined, input.env)
+    const viteHub = mergeDeploymentEnv(collectDeploymentEnv(config.plugins, { host }).filter(entry => !entry.path))
+    return { ...description.output, viteHub }
+  })
+}
+
+async function inspectStage(input: EnvCliInspectInput): Promise<ServerEnvInspection> {
+  return await loadStage(input, false, async (server) => {
     const selectedPlugin = server.config.plugins.find(plugin => plugin.name === "@vite-hub/env/vite")
     const selectedAPI = v.safeParse(v.object({ resolveProjectRoot: v.function() }), selectedPlugin?.api)
     if (!selectedAPI.success) throw envErrorDiagnostics.ENV_R0027({ message: "[vitehub] The selected stage does not configure the Env plugin." })
     const selectedRoot: unknown = selectedAPI.output.resolveProjectRoot(server.config.root)
     if (!v.is(v.string(), selectedRoot)) throw envErrorDiagnostics.ENV_R0027({ message: "[vitehub] The selected Env plugin returned an invalid project root." })
     const modulePath = viteHubEnvServerModulePath(selectedRoot, viteHubGeneratedOwner(server.config))
+    if (!server.ssrLoadModule) throw envErrorDiagnostics.ENV_R0027({ message: "[vitehub] The selected stage does not support loading Server Env." })
     const generated = await server.ssrLoadModule(pathToFileURL(modulePath).href)
     const inspect: unknown = generated.inspectServerEnv
     if (!v.is(v.function(), inspect)) throw envErrorDiagnostics.ENV_R0027({ message: `[vitehub] The generated Server Env module does not export inspectServerEnv(): ${modulePath}` })
@@ -305,6 +340,10 @@ async function runEnvCli(command: EnvCliCommand, args: string[], context: ViteHu
 
   if (parsed.url) return await listAppEnv(parsed.url, parsed.json, context)
   const input: EnvCliInspectInput = { env: context.env, rootDir: context.rootDir, stderr: context.stderr, stage: parsed.stage ?? defaultEnvCliStage }
+  if (command === "example") {
+    const description = await (options.describe ?? describeStage)({ ...input, applicationRoot: context.cwd })
+    return await runEnvExample(description, parsed, context)
+  }
   const inspection = options.inspect
     ? await options.inspect(input)
     : await inspectStage({ ...input, applicationRoot: context.cwd })
@@ -316,6 +355,29 @@ async function runEnvCli(command: EnvCliCommand, args: string[], context: ViteHu
   if (parsed.json) context.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
   else writeReport(command, report, context)
   return command === "check" && !report.ok ? 1 : 0
+}
+
+async function runEnvExample(description: ServerEnvDescription, parsed: ParsedEnvCliArgs, context: ViteHubCliContext): Promise<number> {
+  const file = join(context.cwd, ".env.example")
+  if (!parsed.check) {
+    await writeFile(file, createEnvExample(description.entries, description.viteHub))
+    if (parsed.json) context.stdout.write(`${JSON.stringify({ file }, null, 2)}\n`)
+    else context.stdout.write(`Wrote ${file}. Values are not written.\n`)
+    return 0
+  }
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return ""
+    throw error
+  })
+  const result = checkEnvExample(text, description.entries, description.viteHub)
+  if (parsed.json) context.stdout.write(`${JSON.stringify({ file, ...result }, null, 2)}\n`)
+  else {
+    const lines = result.missing.map(names => `Missing: ${names.join(" or ")}`)
+    if (result.unknown.length) lines.push(`Not declared: ${result.unknown.join(", ")}`)
+    lines.push(result.ok ? ".env.example has every declared variable." : "Run `vitehub env example` to write it again.")
+    context.stdout.write(`${lines.join("\n")}\n`)
+  }
+  return result.ok ? 0 : 1
 }
 
 export function createEnvCliContributor(options: EnvCliOptions): ViteHubCliContributor {
@@ -334,6 +396,12 @@ export function createEnvCliContributor(options: EnvCliOptions): ViteHubCliContr
           name: "check",
           run: async (args, context) => await runEnvCli("check", args, context, options),
           usage: usage("check"),
+        },
+        {
+          description: "Write .env.example from the Server Env declarations, or check it with --check.",
+          name: "example",
+          run: async (args, context) => await runEnvCli("example", args, context, options),
+          usage: usage("example"),
         },
       ],
       name: "env",

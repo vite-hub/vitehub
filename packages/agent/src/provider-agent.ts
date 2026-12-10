@@ -114,7 +114,7 @@ import type {
   WorkspaceSessionOptions,
 } from "@vite-hub/workspace"
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
-import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-box.ts"
+import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
 import { cleanupRoot, codexRuntimeCleanupFailure, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finalizeLateRuntimeCreation, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
 import type { CodexCredentialHome, GeneratedProviderFile, PartitionedProviderSessionStore, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
@@ -1647,7 +1647,7 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
       processes: "arbitrary",
     }),
     materializationConcurrency: 8,
-    files: {
+    fs: {
       async exists(path, options) {
         options?.signal?.throwIfAborted()
         const exists = await lstat(path).then(() => true, error => (error as NodeJS.ErrnoException).code === "ENOENT" ? false : Promise.reject(error))
@@ -1683,15 +1683,15 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
         await mkdir(path, options)
         options?.signal?.throwIfAborted()
       },
-      async read(path, options) {
+      async readFile(path, options) {
         return await readFile(path, { signal: options?.signal }).then(value => new Uint8Array(value), error => (error as NodeJS.ErrnoException).code === "ENOENT" ? null : Promise.reject(error))
       },
-      async remove(path, options) {
+      async rm(path, options) {
         options?.signal?.throwIfAborted()
         await rm(path, { force: true, recursive: options?.recursive })
         options?.signal?.throwIfAborted()
       },
-      async write(path, content, options) {
+      async writeFile(path, content, options) {
         options?.signal?.throwIfAborted()
         await mkdir(dirname(path), { recursive: true })
         await writeFile(path, content, { signal: options?.signal })
@@ -1907,7 +1907,7 @@ async function prepareWorkspace(
   const materializedSources = await materializeWorkspaceSources(context, paths)
   if (inPlace) return { provenance: providerSourceProvenance(context, materializedSources), pullRequestRoot: false }
   const sessionOptions: WorkspaceSessionOptions = {
-    abortSignal: context.input.abortSignal,
+    signal: context.input.abortSignal,
     disposableTarget: true,
     host: localWorkspaceHost({ path: () => [browserRuntimeEnvironment(context.context)?.PATH, ...path].filter((entry): entry is string => Boolean(entry)) }),
     ...(materializedSources?.ready ? { materializeSources: false } : {}),
@@ -1931,14 +1931,14 @@ async function prepareWorkspace(
     }
   }
   catch (error) {
-    await session.close({ abortSignal: context.input.abortSignal }).catch(() => undefined)
+    await session.close({ signal: context.input.abortSignal }).catch(() => undefined)
     throw error
   }
   const providerMount = checkoutPullRequest ? pullRequest?.mount : undefined
   const provenance = providerSourceProvenance(context, materializedSources, providerMount, checkoutPullRequest ? pullRequest : undefined)
-  const gitInit = await session.exec("git", ["init", "-q"], { abortSignal: context.input.abortSignal })
+  const gitInit = await session.exec("git", ["init", "-q"], { signal: context.input.abortSignal })
   if (gitInit.exitCode !== 0) {
-    await session.close({ abortSignal: context.input.abortSignal }).catch(() => undefined)
+    await session.close({ signal: context.input.abortSignal }).catch(() => undefined)
     throw agentDiagnostics.AGENT_WORKSPACE_GIT_INIT_FAILED()
   }
   return {
@@ -3051,7 +3051,7 @@ async function startProviderDriver<
       const suffix = requested.replace(/^\/workspace(?:\/|$)/, "")
       const cwd = resolve(root, suffix)
       if (cwd !== root && !cwd.startsWith(`${root}/`)) throw agentDiagnostics.AGENT_WORKSPACE_COMMAND_CWD_OUTSIDE()
-      const { abortSignal, ...hostOptions } = execOptions || {}
+      const { signal: abortSignal, ...hostOptions } = execOptions || {}
       const environment = workspaceCommandEnvironment(execOptions?.env)
       const execution = localWorkspaceHost({ path: [browserRuntimeEnvironment(context.context)?.PATH, ...toolchainPath].filter((entry): entry is string => Boolean(entry)) }).exec(command, args, {
         ...hostOptions,
@@ -3284,7 +3284,7 @@ async function startProviderDriver<
     )
     if (expected) {
       const head = await waitForProviderOperation(
-        state.workspaceSession.exec("git", ["rev-parse", "--verify", "HEAD"], { abortSignal: effectiveSignal }),
+        state.workspaceSession.exec("git", ["rev-parse", "--verify", "HEAD"], { signal: effectiveSignal }),
         effectiveSignal,
       )
       if (head.exitCode !== 0 || head.stdout.trim() !== expected) throw agentDiagnostics.AGENT_PROVIDER_CHECKOUT_HEAD_CHANGED()
@@ -3413,8 +3413,8 @@ async function startProviderDriver<
     state.restoreGeneratedGitMetadata = await protectGeneratedProviderGitFiles(state.providerCwd, generatedProviderFiles.map(file => file.path))
   }
   if (state.workspaceSession && !pullRequestRoot) {
-    await state.workspaceSession.exec("git", ["add", "-A"], { abortSignal: effectiveSignal })
-    await state.workspaceSession.exec("git", ["-c", "user.name=ViteHub", "-c", "user.email=vitehub@localhost", "commit", "--allow-empty", "-qm", "vitehub provider baseline"], { abortSignal: effectiveSignal })
+    await state.workspaceSession.exec("git", ["add", "-A"], { signal: effectiveSignal })
+    await state.workspaceSession.exec("git", ["-c", "user.name=ViteHub", "-c", "user.email=vitehub@localhost", "commit", "--allow-empty", "-qm", "vitehub provider baseline"], { signal: effectiveSignal })
   }
   if (options.sandbox) {
     invariant(launchRoot, "the Provider Agent Driver creates launchRoot whenever the Agent has a sandbox")

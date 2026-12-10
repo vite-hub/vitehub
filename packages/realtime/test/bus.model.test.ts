@@ -14,7 +14,7 @@ import { createPostgresRealtimeBus } from "../src/bus.ts"
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage, realtimeBusMessageTypes } from "../src/bus-protocol.ts"
 import { applyRealtimeSyncMessage, encodeSyncStep1, encodeSyncUpdate, realtimeRoomKey } from "../src/internal/server.ts"
 import { decodeRealtimeControlPayload, messageAwareness, messageRealtimeControl } from "../src/protocol.ts"
-import { createRealtimeHandler } from "../src/server.ts"
+import { createRealtimeHandler } from "../src/internal/server.ts"
 import { appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, registryOf, settle } from "./harness.ts"
 
 vi.hoisted(() => {

@@ -2,7 +2,7 @@ import { H3 } from "h3"
 import { beforeEach, expect, test } from "vitest"
 import { useDatabase } from "vite-hub/database"
 import { kv } from "vite-hub/kv"
-import { dynamicQueue } from "vite-hub/queue"
+import { useQueue } from "vite-hub/queue"
 import { setupViteHubTest } from "vite-hub/test"
 import { useWorkflow } from "vite-hub/workflow"
 
@@ -54,9 +54,9 @@ test("each test starts with empty storage", async () => {
 })
 
 test("keeps configured provider rules and Definition lookup in app tests", async () => {
-  await expect(dynamicQueue.send("misspelled", {})).rejects.toMatchObject({ code: "QUEUE_DEFINITION_NOT_FOUND" })
+  await expect(useQueue("misspelled").send({})).rejects.toMatchObject({ code: "QUEUE_DEFINITION_NOT_FOUND" })
   await expect(async () => await useWorkflow("misspelled").start({})).rejects.toMatchObject({ code: "WORKFLOW_DEFINITION_NOT_FOUND" })
-  expect(await dynamicQueue.send("welcome", { userId: 1 }, { contentType: "json" })).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
+  expect(await useQueue("welcome").send({ userId: 1 }, { contentType: "json" })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
   expect(hub.jobs).toEqual([])
   expect(await useWorkflow("onboarding").start({ userId: 1 })).toMatchObject([undefined, { driver: "openworkflow", status: "queued" }])
 })
@@ -66,7 +66,7 @@ test("the nightly Schedule resets the counter", async () => {
 
   const run = await hub.runSchedule(resetSignups, { scheduledAt: new Date("2026-11-08T00:00:00Z") })
 
-  expect(run.status).toBe("succeeded")
+  expect(run.status).toBe("completed")
   expect(await kv.get("signups")).toEqual([undefined, null])
   expect(await kv.get("last-reset")).toEqual([undefined, "2026-11-08T00:00:00.000Z"])
 })

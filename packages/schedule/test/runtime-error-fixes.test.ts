@@ -20,16 +20,16 @@ describe("Schedule runtime error fixes", () => {
   })
 
   it("names the runtime option of an invalid lease", async () => {
-    await expect(installProcessScheduleRuntime({ leaseTtlMs: -1 } as never)).rejects.toMatchObject({
+    await expect(installProcessScheduleRuntime({ leaseTtl: "0s" } as never)).rejects.toMatchObject({
       code: "SCHEDULE_R0024",
-      fix: expect.stringContaining("`runtime.leaseTtlMs`"),
+      fix: expect.stringContaining("`runtime.leaseTtl`"),
     })
   })
 
   it("points a second createRun() with the same id at getRun()", async () => {
     const store = createMemoryScheduleRunStore()
     const now = new Date()
-    const run = { attemptCount: 0, createdAt: now, id: "srun_1", scheduleId: "daily", scheduledAt: now, status: "pending" as const, target: "daily", updatedAt: now }
+    const run = { attemptCount: 0, createdAt: now, id: "srun_1", scheduleId: "daily", scheduledAt: now, status: "queued" as const, target: "daily", updatedAt: now }
     await store.createRun(run)
     await expect(async () => await store.createRun(run)).rejects.toMatchObject({
       code: "SCHEDULE_R0031",

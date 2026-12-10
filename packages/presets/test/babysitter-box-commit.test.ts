@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
-import { resolveSandbox } from "@vite-hub/sandbox";
+import { useSandbox } from "@vite-hub/sandbox";
 import { importSandboxCommit } from "../src/babysitter/box-commit.ts";
 import { commitGitHubPullRequestWorkspace } from "../src/github/repair.ts";
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "../src/babysitter/box-repair.ts";
@@ -31,7 +31,8 @@ async function fixture() {
   await git(checkout, "commit", "-m", "base");
   const base = await git(checkout, "rev-parse", "HEAD");
   await git(root, "clone", checkout, remote);
-  const session = await (await resolveSandbox({ runtime: "trusted-host", cwd: remote }, {})).open();
+  const [error, session] = await useSandbox(undefined, { driver: "trusted-host", cwd: remote }).open();
+  if (error) throw error;
   return { checkout, remote, base, session, signal: new AbortController().signal };
 }
 
@@ -160,7 +161,7 @@ it("leaves the host HEAD unchanged when bundle transfer fails", async () => {
   try {
     await writeFile(join(f.remote, "source.txt"), "repair\n");
     await git(f.remote, "commit", "-am", "repair");
-    const read = vi.spyOn(f.session.files, "read").mockRejectedValueOnce(new Error("transfer failed"));
+    const read = vi.spyOn(f.session.fs, "readFile").mockRejectedValueOnce(new Error("transfer failed"));
     await expect(importSandboxCommit(f.session, f.checkout, f.base, f.signal)).rejects.toThrow("transfer failed");
     expect(read).toHaveBeenCalled();
     expect(await git(f.checkout, "rev-parse", "HEAD")).toBe(f.base);
@@ -217,13 +218,13 @@ it.each([
     await git(f.remote, "commit", "-am", "repair");
     const head = await git(f.remote, "rev-parse", "HEAD");
     const failure = new Error("transfer failed");
-    if (transferFails) vi.spyOn(f.session.files, "read").mockRejectedValueOnce(failure);
+    if (transferFails) vi.spyOn(f.session.fs, "readFile").mockRejectedValueOnce(failure);
     const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     if (localCleanupFails) vi.mocked(rm).mockImplementationOnce(async (path, options) => {
       await actual.rm(path, options);
       throw new Error("local cleanup failed");
     });
-    const remove = vi.spyOn(f.session.files, "remove").mockRejectedValueOnce(new Error("remote cleanup failed"));
+    const remove = vi.spyOn(f.session.fs, "rm").mockRejectedValueOnce(new Error("remote cleanup failed"));
     const result = importSandboxCommit(f.session, f.checkout, f.base, f.signal);
     if (transferFails) await expect(result).rejects.toBe(failure);
     else await expect(result).resolves.toBeUndefined();

@@ -1,4 +1,4 @@
-import { useWorkspaceFiles, type ReadonlyWorkspaceFiles } from "@vite-hub/workspace/files"
+import { openWorkspaceFiles, type ReadonlyWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { withConsoleAccess, type ConsoleAccessRoute } from "../../console/runtime/server/access.ts"
 import { assertConsoleRequest, consoleRequestURL } from "../../console/runtime/server/request.ts"
 import {
@@ -25,7 +25,7 @@ async function consoleWorkspaceFilesHandler(event: ConsoleRequestEvent): Promise
   const revision = stringValue(url.searchParams.get("revision")) || undefined
   let workspace: ReadonlyWorkspaceFiles<string>
   try {
-    workspace = useWorkspaceFiles(name, { mode: "read", refresh: false })
+    workspace = openWorkspaceFiles(name, { mode: "read", refresh: false })
   }
   catch {
     throw failure(404, `This app defines no Workspace named "${name}".`)

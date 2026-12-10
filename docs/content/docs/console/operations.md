@@ -78,7 +78,7 @@ interface OperationContext {
   env?: Record<string, unknown>
   waitUntil?: (task: Promise<unknown>) => void
   request?: Request
-  overrideLeases?: boolean // an Agent may pass `lease: "override"` to `content.save`, `content.remove`, and `content.restore`
+  overrideLeases?: boolean // an Agent may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
 }
 ```
 
@@ -139,7 +139,11 @@ pnpm vitehub reports list --help
 pnpm vitehub reports list acme --url https://app.example.com --json
 ```
 
-Each input key becomes a flag. The flags `--url`, `--timeout`, `--json`, `--yes` and `--input` belong to every command, so an input key with one of these names fails with `INTERNAL_R0020`, unless the key is in `cli.positional` or the operation sets `cli: false`. For example, `cli: { positional: ['url'] }` makes `vitehub pages fetch https://example.com` work, and `--url` still names the app. Two operations on the same `vitehub <namespace> <command>` fail the build with `INTERNAL_B0049`, so rename one with `cli.namespace` or `cli.command`. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
+Each input key becomes a flag unless it is in `cli.positional`. The flags `--timeout`, `--json`, `--yes` and `--input` belong to every command, so an input key with one of these names fails with `INTERNAL_R0020`, unless the key is in `cli.positional` or the operation sets `cli: false`.
+
+If `url` is an input flag, `--url` after the command name is the input, and `--url` before the command name names the app. For example, `vitehub --url https://app.example.com pages fetch --url https://example.com` fetches `https://example.com` on the deployed app. A second `--url` after the command name fails with `CLI_R0003` unless the input is a repeatable list. If `url` is positional or not an input, `--url` always names the app. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
+
+Two operations on the same `vitehub <namespace> <command>` fail the build with `INTERNAL_B0049`, so rename one with `cli.namespace` or `cli.command`.
 
 A `destructive` operation asks for confirmation, or needs `--yes`. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
 
@@ -167,7 +171,7 @@ The Agent acts for its Invoker's Auth user (`auth.user(invoker)`, or the `user` 
 Without `console.authorize`, nothing filters by section, and `include` is the only gate. List only what the Agent may do.
 ::
 
-An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/agents/channel-conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
+An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/agents/channel-conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove`, `content.rename` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
 
 ## Errors
 
@@ -227,7 +231,7 @@ A failure has `e` instead, with `code`, `message` and `status`, plus `fix`, `doc
 | [Rate Limit](/docs/cli/primitives#read-and-reset-rate-limit-counters) | `rate-limit.peek`, `rate-limit.reset` |
 | Task plugin (`tasks` section) | `task.list`, `task.run` |
 | [Queue](/docs/queue) (Queues section) | `queue.list`, `queue.send` |
-| [Content](/docs/content/cli) | `content.collections`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.render`, `content.revisions`, `content.save`, `content.remove`, `content.restore`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
+| [Content](/docs/content/cli) | `content.collections`, `content.schema`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.render`, `content.revisions`, `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
 | [Workflow](/docs/workflows) (Workflows section) | `workflow.start`, `workflow.start-batch`, `workflow.list`, `workflow.get`, `workflow.send-event`, `workflow.pause`, `workflow.resume`, `workflow.restart`, `workflow.cancel`, `workflow.runs-clear` (development only) |
 | [Schedule](/docs/schedule) (Schedules section) | `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, `schedule.cancel` |
 | [Workspace](/docs/workspace) (Workspaces section) | `workspace.history`, `workspace.refs`, `workspace.show` |

@@ -55,17 +55,21 @@ function runUser(invoker: AgentInvoker | undefined): string | null {
   return typeof id === "string" && id ? id : null
 }
 
-interface PageRealtime {
-  available: () => boolean
-  request: (definition: string, room: string, body: unknown, options: { signal?: AbortSignal, timeout?: number, user: string | null }) => Promise<
+interface PageRealtimeRoom {
+  request: (body: unknown, options: { signal?: AbortSignal, timeout: `${number}ms` }) => Promise<
     [error: { code: string, why: string }, data: undefined] | [error: undefined, data: unknown]
   >
+}
+
+interface PageRealtime {
+  available: () => boolean
+  useRealtime: (name: string) => { room: (id: string, options: { user: string | null }) => PageRealtimeRoom }
 }
 
 function isPageRealtime(value: unknown): value is PageRealtime {
   return typeof value === "object" && value !== null
     && "available" in value && typeof value.available === "function"
-    && "request" in value && typeof value.request === "function"
+    && "useRealtime" in value && typeof value.useRealtime === "function"
 }
 
 function requirePageRealtime(context: AgentCapabilityContext): PageRealtime {
@@ -127,7 +131,7 @@ function refusal(code: PageRefusalCode, step: string) {
 }
 
 async function callPage(realtime: PageRealtime, id: string, user: string | null, body: unknown, timeout: number, signal: AbortSignal | undefined): Promise<[failure: PageCallFailure, answer: undefined] | [failure: undefined, answer: unknown]> {
-  const [error, answer] = await realtime.request(pageRealtimeDefinition, id, body, { timeout, user, ...(signal ? { signal } : {}) })
+  const [error, answer] = await realtime.useRealtime(pageRealtimeDefinition).room(id, { user }).request(body, { timeout: `${timeout}ms`, ...(signal ? { signal } : {}) })
   return error ? [{ ok: false, code: error.code, error: error.why }, undefined] : [undefined, answer]
 }
 

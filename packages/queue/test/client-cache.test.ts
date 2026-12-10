@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { loadQueueClient } from "../src/runtime/client.ts"
 
 import type { QueueClient } from "../src/types.ts"
 
-const registry = { welcome: async () => ({ handler: async () => {} }) }
+const registry = { welcome: async () => ({ run: async () => {} }) }
 const config = { driver: "vercel", region: "iad1" } as const
 
 function deferred<T>() {

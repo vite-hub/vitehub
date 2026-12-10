@@ -2,9 +2,9 @@ import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 
 import { asSchema, type ToolSet } from "ai"
+import type { McpBudget } from "is-mcp-ok"
 
 import type { McpEvalCase, McpEvalCaseKind, McpEvalCaseStatus } from "./grade.ts"
-import type { McpEvalTokens } from "./mcp-ok.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 export interface McpEvalRunCase {
@@ -54,8 +54,8 @@ export interface McpEvalSize {
   chars: number
   instructionsChars: number
   tools: Record<string, number>
-  /** Estimated Claude tokens for the raw `tools/list` and instructions, from is-mcp-ok. */
-  tokens?: McpEvalTokens
+  /** is-mcp-ok's Claude token estimate for the raw `tools/list` and instructions. */
+  budget?: McpBudget
 }
 
 export async function measureSize(tools: ToolSet, instructions: string | undefined, surface: string): Promise<McpEvalSize> {
@@ -92,14 +92,21 @@ function isRunCase(value: unknown): value is McpEvalRunCase {
     && (value.passRate === undefined || typeof value.passRate === "number")
 }
 
+function isBudget(value: unknown): value is McpBudget {
+  return isRecord(value) && typeof value.ratio === "number" && typeof value.instructions === "number" && typeof value.total === "number"
+    && Array.isArray(value.tools) && value.tools.every(tool => isRecord(tool) && typeof tool.tool === "string" && typeof tool.total === "number")
+}
+
 function isSize(value: unknown): value is McpEvalSize {
   return isRecord(value) && value.version === 1 && typeof value.surface === "string" && typeof value.chars === "number"
     && typeof value.instructionsChars === "number" && isRecord(value.tools) && Object.values(value.tools).every(chars => typeof chars === "number")
+    && (value.budget === undefined || isBudget(value.budget))
 }
 
 function isRun(value: unknown): value is McpEvalRun {
   return isRecord(value) && value.version === 1 && typeof value.surface === "string" && typeof value.model === "string"
     && Array.isArray(value.cases) && value.cases.every(isRunCase)
+    && (value.size === undefined || isSize(value.size))
 }
 
 export async function readBaseline(path: string): Promise<{ run: McpEvalRun } | { size: McpEvalSize } | { problem: string }> {

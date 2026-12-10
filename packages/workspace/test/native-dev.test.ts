@@ -28,7 +28,7 @@ it("installs the native Workspace registry before an existing plugin reads it at
     await writeFile(consumer, [
       `import { useWorkspace } from ${JSON.stringify(import.meta.resolve("@vite-hub/workspace"))}`,
       `const workspace = useWorkspace("mirror", { mode: "write" })`,
-      `await workspace.capabilities()`,
+      `await workspace.fs.exists("index.md")`,
       `process.stdout.write("installed")`,
       `export default () => {}`,
     ].join("\n"))

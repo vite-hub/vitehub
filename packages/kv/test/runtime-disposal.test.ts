@@ -83,7 +83,7 @@ it("releases public KV listings for every cached store and allows fresh use", as
   for (const directory of fixture.opened) {
     await expect(directory.read()).rejects.toMatchObject({ code: "ERR_DIR_CLOSED" })
   }
-  expect((await kv.list({ limit: 1, cursor: page?.cursor }))[0]).toMatchObject({ code: "KV_INVALID_CURSOR", why: "The list cursor has expired." })
+  expect((await kv.list({ limit: 1, cursor: page?.cursor ?? undefined }))[0]).toMatchObject({ code: "KV_INVALID_CURSOR", why: "The list cursor has expired." })
   expect((await kv.list({ limit: 1 }))[1]?.cursor).toBeDefined()
 })
 

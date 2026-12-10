@@ -2,14 +2,14 @@ import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 
 import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner } from "@vite-hub/internal/dev-peer"
-import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { getResolvedFeatureOptions, isProductionBuild, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { parseConsoleOrigin } from "@vite-hub/runtime/internal/console"
 
 import type { ResolvedAuthViteConfig } from "@vite-hub/auth"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
-import type { DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
+import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { OperationContributingPlugin, OperationContributionEntry } from "@vite-hub/internal/operations"
 import { normalizePath } from "vite"
 import type { Environment, Plugin, ResolvedConfig, ViteDevServer } from "vite"
@@ -165,24 +165,15 @@ export interface ConsoleInvocationRootState {
 
 function configureConsoleNitroRoutes(
   nitro: ConsoleNitroConfig,
-  baseURL: string,
+  config: unknown,
   pill: { siteAccess: boolean, hostedComments: boolean },
   app: string | undefined,
 ): ReturnType<typeof createNitroServerKit> {
-  const mount = viteHubPageToolsBase({ base: baseURL, nitro }).mount
   const kit = createNitroServerKit({ ...nitro, handlers: Array.isArray(nitro.handlers) ? [...nitro.handlers] : [] })
-  addConsoleRpcHandler(kit.config, consoleRuntimeRoot, mount, pill)
+  addConsoleRpcHandler(kit.config, consoleRuntimeRoot, viteHubPageToolsBase(config).mount, pill)
+  addViteHubRouteBaseModule(kit, config)
   if (app) kit.config.alias = { ...kit.config.alias instanceof Object ? kit.config.alias : {}, [consoleAppModuleId]: app }
   return kit
-}
-
-/**
- * The variables that a deployed Console reads: a `VITEHUB_CONSOLE_KEY_<NAME>` public key for each linked Console.
- * Without `console`, it reads none.
- */
-export function consoleDeploymentEnv(configured: ConsoleOptions | undefined): DeploymentEnvEntry[] {
-  if (!configured) return []
-  return [{ names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }]
 }
 
 /** Reject a production build that takes Console calls without a signature. */
@@ -303,8 +294,12 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     if (configured) sections = [...sections, "queues"]
   }
 
+  const deploymentEnv: DeploymentEnvContribution = () => options.console
+    ? [{ names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }]
+    : []
   const plugin: Plugin & { vitehub: NonNullable<ViteHubCliContributingPlugin["vitehub"]> & NonNullable<OperationContributingPlugin["vitehub"]> } = {
     name: "vite-hub/console",
+    api: { deploymentEnv },
     nitro: {
       setup(nitro) {
         if (nitro.options.dev) addViteHubDevPeerDevHandler(nitro.options.devHandlers)
@@ -345,7 +340,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       }
       const database = getResolvedFeatureOptions<unknown>(config, "database")
       const rateLimit = getResolvedFeatureOptions<unknown>(config, "rateLimit")
-      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandboxTask")
+      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandbox")
       resolveBlobRegistration(getResolvedFeatureOptions(config, "blob"))
       resolveKVRegistration(undefined)
       resolveQueueRegistration(getResolvedFeatureOptions(config, "queue"))
@@ -394,7 +389,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       const nitro: ConsoleNitroConfig = consoleConfig.nitro
         ? { ...consoleConfig.nitro }
         : {}
-      const nitroConfig = { ...configureConsoleNitroRoutes(nitro, applicationBase, pill(), generatedApp).config }
+      const nitroConfig = { ...configureConsoleNitroRoutes(nitro, config, pill(), generatedApp).config }
       consoleConfig.nitro = nitroConfig
       const consoleUrl = resolveConsoleUrl(configured)
       const define = { __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBase), ...consoleUrl ? { __VITEHUB_CONSOLE_URL__: JSON.stringify(consoleUrl) } : {} }
@@ -416,7 +411,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       const viteConfig = config as typeof config & { nitro?: ConsoleNitroConfig }
       const database = getResolvedFeatureOptions<unknown>(config, "database")
       const rateLimit = getResolvedFeatureOptions<unknown>(config, "rateLimit")
-      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandboxTask")
+      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandbox")
       resolveBlobRegistration(getResolvedFeatureOptions(config, "blob"))
       resolveKVRegistration(undefined, config.plugins)
       resolveQueueRegistration(getResolvedFeatureOptions(config, "queue"))
@@ -443,7 +438,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       generatedApp = resolveGeneratedConsoleApp(projectRoot, development)
       // SAFETY: VITEHUB_SERVER_DIRS is ViteHub-owned config state populated with string paths.
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
-      viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, viteHubPageToolsBase(config).base, pill(), generatedApp).config }
+      viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, config, pill(), generatedApp).config }
       if (!cliDiscovery) await refreshConsoleCatalog()
     },
     async buildStart() {

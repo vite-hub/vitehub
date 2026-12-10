@@ -36,10 +36,10 @@ export default function createKVStorageDriver(options: KVStorageDriverOptions = 
     hasItem: name => unwrap(store().has(key(name))),
     getItem: name => unwrap(store().get(key(name), { type: "text" })),
     getItemRaw: name => unwrap(store().get(key(name), { type: "bytes" })),
-    setItem: (name, value, opts: TransactionOptions) => unwrap(store().set(key(name), value, typeof opts?.ttl === "number" ? { ttl: opts.ttl } : undefined)),
+    setItem: (name, value, opts: TransactionOptions) => unwrap(store().set(key(name), value, typeof opts?.ttl === "number" && opts.ttl > 0 ? { ttl: `${opts.ttl}s` } : undefined)),
     removeItem: name => unwrap(store().delete(key(name))),
     async getKeys(keyBase) {
-      return (await unwrap(store().list({ prefix: below(keyBase) }))).keys.map(name => name.slice(prefix.length))
+      return (await unwrap(store().list({ prefix: below(keyBase) }))).items.map(item => item.key.slice(prefix.length))
     },
     clear: keyBase => unwrap(store().clear({ prefix: below(keyBase) })),
   }

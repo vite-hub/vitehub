@@ -1,6 +1,6 @@
 ---
 title: Testing
-description: Test server routes with Vitest or node --test against local storage, captured emails, Queue jobs, and signed-in users, with no mocks.
+description: Test server routes with Vitest or node --test against local storage, captured emails, Queue jobs, scripted Browser runs, and signed-in users, with no mocks.
 navigation.order: 34
 navigation.group: Proof and recovery
 icon: i-lucide-flask-conical
@@ -117,26 +117,59 @@ Auth creates the user when no user has this email. Other fields, such as the `ro
 | --- | --- | --- |
 | KV | An `fs-lite` store in a folder under `.vitehub/test` | `kv.get()`, `kv.list()` |
 | Blob | An `fs` store in a folder under `.vitehub/test` | `blob.get()`, `blob.list()` |
-| Database | In-memory SQLite with the migrations of each Definition | `useDatabase(name).db` |
-| Queue | A list of the jobs that `sendQueue()`, `deferQueue()`, and `useQueue()` sent. No handler runs. | `hub.jobs` |
+| Database | In-memory SQLite with the migrations of each SQLite Definition. In-memory PGlite with the migrations of each Postgres Definition. | `useDatabase(name).db` |
+| Queue | A list of the jobs that `useQueue(name).send()`, `useQueue(name).defer()`, and `useQueue()` sent. No handler runs. | `hub.jobs` |
 | Workflow | A list of the runs that `useWorkflow(name).start()`, `startBatch()`, and `defer()` started. No `run` function runs. A second start with the same run id returns the first run. | `hub.workflows`, `useWorkflow(name).get()`, `.list()` |
 | Schedule | `hub.runSchedule()` runs a Definition once, with a run record in memory. No cron fires in a test. | The returned run record |
 | Email | A list of the messages that `email.send()` accepted. No provider runs. | `hub.emails` |
 | Rate Limit | Memory counters, also when the host is Cloudflare. A request without a client address counts as one client. | `checkRateLimit()` |
 | Server Env | The values of `hub.setEnv()`, read before `process.env` | `useServerEnv()` |
 | Auth | The Definition's database. Without `database`, memory tables that `reset()` empties. | `hub.signIn()`, `requireAuth()` |
+| Browser | No Chromium. `useBrowser(name).run()` returns what `hub.setBrowser()` set for the name. | `hub.browserRuns` |
 
 `reset()` deletes the test folders, closes the databases, empties the lists, and clears the `setEnv()` values. The configured drivers are not used: a test never writes to `.vitehub/data` or to a provider.
 
 Code that ViteHub generates for a Cloudflare host imports `cloudflare:workers`. In a test, that import gives the stub of Node development: `env` reads `process.env`, and the Cloudflare runtime classes throw.
 
-Database applies the Drizzle Kit migrations in the Definition's migrations folder, such as `server/databases/default/migrations/`. Run `vitehub database generate` after a schema change, as for `vite dev`. Postgres Definitions keep their own connection in tests.
+Database applies the Drizzle Kit migrations in the Definition's migrations folder, such as `server/databases/default/migrations/`. Run `vitehub database generate` after a schema change, as for `vite dev`.
+
+## Test a Postgres Database
+
+A Postgres Definition gets an in-memory [PGlite](https://pglite.dev), a Postgres in the test process, with its migrations applied. Postgres SQL, such as `jsonb` operators and `tx.$query()`, runs as on a Postgres server. An `int8` value, such as `bigint` or `count(*)`, has the type that the Definition's driver returns: a string, or a `bigint` with `driver: 'drizzle-postgres'`. A test never connects to `connection.url`, a Hyperdrive binding, or the PG* variables, whatever the `driver` is. Install PGlite in the app:
+
+```bash
+pnpm add -D @electric-sql/pglite
+```
+
+```ts [test/events.test.ts] fragment
+import { sql } from 'drizzle-orm'
+import { beforeEach, expect, test } from 'vitest'
+import { useDatabase } from 'vite-hub/database'
+import { setupViteHubTest } from 'vite-hub/test'
+
+const hub = setupViteHubTest()
+
+beforeEach(async () => {
+  await hub.reset()
+})
+
+test('finds the signup events', async () => {
+  const { db, schema } = useDatabase('default')
+  await db.insert(schema.events).values({ payload: { kind: 'signup' } })
+
+  const rows = await db.select().from(schema.events).where(sql`${schema.events.payload} @> '{"kind":"signup"}'::jsonb`)
+
+  expect(rows).toHaveLength(1)
+})
+```
+
+Without PGlite, the first query fails with [`DATABASE_PGLITE_NOT_INSTALLED`](/docs/database/limits-and-errors#database_pglite_not_installed). In a test, `db.$client` is the PGlite client, so `db.execute()` returns PGlite's `{ rows }` result, not the array of postgres.js. Use Drizzle queries and `tx.$query()` for SQL that runs the same on every driver. `getPostgresConnectionUrl()` fails with [`DATABASE_CONNECTION_URL_ON_PGLITE`](/docs/database/diagnostics/database_connection_url_on_pglite), because no other client can open the in-memory PGlite.
 
 To run a Queue handler, import its Definition and call the handler with a job from `hub.jobs`.
 
 ## Run a Schedule
 
-Import the Schedule Definition and pass it to `hub.runSchedule()`. The handler runs as if its cron fired at `scheduledAt`, with the test backends of the other Primitives. The promise resolves after the work that the handler starts with `waitUntil()`, and rejects with the handler's error.
+Import the Schedule Definition and pass it to `hub.runSchedule()`. Its `run` function runs as if its cron fired at `scheduledAt`, with the test backends of the other Primitives. The promise resolves after the work that `run` starts with `waitUntil()`, and rejects with the error of `run`.
 
 ```ts [test/reset-signups.test.ts] fragment
 import { expect, test } from 'vitest'
@@ -157,6 +190,36 @@ test('the nightly Schedule resets the counter', async () => {
   expect(await kv.get('signups')).toEqual([undefined, null])
 })
 ```
+
+## Script a Browser Definition
+
+Tests start no Chromium. `hub.setBrowser(name, run)` sets what `useBrowser(name).run(input)` returns until the next `reset()`: `run` receives the input, and its value is the result. Your code still calls `useBrowser()`, so it needs no test seam.
+
+```ts [test/capture.test.ts] fragment
+import { expect, test } from 'vitest'
+import { blob } from 'vite-hub/blob'
+import { setupViteHubTest } from 'vite-hub/test'
+
+import { captureScreenshot } from '../server/utils/capture'
+
+const hub = setupViteHubTest()
+
+test('the screenshot goes to Blob', async () => {
+  hub.setBrowser('capture', ({ url }) => ({ image: new Uint8Array([1, 2, 3]), url }))
+
+  const key = await captureScreenshot('https://example.com')
+
+  expect(hub.browserRuns).toEqual([{ browser: 'capture', input: { url: 'https://example.com' } }])
+  const [, file] = await blob.get(key)
+  expect(new Uint8Array(await file!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+})
+```
+
+With the generated types of your app, `run` gets the Definition's input type and must return its result type. A throw in `run` gives `BROWSER_RUN_FAILED` with the error in `error.cause`, as a failed page does. A Definition without a stand-in returns `BROWSER_UNAVAILABLE`, so code that handles a missing browser runs as on a host without one. A stand-in runs even when the test cannot see the Definition, such as under `node --test` without `vite-hub/test/register`. A name with no Definition and no stand-in returns `BROWSER_DEFINITION_NOT_FOUND`. When the test sees no Browser Definitions at all, its fix names `--import vite-hub/test/register`.
+
+The stand-in replaces the whole Definition, so this does not test the Definition's own `run`. The `useBrowser()` actions without a name, such as `useBrowser().screenshot()`, have no test backend yet.
+
+`hub.browserRuns` stores a copy of each input when it can clone it. If it cannot clone the input, such as a Node.js `URL`, it records the original value. The stand-in always gets the original input.
 
 ## Deliver a Channel message to an Agent
 
@@ -180,7 +243,7 @@ test('a Telegram message starts a run', async () => {
 })
 ```
 
-The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model. Only a test that calls `deliverChannel()` loads `@vite-hub/agent`, and only a test that calls `runSchedule()` loads `@vite-hub/schedule`.
+The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model. Only a test that calls `deliverChannel()` loads `@vite-hub/agent`, and only a test that calls `hub.runSchedule()` loads `@vite-hub/schedule`.
 
 ## API
 
@@ -199,6 +262,8 @@ The Channel adapter still calls the provider API for replies and files, so stub 
 | `jobs` | Queue jobs as `{ queue, payload, options, id }`, in send order. |
 | `workflows` | Workflow runs as `{ workflow, payload, id, deferred, status }`, in start order. |
 | `runSchedule(definition, options?)` | Runs a Schedule Definition once and returns its run record. `options.scheduledAt` (default now) and `options.name` (default `schedule`) shape the run. |
+| `setBrowser(name, run)` | Sets what `useBrowser(name).run(input)` returns until the next reset. `run` receives the input. A throw gives `BROWSER_RUN_FAILED`. |
+| `browserRuns` | Browser runs as `{ browser, input }`, in call order. |
 | `deliverChannel(agent, channel, body, options?)` | Sends one webhook delivery and waits for its work. `options.headers` and `options.agentName` (default `agent`) shape the request. A string or bytes body goes as is; any other body goes as JSON. |
 
 `vite-hub/test` loads no Primitive. Each Primitive switches to its test backend only when your code calls it, so a test pays only for the features that the app uses. Only a test that calls `signIn()` loads `@vite-hub/auth`.

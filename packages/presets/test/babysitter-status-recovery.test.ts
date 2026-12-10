@@ -3,11 +3,19 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { github } from "@vite-hub/agent/channels";
+import { github as githubAdapter, type GitHubChannelOptions } from "@vite-hub/channels/adapters"
+import { agentForgeChannel } from "@vite-hub/agent/channels"
+;
 import { publishAgentActivity } from "@vite-hub/agent";
 import { PullRequestInbox } from "../src/babysitter/inbox/store.ts";
 import type { StatusDelivery } from "../src/babysitter/inbox/status-delivery.ts";
 import { createBabysitterStatusRecovery } from "../src/babysitter/status-recovery.ts";
+
+function github(options: GitHubChannelOptions) {
+  const channel = agentForgeChannel(githubAdapter(options))
+  if (!channel) throw new Error("github() returns a forge Channel")
+  return channel
+}
 const head = 'a'.repeat(40)
 const repository = 'acme/app'
 const pr = { number: 239, state: 'open', draft: false, title: 'Repair cache', user: { login: 'developer' }, head: { sha: head, ref: 'fix', repo: { full_name: repository } }, base: { sha: 'b'.repeat(40), ref: 'main' } }
@@ -598,8 +606,9 @@ test('lease replacement corrects a late GitHub write through the real activity c
   let delayOldWrite = true
   const publisher = async (token: string) => {
     vi.resetModules()
-    const { github: processGitHub } = await import("@vite-hub/agent/channels")
-    const channel = processGitHub({ activity: true, app: { token, identity: { login: 'expiry-worker[bot]' }, fetch: async (_input, init) => {
+    const { github: processGitHub } = await import("@vite-hub/channels/adapters")
+    const { agentForgeChannel: processAgentChannel } = await import("@vite-hub/agent/channels")
+    const channel = processAgentChannel(processGitHub({ activity: true, app: { token, identity: { login: 'expiry-worker[bot]' }, fetch: async (_input, init) => {
       const method = init?.method ?? 'GET'
       if (method === 'GET') return Response.json(comments)
       const body = JSON.parse(String(init?.body)).body as string
@@ -614,7 +623,8 @@ test('lease replacement corrects a late GitHub write through the real activity c
       comment.body = body
       comment.updated_at = new Date(++writeTime).toISOString()
       return Response.json(comment)
-    } } })
+    } } }))
+    if (!channel) throw new Error("github() returns a forge Channel")
     return (pending: StatusDelivery, abortSignal: AbortSignal) =>
       publishAgentActivity({ name: 'expiry-correction-worker', channels: { github: channel } }, {
         channelId: 'github', target: { repository, issue: 239 }, activity: pending.activity, abortSignal,

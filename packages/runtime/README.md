@@ -327,7 +327,7 @@ const leases = createSqlLeaseStore({
   query: async (text, params) => await sql.unsafe(text, params),
 })
 
-const [error, lease] = await leases.acquire('report:2026-11-09', { ttl: 60, owner: 'instance-a' })
+const [error, lease] = await leases.acquire('report:2026-11-09', { ttl: '1m', owner: 'instance-a' })
 if (error) throw error
 // `lease` is null when another instance holds the key.
 if (lease) {
@@ -342,11 +342,11 @@ if (lease) {
 
 On libSQL, pass `{ dialect: 'sqlite', query: async (sql, args) => (await client.execute({ sql, args })).rows }`. On `node:sqlite`, pass `{ dialect: 'sqlite', query: async (sql, params) => db.prepare(sql).all(...params) }`. A local libSQL `file:` client is for one process only. See the note on SQLite below.
 
-- `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is in seconds, like KV. Fractions are allowed. Leases are not reentrant: the same `owner` also gets `null`.
+- `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is a duration such as `"30s"` or `"1m"`. A number is refused with `RUNTIME_DURATION_INVALID`. Leases are not reentrant: the same `owner` also gets `null`.
 - Each acquire gets a new random `id`. `lease.release()` and `lease.renew({ ttl? })` act only when the stored `id` is still this one. `renew()` returns `false` when the lease expired, also when no other caller took the key, and `release()` returns `false` when another caller holds the key now. `renew()` updates `lease.expiresAt`. A renew never moves the end earlier. Use `release()` to end early.
 - `get(key)` returns the live lease with its `owner` and `expiresAt`, or `null`. Use it to inspect who holds a key.
 - `owner` is a label for inspection. Acquire does not compare it.
-- Errors: `RUNTIME_LEASE_INVALID_TTL` when `ttl` is not a positive number, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.
+- Errors: `RUNTIME_DURATION_INVALID` when `ttl` is not a duration, such as a number, `RUNTIME_LEASE_INVALID_TTL` when it is 0, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.
 
 The SQL store keeps leases in the `vitehub_leases` table and creates it when it is missing. Each operation is one statement. Acquire is one `INSERT ... ON CONFLICT ("key") DO UPDATE ... WHERE expires_at <= now RETURNING`, so of many processes that acquire one key at the same time, exactly one gets it. Expiry uses the clock of the Database, not the clocks of the hosts. Postgres and SQLite 3.35 or later work. The store deletes expired rows at most once a minute.
 
@@ -388,10 +388,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app
 | `@vite-hub/runtime/operations` | `defineOperation()`, operation and plugin contribution types |
 | `@vite-hub/runtime/duration` | `Duration`, `DelayInput`, `parseDuration()` and `parseDelay()`. A duration is a string such as `"30s"`; a bare number fails with the fix |
 | `@vite-hub/runtime/grammar` | `Retries` and `normalizeRetries()`, `Page<T>` and `PageOptions`, the ID rule, and the run status names that every primitive uses |
-| `@vite-hub/runtime/capabilities` | `defineDriverCapabilities()` for the flags of a driver, with a reason for each `false` flag, `inspectCapabilities()`, and `unsupportedOperation()` for the `<PRIMITIVE>_OPERATION_UNSUPPORTED` error |
+| `@vite-hub/runtime/capabilities` | `defineDriverCapabilities()` for the flags of a driver, with a reason for each `false` flag, `inspectCapabilities()`, `unavailableCapabilities()` for the all-`false` placeholder of a handle that cannot read its driver, and `unsupportedOperation()` for the `<PRIMITIVE>_OPERATION_UNSUPPORTED` error |
+| `@vite-hub/runtime/body` | `readBody()`, which reads a `Response` as text or bytes and throws `RUNTIME_BODY_TOO_LARGE` over `maxBytes`, or keeps the first `maxBytes` with `truncate: true` |
 | `@vite-hub/runtime/defer` | `defer()`, which runs a task after the response through `waitUntil` and logs a failure |
 | `@vite-hub/runtime/execution` | Types of the file grammar (`readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, `copyFile`) and of the command result `{ exitCode, stdout, stderr }` |
 | `@vite-hub/runtime/durability` | The `Durability` contract that each primitive reports, the boot table, and the instance check |
+| `@vite-hub/runtime/fetch` | `publicFetch()`, a `fetch()` for URLs that users supply. It refuses non-http schemes, local names, and private, loopback, link-local, CGNAT, multicast, and reserved addresses on every redirect, and on Node.js it checks and pins each DNS answer. See [Public fetch](https://vitehub.dev/docs/runtime/public-fetch) |
 | `@vite-hub/runtime/event-loop` | `watchEventLoop()`, which logs when a Node process stops running its event loop |
 | `@vite-hub/runtime/internal/node` | Node process observations, reconciliation, and graceful-drain lifecycle primitives                  |
 | `@vite-hub/runtime/internal/shutdown` | Shared host shutdown: drain registration, stop signal handling, and shutdown state            |

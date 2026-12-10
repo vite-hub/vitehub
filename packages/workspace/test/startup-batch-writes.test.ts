@@ -39,7 +39,7 @@ function localHost(options: { archiveMaxBytes?: number, rejectArchive?: boolean,
   const host: WorkspaceSessionHost = {
     archiveMaxBytes: options.archiveMaxBytes ?? 64 * 1024 * 1024,
     executionAuthority: unknownExecutionAuthority,
-    files: {
+    fs: {
       async exists(path) {
         return await lstat(path).then(() => true, () => false)
       },
@@ -61,13 +61,13 @@ function localHost(options: { archiveMaxBytes?: number, rejectArchive?: boolean,
       async mkdir(path, options) {
         await mkdir(path, { recursive: options?.recursive })
       },
-      async read(path) {
+      async readFile(path) {
         return await readFile(path).then(content => new Uint8Array(content), () => null)
       },
-      async remove(path, options) {
+      async rm(path, options) {
         await rm(path, { force: true, recursive: options?.recursive })
       },
-      async write(path, content) {
+      async writeFile(path, content) {
         calls.write++
         await mkdir(posix.dirname(path), { recursive: true })
         await writeFile(path, content)
@@ -142,6 +142,31 @@ it("removes the batch and its owners when the batch write fails", { timeout: 30_
   expect(await store.stat("repo/dir0/file-0.md")).toBeUndefined()
   await expect(readWorkspaceFileOwner(store, "repo/dir0/file-0.md")).resolves.toBeUndefined()
   await expect(store.readFile("repo/dir1/file-5.md")).resolves.toMatchObject({ content: new TextEncoder().encode("external") })
+})
+
+it.each([false, true])("reuses a startup snapshot when a shallow listing hides its directory (overlay reuse: %s)", async (reuseStartupSnapshots) => {
+  const root = await tempRoot()
+  await execFileAsync("git", ["init", "-q", root])
+  await writeFile(join(root, ".gitignore"), "docs/ignored/\n")
+  const store = createLocalWorkspaceStore(root, { ignore: "git", locks: "process" })
+  const getKeys = vi.fn(async () => ["ignored/file.md"])
+  const source = custom({
+    materialize: "startup",
+    mount: "docs",
+    getKeys,
+    async getItem(key) { return { key, content: "source" } },
+  })
+  const definition = { name: "support", sources: { docs: source } }
+  const base = createWorkspaceSourceView(definition, store)
+  await expect(base.materializeSources()).resolves.toMatchObject({ sources: [{ status: "ready" }] })
+  await expect(store.stat("docs/ignored")).resolves.toMatchObject({ type: "directory" })
+  const view = reuseStartupSnapshots ? createWorkspaceSourceView(definition, store, { reuseStartupSnapshots }) : base
+  getKeys.mockClear()
+
+  await expect(view.list("docs")).resolves.toEqual([])
+  await expect(view.list("docs")).resolves.toEqual([])
+
+  expect(getKeys).not.toHaveBeenCalled()
 })
 
 it("preserves ignored files and does not claim ignored directories", async () => {
@@ -221,11 +246,12 @@ it("checks only the Source files below a listed folder", { timeout: 30_000 }, as
   const view = createWorkspaceSourceView({ name: "docs", sources: { repo: custom({ files: sourceFiles(40), materialize: "startup", mount: "repo" }) } }, store)
   await view.materializeSources()
   await view.list("repo/dir1")
-  const readFile = vi.spyOn(store, "readFile")
+  const getMeta = vi.spyOn(store, "getMeta")
 
   await expect(view.list("repo/dir1")).resolves.toHaveLength(10)
 
-  expect(new Set(readFile.mock.calls.map(([path]) => path.split("/")[1]))).toEqual(new Set(["dir1"]))
+  const owners = getMeta.mock.calls.map(([key]) => key).filter(key => key.startsWith("workspace-file-owner:"))
+  expect(new Set(owners.map(key => decodeURIComponent(key.slice("workspace-file-owner:".length)).split("/")[1]))).toEqual(new Set(["dir1"]))
 })
 
 it.each([
@@ -323,15 +349,15 @@ it("cleans a partial archive and preserves cancellation instead of falling back"
   const abort = new AbortController()
   const reason = new Error("cancel upload")
   const { calls, host } = localHost()
-  const write = host.files.write.bind(host.files)
-  vi.spyOn(host.files, "write").mockImplementation(async (...args) => {
+  const write = host.fs.writeFile.bind(host.fs)
+  vi.spyOn(host.fs, "writeFile").mockImplementation(async (...args) => {
     await write(...args)
     abort.abort(reason)
     throw new Error("upload stopped")
   })
   const target = join(root, "session")
 
-  await expect(workspace.startSession({ abortSignal: abort.signal, disposableTarget: true, host, target })).rejects.toBe(reason)
+  await expect(workspace.startSession({ signal: abort.signal, disposableTarget: true, host, target })).rejects.toBe(reason)
 
   expect(calls.exec).not.toContain("tar")
   expect(calls.write).toBe(1)

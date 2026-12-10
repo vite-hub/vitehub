@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 
-import { normalizeKVOptions } from "../src/config.ts"
+import { normalizeKVOptions } from "../src/store-options.ts"
 import { createKVStorage } from "../src/runtime/create-storage.ts"
 import createRedisKVDriver from "../src/runtime/redis-driver.ts"
 

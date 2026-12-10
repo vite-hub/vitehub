@@ -1,5 +1,7 @@
 import { defineErrors } from "@vite-hub/runtime"
 
+import { realtimeInvalidUserCode } from "./presence-diagnostics.ts"
+
 export type RealtimeRequestAction = "checkpoint" | "refresh" | "save"
 
 /** The `data` of a `REALTIME_REQUEST_FAILED` error. */
@@ -80,7 +82,16 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     REALTIME_ROOM_TIMEOUT: {
       why: ({ timeout }: { timeout: number }) => `The browser did not answer in ${timeout / 1000} seconds.`,
-      fix: "Make the page answer sooner, or pass a longer `timeout` to `requestRealtimeRoom()`.",
+      fix: "Make the page answer sooner, or pass a longer `timeout` to `room.request()`, such as `\"1m\"`.",
+    },
+    REALTIME_ROOM_UNREACHABLE: {
+      why: ({ operation, status }: { cause?: unknown, operation: "notify" | "people" | "refresh", status?: number }) =>
+        `\`room.${operation}()\` could not reach the rooms${status === undefined ? "." : `: the Durable Object answered HTTP ${status}.`}`,
+      fix: "Read `error.cause` for the network error. Check that the Worker binds `$DurableObject` and that the build enabled Realtime, then call again.",
+    },
+    REALTIME_UNAVAILABLE: {
+      why: ({ reason }: { reason: string }) => `This build has no Realtime room driver: ${reason}`,
+      fix: "Enable `realtime` in vitehub() with the Cloudflare or Node preset. Call `isRealtimeAvailable()` to turn off features that need rooms.",
     },
 
     // Room errors.
@@ -127,8 +138,8 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
 
     // Config errors.
     REALTIME_BLOB_ETAG_MISSING: {
-      why: ({ pathname }: { pathname: string }) => `The Blob store returned no \`httpEtag\` for ${pathname}, so \`blobDocument()\` cannot save the file only if it is unchanged.`,
-      fix: "Pass a ViteHub Blob store, such as `blob` from `vite-hub/blob`, whose `head()` returns `httpEtag` on every driver. A store of your own must return `httpEtag` from `head()` and accept `ifMatch` in `put()`.",
+      why: ({ pathname }: { pathname: string }) => `The Blob store returned no \`etag\` for ${pathname}, so \`blobDocument()\` cannot save the file only if it is unchanged.`,
+      fix: "Pass a ViteHub Blob store, such as `blob` from `vite-hub/blob`, whose `head()` returns `etag` on every driver. A store of your own must return `etag` from `head()` and accept `ifMatch` in `put()`.",
     },
     REALTIME_INVALID_PERSISTENCE: {
       why: ({ name, reason }: { name: "debounce" | "maxWait", reason: "below-debounce" | "not-milliseconds" }) => reason === "below-debounce"
@@ -162,10 +173,7 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Realtime definition sets `history.checkpoint`, but its document adapter has no `checkpoint()` method, so `history.checkpoint()` could never run.",
       fix: "Add `checkpoint(context, { digest, message, user })` to the document adapter, use `document: { workspace }`, or remove `history`.",
     },
-    REALTIME_INVALID_USER: {
-      why: "The realtime identity needs a user `id` that is a non-empty string of at most 256 characters.",
-      fix: "Return a user with an `id` from the Auth session or from `authorize()`.",
-    },
+    ...realtimeInvalidUserCode,
     REALTIME_MISSING_DIGEST: {
       why: ({ operation }: { operation: "checkpoint" | "save" }) => operation === "save"
         ? "Realtime saves need Workspace file digests, and the Workspace Store did not return one."

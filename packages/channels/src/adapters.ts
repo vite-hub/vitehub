@@ -1,7 +1,19 @@
 import type { Duration } from "@vite-hub/runtime"
 
+import { stripeCapabilities, webhookCapabilities } from "./capabilities.ts"
 import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter } from "./types.ts"
-import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
+
+export { bluesky } from "./bluesky.ts"
+export { discord, slack, teams, telegram } from "./adapters/chat-channels.ts"
+export { forgejo, github, gitlab } from "./adapters/forge.ts"
+export type { ForgeAdapterContext, ForgeAdapterDefinitionOf, ForgeAdapterDefinitions, ForgeAdapterValue, ForgeChannelAdapter, ForgeChannelKind, ForgeChannelOptions, ForgejoAdapterExtensionOptions, ForgejoChannelOptions, GitHubAdapterExtensionOptions, GitHubChannelOptions, GitLabAdapterExtensionOptions } from "./adapters/forge.ts"
+export { gmail } from "./adapters/gmail.ts"
+export type { GmailAdapterExtensionOptions, GmailChannelAdapter, GmailChannelOptions } from "./adapters/gmail.ts"
+export { createGmailOAuthClient, gmailEnvNames, gmailLabelPalette } from "./adapters/gmail-client.ts"
+export type { GmailClient, GmailConnectionFetch, GmailLabelColor, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailOAuthCredentials, GmailRequest, GmailSettings } from "./adapters/gmail-client.ts"
+export type { ChatAdapterContext, ChatAdapterDefinitionOf, ChatAdapterDefinitions, ChatAdapterExtensionOptions, ChatAdapterInput, ChatAdapterValue, DiscordChannelOptions, SlackChannelOptions, TeamsAdapterOptions, TeamsChannelOptions, TelegramChannelOptions } from "./adapters/chat-channels.ts"
+export type { ChatChannelAdapter, ChatConnector, ChatConnectorAdapter, ChatMention, ChatMessage, ChatMessageOptions, ChatPlatformAdapter, ChatSendOptions, ChatSendReceipt, DiscordAdapterOptions, DiscordConnectorOptions, SlackConnectorOptions, TeamsAdaptiveCardMessage, TeamsChatMessage, TeamsConnectorAdapterOptions, TeamsConnectorOptions, TelegramConnectorAdapterOptions, TelegramConnectorOptions } from "./adapters/chat.ts"
+export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, BlueskyInbound, BlueskyJetstreamCommit, BlueskyLinkCard, BlueskyMention, BlueskyMessage, BlueskyPost, BlueskyReplyRefs, BlueskySelfLabel } from "./bluesky.ts"
 
 /**
  * Receives webhooks from any HTTP sender. ViteHub checks the signature, stores the delivery, deduplicates it by
@@ -12,12 +24,12 @@ import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
  * @example
  * export default defineChannel({
  *   adapter: webhook({ signature: 'github', secret: 'PREFECT_WEBHOOK_SECRET' }),
- *   on: { webhook: event => sendQueue('triage', event.data) },
+ *   on: { webhook: event => useQueue('triage').send(event.data) },
  * })
  */
 export function webhook<TData = unknown>(options: WebhookAdapterOptions<TData>): WebhookChannelAdapter<TData> {
   const { kind = "webhook", ...webhookOptions } = options
-  return { kind, webhook: webhookOptions }
+  return { kind, channelCapabilities: webhookCapabilities, webhook: webhookOptions }
 }
 
 /** A Stripe event, as Stripe sends it to a webhook endpoint. */
@@ -44,7 +56,7 @@ export interface StripeAdapterOptions {
   secret?: ChannelWebhookSecret
   /** Another route next to `/_vitehub/channels/<name>`. A string literal. */
   path?: string
-  /** The old webhook State and queue scope to keep when this Channel moves. */
+  /** The old webhook State and queue scope to keep when this Channel moves. Needs `@vite-hub/agent`. */
   stateScope?: WebhookAdapterOptions<StripeEvent>["stateScope"]
   /** Maximum age of the signed timestamp, such as `"10m"`. Defaults to `"5m"`. */
   tolerance?: Duration
@@ -56,11 +68,11 @@ export interface StripeAdapterOptions {
  * @example
  * export default defineChannel({
  *   adapter: stripe(),
- *   on: { 'checkout.session.completed': event => sendQueue('fulfil', event.data) },
+ *   on: { 'checkout.session.completed': event => useQueue('fulfil').send(event.data) },
  * })
  */
 export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapter<StripeEvent> {
-  return webhook<StripeEvent>({
+  const adapter = webhook<StripeEvent>({
     kind: "stripe",
     ...(options.path === undefined ? {} : { path: options.path }),
     ...(options.stateScope === undefined ? {} : { stateScope: options.stateScope }),
@@ -69,4 +81,5 @@ export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapte
     event: payload => typeof payload?.type === "string" ? payload.type : undefined,
     id: payload => typeof payload?.id === "string" ? payload.id : undefined,
   })
+  return { ...adapter, channelCapabilities: stripeCapabilities }
 }

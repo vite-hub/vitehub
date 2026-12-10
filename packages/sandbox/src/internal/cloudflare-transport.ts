@@ -1,5 +1,5 @@
 import { invariantError } from "@vite-hub/internal/invariant"
-import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
+import { sandboxErrorDiagnostics, withRetryable } from "../error-diagnostics.ts"
 import { canRetryCloudflareRequest, cloudflareRetryDelays, readCloudflareFailure } from "./cloudflare-failure.ts"
 
 export const cloudflareControlPlaneTimeout = 15_000
@@ -19,7 +19,7 @@ export interface CloudflareRequestOptions {
 
 /**
  * Runs one Sandbox Durable Object request with a deadline.
- * A failure exposes the host's `retryable` flag as `error.data.retryable` and the host error as `cause`.
+ * A failure exposes the host's `retryable` flag as `error.retryable` and the host error as `cause`.
  */
 export async function withCloudflareRequest<T>(operation: string, options: CloudflareRequestOptions, run: () => Promise<T>) {
   const { signal, timeout } = options
@@ -33,7 +33,7 @@ export async function withCloudflareRequest<T>(operation: string, options: Cloud
       const failure = readCloudflareFailure(error)
       if (failure.containerFailure) throw failure.containerFailure.error
       if (attempt === cloudflareRetryDelays.length || !canRetryCloudflareRequest(failure, options.idempotent))
-        throw sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox ${operation} failed: ${failure.message.trim()}`, cause: error, retryable: failure.retryable })
+        throw withRetryable(sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox ${operation} failed: ${failure.message.trim()}`, cause: error }), failure.retryable)
       await waitForRetry(cloudflareRetryDelays[attempt], signal)
     }
   }

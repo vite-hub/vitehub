@@ -162,7 +162,7 @@ The rule checks Vue components and, in Nuxt, files in `app/components`, `app/com
 
 - `#vitehub/env/server` and `#vitehub/auth/server`
 - every `vite-hub` or `@vite-hub/*` path with a `server` segment, for example `vite-hub/env/server` and `vite-hub/agent/server/github`
-- package entries that load server runtime code, such as generated registries, Node.js built-ins, or `process.env`: `agent`, `agent/capabilities`, `agent/channels`, `agent/mcp`, `blob`, `browser` and its subpaths, `channels`, `comments`, `content`, `database`, `email`, `env` and its server subpaths, `forge`, `gateways`, `kv`, `markdown-template/file`, `queue`, `rate-limit`, `sandbox`, `sandbox/ssh`, `sandbox/task`, `schedule`, `schedule/runtime` and its subpaths, `workflow`, `workspace`, and `workspace/runtime`
+- package entries that load server runtime code, such as generated registries, Node.js built-ins, or `process.env`: `agent`, `agent/capabilities`, `agent/channels`, `agent/mcp`, `blob`, `browser` and its subpaths, `channels`, `comments`, `content`, `database`, `email`, `env` and its server subpaths, `forge`, `gateways`, `kv`, `markdown-template/file`, `queue`, `rate-limit`, `sandbox`, `sandbox/ssh`, `sandbox/task`, `schedule`, `schedule/os`, `workflow`, `workspace`, and `workspace/runtime`
 
 Each name follows `vite-hub/` or `@vite-hub/`. Browser entries such as `vite-hub/agent/vue`, `vite-hub/blob/vue`, `vite-hub/blob/client`, and `vite-hub/realtime/vue` are allowed.
 
@@ -190,21 +190,21 @@ const { appName } = usePublicEnv()
 
 **Read `[error, value]` results.** Rule `vitehub/destructure-result-tuples`.
 
-Some Runtime Helpers return an `[error, value]` tuple and do not throw on failures. Code that drops the tuple, or uses it as the value, loses the error. A statement such as `await sendQueue('sync', input)` turns a failed send into silence. A tuple is always truthy, so checks such as `if (await kv.has(key))` always pass.
+Some Runtime Helpers return an `[error, value]` tuple and do not throw on failures. Code that drops the tuple, or uses it as the value, loses the error. A statement such as `await useQueue('sync').send(input)` turns a failed send into silence. A tuple is always truthy, so checks such as `if (await kv.has(key))` always pass.
 
 The rule checks these calls:
 
 - every async method of the `kv` and `blob` Runtime Helpers, of stores from `.store(name)`, and of `blob.media`
 - `email.send()` from `vite-hub/email`
-- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()` or `dynamicQueue.use()`, also when the code awaits the client
+- `send()` and `sendBatch()` of a handle from `useQueue()`, also when the code awaits the handle
 - The methods of `useWorkflow()` from `vite-hub/workflow` except `defer()`, such as `start()`, `get()`, and `sendEvent()`
-- `runSchedule()` from `vite-hub/schedule`
+- The methods of `useSchedule()` from `vite-hub/schedule`, such as `run()` and `start()`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
 - `callMcpTool()` from `vite-hub/agent/mcp`
 - `enqueueChannelTask()` and `cancelChannelTask()` from `vite-hub/agent/server`
 - `runAgent()` and `streamAgent()` from `vite-hub/agent`
-- `runBrowser()` and `runBrowserContent()` from `vite-hub/browser`
-- `runSandboxTask()` from `vite-hub/sandbox/task`
+- the actions of `useBrowser()` and `useBrowser(name).run()` from `vite-hub/browser`
+- `run()` and `check()` of `useSandboxTask()` from `vite-hub/sandbox/task`
 - `listAuthEvents()` and `aggregateAuthEvents()` from `vite-hub/auth/server`
 - `save()`, `list()`, and `missing()` of `useTranslations()` from `vite-hub/i18n/server`
 - `ask()` of `typesafe()`, `vercel()`, `cloudflare()`, and `askWithModel(model)` from `vite-hub/gateways`
@@ -243,20 +243,20 @@ export default defineEventHandler(async () => {
 These excerpts use the app's `sync` Queue Definition.
 
 ```ts [server/utils/dispatch.ts] fragment
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function dispatchSync(connectionId: string) {
   // Invalid: a failed send is silent.
-  await sendQueue('sync', { connectionId })
+  await useQueue('sync').send({ connectionId })
 }
 ```
 
 ```ts [server/utils/dispatch.ts] fragment
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function dispatchSync(connectionId: string) {
   // Valid
-  const [error] = await sendQueue('sync', { connectionId })
+  const [error] = await useQueue('sync').send({ connectionId })
   if (error) throw error
 }
 ```
@@ -467,9 +467,9 @@ export default defineEventHandler(async (event) => {
 
 ## VHUB0008
 
-**Check `decision.allowed` from a Rate Limit.** Rule `vitehub/check-rate-limit-decision`.
+**Check the error of a Rate Limit result.** Rule `vitehub/check-rate-limit-decision`.
 
-`checkRateLimit()` uses a token and returns an `[error, decision]` Result. The `consume()` method of a limiter from `createRateLimiter()` returns a decision object. They do not stop the request. A Result and a decision object are always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
+`checkRateLimit()` and the `consume()` method of a limiter from `createRateLimiter()` use a token and return an `[error, decision]` Result. They do not stop the request. A Result is always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
 
 ```ts [server/api/og.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -487,8 +487,8 @@ import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
   // Valid
-  const [error, decision] = await checkRateLimit(event, 'og', { limit: 10, window: '1m' })
-  if (error || !decision.allowed) return
+  const [error] = await checkRateLimit(event, 'og', { limit: 10, window: '1m' })
+  if (error) return
 })
 ```
 
@@ -616,23 +616,23 @@ Read [Blob server API](/docs/blob/server-api#use-with-other-schema-libraries).
 
 A Runtime Helper gets a literal name that matches no discovered Definition. The call fails only when it runs, for example with `QUEUE_DEFINITION_NOT_FOUND`.
 
-The rule checks the first argument of `sendQueue()`, `deferQueue()`, `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `runSandboxTask()`, `runSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
+The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `useBrowser()`, `useSandboxTask()`, `useSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
 
 ```ts [server/utils/signup.ts] fails=TS2345
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Invalid: the file is server/queues/welcome-email.ts
-  await sendQueue('welcom-email', { email })
+  await useQueue('welcom-email').send({ email })
 }
 ```
 
 ```ts [server/utils/signup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Valid
-  const [error] = await sendQueue('welcome-email', { email })
+  const [error] = await useQueue('welcome-email').send({ email })
   if (error) throw error
 }
 ```
@@ -659,7 +659,7 @@ Move helpers out, for example to `server/utils/`, and default-export each Defini
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log(`Welcome ${payload.email}`)
   },
 })
@@ -677,39 +677,39 @@ The rule does not report a module that a discovered file re-exports, as in `expo
 // Invalid: ViteHub does not scan server/utils/.
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 ```ts [server/schedules/report.ts] fragment
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 An Agent can extend an Agent from any file, so the rule checks `defineAgent()` only under `agents/` or in `.agent.ts` files. [Definition discovery](/docs/development/definition-discovery) lists each convention.
 
 ## VHUB0016
 
-**Pass Queue options as the third argument.** Rule `vitehub/queue-payload-options`.
+**Pass Queue options as the second argument.** Rule `vitehub/queue-payload-options`.
 
-`sendQueue()`, `deferQueue()`, `dynamicQueue.send()`, and `dynamicQueue.defer()` take the payload and the options as separate arguments. If you wrap the payload with `delay`, `idempotencyKey`, `retention`, or `contentType`, the whole object is sent as the payload and the options do nothing.
+`useQueue(name).send()` and `useQueue(name).defer()` take the payload and the options as separate arguments. If you wrap the payload with `delay`, `idempotencyKey`, `retention`, or `contentType`, the whole object is sent as the payload and the options do nothing.
 
 ```ts [server/utils/signup.ts] fails=TS2353
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Invalid
-  await sendQueue('welcome-email', { payload: { email }, delay: '1m' })
+  await useQueue('welcome-email').send({ payload: { email }, delay: '1m' })
 }
 ```
 
 ```ts [server/utils/signup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Valid
-  const [error] = await sendQueue('welcome-email', { email }, { delay: '1m' })
+  const [error] = await useQueue('welcome-email').send({ email }, { delay: '1m' })
   if (error) throw error
 }
 ```
@@ -720,32 +720,32 @@ The rule accepts a `payload` field with no option keys, because that is app data
 
 **Dispatch jobs inside a request.** Rule `vitehub/no-module-scope-dispatch`.
 
-`sendQueue()`, `deferQueue()`, `useWorkflow().start()`, `useWorkflow().defer()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
+`useQueue(name).send()`, `useQueue(name).sendBatch()`, `useQueue(name).defer()`, `useWorkflow().start()`, `useWorkflow().defer()`, `useSandboxTask().run()`, or `useBrowser().run()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
 
 ```ts [server/queues/warmup.ts]
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue({
-  handler: async () => {
+  run: async () => {
     console.log('Warming the cache')
   },
 })
 ```
 
 ```ts [server/plugins/warmup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Invalid
-await sendQueue('warmup', {})
+await useQueue('warmup').send({})
 ```
 
 ```ts [server/api/warmup.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Valid
 export default defineEventHandler(async () => {
-  const [error] = await sendQueue('warmup', {})
+  const [error] = await useQueue('warmup').send({})
   if (error) throw error
 })
 ```
@@ -758,8 +758,9 @@ The rule does not check test files.
 
 Code destructures `[error, value]` from an API that returns no tuple:
 
-- `useQueue()` and `dynamicQueue.use()` return a Queue client. Its `send()` returns the tuple.
+- `useQueue()` returns a Queue handle. Its `send()` returns the tuple.
 - `useWorkflow()` returns a Workflow client. Its `start()` returns the tuple.
+- `useSandboxTask()` returns a Sandbox Task handle. Its `run()` returns the tuple.
 
 ```ts [server/api/welcome.post.ts] fragment
 import { useQueue } from 'vite-hub/queue'
@@ -772,7 +773,7 @@ const queue = useQueue('welcome-email')
 const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
-The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `runSchedule()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.
+The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `useSchedule().run()`, `useBrowser().run()`, `useSandboxTask().run()`, `runAgent()`, and `streamAgent()`.
 
 ## VHUB0020
 
@@ -808,25 +809,25 @@ It does not report names such as `MON`, or a cron that sets both day fields. The
 import { defineSchedule } from 'vite-hub/schedule'
 
 // Invalid: the hour 24 is outside 0-23.
-export default defineSchedule({ cron: '0 24 * * 1', handler })
+export default defineSchedule({ cron: '0 24 * * 1', run })
 
 // Valid
-export default defineSchedule({ cron: '0 8 * * 1', handler })
+export default defineSchedule({ cron: '0 8 * * 1', run })
 ```
 
 ## VHUB0022
 
 **Run by name only Schedules that allow manual runs.** Rule `vitehub/manual-schedule-run`.
 
-`runSchedule(name)` from `vite-hub/schedule` runs Static Schedule Definitions. A Static Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
+`useSchedule(name).run()` from `vite-hub/schedule` runs a Schedule Definition now. A Schedule with `manual: false` returns `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { runSchedule } from 'vite-hub/schedule'
+import { useSchedule } from 'vite-hub/schedule'
 
 // Invalid: server/schedules/report.ts sets manual: false.
 export default defineEventHandler(async () => {
-  const [error, run] = await runSchedule('report')
+  const [error, run] = await useSchedule('report').run()
   if (error) throw error
   return run
 })
@@ -836,7 +837,7 @@ export default defineEventHandler(async () => {
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 ## VHUB0023
@@ -942,21 +943,20 @@ It skips `import type`.
 
 **Give Sandbox definitions a valid runtime.** Rule `vitehub/sandbox-runtime-options`.
 
-A literal Sandbox definition in `resolveSandbox()` or in the `sandbox` option of `defineAgent()` fails on each call:
+A literal `driver` in `useSandbox()`, or a literal `runtime` in the `sandbox` option of `defineAgent()` fails on each call:
 
-- `runtime: 'cloudflare'` as a string. Cloudflare needs its Durable Objects namespace, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
-- `runtime: { kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, or `vercel` (`SANDBOX_R0033`).
+- A `driver` name other than `cloudflare`, `container`, `crabbox`, `trusted-host`, or `vercel` (`SANDBOX_R0031`).
+- `runtime: 'cloudflare'` as a string in `defineAgent()`. Cloudflare needs its Durable Objects namespace there, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
+- `{ kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, `container`, or `vercel` (`SANDBOX_R0033`).
 - Both `cwd` and `checkout` (`SANDBOX_R0035`).
 - The `crabbox` runtime without `cwd` or `checkout` (`SANDBOX_R0091`).
 
 ```ts [server/utils/sandbox.ts] fragment
 // Invalid
-const sandbox = await resolveSandbox({ runtime: 'cloudflare' }, {})
+const sandbox = useSandbox('build', { driver: 'docker' })
 
 // Valid
-const sandbox = await resolveSandbox({
-  runtime: { kind: 'cloudflare', namespace: env.SANDBOX },
-}, {})
+const sandbox = useSandbox('build', { driver: 'cloudflare' })
 ```
 
 It skips definitions with a spread, and runtimes from variables. Read [Sandbox](/docs/sandbox).
@@ -1010,7 +1010,7 @@ export default defineNuxtConfig({
 
 **Use ViteHub options that take effect.** Rule `vitehub/valid-vitehub-options`.
 
-The `vitehub()` options in `vite.config.ts`, or the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, have a key that ViteHub does not read:
+The `vitehub()` options in `vite.config.ts`, the `vitehub` key and inline `vite-hub/nuxt` options in `nuxt.config.ts`, or the default export of `vitehub.config.ts`, have a key that ViteHub does not read:
 
 - A top-level key is not a ViteHub option, such as `rate-limit` or `kvv`. The build fails with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option, such as `rateLimit` or `kv`. Without it, the feature would stay off with no message.
 - A key inside `logs`, `observability`, or `cloudflare` is not a ViteHub option. The build fails with `VITE_HUB_UNKNOWN_OPTION` and names the full key, such as `logs.evlog`.
@@ -1080,10 +1080,24 @@ The rule runs when `package.json` lists `vite-hub` or `nuxt.config.ts` lists `vi
 
 | Removed | Use |
 | --- | --- |
+| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
+| `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
+| `vite-hub/schedule/runtime`, `/kv`, `/process`, and `@vite-hub/schedule/runtime`, `/kv`, `/process`, `/static` | `useSchedule(name)` from `vite-hub/schedule` |
+| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
+| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
+| `#vitehub/env/server` | `vite-hub/env`. |
+| `cost()` from `vite-hub/agent/capabilities` | `usage()` |
+| `gmail({ mode })` | `gmail({ operations })` |
+| `documents({ route })` | `documents({ url })` |
+| `AgentChat`, `AgentChatMessage`, `AgentChatPrompt`, `AgentSession`, `AgentMarkdown` from `@vite-hub/ui` | `Chat`, `ChatMessage`, `PromptInput`, `ChatSession`, `Markdown` |
+| `AgentCodeView`, `AgentFile`, `AgentFileDiff`, `AgentMultiFileDiff`, `AgentPatchDiff`, `AgentUnresolvedFile` | `CodeView`, `FileView`, `FileDiff`, `MultiFileDiff`, `PatchDiff`, `UnresolvedFile` |
 | `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()` | `useWorkflow(name).start()`, `.get()`, `.cancel()` |
 | `resumeWorkflow()`, `deferWorkflow()` | `useWorkflow(name).resume()` or `.sendEvent()`, `.defer()` |
 | `createWorkflow()`, `createSignal()` | `defineWorkflow()` in `server/workflows/`, `step.waitForEvent()` |
 | `defineWorkflow({ handler })`, `native`, `rootStep`, `context.sleep()` | `defineWorkflow({ run(event, step) })`, no `native` or `rootStep`, `step.sleep()` |
+| `defineQueue({ handler })`, a number for `delay` or `retention` in seconds | `defineQueue({ run })`, a duration such as `"30s"` |
+| `defineSandboxTask({ handler })`, a number for `timeout` in milliseconds | `defineSandboxTask({ run })`, a duration such as `"30s"` |
+| `AgentFileTree`, `useAgentFileTree`, `useAgentFileTreeSelection`, `AgentToolList`, `AgentTrace` | `FileTree`, `useFileTree`, `useFileTreeSelection`, `ToolList`, `TraceRun` |
 | Number durations in `step.sleep()`, `step.do()` timeouts, and `step.waitForEvent()` timeouts | Duration strings such as `"30s"` |
 | `runs` on a Workflow list page, `provider` on a Workflow run | `items`, `driver` |
 
@@ -1269,7 +1283,7 @@ export default defineConfig({
 })
 ```
 
-The fix names the `vitehub()` key. Run `npx @vite-hub/codemods owner-plugins` to move the plugins for you. Content, CMS, Forms, Sync, Webhooks, Source, and Markdown Template have no key: `vitehub()` adds them when the package is installed. A library without `vite-hub` can still use the owner plugins.
+The fix names the `vitehub()` key. When [`vitehub.config.ts`](/docs/reference/config-file) already sets that key, the fix names the key in that file. Run `npx @vite-hub/codemods owner-plugins` to move the plugins for you. Content, CMS, Forms, Sync, Webhooks, Source, and Markdown Template have no key: `vitehub()` adds them when the package is installed. A library without `vite-hub` can still use the owner plugins.
 
 ## Related
 

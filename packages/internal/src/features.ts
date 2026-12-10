@@ -28,7 +28,7 @@ export const featureIds = [
   "queue",
   "rateLimit",
   "realtime",
-  "sandboxTask",
+  "sandbox",
   "schedule",
   "workflow",
   "workspace",
@@ -322,13 +322,11 @@ export default defineDaemon({
       dir: "server",
       file: () => "server/content.ts",
       named: false,
-      template: () => `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+      template: () => `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -354,7 +352,7 @@ export default defineContent({
     id: "content",
     nextSteps: ["Run `vitehub database generate` to write the migration for the Content tables. The dev server applies it on start."],
     packages: ["@vite-hub/content", "@vite-hub/cms", "zod"],
-    summary: "Editable Markdown documents in `server/content.ts`, with drafts, publishing, and the CMS preset.",
+    summary: "Editable Markdown documents in `server/content.ts`, with drafts and publishing.",
     title: "Content",
   }),
   database: feature({
@@ -467,7 +465,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"
 
 export default defineQueue<{ id: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log("${name}", payload.id)
   },
 })
@@ -493,7 +491,7 @@ export default defineQueue<{ id: string }>({
     developmentOverrides: ["cloudflare"],
     docs: "/docs/rate-limit",
     hosts: {
-      cloudflare: native("cloudflare", "Cloudflare", "Native Cloudflare Rate Limiting binding."),
+      cloudflare: native("durable-object", "Durable Object", "Counts in the `ViteHubRateLimit` Durable Object. Every Worker isolate and location shares one exact counter for each Rate Limit ID and key."),
       deno: unsupported("ViteHub has no native Deno Rate Limit driver."),
       dev: native("memory", "memory", "Process-local memory driver for development and tests.", "process-local"),
       netlify: unsupported("ViteHub has no native Netlify Rate Limit driver."),
@@ -531,18 +529,18 @@ export default defineRealtime({
     summary: "Shared rooms with presence and Yjs documents.",
     title: "Realtime",
   }),
-  sandboxTask: feature({
+  sandbox: feature({
     developmentOverrides: ["cloudflare", "vercel"],
     docs: "/docs/sandbox",
     hosts: {
       cloudflare: native("cloudflare", "CF Sandbox", "Cloudflare Sandbox execution provider."),
       deno: unsupported("No Deno Sandbox driver is provided."),
-      dev: native("container", "Docker", "`vite dev` runs each Sandbox Task in a local Docker container. Without Docker, the run fails with a fix. `sandboxTask: { remote: true }` uses the host's Sandbox instead, and `unsafeHostProcess: true` runs trusted tasks on this machine with no isolation.", "single-host"),
-      netlify: explicit("sandboxTask.driver", "Vercel Sandbox", "The Netlify host has no Sandbox, so `sandboxTask: true` fails. Set `sandboxTask: { driver: \"vercel\" }` and Vercel credentials to use Vercel Sandbox."),
-      node: native("container", "Docker", "Each run starts a Docker container on the daemon that the `docker` CLI reaches. In the generated Docker image, mount `/var/run/docker.sock` or set `DOCKER_HOST`. `sandboxTask: { driver: \"vercel\" }` uses Vercel Sandbox instead.", "single-host"),
+      dev: native("container", "Docker", "`vite dev` runs each Sandbox Task in a local Docker container. Without Docker, the run fails with a fix. `sandbox: { tasks: { remote: true } }` uses the host's Sandbox instead, and `tasks.unsafeHostProcess: true` runs trusted tasks on this machine with no isolation.", "single-host"),
+      netlify: explicit("sandbox.tasks.driver", "Vercel Sandbox", "The Netlify host has no Sandbox, so `sandbox: { tasks: true }` fails. Set `sandbox: { tasks: { driver: \"vercel\" } }` and Vercel credentials to use Vercel Sandbox."),
+      node: native("container", "Docker", "Each run starts a Docker container on the daemon that the `docker` CLI reaches. In the generated Docker image, mount `/var/run/docker.sock` or set `DOCKER_HOST`. `sandbox: { tasks: { driver: \"vercel\" } }` uses Vercel Sandbox instead.", "single-host"),
       vercel: native("vercel", "Vercel Sandbox", "Vercel Sandbox execution provider."),
     },
-    id: "sandboxTask",
+    id: "sandbox",
     packages: ["@vite-hub/sandbox"],
     service: "sandbox",
     summary: "Sandbox Tasks in `server/sandbox-tasks/`. Each run starts an isolated Cloudflare Sandbox, Vercel Sandbox, or Docker container.",
@@ -553,7 +551,7 @@ export default defineRealtime({
 
 export default defineSchedule({
   cron: "0 * * * *",
-  handler: () => {
+  run: () => {
     console.log("${name}")
   },
 })
@@ -646,8 +644,10 @@ export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost
   }))
   if (id === "observability" && typeof options?.service === "string") selected.push("@vite-hub/agent")
   if (id === "observability" && options?.posthog) selected.push("posthog-node")
-  const sandboxDriver = typeof options?.driver === "string" ? options.driver : host
-  if (id === "sandboxTask" && (sandboxDriver === "vercel" || sandboxDriver === "cloudflare")) selected.push(sandboxDriverPackages[sandboxDriver])
+  const sandboxTasks: unknown = options?.tasks
+  const sandboxTaskDriver = sandboxTasks && typeof sandboxTasks === "object" ? Reflect.get(sandboxTasks, "driver") : undefined
+  const sandboxDriver = typeof sandboxTaskDriver === "string" ? sandboxTaskDriver : host
+  if (id === "sandbox" && (sandboxDriver === "vercel" || sandboxDriver === "cloudflare")) selected.push(sandboxDriverPackages[sandboxDriver])
   if ((id === "queue" || id === "workflow") && host === "vercel" && (options?.driver ?? "vercel") === "vercel") selected.push(...vercelProviderPackages[id])
   if (id === "queue" && host === "netlify" && (options?.driver ?? "netlify") === "netlify") selected.push("@netlify/async-workloads")
   if (id === "email" && options?.driver === "smtp" && host !== "cloudflare") selected.push(...ownerCheckedPackages.email ?? [])

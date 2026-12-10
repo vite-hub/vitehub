@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/realtime",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Realtime document primitives and Vite integration for ViteHub.",
   "keywords": [
     "collaboration",
@@ -52,15 +52,30 @@
       "import": "./dist/bus.js",
       "default": "./dist/bus.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./client": {
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js",
       "default": "./dist/client.js"
     },
+    "./client/notices": {
+      "types": "./dist/client/notices.d.ts",
+      "import": "./dist/client/notices.js",
+      "default": "./dist/client/notices.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
+    },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js",
+      "default": "./dist/editor.js"
     },
     "./internal/runtime/unavailable": {
       "types": "./dist/internal/runtime/unavailable.d.ts",
@@ -100,6 +115,7 @@
     "test": "vp run --cache -t @vite-hub/realtime#build && vp test"
   },
   "dependencies": {
+    "@standard-schema/spec": "catalog:runtime",
     "@tiptap/extension-collaboration": "catalog:realtime",
     "@tiptap/y-tiptap": "catalog:realtime",
     "@vite-hub/auth": "workspace:*",

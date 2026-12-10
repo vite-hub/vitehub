@@ -1,15 +1,15 @@
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
 import { analyzeShellCommand } from "../command/analyze.ts"
+import { driverCapabilities } from "../internal/capabilities.ts"
 
 import type {
-  CreateShellRuntimeOptions,
-  CreateShellSessionOptions,
+  ShellAnalyzeOptions,
+  ShellCapabilities,
   ShellDriver,
+  ShellDriverExecOptions,
   ShellObservation,
   ShellProcess,
-  ShellRuntime,
-  ShellRuntimeExecOptions,
-  ShellSession,
-  ShellSessionPolicy,
 } from "./types.ts"
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -55,7 +55,7 @@ function lowerLimit(requested: number | undefined, policy: number | undefined): 
   return Math.min(call, bound)
 }
 
-function limitOutputOptions(options: ShellRuntimeExecOptions, policy: ShellSessionPolicy): ShellRuntimeExecOptions {
+function limitOutputOptions(options: ShellDriverExecOptions, policy: ShellSessionLimits): ShellDriverExecOptions {
   const maxOutputLength = lowerLimit(options.maxOutputLength, policy.maxOutputLength)
   let stdoutRemaining = maxOutputLength
   let stderrRemaining = maxOutputLength
@@ -92,7 +92,7 @@ function createTimeoutObservation(command: string, cwd: string | undefined, time
 async function execWithRuntimeTimeout(
   driver: ShellDriver,
   command: string,
-  options: ShellRuntimeExecOptions,
+  options: ShellDriverExecOptions,
   timeout: number,
 ): Promise<ShellObservation> {
   const controller = new AbortController()
@@ -126,13 +126,21 @@ function createPolicyObservation(command: string, cwd: string | undefined, messa
   }
 }
 
-const shellSessionDisposedMessage = "[vitehub] Shell session is disposed."
+const shellSessionDisposedMessage = "[vitehub] Shell session is closed."
 
-class RuntimeShellSession implements ShellSession {
+export interface ShellSessionLimits {
+  maxOutputLength?: number
+  maxShellCalls?: number
+  maxProcesses?: number
+  timeout?: number
+}
+
+export class ShellSessionCore {
   readonly boundary
-  readonly policy: ShellSessionPolicy
+  readonly capabilities: ShellCapabilities
+  readonly policy: ShellSessionLimits
   #disposed = false
-  #disposeTask: Promise<ShellObservation> | undefined
+  #disposeTask: Promise<void> | undefined
   #processes = new Set<ShellProcess>()
   #starts = new Set<Promise<void>>()
   #cancelStarts = new Set<(error: Error) => void>()
@@ -140,18 +148,19 @@ class RuntimeShellSession implements ShellSession {
 
   constructor(
     private readonly driver: ShellDriver,
-    policy: ShellSessionPolicy,
+    policy: ShellSessionLimits,
     private readonly env?: Record<string, string>,
   ) {
     this.boundary = driver.boundary
+    this.capabilities = driverCapabilities(driver)
     this.policy = policy
   }
 
-  async analyze(command: string, options?: Parameters<ShellSession["analyze"]>[1]) {
+  async analyze(command: string, options?: ShellAnalyzeOptions) {
     return await (this.driver.analyze ?? analyzeShellCommand).call(this.driver, command, options)
   }
 
-  async exec(command: string, options: ShellRuntimeExecOptions = {}) {
+  async exec(command: string, options: ShellDriverExecOptions = {}) {
     if (this.#disposed) {
       return createPolicyObservation(command, options.cwd, shellSessionDisposedMessage)
     }
@@ -198,11 +207,9 @@ class RuntimeShellSession implements ShellSession {
     }, maxOutputLength)
   }
 
-  async startProcess(command: string, options: ShellRuntimeExecOptions = {}) {
+  async startProcess(command: string, options: ShellDriverExecOptions = {}) {
     if (this.#disposed) throw shellErrorDiagnostics.SHELL_R0008({ message: shellSessionDisposedMessage })
-    if (!this.driver.startProcess || !this.boundary.processes.background) {
-      throw shellErrorDiagnostics.SHELL_R0009({ message: "[vitehub] Shell driver does not support long-running processes." })
-    }
+    if (!this.driver.startProcess || !this.capabilities.processes) throw unsupportedOperation("SHELL", this.capabilities, "processes")
     if (!options.budgetCharged) options.budget?.recordToolCall(new TextEncoder().encode(command).byteLength)
     const maxProcesses = this.policy.maxProcesses
     if (maxProcesses !== undefined && this.#processes.size + this.#starts.size >= maxProcesses) {
@@ -301,7 +308,7 @@ class RuntimeShellSession implements ShellSession {
     return [...this.#processes]
   }
 
-  dispose() {
+  close(): Promise<void> {
     this.#disposed = true
     if (this.#disposeTask) return this.#disposeTask
     this.#disposeTask = (async () => {
@@ -323,36 +330,10 @@ class RuntimeShellSession implements ShellSession {
           "[vitehub] Shell session failed to stop multiple background processes.",
         )
       }
-      return {
-        event: "session_disposed" as const,
-        exitCode: null,
-        stderr: "",
-        stdout: "",
-      }
     })().catch((error) => {
       this.#disposeTask = undefined
       throw error
     })
     return this.#disposeTask
-  }
-}
-
-export function createShellRuntime(options: CreateShellRuntimeOptions): ShellRuntime {
-  const { driver } = options
-  const policy = { ...(options.policy ?? {}) }
-  return {
-    boundary: driver.boundary,
-    createSession(sessionOptions: CreateShellSessionOptions = {}) {
-      return new RuntimeShellSession(driver, { ...policy, ...sessionOptions.policy }, sessionOptions.env)
-    },
-    async exec(command: string, execOptions: ShellRuntimeExecOptions = {}) {
-      const session = new RuntimeShellSession(driver, policy)
-      try {
-        return await session.exec(command, execOptions)
-      }
-      finally {
-        await session.dispose()
-      }
-    },
   }
 }

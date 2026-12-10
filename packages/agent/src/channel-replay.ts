@@ -13,6 +13,7 @@ import { channelMessageRunId } from "./internal/channel-run-id.ts"
 import { getAgentChannelStatusDefinition, type AgentChannelStatusDefinition } from "./internal/channel-status.ts"
 import { agentEnvIdentity } from "./internal/env-identity.ts"
 import { gmailConnectionHistory } from "./internal/gmail-channel.ts"
+import { isGmailConnectionError } from "@vite-hub/channels/server/internal"
 import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { readWorkflowJournalName, setWorkflowJournalName } from "./internal/workflow-journal-name.ts"
@@ -408,7 +409,7 @@ export async function dispatchChannelItems<TRuntimeConfig extends AgentRuntimeCo
     channel,
     dryRun: options.dryRun,
     invocations: agent.invocations,
-    ...(definition.history && gmailConnectionHistory.has(definition.history.collection) ? { retryFailure: agentDiagnostics.AGENT_GMAIL_CONNECTION_FAILED.is } : {}),
+    ...(definition.history && gmailConnectionHistory.has(definition.history.collection) ? { retryFailure: isGmailConnectionError } : {}),
     runtime: base,
     triggerId: `${channel}.${options.trigger}`,
   }

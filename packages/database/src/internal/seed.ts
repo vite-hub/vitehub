@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "pathe"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { createCloudflareD1HttpDb } from "../runtime/d1-http.ts"
+import { withPostgresBatch } from "../runtime/postgres-batch.ts"
 import { describeExportTarget, resolveExportTarget } from "./export.ts"
 import { connectPostgres, readMigrationPlan } from "./migration-plan.ts"
 
@@ -95,14 +96,14 @@ async function connect(target: ExportTarget, relations: AnyRelations, options: S
     case "postgres": {
       const client = connectPostgres(target, options.projectRoot, options.env)
       const { drizzle } = await import("drizzle-orm/postgres-js")
-      return { close: () => client.end({ timeout: 5 }), db: drizzle({ client, relations }) }
+      return { close: () => client.end({ timeout: 5 }), db: withPostgresBatch(drizzle({ client, relations })) }
     }
     case "pglite": {
       const { PGlite } = createRequire(join(options.projectRoot, "package.json"))("@electric-sql/pglite") as typeof import("@electric-sql/pglite")
       const { drizzle } = await import("drizzle-orm/pglite")
       await mkdir(dirname(target.path), { recursive: true })
       const client = new PGlite(target.path)
-      return { close: () => client.close(), db: drizzle({ client, relations }) }
+      return { close: () => client.close(), db: withPostgresBatch(drizzle({ client, relations })) }
     }
   }
 }

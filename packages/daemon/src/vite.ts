@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, defaultExportExpression, dynamic, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { getDeploymentHost, isProductionBuild, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
@@ -11,11 +11,13 @@ import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { cloneRecord, isRecord } from "@vite-hub/internal/object"
 
 import { daemonBinding, daemonClassName, daemonMigrationTag } from "./cloudflare.ts"
+import { collectDaemonContributions } from "./contributions.ts"
 import { daemonErrors } from "./errors.ts"
 import { daemonMemoryBytes, defaultDaemonShutdownTimeout } from "./index.ts"
-import { prepareVercelDaemons, staleVercelDaemonFiles, vercelDaemonDockerfile } from "./vercel.ts"
+import { prepareVercelDaemons, staleVercelDaemonFiles, vercelDaemonDockerfile, vercelPrepareCommand } from "./vercel.ts"
 
 import type { ViteHubCliContributor } from "@vite-hub/internal/cli"
+import type { ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
 import type { DiscoveredDefinition } from "@vite-hub/internal/definition-catalog"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
@@ -24,6 +26,11 @@ import type { Nitro } from "nitro/types"
 import type { Plugin, Rollup, UserConfig } from "vite"
 
 export { discoverDaemons }
+export { collectDaemonContributions } from "./contributions.ts"
+export type { DaemonContributingPlugin, DaemonContribution } from "./contributions.ts"
+
+/** The `source` of a Daemon that a Vite plugin contributes through `vitehub.daemons`. */
+export const contributedDaemonSource = "vite-plugin-contribution"
 
 export const DAEMON_VITE_PLUGIN_NAME = "@vite-hub/daemon/vite"
 
@@ -59,20 +66,76 @@ export interface HubDaemonOptions {
   vercelBuildArgs?: () => readonly string[]
 }
 
-/** A discovered Daemon with the options that the build reads from its file. */
-export interface DiscoveredDaemon extends DiscoveredDefinition {
+/** The options of `defineDaemon()` that the build reads from the file. */
+export interface DaemonBuildOptions {
+  instances?: 0 | 1
   memory?: string
   shutdownTimeout?: string
 }
 
+/** A discovered Daemon with the options that the build reads from its file. */
+export interface DiscoveredDaemon extends DiscoveredDefinition, DaemonBuildOptions {
+  /** Why a Vite plugin contributes the Daemon. */
+  reason?: string
+}
+
+function daemonOptions(module: ScannedModule): ObjectExpression | undefined {
+  const definition = defaultExportExpression(module)
+  if (definition?.type === "ObjectExpression") return definition
+  if (definition?.type !== "CallExpression") return
+  const named = new Set(["defineDaemon"])
+  const namespaces = new Set<string>()
+  for (const statement of module.program.body) {
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    if (statement.source.value !== "vite-hub/daemon" && statement.source.value !== "@vite-hub/daemon") continue
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name)
+      if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue
+      const imported = specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
+      if (imported === "defineDaemon") named.add(specifier.local.name)
+    }
+  }
+  const callee = unwrapExpression(definition.callee)
+  const known = callee.type === "Identifier" && named.has(callee.name)
+    || callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)
+    && (callee.computed ? callee.property.type === "Literal" && callee.property.value === "defineDaemon" : callee.property.type === "Identifier" && callee.property.name === "defineDaemon")
+  if (!known) return
+  const options = argumentExpression(definition.arguments[0])
+  if (options?.type === "ObjectExpression") return options
+}
+
+function readInstances(options: ObjectExpression, file: string, spread = false): 0 | 1 | typeof dynamic | undefined {
+  let inherited = false
+  for (const property of objectProperties(options).reverse()) {
+    if (property.node.type === "SpreadElement") {
+      const argument = unwrapExpression(property.node.argument)
+      if (argument.type !== "ObjectExpression") return dynamic
+      const instances = readInstances(argument, file, true)
+      if (instances !== undefined) return instances
+    }
+    else if (property.key === "instances") {
+      const instances = property.value && staticValue(property.value)
+      if (instances === 0 || instances === 1) return instances
+      throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The Daemon ${file} sets \`instances\` to a value that the build cannot read. Use the literal 0 or 1.` })
+    }
+    else if (property.computed && property.key === undefined) return dynamic
+    else if (!spread && property.key === "__proto__" && !property.computed && !property.node.shorthand && !property.node.method && property.node.kind === "init") inherited = true
+  }
+  return inherited ? dynamic : undefined
+}
+
 /**
- * The `memory` and `shutdownTimeout` literals of `defineDaemon()`. `memory` must be a string literal such as `"1GB"`,
- * because a host can size the Daemon process from it before the app runs.
+ * The `instances`, `memory` and `shutdownTimeout` literals of `defineDaemon()`. `memory` must be a string literal such
+ * as `"1GB"` and `instances` must be `0` or `1`, because a host can size or scale the Daemon before the app runs.
  */
-export function readDaemonOptions(source: string, file: string): { memory?: string, shutdownTimeout?: string } {
-  const options = findDefaultExportCall(scanModule(source, file), ["defineDaemon"])?.options
+export function readDaemonOptions(source: string, file: string, requireStaticInstances = true): DaemonBuildOptions {
+  const options = daemonOptions(scanModule(source, file))
+  const instances = options ? readInstances(options, file) : dynamic
+  if (instances === dynamic && requireStaticInstances) {
+    throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The build cannot determine the instance count of the Daemon ${file}. Default-export defineDaemon({ ... }) with an inline options object. Put a literal \`instances: 0\` or \`instances: 1\` after any spreads or computed keys that could set it.` })
+  }
   if (!options) return {}
-  const read: { memory?: string, shutdownTimeout?: string } = {}
+  const read: DaemonBuildOptions = instances === 0 || instances === 1 ? { instances } : {}
   for (const property of objectProperties(options)) {
     if (property.key === "shutdownTimeout") read.shutdownTimeout = staticString(property.value)
     if (property.key !== "memory") continue
@@ -85,8 +148,14 @@ export function readDaemonOptions(source: string, file: string): { memory?: stri
   return read
 }
 
-function readDaemons(projectRoot: string, serverDirs: readonly string[] | undefined): DiscoveredDaemon[] {
-  return discoverDaemons({ rootDir: projectRoot, serverDirs }).map(daemon => ({ ...daemon, ...readDaemonOptions(readFileSync(daemon.handler, "utf8"), daemon.handler) }))
+function readDaemons(projectRoot: string, serverDirs: readonly string[] | undefined, requireStaticInstances: boolean, contributed: readonly DiscoveredDaemon[]): DiscoveredDaemon[] {
+  const daemons = discoverDaemons({ rootDir: projectRoot, serverDirs }).map(daemon => ({ ...daemon, ...readDaemonOptions(readFileSync(daemon.handler, "utf8"), daemon.handler, requireStaticInstances) }))
+  for (const daemon of contributed) {
+    const file = daemons.find(found => found.name === daemon.name)
+    if (file) throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `Two Daemons are named ${JSON.stringify(daemon.name)}: ${relative(projectRoot, file.handler)} and the Daemon that ${daemon.reason ?? "a Vite plugin"} adds. Rename the file.` })
+    daemons.push(daemon)
+  }
+  return daemons.sort((left, right) => left.name.localeCompare(right.name))
 }
 
 function daemonEntries(daemons: readonly DiscoveredDefinition[]): string[] {
@@ -110,7 +179,7 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
       ? [
           `import { createDatabaseDaemonStore } from ${JSON.stringify(imports.database)}`,
           `import { useDatabase } from ${JSON.stringify(imports.databases)}`,
-          `import { useLeases } from ${JSON.stringify(imports.leases)}`,
+          `import { joinTransaction, useLeases } from ${JSON.stringify(imports.leases)}`,
         ]
       : [],
     ...daemonEntries(daemons),
@@ -119,7 +188,7 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
     "  if (import.meta.prerender) return",
     `  ${start}(nitroApp, {`,
     `    daemons: ${daemonMap(daemons)},`,
-    ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases() }),"] : [],
+    ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db, { joinTransaction }), leases: useLeases() }),"] : [],
     "  })",
     "})",
     "",
@@ -134,13 +203,16 @@ function checkVercelBuild(projectRoot: string, daemons: readonly DiscoveredDaemo
     return
   }
   const stale = staleVercelDaemonFiles(projectRoot, daemons, options.vercelBuildArgs?.())
-  if (stale.length) throw daemonErrors.DAEMON_VERCEL_CONFIG_STALE({ files: stale.join(", ") })
+  if (stale.length) {
+    const missing = stale.filter(name => !existsSync(join(projectRoot, name)))
+    throw daemonErrors.DAEMON_VERCEL_CONFIG_STALE({ command: vercelPrepareCommand(projectRoot), files: stale.join(", "), missing: missing.join(", ") })
+  }
 }
 
 function checkVercelRuntime(nitro: Nitro): void {
   const runtime = nitro.options.vercel?.functions?.runtime
   if (runtime && !/^nodejs(?:22|24)\.x$/.test(runtime)) {
-    throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `ViteHub Daemon images run on Node.js 24 and cannot run a Vercel bundle targeting ${runtime}. Select a Node.js 22 or 24 Vercel runtime.` })
+    throw daemonErrors.DAEMON_VERCEL_RUNTIME_UNSUPPORTED({ runtime })
   }
 }
 
@@ -264,6 +336,8 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
   let projectRoot = process.cwd()
   let serverDirs: readonly string[] | undefined
   let host: ViteHubHost | undefined
+  let contributed: DiscoveredDaemon[] = []
+  const daemonsOf = (requireStaticInstances = false) => readDaemons(projectRoot, serverDirs, requireStaticInstances, contributed)
   return {
     name: DAEMON_VITE_PLUGIN_NAME,
     enforce: "pre",
@@ -284,7 +358,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                 context.stdout.write(`prepare: the ${host ?? "node"} host needs no prepared files.\n`)
                 return 0
               }
-              const changed = prepareVercelDaemons(projectRoot, readDaemons(projectRoot, serverDirs), options.vercelBuildArgs?.())
+              const changed = prepareVercelDaemons(projectRoot, daemonsOf(true), options.vercelBuildArgs?.())
               context.stdout.write(changed.length ? `prepare: wrote ${changed.join(", ")}. Commit them.\n` : `prepare: vercel.json and ${vercelDaemonDockerfile} are up to date.\n`)
               return 0
             },
@@ -293,11 +367,11 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
           name: "prepare",
         }],
       },
-      operations: () => discoverDaemons({ rootDir: projectRoot, serverDirs }).length
+      operations: () => daemonsOf().length
         ? [{ export: "daemonOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).daemonOperations, module: imports.operations }]
         : [],
       inspect: () => {
-        const daemons = readDaemons(projectRoot, serverDirs)
+        const daemons = daemonsOf(host === "vercel")
         return daemons.length
           ? {
             definitions: [{
@@ -307,6 +381,8 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                 fields: [
                   { label: "Shutdown timeout", value: daemon.shutdownTimeout ?? defaultDaemonShutdownTimeout },
                   ...daemon.memory ? [{ label: "Memory", value: daemon.memory }] : [],
+                  ...daemon.instances === 0 ? [{ label: "Instances", value: "0" }] : [],
+                  ...daemon.reason ? [{ label: "Reason", value: daemon.reason }] : [],
                 ],
                 file: relativeDefinitionFile(projectRoot, daemon.handler),
                 name: daemon.name,
@@ -324,21 +400,23 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
       },
     },
     config: {
-      handler(config: UserConfig, env) {
+      async handler(config: UserConfig, env) {
         const configuredRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const daemons = readDaemons(projectRoot, serverDirs)
+        const found = await collectDaemonContributions(config.plugins, { plugins: config.plugins, projectRoot, root: resolve(config.root ?? process.cwd()), serverDirs })
+        contributed = found.map(daemon => ({ handler: daemon.definition.module, name: daemon.name, source: contributedDaemonSource, ...daemon.reason ? { reason: daemon.reason } : {} }))
         const directory = resolve(projectRoot, ".vitehub/nitro/daemon")
         host = resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") })
+        const vercel = env.command === "build" && host === "vercel"
+        const cloudflare = env.command === "build" && host === "cloudflare"
+        const checkDeployment = vercel && isProductionBuild(config, env) && Reflect.get(config, "vitehubCliDiscovery") !== true
+        const daemons = daemonsOf(checkDeployment && process.env.VERCEL_ENV !== "preview")
         if (!daemons.length) {
           rmSync(directory, { force: true, recursive: true })
           return
         }
-        const vercel = env.command === "build" && host === "vercel"
-        const cloudflare = env.command === "build" && host === "cloudflare"
-        const checkDeployment = vercel && isProductionBuild(config, env) && Reflect.get(config, "vitehubCliDiscovery") !== true
         if (checkDeployment) checkVercelBuild(projectRoot, daemons, options)
         else if (env.command === "build" && host && host !== "node" && !vercel && !cloudflare) {
           const files = daemons.map(daemon => relative(projectRoot, daemon.handler)).join(", ")

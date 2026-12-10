@@ -6,7 +6,7 @@ navigation.group: Start
 icon: i-lucide-folder-cog
 ---
 
-Project commands work on the files of your app. They read `vite.config.*` or `nuxt.config.*` without running it, so they work before the app starts and when the config does not load.
+Project commands work on the files of your app. They read `vite.config.*` or `nuxt.config.*`, and the optional [`vitehub.config.*`](/docs/reference/config-file#tools-that-read-the-file), without running them, so they work before the app starts and when the config does not load.
 
 ## Create a project
 
@@ -89,12 +89,12 @@ pnpm vitehub status --json
 
 `catalog` lists every feature of `vitehub add`, the packages that it needs, and how each host supports it: `native`, `explicit` (an option chooses the provider), or `unsupported`.
 
-`status` reads `package.json`, `vite.config.*`, or `nuxt.config.*` in the current folder and reports the items below. With `vitehub.lock`, it also lists each checkout folder with its local changes and conflicts, read by the installed Workspace package without calling the app; `--json` puts them in `checkouts`. See [Work on Workspace files in a local folder](/docs/cli/primitives#work-on-workspace-files-in-a-local-folder).
+`status` reads `package.json`, `vite.config.*` or `nuxt.config.*`, and `vitehub.config.*` in the current folder and reports the items below. With `vitehub.lock`, it also lists each checkout folder with its local changes and conflicts, read by the installed Workspace package without calling the app; `--json` puts them in `checkouts`. See [Work on Workspace files in a local folder](/docs/cli/primitives#work-on-workspace-files-in-a-local-folder).
 
 `status` reports:
 
 - `framework`: `vite`, `nuxt`, or `none`, from the config files and the dependencies.
-- `config`: the file and the config form, or `manual` with the reason when the options are not an object literal.
+- `config`: the file and the config form, or `manual` with the reason when the options are not an object literal. `vitehubConfig` names the `vitehub.config.*` file when the project has one.
 - `host`: the `host` from the config, else the host from the environment, as `detectHost()` reads it, else `node`. `source` tells which one. A dynamic host or config reports `name: "unknown"` and feature support with `level: "unknown"`.
 - `link`, `targets`, and `default`: the host targets of `.vitehub/link.json`. `link` is the target that `vitehub deploy` uses without `--host`. See [Link a project to its host](#link-a-project-to-its-host).
 - `live`: the deployment that receives production traffic of the `link` target, with its commit and how many commits it is `behind` and `ahead` of HEAD. See [List deployments](#list-deployments).
@@ -239,6 +239,12 @@ pnpm vitehub update --preview <commit> --dry-run
 `vitehub update` moves `vite-hub` and all `@vite-hub/*` packages in the workspace to the latest npm release. Use `--preview <commit>` to move them to one pkg.pr.new build instead. The command updates dependencies, overrides, and catalogs, then installs without loading the project config. `--dry-run` shows the plan without writing files or installing.
 
 For a pnpm workspace, a release adds the ViteHub packages to `minimumReleaseAgeExclude`, and a preview sets `blockExoticSubdeps: false` so pnpm can install the preview URLs.
+
+For a preview, copy a 7 to 40 character commit SHA from the Continuous Releases comment of a `vite-hub/vitehub` pull request, or from a published `main` commit at `0.4.1` or newer. Each package then points at `https://pkg.pr.new/vite-hub/vitehub/<package>@<commit>`. Run `pnpm vitehub update` again to go back to the npm release. An older preview does not include `vitehub update`, so from it run `pnpm dlx vite-hub@latest update`.
+
+`--no-install` updates the files and prints the install command. If pnpm reports `ERR_PNPM_IGNORED_BUILDS` for `esbuild`, run `pnpm approve-builds`, then run the install command again.
+
+With pnpm, the command runs `pnpm update vite-hub "@vite-hub/*"` and not `pnpm install`. `pnpm install` can keep the npm packages of `pnpm-lock.yaml` next to a preview. To check, run `pnpm why @vite-hub/env`. After the update, it lists only one version.
 
 ## Use Setup during development
 

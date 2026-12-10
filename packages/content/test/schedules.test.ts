@@ -8,8 +8,9 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { useWorkspace } from "@vite-hub/workspace"
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
+import { registerWorkspacePlugin } from "@vite-hub/workspace"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
+import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
@@ -134,7 +135,7 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
 
     const [published] = (await content.revisions("posts", "hello", { ref: "published" })).revisions
     expect(published).toMatchObject({ id: result.published[0]!.revision, message: "Launch", metadata: { author: { id: "ada" }, content: { action: "publish", schedule: schedule.id } } })
-    const history = useWorkspace(workspace as never).history
+    const history = openWorkspaceFiles(workspace as never).history
     const { revisions } = await history.list({ ref: contentSchedulesRef })
     expect(revisions.map(revision => revision.metadata?.content)).toMatchObject([
       { action: "schedule-published", schedule: schedule.id, revision: published!.id },
@@ -339,7 +340,7 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
 
 describe("scheduled publishing on Schedule hosts", { timeout: 30_000 }, () => {
   function runner(content: Awaited<ReturnType<typeof setup>>["content"]) {
-    return defineSchedule({ cron: "* * * * *", manual: true, handler: () => content.publishDue() })
+    return defineSchedule({ cron: "* * * * *", manual: true, run: () => content.publishDue() })
   }
 
   async function due() {
@@ -374,7 +375,7 @@ describe("scheduled publishing on Schedule hosts", { timeout: 30_000 }, () => {
     const { content, posts } = await due()
     const definition = runner(content)
     const run = await runScheduleFrom({ "content-publish": async () => ({ default: definition }) }, "content-publish")
-    expect(run.status).toBe("succeeded")
+    expect(run.status).toBe("completed")
     await expect(posts.get("hello")).resolves.not.toBeNull()
   })
 })

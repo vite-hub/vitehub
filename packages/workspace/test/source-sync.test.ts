@@ -4,7 +4,8 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { custom, defineWorkspace, markdown, useWorkspace } from "../src/index.ts"
+import { custom, defineWorkspace, markdown } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resetWorkspaceRegistry, useRegisteredWorkspace } from "../src/core/registry.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
@@ -25,10 +26,7 @@ async function createRoot() {
 
 afterEach(async () => {
   resetWorkspaceRegistry()
-  await Promise.all(tempDirs.splice(0).flatMap(path => [
-    rm(path, { recursive: true, force: true }),
-    rm(`${path}.meta.json`, { force: true }),
-  ]))
+  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
 
 describe("Workspace Source Sync", () => {
@@ -47,7 +45,7 @@ describe("Workspace Source Sync", () => {
       },
     })
     registerWorkspace("resolved-metadata", definition)
-    const base = useWorkspace("resolved-metadata", { mode: "write" })
+    const base = useWorkspaceFacade("resolved-metadata", { mode: "write" })
     let workspace = base
     for (let level = 0; level < depth; level++) {
       const resolved = await createWorkspaceSourceResolutionFacade(workspace, { ...definition, name: "resolved-metadata" }, {
@@ -642,7 +640,7 @@ describe("Workspace Source Sync", () => {
       },
     }))
 
-    const workspace = useWorkspace("public-sync", { mode: "write" })
+    const workspace = useWorkspaceFacade("public-sync", { mode: "write" })
     const result = await workspace.sync({ sources: ["docs"], snapshot: { message: "sync docs" } })
 
     expect(result.status).toBe("ready")

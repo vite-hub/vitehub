@@ -48,12 +48,12 @@ export const noInternalImports: DoctorRule = createRule({
 const serverOnlyAliases = new Set(["#vitehub/env/server", "#vitehub/auth/server"])
 const serverOnlyModules = new Set([
   "agent", "agent/capabilities", "agent/channels", "agent/mcp",
-  "blob", "browser", "channels", "channels/adapters", "comments", "content",
+  "blob", "browser", "channels", "channels/adapters", "channels/operations", "comments", "content",
   "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "forms", "forms/database", "forms/operations", "forms/runtime",
   "env", "env/bridge", "env/database", "env/seal",
   "forge", "gateways", "kv", "markdown-template/file", "queue", "rate-limit",
   "sandbox", "sandbox/ssh", "sandbox/task",
-  "schedule", "schedule/os", "schedule/runtime", "schedule/runtime/kv", "schedule/runtime/process",
+  "schedule", "schedule/os",
   "sync", "sync/database", "sync/operations", "sync/runtime",
   "webhooks", "webhooks/database", "webhooks/operations", "webhooks/runtime",
   "workflow", "workspace", "workspace/runtime",

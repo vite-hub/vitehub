@@ -31,9 +31,12 @@ function assertR2Key(pathname: string): string {
 /** Checks each pathname before an R2 driver gets it, so dev and production return the same code. Other drivers are unchanged. */
 export function withHostPathnameLimits<TOptions>(driver: BlobDriverAdapter<TOptions>): BlobDriverAdapter<TOptions> {
   if (driver.name !== "cloudflare") return driver
-  const { copy, createMultipartUpload, getStream, putIf, resumeMultipartUpload, sign } = driver
+  const { copy, createMultipartUpload, getBounded, getStream, putIf, resumeMultipartUpload, sign } = driver
   return {
     ...driver,
+    get capabilities() {
+      return driver.capabilities
+    },
     delete: pathnames => driver.delete(Array.isArray(pathnames) ? pathnames.map(assertR2Key) : assertR2Key(pathnames)),
     get: pathname => driver.get(assertR2Key(pathname)),
     getArrayBuffer: pathname => driver.getArrayBuffer(assertR2Key(pathname)),
@@ -41,6 +44,7 @@ export function withHostPathnameLimits<TOptions>(driver: BlobDriverAdapter<TOpti
     put: (pathname, body, options) => driver.put(assertR2Key(pathname), body, options),
     ...(copy ? { copy: (from, to) => copy.call(driver, assertR2Key(from), assertR2Key(to)) } : {}),
     ...(createMultipartUpload ? { createMultipartUpload: (pathname, options) => createMultipartUpload.call(driver, assertR2Key(pathname), options) } : {}),
+    ...(getBounded ? { getBounded: (pathname, maxBytes) => getBounded.call(driver, assertR2Key(pathname), maxBytes) } : {}),
     ...(getStream ? { getStream: (pathname, options) => getStream.call(driver, assertR2Key(pathname), options) } : {}),
     ...(putIf ? { putIf: (pathname, body, options, condition) => putIf.call(driver, assertR2Key(pathname), body, options, condition) } : {}),
     ...(resumeMultipartUpload ? { resumeMultipartUpload: (pathname, uploadId) => resumeMultipartUpload.call(driver, assertR2Key(pathname), uploadId) } : {}),

@@ -14,8 +14,10 @@ import { workspaceError } from "./errors.ts"
 import { deleteWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead, requireWorkspaceHistory, validateHistoryMessage } from "./history.ts"
 import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
 import { normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, sha256 } from "./path.ts"
-import { useRegisteredWorkspace } from "./registry.ts"
+import { peekWorkspaceStoreDefinition, useRegisteredWorkspace } from "./registry.ts"
 import { createWorkspace } from "./workspace.ts"
+import { pendingStoreCapabilities } from "./capabilities.ts"
+import { workspaceDefinitionStoreCapabilities } from "../storage/provider.ts"
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { attachWorkspaceReplacement, requireWorkspaceReplacement } from "../storage/replacement.ts"
@@ -126,11 +128,28 @@ export interface WorkspaceFacadeToolOptions extends WorkspaceReadOperations {
   timeout?: number
 }
 
-export interface WritableWorkspaceFacadeToolOptions extends WorkspaceFacadeToolOptions, WorkspaceWriteOperations {}
+export interface WritableWorkspaceFacadeToolOptions extends WorkspaceFacadeToolOptions, WorkspaceWriteOperations {
+  /** @deprecated Use copyFile instead. */
+  copyPath?: boolean
+  /** @deprecated Use rename instead. */
+  movePath?: boolean
+}
 
-type EnabledWriteCapability<Options, Key extends keyof WorkspaceWriteOperations> = Options extends Record<Key, infer Value>
-  ? Value extends false ? false : true
-  : true
+export function resolveWorkspaceWriteToolOperations(options?: WritableWorkspaceFacadeToolOptions) {
+  return {
+    appendFile: options?.appendFile !== false,
+    copyFile: options?.copyFile !== false && options?.copyPath !== false,
+    deletePath: options?.deletePath !== false,
+    makeDir: options?.makeDir !== false,
+    rename: options?.rename !== false && options?.movePath !== false,
+    writeFile: options?.writeFile !== false,
+  }
+}
+
+type WriteToolOptOut<Key extends keyof WorkspaceWriteOperations> = Record<Key, false>
+  | (Key extends "copyFile" ? { copyPath: false } : Key extends "rename" ? { movePath: false } : never)
+
+type EnabledWriteCapability<Options, Key extends keyof WorkspaceWriteOperations> = Options extends WriteToolOptOut<Key> ? false : true
 
 export type WorkspaceReadTools<Options = undefined> = ((ShellEnabled<Options, Options extends { sourceRequests: true } ? true : false> extends true
   ? { shell: Tool<{ command: string }, WorkspaceShellResult> }
@@ -156,7 +175,7 @@ export type WorkspaceWriteToolSet = WorkspaceWriteTools & {
 export type ReadonlyWorkspaceFs<Name extends WorkspaceLookupName = WorkspaceName> = WorkspaceAssets<WorkspaceAssetPath<Name>>
 
 export interface HistoryCheckpoint {
-  createdAt: string
+  createdAt: Date
   id: string
   name?: string
 }
@@ -182,8 +201,8 @@ export interface WritableWorkspaceFs<Name extends WorkspaceLookupName = Workspac
   search(query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]>
   mkdir(path: WorkspaceWritablePath<Name>, options?: MkdirOptions): Promise<void>
   rm(path: WorkspaceWritablePath<Name>, options?: RmOptions): Promise<void>
-  movePath(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
-  copyPath(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
+  rename(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
+  copyFile(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
 }
 
 export interface ReadonlyWorkspaceFiles<Name extends WorkspaceLookupName = WorkspaceName> {
@@ -197,13 +216,14 @@ export interface ReadonlyWorkspaceFacade<Name extends WorkspaceLookupName = Work
 }
 
 export interface WorkspaceHistory extends History<WorkspaceSnapshot>, WorkspaceRetainedHistory {
-  /** Throws `WORKSPACE_R0069` when the Store cannot delete refs. */
+  /** Returns `WORKSPACE_OPERATION_UNSUPPORTED` when the Store cannot delete refs. */
   deleteRef(options: WorkspaceHistoryDeleteRefOptions): Promise<boolean>
   rebase(options?: WorkspaceRebaseOptions): Promise<void>
 }
 
 export interface WritableWorkspaceFiles<Name extends WorkspaceLookupName = WorkspaceName> {
   capabilities(): Promise<WorkspaceCapabilities>
+  readonly storeCapabilities?: WorkspaceCapabilities
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
   fs: WritableWorkspaceFs<Name>
   history: WorkspaceHistory
@@ -255,13 +275,23 @@ async function materializeWorkspaceSources(workspace: Workspace, options?: Works
 
 function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean } = {}): Workspace {
   let workspacePromise: Promise<Workspace> | undefined
+  let resolved: Workspace | undefined
 
   async function resolveWorkspace() {
-    workspacePromise ||= (definition ? Promise.resolve(createWorkspace(definition, options)) : useRegisteredWorkspace(name, options)).catch((error: unknown) => {
+    workspacePromise ||= (definition ? Promise.resolve(createWorkspace(definition, options)) : useRegisteredWorkspace(name, options)).then((workspace) => {
+      resolved = workspace
+      return workspace
+    }).catch((error: unknown) => {
       workspacePromise = undefined
       throw error
     })
     return await workspacePromise
+  }
+
+  function peekStoreCapabilities() {
+    if (resolved?.storeCapabilities) return resolved.storeCapabilities
+    const known = definition ?? peekWorkspaceStoreDefinition(name)
+    return known ? workspaceDefinitionStoreCapabilities(known) : pendingStoreCapabilities
   }
 
   async function resolveSyncedWorkspace(abortSignal?: AbortSignal) {
@@ -324,7 +354,7 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
         if (!history?.openPullRequest) throw workspaceError("[vitehub] This Workspace Store cannot open pull requests.")
         return await history.openPullRequest(options)
       },
-      deleteRef: async options => await deleteWorkspaceHistoryRef((await resolveWorkspace()).history, options),
+      deleteRef: async options => await deleteWorkspaceHistoryRef(await resolveWorkspace(), options),
       head: async options => await requireWorkspaceHistory(await resolveWorkspace()).head(options),
       list: async options => await requireWorkspaceHistory(await resolveWorkspace()).list(options),
       refs: async () => await requireWorkspaceHistory(await resolveWorkspace()).refs(),
@@ -340,9 +370,11 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
         return await requireWorkspaceHistory(await resolveSyncedWorkspace()).commit(options)
       },
     },
+    get storeCapabilities() {
+      return peekStoreCapabilities()
+    },
     async capabilities() {
-      const resolved = await resolveWorkspace()
-      return await resolved.capabilities?.() ?? { conditionalWrites: false }
+      return await (await resolveWorkspace()).capabilities()
     },
     async sync(options) {
       const resolved = await resolveWorkspace()
@@ -388,7 +420,7 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
       await (await resolveSyncedWorkspace()).rm(normalizePath(path), options)
     },
     async materializeSources(options) {
-      return await materializeWorkspaceSources(await resolveSyncedWorkspace(options?.abortSignal), options)
+      return await materializeWorkspaceSources(await resolveSyncedWorkspace(options?.signal), options)
     },
     async snapshot(options) {
       return await (await resolveSyncedWorkspace()).snapshot(options)
@@ -443,12 +475,12 @@ function createWritableFs<Name extends WorkspaceLookupName>(name: Name, workspac
     }),
     mkdir: async (path, options) => await workspace.mkdir(normalizePath(path), options),
     rm: async (path, options) => await workspace.rm(normalizePath(path), options),
-    movePath: async (from, to, options) => {
+    rename: async (from, to, options) => {
       const source = normalizePath(from)
       await copyWorkspacePath(workspace, source, normalizePath(to), options?.overwrite)
       await workspace.rm(source, { recursive: true, force: true })
     },
-    copyPath: async (from, to, options) => await copyWorkspacePath(workspace, normalizePath(from), normalizePath(to), options?.overwrite),
+    copyFile: async (from, to, options) => await copyWorkspacePath(workspace, normalizePath(from), normalizePath(to), options?.overwrite),
   }, getWorkspaceSourceRequestExecution(workspace))
   attachWorkspaceReplacement(fs, requireWorkspaceReplacement(workspace))
   return fs
@@ -608,11 +640,14 @@ export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(nam
     const workspace = createLazyWorkspace(name, options.definition)
     const facade: WritableWorkspaceFiles<Name> = {
       capabilities: async () => await workspace.capabilities!(),
+      get storeCapabilities() {
+        return workspace.storeCapabilities
+      },
       diff: async options => await workspace.diff(options),
       fs: createWritableFs(name, workspace),
       history: {
         ...workspace.history,
-        deleteRef: async options => await deleteWorkspaceHistoryRef(workspace.history, options),
+        deleteRef: async options => await deleteWorkspaceHistoryRef(workspace, options),
         checkpoint: async options => await workspace.snapshot({ name: options?.message, ...(options?.author ? { author: options.author } : {}) }),
         rebase: async options => await workspace.rebase(options),
       },
@@ -647,10 +682,9 @@ export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(nam
   return { mode: "read" as const, workspace, facade }
 }
 
-/** File and history access without constructing Agent tools or bundling a shell. */
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name): ReadonlyWorkspaceFiles<Name>
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFiles<Name>
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceFiles<Name>
-export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name> {
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name): ReadonlyWorkspaceFiles<Name>
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFiles<Name>
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceFiles<Name>
+export function openWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name> {
   return createWorkspaceFileRuntime(name, options).facade
 }

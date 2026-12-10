@@ -9,14 +9,13 @@ import { describe, expect, it, vi } from "vitest"
 import { createAgentCliContributor, runAgentDevCli, runAgentEvalCli, runAgentInfoCli, runAgentInvocationsCli } from "../src/cli.ts"
 import { runAgentChannelHistoryCli } from "../src/internal/channel-history-cli.ts"
 import { channelRegistration, runAgentChannelSyncCli } from "../src/internal/channel-sync-cli.ts"
-import { getAgentChannelSyncDefinition } from "../src/internal/channel-sync.ts"
 import { createAgentEvaliteConfigPath, writeAgentEvaliteConfig } from "../src/internal/evalite-config.ts"
-import { createTelegramChannelSyncProvider } from "../src/internal/telegram-channel-sync.ts"
+import { createTelegramChannelSyncProvider, getChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { agentInvocationStreamHeader, agentInvocationStreamHeaderValue } from "../src/invocation-stream.ts"
 import { agentInvocationsDevTokenServerHeader } from "../src/invocations-dev.ts"
 import { verifyAgentWebhookRequest } from "../src/trigger-runtime.ts"
 import { operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
-import { telegram } from "../src/channels.ts"
+import { telegram } from "@vite-hub/channels/adapters"
 
 const devServerEnv: NodeJS.ProcessEnv = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
 
@@ -92,12 +91,12 @@ describe("agent CLI", () => {
 
   it("leaves custom Telegram adapter registration application-owned", () => {
     const channel = telegram({ adapter: () => ({}) as never })
-    expect(getAgentChannelSyncDefinition(channel)).toBeUndefined()
+    expect(getChannelSyncDefinition(channel)).toBeUndefined()
   })
 
   it("preserves Telegram synchronization when a Channel is decorated", async () => {
     const channel = { ...telegram({ botToken: "bot-token" }), capabilities: [] }
-    const definition = getAgentChannelSyncDefinition(channel)
+    const definition = getChannelSyncDefinition(channel)
     expect(definition).toMatchObject({ provider: "telegram" })
     await expect(definition!.resolve({} as never, channel)).resolves.toMatchObject({
       mode: "webhook",
@@ -110,7 +109,7 @@ describe("agent CLI", () => {
       ...base,
       webhooks: { ...base.webhooks as object, secret: () => "new-secret" },
     }
-    const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
+    const sync = await getChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const bodies: Record<string, unknown>[] = []
     const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       if (init?.body) bodies.push(JSON.parse(String(init.body)))
@@ -131,7 +130,7 @@ describe("agent CLI", () => {
     const channel = { ...base, adapter: () => ({}) as never }
 
     await expect(
-      getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel),
+      getChannelSyncDefinition(channel)!.resolve({} as never, channel),
     ).resolves.toBeUndefined()
   })
 
@@ -435,6 +434,44 @@ describe("agent CLI", () => {
           return Response.json({ messages: [], schemaVersion: 1, threadId: "prefect:123" })
         },
         loadTargets: async () => [{ agent: "support", channel: "prefect", mode: "webhook" as const, provider: "prefect", registration }],
+      })
+
+      expect(exitCode).toBe(0)
+      expect(verified).toMatchObject({ verified: true })
+    }
+    finally {
+      await rm(rootDir, { force: true, recursive: true })
+    }
+  })
+
+  it.each([
+    { name: "GitHub", header: "x-hub-signature-256", signature: "github" as const },
+    { name: "Stripe", header: "stripe-signature", signature: "stripe" as const },
+    { name: "bearer", header: "authorization", signature: "bearer" as const },
+  ])("signs $name Channel history with the current secret of a rotation list and the default header", async ({ header, signature }) => {
+    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-rotation-"))
+    const registration = { id: "events", provider: "events", secretToken: "old-secret, new-secret", signature }
+    let verified: unknown
+    try {
+      const exitCode = await runAgentChannelHistoryCli([
+        "--stage", "production",
+        "--url", "https://example.com",
+        "--output", "export",
+        "--thread", "events:123",
+      ], {
+        cwd: rootDir,
+        env: { ...devServerEnv },
+        rootDir: "/repo",
+        stderr: stream(),
+        stdout: stream(),
+      }, {
+        fetch: async (input, init) => {
+          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "events" }, status: 204 })
+          expect(new Headers(init?.headers).has(header)).toBe(true)
+          verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => "new-secret" }], new Request(String(input), init), undefined, { requireSecretHeader: true })
+          return Response.json({ messages: [], schemaVersion: 1, threadId: "events:123" })
+        },
+        loadTargets: async () => [{ agent: "support", channel: "events", mode: "webhook" as const, provider: "events", registration }],
       })
 
       expect(exitCode).toBe(0)
@@ -1189,7 +1226,7 @@ describe("agent CLI", () => {
       ].join("\n"), "utf8")
       await writeFile(join(rootDir, "server", "agents", "support.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         "export default defineAgent({",
         "  channels: {",
         "    telegram: telegram({",
@@ -1238,7 +1275,7 @@ describe("agent CLI", () => {
 
       await writeFile(join(rootDir, "server", "agents", "webhook-free.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         "export default defineAgent({",
         "  channels: {",
         "    telegram: telegram({ botToken: process.env.TELEGRAM_BOT_TOKEN, webhooks: [] }),",
@@ -1249,7 +1286,7 @@ describe("agent CLI", () => {
       ].join("\n"), "utf8")
       await writeFile(join(rootDir, "server", "agents", "undeployed.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { discord } from "@vite-hub/agent/channels"',
+        'import { discord } from "@vite-hub/channels/adapters"',
         "export default defineAgent({",
         "  channels: { discord: discord() },",
         "  driver: { run: () => 'ok' },",
@@ -1308,7 +1345,7 @@ describe("agent CLI", () => {
       ].join("\n"), "utf8")
       await writeFile(join(productionServerDir, "agents", "support.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         'export default defineAgent({ channels: { telegram: telegram({ botToken: "bot-token" }) }, driver: { run: () => "ok" } })',
         "",
       ].join("\n"), "utf8")
@@ -1430,7 +1467,7 @@ describe("agent CLI", () => {
       await writeFile(join(rootDir, "selected-env", ".env.production"), "TELEGRAM_BOT_TOKEN=selected-bot-token\n", "utf8")
       await writeFile(join(rootDir, "server", "agents", "support.ts"), [
         'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/agent/channels"',
+        'import { telegram } from "@vite-hub/channels/adapters"',
         "export default defineAgent({ channels: { telegram: telegram() }, driver: { run: () => 'ok' } })",
         "",
       ].join("\n"), "utf8")

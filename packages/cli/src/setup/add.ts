@@ -3,7 +3,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import process from "node:process"
 import { createInterface } from "node:readline/promises"
 
-import { editViteHubConfig } from "@vite-hub/internal/config-edit"
 import { i18nLocaleListProblem, mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
 import { featureIds, features, featureSupport, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
 import { createTwoFilesPatch } from "diff"
@@ -12,7 +11,7 @@ import { dirname, join, relative, resolve } from "pathe"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
-import { readSetupProject } from "./project.ts"
+import { editSetupConfig, readSetupProject } from "./project.ts"
 import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -21,7 +20,7 @@ import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { FeatureId, HostSupport } from "@vite-hub/internal/features"
 import type { SetupMissing } from "./envelope.ts"
 import type { PnpmBuildsChange } from "./install.ts"
-import type { SetupProject } from "./project.ts"
+import type { SetupConfigPatch, SetupProject } from "./project.ts"
 import type { SetupStatus } from "./status.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -70,7 +69,7 @@ const optionChoices: Partial<Record<string, { values: readonly [string, ...strin
   "email.driver": { values: ["resend", "log"] },
   "kv.driver": { values: ["upstash"] },
   "realtime.driver": { values: ["memory"] },
-  "sandboxTask.driver": { values: ["vercel"] },
+  "sandbox.tasks.driver": { values: ["vercel"] },
   "workflow.driver": { values: ["openworkflow"] },
 }
 
@@ -84,6 +83,7 @@ const providerKeys = ["driver", "store"]
 
 function selectsProvider(id: FeatureId, value: JsonValue | undefined, host?: ViteHubHost): boolean {
   if (!isRecord(value)) return false
+  if (id === "sandbox") return isRecord(value.tasks) && value.tasks.driver !== undefined
   if (id === "workflow" && host !== "netlify") {
     const configured = (storage: JsonValue | undefined, key: string) => isRecord(storage) && (typeof storage[key] === "string" ? !!storage[key].trim() : isRecord(storage[key]))
     if (configured(value.postgres, "url") || configured(value.sqlite, "path")) return true
@@ -97,7 +97,7 @@ function hostSupport(id: FeatureId, host: ViteHubHost, env: NodeJS.ProcessEnv): 
   return support.envOverrides?.find(override => env[override.env]?.trim())?.support ?? support
 }
 
-const enabledValues: Partial<Record<FeatureId, JsonValue>> = { env: {} }
+const enabledValues: Partial<Record<FeatureId, JsonValue>> = { env: {}, sandbox: { tasks: true } }
 
 function installSpecifiers(packages: readonly string[]): string[] {
   const manifest: JsonValue = JSON.parse(readFileSync(new URL(import.meta.resolve("@vite-hub/cli/package.json")), "utf8"))
@@ -256,7 +256,7 @@ function nextValue(id: FeatureId, status: SetupStatus, project: SetupProject, op
   const literal = current?.value
   if (!options) {
     const on = status.features.find(item => item.id === id)!.enabled === "on"
-    return on ? undefined : { value: enabledValues[id] ?? true }
+    return on ? undefined : { value: mergeValue(literal, enabledValues[id] ?? true)! }
   }
   const merged = mergeValue(isRecord(literal) ? literal : {}, options)!
   return sameValue(literal, merged) ? undefined : { value: merged }
@@ -265,7 +265,8 @@ function nextValue(id: FeatureId, status: SetupStatus, project: SetupProject, op
 /** A `vitehub add` plan with the file contents that applying it writes. */
 export interface SetupAddPlanned {
   plan: SetupAddPlan
-  configFile?: { path: string, before: string, after: string }
+  /** The config files that the plan changes: the framework config, `vitehub.config.*`, or both. */
+  configFiles: SetupConfigPatch[]
   restartRequired: boolean
   files: { path: string, content: string }[]
   install: { prod: string[], dev: string[] }
@@ -493,7 +494,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const changes: SetupChange[] = []
   const files: SetupAddPlanned["files"] = []
   let addsDiscovery = false
-  let configFile: SetupAddPlanned["configFile"]
+  let configFiles: SetupConfigPatch[] = []
   const serverDir = relative(project.root, project.serverDirs?.[0] ?? join(project.root, "server"))
   const nuxtRoot = project.config?.ok ? project.config.site.nuxt?.keys.rootDir : undefined
   const definitionRoot = nuxtRoot?.kind === "literal" && typeof nuxtRoot.value === "string" ? resolve(project.root, nuxtRoot.value) : project.root
@@ -541,15 +542,12 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
 
   if (edits.length) {
     const manualReason = !project.config ? "no-vitehub" : !project.config.ok ? project.config.reason : expression ? "dynamic-options" : undefined
-    const file = configName
     const snippet = edits.map(edit => edit.op === "set" ? `${edit.key}: ${toSource(edit.value)},` : "").join("\n")
-    const manual = (reason: string) => setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
-    if (manualReason || !project.configFile) throw manual(manualReason ?? "no-vitehub")
-    const before = project.configSource ?? await readFile(join(project.root, project.configFile), "utf8")
-    const result = editViteHubConfig(project.configFile, before, edits)
-    if (!result.ok) throw manual(result.reason)
-    configFile = { after: result.code, before, path: project.configFile }
-    changes.push({ after: result.code, before, diff: setupDiff(project.configFile, before, result.code), kind: "patch", path: project.configFile })
+    const manual = (file: string, reason: string) => setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
+    const result = manualReason ? undefined : editSetupConfig(project, edits)
+    if (!result?.ok) throw manual(result?.file ?? configName, result?.reason ?? manualReason ?? "no-vitehub")
+    configFiles = result.patches
+    for (const patch of configFiles) changes.push({ after: patch.after, before: patch.before, diff: setupDiff(patch.path, patch.before, patch.after), kind: "patch", path: patch.path })
   }
 
   const alreadyOn = new Set(status.features.filter(item => item.enabled === "on").map(item => item.id))
@@ -570,7 +568,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const workspace = command ? planPnpmBuilds(project, declinedBuilds(project, host, [...enabled])) : undefined
   if (workspace) changes.unshift({ after: workspace.after, diff: setupDiff(workspace.path, workspace.before ?? "", workspace.after), kind: workspace.before === undefined ? "create" : "patch", path: workspace.path, ...(workspace.before === undefined ? {} : { before: workspace.before }) })
 
-  const restartRequired = addsDiscovery && !configFile
+  const restartRequired = addsDiscovery && !configFiles.length
   const nextSteps: string[] = restartRequired ? ["Restart the dev server to load the new feature configuration."] : []
   if (needsMcpOAuth) {
     const [appServerDir, ...layers] = project.serverDirs ?? []
@@ -615,7 +613,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     root: project.root,
     status: changes.length || (command && args.install) ? "planned" : "unchanged",
   }
-  return { enabled: [...enabled], files, install, plan, restartRequired, ...(configFile ? { configFile } : {}), ...(workspace ? { workspace } : {}) }
+  return { enabled: [...enabled], files, install, plan, restartRequired, configFiles, ...(workspace ? { workspace } : {}) }
 }
 
 /**
@@ -630,9 +628,7 @@ export async function applySetupAdd(project: SetupProject, planned: SetupAddPlan
       if (packages.length) await installPackages(context, project.packageManager, packages, isDev, { filesWritten: false, root: project.root })
     }
   }
-  if (planned.configFile && await readFile(join(project.root, planned.configFile.path), "utf8") !== planned.configFile.before) {
-    throw setupFailure(cliErrorDiagnostics.SETUP_STALE_PLAN({ file: planned.configFile.path }), setupExitCodes.stalePlan)
-  }
+  await assertConfigFilesUnchanged(project.root, planned.configFiles)
   for (const file of planned.files) {
     await mkdir(dirname(join(project.root, file.path)), { recursive: true })
     try {
@@ -642,13 +638,22 @@ export async function applySetupAdd(project: SetupProject, planned: SetupAddPlan
       throw setupFailure(cliErrorDiagnostics.SETUP_FILE_EXISTS({ file: file.path }), setupExitCodes.conflict)
     }
   }
-  if (planned.configFile) {
-    const path = join(project.root, planned.configFile.path)
-    if (await readFile(path, "utf8") !== planned.configFile.before) {
-      throw setupFailure(cliErrorDiagnostics.SETUP_STALE_PLAN({ file: planned.configFile.path }), setupExitCodes.stalePlan)
+  await writeConfigFiles(project.root, planned.configFiles)
+}
+
+/** Throws `SETUP_STALE_PLAN` when a config file changed after the plan read it. */
+export async function assertConfigFilesUnchanged(root: string, patches: readonly SetupConfigPatch[]): Promise<void> {
+  for (const patch of patches) {
+    if (await readFile(join(root, patch.path), "utf8") !== patch.before) {
+      throw setupFailure(cliErrorDiagnostics.SETUP_STALE_PLAN({ file: patch.path }), setupExitCodes.stalePlan)
     }
-    await writeFile(path, planned.configFile.after)
   }
+}
+
+/** Checks every config file, then writes them. */
+export async function writeConfigFiles(root: string, patches: readonly SetupConfigPatch[]): Promise<void> {
+  await assertConfigFilesUnchanged(root, patches)
+  for (const patch of patches) await writeFile(join(root, patch.path), patch.after)
 }
 
 function writePlan(plan: SetupAddPlan, context: ViteHubCliContext): void {

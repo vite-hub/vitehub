@@ -52,7 +52,7 @@ describe("Process Schedule Runtime", () => {
     try {
       const controller = await installProcessScheduleRuntime({
         now: () => new Date("2026-07-11T09:00:20.000Z"),
-        registry: { [name]: async () => ({ cron: "0 9 * * *", handler }) },
+        registry: { [name]: async () => ({ cron: "0 9 * * *", run: handler }) },
         scheduleRunStore,
       })
       try {
@@ -62,7 +62,7 @@ describe("Process Schedule Runtime", () => {
         await controller.close()
       }
       const [run] = await scheduleRunStore.listRuns({ scheduleId: name })
-      expect(run?.status).toBe("succeeded")
+      expect(run?.status).toBe("completed")
       expect(await scheduleRunStore.listAttempts(run!.id)).toHaveLength(1)
     }
     finally {
@@ -84,7 +84,7 @@ describe("Process Schedule Runtime", () => {
       registry: {
         daily: async () => ({
           cron: "* * * * *",
-          handler: async () => {
+          run: async () => {
             calls += 1
             handled()
           },
@@ -101,7 +101,7 @@ describe("Process Schedule Runtime", () => {
         id: "srun_static_daily_2026-07-11T09:00:00.000Z",
         scheduleId: "daily",
         scheduledAt: new Date("2026-07-11T09:00:00.000Z"),
-        status: "succeeded",
+        status: "completed",
       }),
     ])
   })
@@ -111,15 +111,15 @@ describe("Process Schedule Runtime", () => {
     for (const now of ["2026-07-15T06:00:00.000Z", "2026-01-15T07:00:00.000Z", "2026-07-15T08:00:00.000Z"]) {
       const scheduleRunStore = createMemoryScheduleRunStore()
       const controller = await installProcessScheduleRuntime({
-        catchUpMs: 0,
+        catchUp: "0s",
         now: () => new Date(now),
         registry: {
-          madrid: async () => defineSchedule({ cron: "0 8 * * *", handler: handlers.madrid, timeZone: "Europe/Madrid" }),
-          utc: async () => defineSchedule({ cron: "0 8 * * *", handler: handlers.utc }),
+          madrid: async () => defineSchedule({ cron: "0 8 * * *", run: handlers.madrid, timeZone: "Europe/Madrid" }),
+          utc: async () => defineSchedule({ cron: "0 8 * * *", run: handlers.utc }),
         },
         scheduleRunStore,
       })
-      await vi.waitFor(async () => expect(await scheduleRunStore.listRuns()).toEqual([expect.objectContaining({ status: "succeeded" })]))
+      await vi.waitFor(async () => expect(await scheduleRunStore.listRuns()).toEqual([expect.objectContaining({ status: "completed" })]))
       await controller.close()
     }
 
@@ -127,16 +127,16 @@ describe("Process Schedule Runtime", () => {
     expect(handlers.utc.mock.calls.map(([context]) => context.scheduledAt.toISOString())).toEqual(["2026-07-15T08:00:00.000Z"])
   })
 
-  it.each([60 * 60_000, 90_000, 90_000.5])("catches up a Static Schedule minute after a restart with catchUpMs=%s", async (catchUpMs) => {
+  it.each(["1h", "90s", "90000.5ms"] as const)("catches up a Static Schedule minute after a restart with catchUp=%s", async (catchUp) => {
     const scheduleRunStore = createMemoryScheduleRunStore()
     const previous = new Date("2026-10-16T14:50:00.000Z")
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "succeeded", target: "reconcile", updatedAt: previous })
+    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "completed", target: "reconcile", updatedAt: previous })
     const handler = vi.fn()
     const controller = await installProcessScheduleRuntime({
-      catchUpMs,
+      catchUp,
       now: () => new Date("2026-10-16T15:01:20.000Z"),
       registry: {
-        reconcile: async () => ({ cron: "*/10 * * * *", handler }),
+        reconcile: async () => ({ cron: "*/10 * * * *", run: handler }),
       },
       scheduleRunStore,
     })
@@ -153,10 +153,10 @@ describe("Process Schedule Runtime", () => {
   it.each(["2026-10-17T15:00:00.000Z", "2026-10-16T15:00:20.000Z"])("ignores manual runs at %s when catching up after a restart", async (scheduledAt) => {
     const scheduleRunStore = createMemoryScheduleRunStore()
     const previous = new Date("2026-10-16T14:50:00.000Z")
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "succeeded", target: "reconcile", updatedAt: previous })
+    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "completed", target: "reconcile", updatedAt: previous })
     setScheduleRunStore(scheduleRunStore)
     const handler = vi.fn()
-    const registry = { reconcile: async () => defineSchedule({ cron: "*/10 * * * *", manual: true, handler }) }
+    const registry = { reconcile: async () => defineSchedule({ cron: "*/10 * * * *", manual: true, run: handler }) }
     const manual = await runScheduleFrom(registry, "reconcile", { scheduledAt })
     handler.mockClear()
 
@@ -175,18 +175,18 @@ describe("Process Schedule Runtime", () => {
     expect(await scheduleRunStore.getRun(manual.id)).toEqual(manual)
   })
 
-  it("does not catch up a Static Schedule that has no run, or minutes outside catchUpMs", async () => {
+  it("does not catch up a Static Schedule that has no run, or minutes outside catchUp", async () => {
     const scheduleRunStore = createMemoryScheduleRunStore()
     const previous = new Date("2026-10-16T12:50:00.000Z")
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T12:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "succeeded", target: "reconcile", updatedAt: previous })
+    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T12:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "completed", target: "reconcile", updatedAt: previous })
     const reconcile = vi.fn()
     const fresh = vi.fn()
     const controller = await installProcessScheduleRuntime({
-      catchUpMs: 30 * 60_000,
+      catchUp: "30m",
       now: () => new Date("2026-10-16T15:01:20.000Z"),
       registry: {
-        fresh: async () => ({ cron: "*/10 * * * *", handler: fresh }),
-        reconcile: async () => ({ cron: "*/10 * * * *", handler: reconcile }),
+        fresh: async () => ({ cron: "*/10 * * * *", run: fresh }),
+        reconcile: async () => ({ cron: "*/10 * * * *", run: reconcile }),
       },
       scheduleRunStore,
     })
@@ -206,10 +206,10 @@ describe("Process Schedule Runtime", () => {
     vi.setSystemTime(new Date("2026-07-11T09:01:20.000Z"))
     const scheduleRunStore = createMemoryScheduleRunStore()
     const handler = vi.fn()
-    const due = vi.fn(async () => ({ default: { cron: "*/5 * * * *", handler } }))
-    const later = vi.fn(async () => ({ default: { cron: "0 3 * * *", handler: vi.fn() } }))
+    const due = vi.fn(async () => ({ default: { cron: "*/5 * * * *", run: handler } }))
+    const later = vi.fn(async () => ({ default: { cron: "0 3 * * *", run: vi.fn() } }))
     const controller = await installProcessScheduleRuntime({
-      catchUpMs: 0,
+      catchUp: "0s",
       registry: { due, later },
       scheduleRunStore,
       timings: { due: { cron: "*/5 * * * *" }, later: { cron: "0 3 * * *", timeZone: "Europe/Madrid" } },
@@ -229,7 +229,7 @@ describe("Process Schedule Runtime", () => {
 
     expect(due).toHaveBeenCalledOnce()
     expect(later).not.toHaveBeenCalled()
-    expect((await scheduleRunStore.listRuns()).map(run => run.status)).toEqual(["succeeded", "succeeded"])
+    expect((await scheduleRunStore.listRuns()).map(run => run.status)).toEqual(["completed", "completed"])
   })
 
   it("loads a timed Schedule again on its next wake after the load failed", async () => {
@@ -239,9 +239,9 @@ describe("Process Schedule Runtime", () => {
     const onError = vi.fn()
     const load = vi.fn<() => Promise<ScheduleDefinition>>()
       .mockRejectedValueOnce(new Error("module failed"))
-      .mockResolvedValue({ cron: "*/5 * * * *", handler })
+      .mockResolvedValue({ cron: "*/5 * * * *", run: handler })
     const controller = await installProcessScheduleRuntime({
-      catchUpMs: 0,
+      catchUp: "0s",
       onError,
       registry: { report: load },
       scheduleRunStore: createMemoryScheduleRunStore(),
@@ -264,8 +264,8 @@ describe("Process Schedule Runtime", () => {
       now: () => new Date("2026-07-11T09:00:20.000Z"),
       registry: {
         "daily-report": async () => ({
-          default: { cron: "0 9 * * *", handler: defaultHandler },
-          handler: namedHandler,
+          default: { cron: "0 9 * * *", run: defaultHandler },
+          run: namedHandler,
         }) as unknown as ScheduleDefinition,
       },
       scheduleRunStore: createMemoryScheduleRunStore(),
@@ -281,7 +281,7 @@ describe("Process Schedule Runtime", () => {
     const handler = runInNewContext('() => calls.push("cross-realm")', { calls }) as () => void
     const controller = await installProcessScheduleRuntime({
       now: () => new Date("2026-07-11T09:00:20.000Z"),
-      registry: { report: async () => ({ cron: "0 9 * * *", handler }) },
+      registry: { report: async () => ({ cron: "0 9 * * *", run: handler }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })
 
@@ -307,9 +307,9 @@ describe("Process Schedule Runtime", () => {
   })
 
   it("rejects invalid options and restores runtime state", async () => {
-    await expect(installProcessScheduleRuntime({ intervalMs: 0, registry: {}, scheduleRunStore: createMemoryScheduleRunStore() })).rejects.toThrow("intervalMs must be a positive number")
+    await expect(installProcessScheduleRuntime({ interval: "0s", registry: {}, scheduleRunStore: createMemoryScheduleRunStore() })).rejects.toThrow("interval must be longer than zero")
     await expect(installProcessScheduleRuntime({
-      registry: { invalid: async () => ({ cron: "bad", handler: () => {} }) },
+      registry: { invalid: async () => ({ cron: "bad", run: () => {} }) },
       scheduleRunStore: createMemoryScheduleRunStore(),
     })).rejects.toThrow("five-field cron expression")
   })
@@ -336,7 +336,7 @@ describe("Process Schedule Wake Driver", () => {
     const driver = await createDriver({
       reportError: vi.fn(),
       wake,
-    }, { intervalMs: 1_000 })
+    }, { interval: "1s" })
 
     await driver.reconcile([
       record("daily"),
@@ -368,7 +368,7 @@ describe("Process Schedule Wake Driver", () => {
     const driver = await createDriver({
       reportError: vi.fn(),
       wake,
-    }, { intervalMs: 1_000 })
+    }, { interval: "1s" })
 
     await driver.reconcile([record("first")])
     await flushAsyncWork()
@@ -390,7 +390,7 @@ describe("Process Schedule Wake Driver", () => {
     const driver = await createDriver({
       reportError: vi.fn(),
       wake,
-    }, { concurrency: 1, intervalMs: 1_000 })
+    }, { concurrency: 1, interval: "1s" })
 
     await driver.reconcile([record("first"), record("second")])
     await flushAsyncWork()
@@ -409,7 +409,7 @@ describe("Process Schedule Wake Driver", () => {
     const wake = vi.fn<ProcessWakeContext["wake"]>(async () => {
       if (wake.mock.calls.length === 1) await new Promise<void>(resolve => { releaseFirst = resolve })
     })
-    const driver = await createDriver({ reportError: vi.fn(), wake }, { catchUpMs: 60_000, concurrency: 1, intervalMs: 1_000 })
+    const driver = await createDriver({ reportError: vi.fn(), wake }, { catchUp: "1m", concurrency: 1, interval: "1s" })
     await driver.reconcile([record("blocker", { cron: "0 9 * * *" }), record("target", { cron: "0 9 * * *" })])
     await vi.advanceTimersByTimeAsync(minutesWaiting * 60_000)
     releaseFirst()
@@ -428,7 +428,7 @@ describe("Process Schedule Wake Driver", () => {
     const driver = await createDriver({
       reportError: vi.fn(),
       wake,
-    }, { concurrency: 1, intervalMs: 1_000 })
+    }, { concurrency: 1, interval: "1s" })
 
     await driver.reconcile([record("first"), record("removed")])
     await flushAsyncWork()
@@ -454,7 +454,7 @@ describe("Process Schedule Wake Driver", () => {
     const driver = await createDriver({
       reportError: vi.fn(),
       wake,
-    }, { concurrency: 1, intervalMs: 1_000 })
+    }, { concurrency: 1, interval: "1s" })
 
     await driver.reconcile([record("blocker"), record("daily")])
     await vi.advanceTimersByTimeAsync(60_000)
@@ -478,7 +478,7 @@ describe("Process Schedule Wake Driver", () => {
     const wake = vi.fn<ProcessWakeContext["wake"]>()
       .mockRejectedValueOnce(error)
       .mockResolvedValue(undefined)
-    const driver = await createDriver({ reportError, wake }, { intervalMs: 1_000 })
+    const driver = await createDriver({ reportError, wake }, { interval: "1s" })
 
     await driver.reconcile([record("daily")])
     await flushAsyncWork()
@@ -498,7 +498,7 @@ describe("Process Schedule Wake Driver", () => {
     const wake = vi.fn<ProcessWakeContext["wake"]>()
       .mockImplementationOnce(() => { throw error })
       .mockResolvedValue(undefined)
-    const driver = await createDriver({ reportError, wake }, { intervalMs: 1_000 })
+    const driver = await createDriver({ reportError, wake }, { interval: "1s" })
 
     await expect(driver.reconcile([record("daily")])).resolves.toBeUndefined()
     await flushAsyncWork()
@@ -516,10 +516,10 @@ describe("Process Schedule Wake Driver", () => {
       wake: vi.fn(),
     }
 
-    expect(() => createProcessWakeDriver({ intervalMs: 0 }, context)).toThrow("intervalMs must be a positive number")
-    expect(() => createProcessWakeDriver({ intervalMs: 60_001 }, context)).toThrow("no greater than 60000")
+    expect(() => createProcessWakeDriver({ interval: "0s" }, context)).toThrow("interval must be longer than zero")
+    expect(() => createProcessWakeDriver({ interval: "60001ms" }, context)).toThrow("at most 1 minute")
     expect(() => createProcessWakeDriver({ concurrency: 0 }, context)).toThrow("concurrency must be a positive integer")
-    expect(() => createProcessWakeDriver({ catchUpMs: -1 }, context)).toThrow("catchUpMs must be a finite number")
+    expect(() => createProcessWakeDriver({ catchUp: "-1s" as never }, context)).toThrow("catchUp")
 
     const driver = await createDriver(context)
     await expect(driver.reconcile([record("invalid", { cron: "bad" })])).rejects.toThrow("five-field cron expression")
@@ -533,7 +533,7 @@ describe("Process Schedule Wake Driver", () => {
     const driver = await createDriver({
       reportError: vi.fn(),
       wake,
-    }, { intervalMs: 1_000 })
+    }, { interval: "1s" })
 
     await driver.reconcile([record("daily")])
     await flushAsyncWork()
@@ -571,7 +571,7 @@ describe("Process Schedule Wake Driver", () => {
     const wake = vi.fn<ProcessWakeContext["wake"]>(async () => {
       await new Promise<void>(resolve => { releaseWake = resolve })
     })
-    const driver = await createDriver({ reportError: vi.fn(), wake }, { intervalMs: 1_000 })
+    const driver = await createDriver({ reportError: vi.fn(), wake }, { interval: "1s" })
     await driver.reconcile([record("daily")])
 
     let closed = false

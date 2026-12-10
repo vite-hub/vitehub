@@ -73,7 +73,7 @@ describe("workspaceShell capability", () => {
     const budget = createExecutionBudget({ deadlineAt: Date.now() + 30 })
     const { context, session, tools } = await capabilityTools(undefined, undefined, budget)
     session.exec.mockImplementation(async (_command, _args, options) => {
-      const signal = options.abortSignal as AbortSignal
+      const signal = options.signal as AbortSignal
       signal.throwIfAborted()
       return await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
     })
@@ -92,7 +92,7 @@ describe("workspaceShell capability", () => {
     const { tools, session } = await capabilityTools(undefined, undefined, budget)
     session.exec.mockImplementation(async (_command, _args, options) => {
       controller.abort(new Error("budget cancelled"))
-      options.abortSignal.throwIfAborted()
+      options.signal.throwIfAborted()
     })
     await expect(tools.workspace_exec!.execute?.({ command: "agent-browser" }, { abortSignal: new AbortController().signal })).rejects.toThrow("budget cancelled")
     expect(session.close).toHaveBeenCalledOnce()
@@ -237,9 +237,9 @@ describe("workspaceShell capability", () => {
 
     await expect(tools.workspace_exec!.execute?.({ command: "agent-browser" }, { abortSignal: controller.signal })).resolves.toMatchObject({ stdout: "hosted\n" })
 
-    expect(exec).toHaveBeenLastCalledWith("agent-browser", [], { abortSignal: controller.signal, cwd: undefined, env: undefined, timeout: 60_000 })
+    expect(exec).toHaveBeenLastCalledWith("agent-browser", [], { cwd: undefined, env: undefined, signal: controller.signal, timeout: 60_000 })
     await expect(tools.workspace_exec!.execute?.({ command: "agent-browser", cwd: "/workspace" }, { abortSignal: controller.signal })).resolves.toMatchObject({ stdout: "hosted\n" })
-    expect(exec).toHaveBeenLastCalledWith("agent-browser", [], { abortSignal: controller.signal, cwd: "/workspace", env: undefined, timeout: 60_000 })
+    expect(exec).toHaveBeenLastCalledWith("agent-browser", [], { cwd: "/workspace", env: undefined, signal: controller.signal, timeout: 60_000 })
     expect(startSession).not.toHaveBeenCalled()
     clear()
   })

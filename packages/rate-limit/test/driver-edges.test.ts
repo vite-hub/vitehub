@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest"
+
+import { kvRateLimitDriver } from "../src/drivers/kv.ts"
+import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
+
+import type { RateLimitKVStorage } from "../src/drivers/kv.ts"
+import type { RateLimitDriverInput } from "../src/types.ts"
+
+function input(overrides: Partial<RateLimitDriverInput>): RateLimitDriverInput {
+  return { algorithm: "fixed-window", cost: 1, key: "user", limit: 10, name: "api", windowMs: 60_000, ...overrides }
+}
+
+function fakeKV(): RateLimitKVStorage {
+  const values = new Map<string, number>()
+  return {
+    async get(key) {
+      return [undefined, values.get(key) ?? null]
+    },
+    async increment(key, { by = 1 }) {
+      const value = (values.get(key) ?? 0) + by
+      values.set(key, value)
+      return [undefined, value]
+    },
+  }
+}
+
+describe("driver edges", () => {
+  it("peeks an empty sliding window after the last refund", async () => {
+    const driver = memoryRateLimitDriver({ now: () => 1_000 })
+    const request = input({ algorithm: "sliding-window" })
+    const [, result] = await driver.consume(request)
+    await driver.refund({ ...request, token: result!.refundToken! })
+    expect(await driver.peek(request)).toEqual([undefined, { used: 0 }])
+  })
+
+  it("never reports negative remaining in a refusal", async () => {
+    const driver = memoryRateLimitDriver({ now: () => 1_000 })
+    await driver.consume(input({ cost: 8, limit: 10 }))
+    const [, result] = await driver.consume(input({ cost: 1, limit: 5 }))
+    expect(result).toMatchObject({ allowed: false, remaining: 0 })
+  })
+
+  it("gives a retry time that admits the next call in the kv sliding window", async () => {
+    let clock = 120_000
+    const driver = kvRateLimitDriver({ now: () => clock, storage: fakeKV() })
+    const request = input({ algorithm: "sliding-window" })
+    await driver.consume(input({ algorithm: "sliding-window", cost: 10 }))
+    clock = 180_000 + 1_000
+    const [, refused] = await driver.consume(request)
+    expect(refused).toMatchObject({ allowed: false })
+    clock += refused!.retryAfter! * 1_000
+    expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true }])
+  })
+
+  it("reads remaining from admitted cost in the kv peek", async () => {
+    const driver = kvRateLimitDriver({ now: () => 120_000, storage: fakeKV() })
+    const request = input({ limit: 5 })
+    await driver.consume({ ...request, cost: 4 })
+    await driver.consume({ ...request, cost: 2 })
+    expect(await driver.peek(request)).toMatchObject([undefined, { remaining: 1 }])
+  })
+})

@@ -121,11 +121,11 @@ export const heroJobs: readonly {
     path: "server/api/welcome.post.ts",
     code: [
       'import { defineEventHandler, readBody } from "vite-hub/server"',
-      'import { sendQueue } from "vite-hub/queue"',
+      'import { useQueue } from "vite-hub/queue"',
       "",
       "export default defineEventHandler(async (event) => {",
       "  const payload = await readBody<{ email: string }>(event)",
-      '  const [error, result] = await sendQueue("welcome-email", payload)',
+      '  const [error, result] = await useQueue("welcome-email").send(payload)',
       "  if (error) throw error",
       "  return result",
       "})",
@@ -303,6 +303,14 @@ export const landingPrimitives = [
     text: "Run server code on schedule",
     to: "/docs/schedule",
     icon: "i-vitehub-schedule",
+  },
+  {
+    id: "daemon",
+    name: "Daemon",
+    description: "Long-running work",
+    text: "Keep one process running",
+    to: "/docs/daemon",
+    icon: "i-vitehub-daemon",
   },
   {
     id: "workspace",
@@ -511,7 +519,7 @@ type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
-  { label: "Background work", ids: ["queue", "workflow", "schedule", "webhooks", "email"] },
+  { label: "Background work", ids: ["queue", "workflow", "schedule", "daemon", "webhooks", "email"] },
   { label: "Users and access", ids: ["auth", "connections", "rate-limit", "forms"] },
   { label: "Agents", ids: ["agent", "channels", "gateways", "choices", "mcp", "ui"] },
   { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },

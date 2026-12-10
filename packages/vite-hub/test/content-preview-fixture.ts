@@ -21,13 +21,13 @@ import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 
 const objects = new Map()
-const object = (pathname, bytes) => ({ pathname, size: bytes.byteLength, contentType: "application/octet-stream", uploadedAt: new Date() })
+const object = (pathname, bytes) => ({ pathname, size: bytes.byteLength, contentType: "application/octet-stream", etag: undefined, metadata: {}, uploadedAt: new Date() })
 const blob = {
   async get(pathname) { const bytes = objects.get(pathname); return [undefined, bytes ? new Blob([bytes]) : null] },
   async head(pathname) { const bytes = objects.get(pathname); return [undefined, bytes ? object(pathname, bytes) : null] },
   async put(pathname, body) { const bytes = new Uint8Array(await new Response(body).arrayBuffer()); objects.set(pathname, bytes); return [undefined, object(pathname, bytes)] },
   async delete(pathnames) { for (const pathname of [pathnames].flat()) objects.delete(pathname); return [undefined, undefined] },
-  async list({ prefix = "" } = {}) { return [undefined, { blobs: [...objects].filter(([key]) => key.startsWith(prefix)).map(([key, bytes]) => object(key, bytes)), hasMore: false }] },
+  async list({ prefix = "" } = {}) { return [undefined, { cursor: null, folders: [], items: [...objects].filter(([key]) => key.startsWith(prefix)).map(([key, bytes]) => object(key, bytes)) }] },
 }
 const database = drizzle({ client: createClient({ url: "file:" + process.env.CONTENT_FIXTURE_DATABASE }) })
 registerWorkspace("site", { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "site" }) })
@@ -115,10 +115,26 @@ export interface BuiltServer {
   fetch(path: string, init?: RequestInit): Promise<Response>
 }
 
+const reportBoundOrigin = `data:text/javascript,${encodeURIComponent(`
+import { tracingChannel } from 'node:diagnostics_channel';
+import { Server } from 'node:http';
+const { asyncEnd } = tracingChannel('net.server.listen');
+const report = ({ server }) => {
+  if (!(server instanceof Server)) return;
+  const address = server.address();
+  if (!address || address.address !== '127.0.0.1') return;
+  asyncEnd.unsubscribe(report);
+  process.env.VITEHUB_PUBLIC_URL = 'http://127.0.0.1:' + address.port;
+  console.log('vitehub-fixture-port:' + address.port);
+};
+asyncEnd.subscribe(report);
+`)}`
+
 export async function startBuiltServer(root: string, env: Record<string, string>, options: { port?: number } = {}): Promise<BuiltServer> {
-  const port = options.port ?? await freePort()
+  let port = options.port ?? await freePort()
   let output = ""
-  const server = spawn(process.execPath, [join(root, ".output/server/index.mjs")], {
+  const preload = port === 0 ? ["--import", reportBoundOrigin] : []
+  const server = spawn(process.execPath, [...preload, join(root, ".output/server/index.mjs")], {
     env: { ...process.env, ...env, HOST: "127.0.0.1", NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port), PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   })
@@ -127,19 +143,28 @@ export async function startBuiltServer(root: string, env: Record<string, string>
   server.stderr.on("data", (chunk: Buffer) => { output += chunk.toString() })
   const fetchServer = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${path}`, init)
   const deadline = Date.now() + 20_000
-  while (true) {
-    try {
-      await fetchServer("/__vitehub_fixture_ready")
-      break
-    }
-    catch (error) {
-      if (Date.now() > deadline || server.exitCode !== null) throw new Error(`Built server did not start:\n${output}`, { cause: error })
-      await new Promise(done => setTimeout(done, 100))
-    }
-  }
   const close = async () => {
     if (!server.killed && server.exitCode === null && server.signalCode === null) server.kill()
     await closed
+  }
+  while (true) {
+    try {
+      if (port === 0) {
+        const boundPort = /vitehub-fixture-port:(\d+)\r?\n/.exec(output)?.[1]
+        if (!boundPort) throw new Error("Waiting for the built server to bind a port.")
+        port = Number(boundPort)
+      }
+      const response = await fetchServer("/__vitehub_fixture_ready")
+      if (preload.length && !response.ok) throw new Error(`Fixture readiness route returned ${response.status}.`)
+      break
+    }
+    catch (error) {
+      if (Date.now() > deadline || server.exitCode !== null || server.signalCode !== null) {
+        await close()
+        throw new Error(`Built server did not start:\n${output}`, { cause: error })
+      }
+      await new Promise(done => setTimeout(done, 100))
+    }
   }
   return { close, fetch: fetchServer, pid: server.pid, port }
 }

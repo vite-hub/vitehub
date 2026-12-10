@@ -32,6 +32,7 @@ import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName } from
 import { cloudflareConcurrencyBinding, cloudflareConcurrencyClassName, cloudflareConcurrencyMigrationTag } from "../runtime/cloudflare-concurrency-counter.ts"
 import { vercelNativeRegistryKey } from "../runtime/delay.ts"
 
+import type { CollectedWorkflowContribution } from "../contributions.ts"
 import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions, WorkflowOptions, WorkflowDriver } from "../types.ts"
 import type { CloudflareProviderDeploymentOutput, ProviderDeploymentOutputOptions, ProviderDeploymentOutputWriter, VercelProviderDeploymentOutput } from "@vite-hub/internal/build/deployment-output"
 import type { VercelFunctionRuntimePackage, VercelFunctionRuntimePackagesRequest } from "@vite-hub/internal/build/vercel-runtime-packages"
@@ -872,6 +873,7 @@ interface GenerateProviderOutputsOptions {
   definitionRootDir?: string
   rootDir: string
   serverDirs?: string[]
+  contributions?: readonly CollectedWorkflowContribution[]
   serverFunctionName?: string
   nitroServer?: boolean
   nitroAliases?: Record<string, string>
@@ -920,6 +922,7 @@ interface CloudflareWorkflowNitroOptions {
   nitro: Record<string, unknown>
   rootDir: string
   serverDirs?: string[]
+  contributions?: readonly CollectedWorkflowContribution[]
   includeUserAppEntry?: boolean | string
   workflow: WorkflowOptions | undefined
   workflowImportBase?: string
@@ -1007,7 +1010,7 @@ export async function createCloudflareWorkflowNitroConfig(options: CloudflareWor
     workflow: options.workflowImportBase,
     workspaceRuntime: options.workspaceRuntimeModule,
     workspaceDependencies: options.workspaceDependencyRuntimeImports,
-  }, options.serverDirs, options.includeUserAppEntry, options.transformRegistry)
+  }, options.serverDirs, options.includeUserAppEntry, options.transformRegistry, undefined, undefined, undefined, undefined, undefined, undefined, options.contributions)
   if (!artifacts.providerDefinitions.length) return options.nitro
 
   const nitro = { ...options.nitro }
@@ -1337,6 +1340,35 @@ async function checkWorkflowDefinitions(definitions: DiscoveredWorkflowDefinitio
   await Promise.all(checkableWorkflowDefinitions(definitions).map(async definition => checkWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler)))
 }
 
+async function resolveContributedWorkflowImports(source: string, handler: string): Promise<Map<string, string>> {
+  const { program } = scanModule(source, handler)
+  const imports = new Set(program.body.flatMap((node) => {
+    if (node.type !== "ImportDeclaration" && node.type !== "ExportNamedDeclaration" && node.type !== "ExportAllDeclaration") return []
+    const specifier = node.source?.value
+    return specifier && !specifier.startsWith(".") && !isAbsolute(specifier) ? [specifier] : []
+  }))
+  const paths = new Map<string, string>()
+  if (!imports.size) return paths
+  await build({
+    bundle: true,
+    platform: "node",
+    stdin: { contents: "" },
+    write: false,
+    plugins: [{
+      name: "vitehub-contributed-workflow-imports",
+      setup(builder) {
+        builder.onStart(async () => {
+          await Promise.all([...imports].map(async (specifier) => {
+            const result = await builder.resolve(specifier, { importer: handler, kind: "import-statement", resolveDir: dirname(handler) })
+            if (!result.errors.length && isAbsolute(result.path)) paths.set(specifier, `${result.path}${result.suffix}`)
+          }))
+        })
+      },
+    }],
+  })
+  return paths
+}
+
 /**
  * Compiles each discovered Workflow file for Workflow DevKit into `<generatedDir>/vercel-native`, with
  * `transformVercelWorkflowSource()`. It returns the entry file of each Workflow name. Agent Workflows run inline, so
@@ -1350,9 +1382,11 @@ export async function writeVercelNativeWorkflowFiles(generatedDir: string, defin
   const files = await Promise.all(nativeDefinitions.map(async (definition) => {
     const extension = /\.(?:c|m)?ts$/i.test(definition.handler) ? ".ts" : /\.tsx$/i.test(definition.handler) ? ".tsx" : /\.jsx$/i.test(definition.handler) ? ".jsx" : ".mjs"
     const file = resolve(vercelNativeDir, `${generatedVercelWorkflowFileName(definition.name)}${extension}`)
-    const { code } = transformVercelWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler, {
+    const source = await readFile(definition.handler, "utf8")
+    const imports = definition.source === "vite-plugin-contribution" ? await resolveContributedWorkflowImports(source, definition.handler) : undefined
+    const { code } = transformVercelWorkflowSource(source, definition.handler, {
       exportName: getGeneratedVercelWorkflowExport(definition.name),
-      importPath: specifier => specifier.startsWith(".") ? resolve(dirname(definition.handler), specifier) : specifier,
+      importPath: specifier => specifier.startsWith(".") ? resolve(dirname(definition.handler), specifier) : imports?.get(specifier) ?? specifier,
       name: definition.name,
       stepRuntime: workflowRuntimeModule("vercel-step-attempt"),
       workflowRuntime: workflowRuntimeModule("vercel-step"),
@@ -1376,11 +1410,12 @@ export async function writeProviderEntries(
   requireVercelNative = false,
   projectRoot = definitionRootDir,
   flatAgentSources?: { projectRoot: string, sourcesDir: string },
+  contributions?: readonly CollectedWorkflowContribution[],
 ) {
   await mkdir(generatedDir, { recursive: true })
 
   const registryFile = resolve(generatedDir, generatedRegistryFileName)
-  const discovered = discoverWorkflowDefinitions({ projectRoot, rootDir: definitionRootDir, serverDirs })
+  const discovered = discoverWorkflowDefinitions({ contributions, projectRoot, rootDir: definitionRootDir, serverDirs })
   const definitions = flatAgentSources
     ? await Promise.all(discovered.map(async (definition) => {
         if (definition.source !== "agent-workflow" || !definition.sourceRootDir || resolveColocatedAgentWorkspaceRoot(definition.handler)) return definition
@@ -1440,12 +1475,12 @@ export async function writeProviderEntries(
   }
 }
 
-export function discoverWorkflowProviderSources(definitionRootDir: string, serverDirs?: string[]): {
+export function discoverWorkflowProviderSources(definitionRootDir: string, serverDirs?: string[], contributions?: readonly CollectedWorkflowContribution[]): {
   agentInstructions: ReadonlyMap<string, string | undefined>
   paths: string[]
 } {
   const agentInstructions = new Map<string, string | undefined>()
-  const paths = discoverWorkflowDefinitions({ rootDir: definitionRootDir, serverDirs })
+  const paths = discoverWorkflowDefinitions({ contributions, rootDir: definitionRootDir, serverDirs })
     .flatMap((definition) => {
       const executableSources = statSync(definition.handler).isFile() ? [definition.handler] : []
       if (definition.source !== "agent-workflow") return executableSources
@@ -1744,7 +1779,7 @@ async function generateProviderOutputsWithinLock(
     workflow: options.importBase,
     workspaceRuntime: options.workspaceRuntimeModule,
     workspaceDependencies: options.workspaceDependencyRuntimeImports,
-  }, options.serverDirs, options.includeUserAppEntry, options.transformRegistry, options.definitionRootDir, undefined, undefined, vercelWorkflow)
+  }, options.serverDirs, options.includeUserAppEntry, options.transformRegistry, options.definitionRootDir, undefined, undefined, vercelWorkflow, undefined, undefined, options.contributions)
   if (vercelWorkflow) assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
   const workflowTransformPlugin = vercelWorkflow && !options.nitroServer
     ? await createVercelWorkflowTransformPlugin(options.rootDir)

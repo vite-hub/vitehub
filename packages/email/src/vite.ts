@@ -139,10 +139,10 @@ export function hubEmailOptionalPeerResolver(): Plugin & { api: { prepareTypes: 
 }
 
 interface InternalEmailVitePluginOptions {
+  databaseImport?: string
   hosting?: string
   importBase?: string
   runtimeEnvImport?: string
-  workflowDriver?: string
 }
 
 function isRuntimeEnvEntry(value: unknown): value is { default?: unknown, secret: boolean, source: Record<string, unknown> } {
@@ -318,6 +318,7 @@ function renderConfiguredEmailDefinitionModule(
   cloudflare: boolean,
   cloudflareEmail: boolean,
   dev?: GeneratedEmailDev,
+  databaseImport?: string,
 ): string {
   const outbox = dev?.outbox
   const remote = dev?.remote === true
@@ -335,12 +336,13 @@ function renderConfiguredEmailDefinitionModule(
   const devDriver = remoteDriver.length ? "createRemoteDriver" : "createProviderDriver"
   return [
     `import createDriver from ${JSON.stringify(driverImport)}`,
+    `import * as driverModule from ${JSON.stringify(driverImport)}`,
     `import { resolveServerEnv${cloudflare ? ", runWithCloudflareEnv" : ""} } from ${JSON.stringify(runtimeEnvImport)}`,
     ...(checkProvider ? [`import { getViteHubTestMode } from ${JSON.stringify(resolvePackageImport("@vite-hub/runtime/internal/test-mode"))}`] : []),
     `export { emailPreview, renderEmailTemplate } from ${JSON.stringify(previewImport)}`,
     ...(outbox ? [`import { createEmailDevOutboxDriver } from ${JSON.stringify(outbox.import)}`] : []),
     ...(cloudflare ? ["import { env as vitehubEmailEnv } from \"cloudflare:workers\""] : []),
-    ...(cloudflareEmail ? ["import { EmailMessage } from \"cloudflare:email\""] : []),
+    ...(databaseImport ? [`import { useDatabase, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
     "",
     `const registry = JSON.parse(${JSON.stringify(JSON.stringify(definition.options))})`,
     `const resolveOptions = () => ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"}`,
@@ -349,13 +351,15 @@ function renderConfiguredEmailDefinitionModule(
     "  try { options = resolveOptions() }",
     `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
     `  return createDriver(${cloudflareEmail
-      ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL, EmailMessage }`
+      ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL }`
       : renderResolvedOptions(definition.options, "options")})`,
     "}",
     ...remoteDriver,
     `globalThis[Symbol.for(${JSON.stringify(emailCaptureKey)})] = ${dev ? outbox !== undefined : JSON.stringify("build")}`,
     `export const outboxRuntimeId = ${JSON.stringify(outbox?.runtimeId ?? "disabled")}`,
     "export const definition = {",
+    "  capabilities: Reflect.get(driverModule, \"capabilities\"),",
+    ...(databaseImport ? ["  get idempotency() { try { useDatabase(); return withIdempotency } catch { return undefined } },"] : []),
     outbox
       ? `  driver: () => createEmailDevOutboxDriver({ deliver: ${remote}, driver: ${devDriver}, limit: ${outbox.limit}, provider: ${JSON.stringify(definition.driver)}, runtimeId: ${JSON.stringify(outbox.runtimeId)} }),`
       : `  driver: ${devDriver},`,
@@ -646,7 +650,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       if (smtp && cloudflare) {
         throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "smtp" })
       }
-      vercel = hosting === "vercel" || internalOptions.workflowDriver === "vercel"
+      vercel = hosting === "vercel"
       contributeServerEnv(config, "email", emailServerEnv(configured.options))
       updateTemplateRoots(resolveEmailProjectRoot(config))
       if (cloudflare && configureNitroCloudflareWorkers(config as Record<string, unknown>, cloudflareEmail)) addedEmailBinding = true
@@ -698,11 +702,11 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
         : undefined
       const driverImport = appCompiledDriverImport ?? driverSource
       if (smtp && (command === "build" || remote)) await assertNodemailerInstalled(entry)
-      await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(definition, driverImport, runtimeEnvImport, previewImport, cloudflare, cloudflare && cloudflareEmail, dev))
+      await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(definition, driverImport, runtimeEnvImport, previewImport, cloudflare, cloudflare && cloudflareEmail, dev, internalOptions.databaseImport))
       try {
         await bundleEsmEntry(entry, definition.handler, {
           define: resolveViteHubBundleDefines(config),
-          external: [previewImport, ...(appCompiledDriverImport ? [appCompiledDriverImport] : []), ...(smtp ? ["nodemailer"] : []), ...(cloudflare ? ["node:*", "cloudflare:workers", ...(cloudflareEmail ? ["cloudflare:email"] : [])] : [])],
+          external: [previewImport, ...(appCompiledDriverImport ? [appCompiledDriverImport] : []), ...(smtp ? ["nodemailer"] : []), ...(internalOptions.databaseImport ? [internalOptions.databaseImport] : []), ...(cloudflare ? ["node:*", "cloudflare:workers"] : [])],
           format: "esm",
           minifyWhitespace: true,
           platform: cloudflare ? "neutral" : "node",

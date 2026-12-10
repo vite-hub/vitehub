@@ -166,7 +166,7 @@ describe("content.history() for collections", () => {
     await posts.save("hello", { data: { title: "Hello v2" }, body: "Two\n" }, { metadata: { author: "draft-author" } })
 
     const history = await content.history("/hello")
-    expect(history).toEqual({ entries: [{ id: first.revision!.id, at: first.revision!.createdAt, author: "Ada", message: "Ship hello", url: null }] })
+    expect(history).toEqual({ entries: [{ id: first.revision!.id, at: first.revision!.createdAt.toISOString(), author: "Ada", message: "Ship hello", url: null }] })
 
     const second = await content.publish({ collection: "posts", ids: ["hello"], metadata: { author: "grace" } })
     const page = await content.history("/hello", { limit: 1 })

@@ -12,10 +12,11 @@ import { loadContributedDatabaseSchema } from "./internal/schema-tables.ts"
 import { localPgliteDir } from "./runtime/local-path.ts"
 
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary, ViteHubResourceSummary } from "@vite-hub/internal/inspect"
-import type { CollectedDatabaseContributions, ResolvedDatabaseContribution, ResolvedDatabaseMigrations, ResolvedDatabaseUse } from "./contributions.ts"
+import type { CollectedDatabaseContributions, DatabaseContributionContext, ResolvedDatabaseContribution, ResolvedDatabaseMigrations, ResolvedDatabaseUse } from "./contributions.ts"
 import type { DatabaseConfigValue, DatabaseDialect, DatabaseOptions } from "./types.ts"
 
 export interface DatabaseInspectionOptions {
+  appDiscovery?: DatabaseContributionContext["appDiscovery"]
   /** Whether the integration's `cloudflare.http` makes development queries remote. */
   http?: boolean
   /** Without a Database Definition, list the implicit default Database that an enabled database uses. */
@@ -93,6 +94,8 @@ function describeImplicitDefault(needs: readonly (ResolvedDatabaseContribution |
  */
 export async function inspectDatabaseDefinitions(options: DatabaseInspectionOptions): Promise<ViteHubDefinitionSummary[]> {
   const contributions = await collectDatabaseContributions(options.plugins, {
+    appDiscovery: options.appDiscovery,
+    database: options.options,
     projectRoot: options.projectRoot,
     root: options.viteRoot ?? options.rootDir,
     rootDir: options.rootDir,

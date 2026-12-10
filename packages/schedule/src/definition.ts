@@ -1,11 +1,13 @@
 import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
+import { isStandardSchema } from "@vite-hub/internal/standard-schema"
 
 import type { ScheduleDefinition, ScheduleDefinitionInput } from "./types.ts"
 import { assertScheduleCronFields } from "./cron.ts"
 import { scheduleErrorDiagnostics } from "./error-diagnostics.ts"
+import { resolveAttemptPolicy } from "./runtime/attempts.ts"
 
-const scheduleDefinitionKeys = new Set(["manual", "cron", "handler", "timeZone"])
+const scheduleDefinitionKeys = new Set(["manual", "cron", "retries", "run", "schema", "timeZone", "timeout"])
 
 function assertOwnDefinitionFields(input: Record<string, unknown>, keys: ReadonlySet<string>, message: string, diagnostic: (options: { message: string }) => Error): void {
   const inheritedKey = [...keys].find(key => key in input && !Object.hasOwn(input, key))
@@ -22,15 +24,18 @@ function validateCron(cron: unknown): asserts cron is string {
   assertScheduleCronFields(cron, "`defineSchedule()`")
 }
 
-export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput<TResult> & { cron: string }): ScheduleDefinition<TResult> & { cron: string }
-export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput<TResult>): ScheduleDefinition<TResult>
-export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput<TResult>): ScheduleDefinition<TResult> {
+export function defineSchedule<TResult = unknown>(input: Omit<ScheduleDefinitionInput<undefined, TResult>, "schema"> & { cron: string, schema?: never }): ScheduleDefinition<undefined, TResult> & { cron: string }
+export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = TPayload>(input: ScheduleDefinitionInput<TPayload, TResult, TInput>): ScheduleDefinition<TPayload, TResult, TInput>
+export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = TPayload>(input: ScheduleDefinitionInput<TPayload, TResult, TInput>): ScheduleDefinition<TPayload, TResult, TInput> {
   if (!isPlainObject(input)) {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `cron` and `handler`." })
+    throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `cron` and `run`." })
   }
 
-  if (!Object.hasOwn(input, "handler")) {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `handler`, and `cron` unless code starts the Schedule with `startSchedule()`." })
+  if (Object.hasOwn(input, "handler")) {
+    throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` no longer reads `handler`. Rename `handler` to `run`." })
+  }
+  if (!Object.hasOwn(input, "run")) {
+    throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `run`, and `cron` unless code starts the Schedule with `useSchedule(name).start()`." })
   }
   assertOwnDefinitionFields(input, scheduleDefinitionKeys, "`defineSchedule()` does not accept inherited options.", scheduleErrorDiagnostics.SCHEDULE_C0004)
 
@@ -42,11 +47,20 @@ export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput
   const hasCron = Object.hasOwn(input, "cron")
   if (hasCron) validateCron(input.cron)
   else if (input.timeZone !== undefined) {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeZone needs a cron. A Schedule without cron takes its time zone from `startSchedule()`." })
+    throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeZone needs a cron. A Schedule without cron takes its time zone from `useSchedule(name).start()`." })
   }
 
-  if (typeof input.handler !== "function") {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0005({ message: "`defineSchedule()` requires a schedule handler." })
+  if (typeof input.run !== "function") {
+    throw scheduleErrorDiagnostics.SCHEDULE_C0005({ message: "`defineSchedule()` requires a `run` function." })
+  }
+
+  if (input.schema !== undefined) {
+    if (!isStandardSchema(input.schema)) {
+      throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` schema must be a Standard Schema, such as a Zod or Valibot schema." })
+    }
+    if (hasCron) {
+      throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` schema needs a Schedule without cron. A run on cron has no payload." })
+    }
   }
 
   if (input.manual !== undefined && input.manual !== true && input.manual !== false) {
@@ -57,12 +71,19 @@ export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput
     throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeZone must be an IANA time zone, such as \"Europe/Madrid\"." })
   }
 
-  const definition: ScheduleDefinition<TResult> = hasCron
-    ? { cron: input.cron, handler: input.handler }
-    : { handler: input.handler }
+  const policy = resolveAttemptPolicy(input)
+  if (policy.timeoutMs !== undefined && policy.timeoutMs <= 0) {
+    throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeout must be longer than 0, such as \"5m\"." })
+  }
+
+  const definition: ScheduleDefinition<TPayload, TResult, TInput> = hasCron
+    ? { cron: input.cron, run: input.run }
+    : { run: input.run, ...(input.schema === undefined ? {} : { schema: input.schema }) }
   if (input.timeZone !== undefined) {
     definition.timeZone = input.timeZone
   }
+  if (input.retries !== undefined) definition.retries = input.retries
+  if (input.timeout !== undefined) definition.timeout = input.timeout
   if (input.manual !== undefined) {
     definition.options = { manual: input.manual }
   }

@@ -22,7 +22,7 @@ import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "./runtime/local-path.ts"
 import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
-import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, splitSqlStatements } from "./internal/migration-sql.ts"
+import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, publicPostgresTablesCreatedBySql, splitSqlStatements } from "./internal/migration-sql.ts"
 import { postgresSnapshotDeltas, selectKeptTables } from "./internal/owned-tables.ts"
 
 import type { OldMigrationsLayout } from "./internal/migrations-layout.ts"
@@ -713,6 +713,8 @@ async function runDrizzleKit(
       await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
     }
     if (feature === "generate" && migrationsDir && run.database?.dialect === "postgresql") {
+      const tables = (config?.tableContributionsByDatabase[run.database.name] ?? []).flatMap(contribution => Object.values(contribution.tables ?? {}))
+      if (!args.includes("--custom") && tables.length && !await checkPostgresContributedTableBaseline(context, drizzleKitBin, run.database.name, migrationsDir, tables)) return 1
       await markConvertedCasedUniques(context, run.database.name, migrationsDir)
     }
     const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
@@ -1192,6 +1194,39 @@ async function reconstructPostgresSnapshot(bin: string, out: string, id: string)
     return existsSync(file) ? [readGenerationSnapshot(file).then(snapshot => [folder, snapshot] as const)] : []
   }))
   return reconstruct(Object.fromEntries(files), id)
+}
+
+async function checkPostgresContributedTableBaseline(context: ViteHubCliContext, bin: string, database: string, migrationsDir: string, tables: string[]): Promise<boolean> {
+  const declared = new Set(tables)
+  const found = new Set<string>()
+  let latestSnapshot: string | undefined
+  try {
+    for (const folder of (await listMigrationFolders(migrationsDir)).sort()) {
+      const snapshot = join(migrationsDir, folder, "snapshot.json")
+      if (existsSync(snapshot)) {
+        latestSnapshot = snapshot
+        continue
+      }
+      const file = join(migrationsDir, folder, "migration.sql")
+      if (!existsSync(file)) continue
+      for (const table of publicPostgresTablesCreatedBySql(await readFile(file, "utf8"))) {
+        if (declared.has(table)) found.add(table)
+      }
+    }
+    if (found.size && latestSnapshot) {
+      const snapshot = await readGenerationSnapshot(latestSnapshot)
+      const ddl = snapshot.type === "diff" ? (await reconstructPostgresSnapshot(bin, migrationsDir, snapshot.id)).ddl : snapshotDdl(snapshot)
+      for (const entity of ddl) {
+        if (entity.entityType === "tables" && entity.name && (!entity.schema || entity.schema === "public")) found.delete(entity.name)
+      }
+    }
+    if (!found.size) return true
+    context.stderr.write(`[vitehub] Database "${database}": SQL-only migrations create contributed tables not recorded in the schema snapshot: ${[...found].sort().join(", ")}. No migration was generated. Run \`vitehub database generate --custom --schema-snapshot --name baseline\`, then edit the baseline SQL so the full migration history matches the snapshot without recreating existing tables. Keep the existing migrations unchanged.\n`)
+  }
+  catch (error) {
+    context.stderr.write(`${formatSnapshotFailure(error)}\n`)
+  }
+  return false
 }
 
 async function generateWithKeptTables(

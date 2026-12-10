@@ -23,7 +23,7 @@ async function assertBlobRoundtrip(baseURL) {
   assert.equal(put.pathname, pathname);
 
   const list = await ofetch("/api/blob", { baseURL, headers });
-  assert.ok(list.blobs.some((blob) => blob.pathname === pathname));
+  assert.ok(list.items.some((blob) => blob.pathname === pathname));
 
   const head = await ofetch("/api/blob/head", {
     baseURL,

@@ -8,6 +8,7 @@ import { computed, ref, watch } from "vue";
 import type { ConsoleAppIdentity } from "../client/app-identity";
 
 const props = defineProps<{ app: ConsoleAppIdentity }>();
+const emit = defineEmits<{ failed: [] }>();
 
 const icons = computed(() => props.app.icons ?? []);
 const key = computed(() => icons.value.join(" "));
@@ -21,7 +22,7 @@ function loaded(): void {
 
 function next(): void {
   index.value += 1;
-  loadedIcon.set(key.value, index.value);
+  if (!icon.value) emit("failed");
 }
 </script>
 

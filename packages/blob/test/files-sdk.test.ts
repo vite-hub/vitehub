@@ -1,10 +1,39 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
+import { createBlobStorage } from "../src/storage.ts"
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe("files-sdk driver", () => {
+  it("rejects before download when head is large and cancels when a small head is stale", async () => {
+    const cancel = vi.fn()
+    const download = vi.fn(async (_pathname: string, options: { as?: string }) => {
+      expect(options).toEqual({ as: "stream" })
+      return {
+        size: 0,
+        stream: () => new ReadableStream({
+          cancel,
+          pull: controller => controller.enqueue(new Uint8Array(4)),
+        }),
+        type: "text/plain",
+      }
+    })
+    const head = vi.fn().mockResolvedValueOnce({ size: 20 }).mockResolvedValue({ size: 1 })
+    class FakeFiles {
+      download = download
+      head = head
+    }
+    const driver = createFilesSdkDriver({ bucket: "bucket", driver: "s3" }, async () => ({} as never), FakeFiles as never)
+    const storage = createBlobStorage(driver, "default", { images: false })
+
+    expect((await storage.get("object.txt", { maxBytes: 2 }))[0]).toMatchObject({ code: "BLOB_READ_TOO_LARGE" })
+    expect(download).not.toHaveBeenCalled()
+    expect((await storage.get("object.txt", { maxBytes: 2 }))[0]).toMatchObject({ code: "BLOB_READ_TOO_LARGE" })
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it("encodes folded cursors without Node globals", async () => {
     class FakeFiles {
       capabilities = { delimiter: false }
@@ -28,9 +57,8 @@ describe("files-sdk driver", () => {
     vi.stubGlobal("Buffer", undefined)
 
     await expect(driver.list({ folded: true, limit: 1 })).resolves.toMatchObject({
-      blobs: [{ pathname: "a.txt" }],
-      hasMore: true,
-    })
+      items: [{ pathname: "a.txt" }],
+      })
   })
 
   it("creates the client again on the next call after a failed creation", async () => {

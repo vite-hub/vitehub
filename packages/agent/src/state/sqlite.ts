@@ -9,9 +9,9 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
 import { parseAgentStateQueueEntry } from "../internal/state-queue.ts"
-import { parseAgentWebhookQueueDelivery } from "../internal/webhook-queue.ts"
+import { parseWebhookQueueDelivery } from "@vite-hub/channels/server/internal"
 
-import type { AgentWebhookQueueDelivery, AgentWebhookQueueLease, AgentWebhookQueueStateAdapter } from "../internal/webhook-queue.ts"
+import type { WebhookQueueDelivery, WebhookQueueLease, WebhookQueueStateAdapter } from "@vite-hub/channels/server/internal"
 
 import type { Lock, QueueEntry } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -48,7 +48,7 @@ export interface AgentStateSqlDialect {
   readonly time: string
   /** Reads the string `field` of the JSON text in `column`. */
   json(column: string, field: string): string
-  serializeWebhook(delivery: AgentWebhookQueueDelivery): string
+  serializeWebhook(delivery: WebhookQueueDelivery): string
   webhookPayload(value: string): string
   encodeWebhookKey(value: string): string
   decodeWebhookKey(value: string): string
@@ -253,7 +253,7 @@ export const sqliteAgentStateDialect: AgentStateSqlDialect = {
   migrate: migrateSqliteTables,
 }
 
-export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAdapter {
+export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter {
   readonly durable: boolean
   private readonly preserveTranscripts: boolean
   private connected = false
@@ -352,7 +352,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     this.nextCleanupAt = now + SQLITE_STATE_CLEANUP_INTERVAL_MS
   }
 
-  async claimWebhookDelivery(scope: string): Promise<AgentWebhookQueueLease | null> {
+  async claimWebhookDelivery(scope: string): Promise<WebhookQueueLease | null> {
     await this.cleanupExpiredStateIfDue()
     return await this.transaction(async (tx) => {
       const hostNow = Date.now()
@@ -431,7 +431,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     })
   }
 
-  async claimWebhookSteering(delivery: AgentWebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean> {
+  async claimWebhookSteering(delivery: WebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean> {
     const inserted = await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
       return await this.transaction(
@@ -582,7 +582,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     await this.driver.disconnect?.()
   }
 
-  async enqueueWebhookDelivery(delivery: AgentWebhookQueueDelivery, options?: { absoluteAvailableAt?: boolean }): Promise<boolean> {
+  async enqueueWebhookDelivery(delivery: WebhookQueueDelivery, options?: { absoluteAvailableAt?: boolean }): Promise<boolean> {
     return await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
       return await this.transaction(async tx => await this.insertWebhookDelivery(tx, delivery, options?.absoluteAvailableAt))
@@ -631,7 +631,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     })
   }
 
-  async cancelWebhookDeliveries(scope: string, debounceKey: string): Promise<AgentWebhookQueueDelivery[]> {
+  async cancelWebhookDeliveries(scope: string, debounceKey: string): Promise<WebhookQueueDelivery[]> {
     return await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
       return await this.transaction(async (tx) => {
@@ -653,7 +653,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     })
   }
 
-  private async insertWebhookDelivery(tx: SqliteAgentStateExecutor, delivery: AgentWebhookQueueDelivery, absoluteAvailableAt = false): Promise<boolean> {
+  private async insertWebhookDelivery(tx: SqliteAgentStateExecutor, delivery: WebhookQueueDelivery, absoluteAvailableAt = false): Promise<boolean> {
     const availableAt = delivery.availableAt ?? delivery.enqueuedAt
     await this.sql(
       tx,
@@ -901,7 +901,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     return retried.length > 0
   }
 
-  async webhookDeliveries(scope: string): Promise<AgentWebhookQueueDelivery[]> {
+  async webhookDeliveries(scope: string): Promise<WebhookQueueDelivery[]> {
     await this.cleanupExpiredStateIfDue()
     const rows = await this.sql(
       this.driver,
@@ -913,7 +913,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     return rows.flatMap((row) => (typeof row.value === "string" ? [this.parseWebhook(row.value)] : []))
   }
 
-  async queuedWebhookDeliveries(scope: string): Promise<AgentWebhookQueueDelivery[]> {
+  async queuedWebhookDeliveries(scope: string): Promise<WebhookQueueDelivery[]> {
     await this.cleanupExpiredStateIfDue()
     const rows = await this.sql(
       this.driver,
@@ -1009,8 +1009,8 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     else await this.serialize(() => cleanup(this.driver))
   }
 
-  private parseWebhook(value: string): AgentWebhookQueueDelivery {
-    return parseAgentWebhookQueueDelivery(this.dialect.webhookPayload(value))
+  private parseWebhook(value: string): WebhookQueueDelivery {
+    return parseWebhookQueueDelivery(this.dialect.webhookPayload(value))
   }
 
   /**

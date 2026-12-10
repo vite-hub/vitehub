@@ -1,6 +1,6 @@
-import { execFile } from "node:child_process"
+import { execFile, spawnSync } from "node:child_process"
 import { createServer } from "node:http"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
@@ -498,6 +498,25 @@ export default { plugins: [vitehub({ agent: { channels: { simulate: ${source ===
 describe("shipped ViteHub CLI production discovery", () => {
   const execFileAsync = promisify(execFile);
   const bin = resolve(import.meta.dirname, "../dist/bin.js");
+
+  it.each([false, true])("infers content through the public entrypoint (throwing config: %s)", async throwingConfig => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-content-infer-"));
+    roots.push(root);
+    await mkdir(join(root, "posts"));
+    await writeFile(join(root, "posts/guide.md"), "---\ntitle: Getting started\n---\nBody\n");
+    if (throwingConfig) await writeFile(join(root, "vite.config.ts"), "throw new Error('project config must not load')\n");
+    const output = join(root, "output.json");
+    const file = await open(output, "w");
+    try {
+      const { error, status } = spawnSync(process.execPath, [bin, "content", "infer", "posts/**/*.md", "--json"], { cwd: root, stdio: ["ignore", file.fd, "inherit"], timeout: 5000 });
+      if (error) throw error;
+      expect(status).toBe(0);
+    }
+    finally {
+      await file.close();
+    }
+    expect(JSON.parse(await readFile(output, "utf8"))).toMatchObject({ files: 1, titleField: "title", fields: [{ name: "title", required: true, type: "string" }] });
+  });
 
   it.each([false, true])("checks a content-only folder through the public entrypoint (throwing config: %s)", async throwingConfig => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-content-only-"));

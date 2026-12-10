@@ -82,6 +82,7 @@ async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate
     databases: { default: { connection: { url: "file:.vitehub/data/database/sqlite.db" }, dialect: options.dialect ?? "sqlite", migrationsDir: join(rootDir, "migrations"), name: "default" } },
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     rootDir,
+    tableContributionsByDatabase: {},
   }) as unknown as ResolvedDBViteConfig)!
   const command = contributor.namespaces[0]!.features.find(candidate => candidate.name === feature)!
   const exitCode = await command.run(options.args ?? [], {

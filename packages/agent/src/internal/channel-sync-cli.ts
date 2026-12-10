@@ -7,14 +7,14 @@ import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
 import { discoverAgentDefinitions } from "../discovery.ts"
 import { getAgentChannelHistoryDefinition } from "./channel-history.ts"
-import { getAgentChannelSyncDefinition, agentChannelSyncProviderHeader } from "./channel-sync.ts"
-import { serverVariable } from "./server-variable.ts"
+import { channelSyncProviderHeader, getChannelSyncDefinition } from "@vite-hub/channels/server/internal"
+import { serverVariable } from "@vite-hub/webhooks/verify"
 import { createViteAgentDiscoveryContext, loadViteAgent } from "../vite/runtime-adapter.ts"
 
 import type { ViteStageServerConfig } from "@vite-hub/internal/vite-stage"
 import type { ViteDevServer } from "vite"
 import type { AgentChannelDefinition, AgentWebhookRegistrationDefinition, DiscoveredAgentDefinition } from "../types.ts"
-import type { AgentChannelSyncPlan, AgentChannelSyncProvider } from "./channel-sync.ts"
+import type { ChannelSyncPlan, ChannelSyncProvider } from "@vite-hub/channels/server/internal"
 import { invariant } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -68,7 +68,7 @@ export interface LoadedChannelTarget {
 export type ChannelTargetSignature = string | Pick<Extract<NonNullable<AgentWebhookRegistrationDefinition["signature"]>, { type: "hmac-sha256" }>, "encoding" | "prefix" | "secretEncoding" | "type">
 
 export interface LoadedChannelSyncTarget extends LoadedChannelTarget {
-  sync: AgentChannelSyncProvider
+  sync: ChannelSyncProvider
 }
 
 interface ParsedChannelSyncArgs {
@@ -86,7 +86,7 @@ interface ParsedChannelSyncArgs {
 }
 
 interface ChannelSyncResultRegistration {
-  action: AgentChannelSyncPlan["action"]
+  action: ChannelSyncPlan["action"]
   agent: string
   applied: boolean
   changes: string[]
@@ -102,7 +102,7 @@ interface ChannelSyncResultRegistration {
 }
 
 interface PlannedChannelSyncTarget {
-  plan: AgentChannelSyncPlan
+  plan: ChannelSyncPlan
   preflight: ChannelSyncResultRegistration["preflight"]
   target: LoadedChannelSyncTarget
 }
@@ -364,11 +364,11 @@ async function createStageModuleLoader(vite: typeof import("vite"), config: Vite
 async function loadQueuedChannelTargets(
   input: ChannelSyncLoadInput,
   syncOnly: boolean,
-): Promise<Array<LoadedChannelTarget & { sync?: AgentChannelSyncProvider }>> {
+): Promise<Array<LoadedChannelTarget & { sync?: ChannelSyncProvider }>> {
   const vite = await import("vite")
   const stageVite = { createServer: async (config: ViteStageServerConfig) => await createStageModuleLoader(vite, config), loadEnv: vite.loadEnv }
   return await withViteStageServer(stageVite, input, async (server) => {
-    const targets: Array<LoadedChannelTarget & { sync?: AgentChannelSyncProvider }> = []
+    const targets: Array<LoadedChannelTarget & { sync?: ChannelSyncProvider }> = []
     const stageRoot = server.config.root
     const stageServerDirs = (server.config as typeof server.config & {
       [VITEHUB_SERVER_DIRS]?: string[]
@@ -381,7 +381,7 @@ async function loadQueuedChannelTargets(
       const context = createViteAgentDiscoveryContext(loaded.identity)
       for (const [channelId, channel] of Object.entries(loaded.agent.channels)) {
         if (input.channel && channelId !== input.channel) continue
-        const syncDefinition = getAgentChannelSyncDefinition(channel)
+        const syncDefinition = getChannelSyncDefinition(channel)
         const sync = syncOnly && syncDefinition ? await syncDefinition.resolve(context, channel) : undefined
         if (syncOnly && !sync) continue
         if (!sync && !channel.history && (channel.messages === false || channel.adapter === undefined || channel.webhooks === undefined || channel.webhooks === false || (Array.isArray(channel.webhooks) && channel.webhooks.length === 0))) continue
@@ -432,8 +432,8 @@ async function verifyDeployedWebhook(
   catch {
     throw agentDiagnostics.AGENT_R0545({ message: `Deployed webhook preflight request failed for ${sanitizedUrl(url)}.` })
   }
-  if (!response.ok || response.headers.get(agentChannelSyncProviderHeader) !== provider) {
-    throw agentDiagnostics.AGENT_R0546({ message: `Deployed webhook preflight failed for ${sanitizedUrl(url)}; expected ${agentChannelSyncProviderHeader}: ${provider}.` })
+  if (!response.ok || response.headers.get(channelSyncProviderHeader) !== provider) {
+    throw agentDiagnostics.AGENT_R0546({ message: `Deployed webhook preflight failed for ${sanitizedUrl(url)}; expected ${channelSyncProviderHeader}: ${provider}.` })
   }
 }
 

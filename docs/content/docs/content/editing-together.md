@@ -12,7 +12,7 @@ Many people and Agents can open one document. Content stores a session per edito
 
 ## Add the sessions table
 
-Sessions live in the Workspace history Database, so they work on every host with the Blob + Database Store on libSQL, Turso, or Cloudflare D1. A Workspace that keeps its history in Postgres has no sessions and fails with `CONTENT_R0012`. Add `contentSessionsSchema` next to `workspaceHistorySchema`:
+Sessions live in the Workspace history Database, so they work on every host with the Blob + Database Store on libSQL, Turso, Cloudflare D1, or Postgres. Add `contentSessionsSchema` next to `workspaceHistorySchema`. On Postgres, import both from the `/postgres` paths: `vite-hub/content/database/postgres` and `vite-hub/workspace/blob-database/postgres`.
 
 ```ts [server/databases/content/index.ts]
 import { defineDatabase } from 'vite-hub/database'
@@ -28,13 +28,11 @@ export default defineDatabase({
 Run `vitehub database generate` and `vitehub database migrate`. Content finds the Database through the Workspace Store, so `defineContent()` needs no new option. The examples on this page edit this `posts` collection:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({ path: 'posts/**/*.md', fields: { title: z.string() } }),
   },
@@ -141,7 +139,7 @@ pnpm vitehub push --override-lease
 ```
 
 ```ts fragment
-await workspace.history.commit({ ref: 'draft', ifHead, changes, metadata: { lease: 'override' } })
+const [error] = await workspace.history.commit({ ref: 'draft', ifHead, changes, metadata: { lease: 'override' } })
 ```
 
 An Agent or an MCP client may override only when you allow it with `operations({ overrideLeases: true })`. Content's own writes, such as saves, seeding the draft, publishing, live rooms, and schedules, checked the lease of their caller already and skip this check. The `published` ref and the working tree have no lease check.

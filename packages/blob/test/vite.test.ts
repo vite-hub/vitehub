@@ -562,7 +562,7 @@ describe("hubBlob", () => {
         "globalThis.fetch = async (input, init = {}) => {",
         "  const url = new URL(input.toString())",
         "  const method = (init.method || 'GET').toUpperCase()",
-        "  if (url.hostname === 'api.netlify.com') return Response.json({ url: 'https://signed.blobs.example.test/netlify.txt' })",
+        "  if (url.hostname === 'api.netlify.com') return Response.json({ url: 'https://signed.items.example.test/netlify.txt' })",
         "  if (method === 'PUT') {",
         "    const bytes = await new Response(init.body).arrayBuffer()",
         "    values.set(url.pathname, { bytes, metadata: new Headers(init.headers).get('x-amz-meta-user') })",
@@ -1109,6 +1109,63 @@ describe("hubBlob", () => {
     expect(handler).toContain("blob.store(storeName).serve(request, pathname, options)")
   })
 
+  it.each([undefined, "https://cdn.example.com/mount/"])("links to the mounted Blob route with public base %s", async (publicBaseUrl) => {
+    const { nitro } = await import("nitro/vite")
+    const root = await temporaryDirectory("vitehub-blob-mounted-url-")
+    await writeFile(join(root, "package.json"), "{}")
+    let close: (() => Promise<void>) | undefined
+    try {
+      await resolveViteConfig({
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          hubBlob({ driver: "fs", base: join(root, "files"), images: false, serve: { access: "public", route: "/assets", publicBaseUrl } }),
+          nitro({ baseURL: "/app/" }),
+          { name: "close-nitro", nitro: { setup(instance) { close = () => instance.close() } } },
+        ],
+        root,
+      }, "serve")
+
+      const artifactFile = join(root, "mounted.mjs")
+      await bundle({
+        bundle: true,
+        stdin: {
+          contents: [
+            "export { blob } from './.vitehub/nitro/blob/runtime.mjs'",
+            "export { default as handler } from './.vitehub/blob/serve-route.ts'",
+          ].join("\n"),
+          resolveDir: root,
+        },
+        alias: { "@vite-hub/blob": join(root, ".vitehub/nitro/blob/runtime.mjs"), "@vite-hub/blob/media": join(workspaceRoot, "packages/blob/src/media/variant.ts") },
+        format: "esm",
+        nodePaths: [join(workspaceRoot, "node_modules")],
+        outfile: artifactFile,
+        platform: "node",
+      })
+
+      const { blob, handler } = await import(pathToFileURL(artifactFile).href) as {
+        blob: import("../src/types.ts").BlobStorage
+        handler: { fetch: (request: Request) => Promise<Response> }
+      }
+      const [putError, object] = await blob.put("cover image.png", "cover")
+      expect(putError).toBeUndefined()
+      const [error, url] = await blob.url("cover image.png")
+      expect(error).toBeUndefined()
+      expect(url).toBe(`${publicBaseUrl ? "https://cdn.example.com/mount" : "/app"}/assets/cover%20image.png`)
+      expect(object?.url).toBe(url)
+      if (!publicBaseUrl) {
+        const app = new H3({ onRequest: event => installStandardContext(event) })
+        app.all("/app/assets/**", handler)
+        const response = await app.fetch(new Request(new URL(url!, "http://localhost")))
+        expect(response.status).toBe(200)
+        expect(await response.text()).toBe("cover")
+      }
+    }
+    finally {
+      await close?.()
+    }
+  })
+
   const serveCacheCases: Array<{ baseURL?: string, expectedCacheControl: string, headers?: Record<string, string>, name: string, requestRoute?: string, route?: string }> = [
     {
       expectedCacheControl: "public, max-age=0, s-maxage=0",
@@ -1174,6 +1231,7 @@ describe("hubBlob", () => {
         plugins: [{
           name: "blob-route-stub",
           setup(build) {
+            build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
             build.onResolve({ filter: /^virtual:blob-test$/ }, () => ({
               namespace: "blob-route-stub",
               path: "blob",
@@ -1181,13 +1239,12 @@ describe("hubBlob", () => {
             build.onLoad({ filter: /.*/, namespace: "blob-route-stub" }, () => ({
               contents: [
                 `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
-                `export { parseImageVariant } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/media/variant.ts"))}`,
                 "const storage = createBlobStorage({",
                 "  name: 'blob-route-test',",
                 "  async head(pathname) {",
                 "    globalThis.__vitehubBlobHeadPaths?.push(pathname)",
                 "    if (pathname === 'missing.bin') return null",
-                "    return { pathname, contentType: 'application/octet-stream', size: 5, httpEtag: '\"binary-v1\"', uploadedAt: new Date(0), httpMetadata: {}, customMetadata: {} }",
+                "    return { pathname, contentType: 'application/octet-stream', size: 5, etag: '\"binary-v1\"', uploadedAt: new Date(0), metadata: {} }",
                 "  },",
                 "  async get() { return new Blob([new Uint8Array([0, 128, 255, 195, 40])], { type: 'application/octet-stream' }) },",
                 "})",
@@ -1303,15 +1360,15 @@ describe("hubBlob", () => {
       plugins: [{
         name: "blob-route-csp-stub",
         setup(build) {
+          build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
           build.onResolve({ filter: /^virtual:blob-test$/ }, () => ({ namespace: "blob-route-csp-stub", path: "blob" }))
           build.onLoad({ filter: /.*/, namespace: "blob-route-csp-stub" }, () => ({
             contents: [
               `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
-              `export { parseImageVariant } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/media/variant.ts"))}`,
               "const types = { 'page.html': 'text/html', 'photo.png': 'image/png' }",
               "const storage = createBlobStorage({",
               "  name: 'blob-route-csp-test',",
-              "  async head(pathname) { return { pathname, contentType: types[pathname], size: 7, httpEtag: '\"v1\"', uploadedAt: new Date(0), httpMetadata: {}, customMetadata: {} } },",
+              "  async head(pathname) { return { pathname, contentType: types[pathname], size: 7, etag: '\"v1\"', uploadedAt: new Date(0), metadata: {} } },",
               "  async get(pathname) { return new Blob(['content'], { type: types[pathname] }) },",
               "})",
               "export const blob = { store() { return storage } }",
@@ -1367,6 +1424,7 @@ describe("hubBlob", () => {
         plugins: [{
           name: "blob-authorize-route-stub",
           setup(build) {
+            build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
             build.onResolve({ filter: /^virtual:blob-test$/ }, args => ({
               namespace: "blob-authorize-route-stub",
               path: args.path,
@@ -1374,10 +1432,9 @@ describe("hubBlob", () => {
             build.onLoad({ filter: /^virtual:blob-test$/, namespace: "blob-authorize-route-stub" }, () => ({
               contents: [
                 `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
-                "export const parseImageVariant = () => undefined",
                 "const storage = createBlobStorage({",
                 "  name: 'blob-auth-test',",
-                "  async head(pathname) { return { pathname, contentType: 'image/jpeg', size: 3, httpEtag: '\"photo-v1\"', uploadedAt: new Date(0), httpMetadata: {}, customMetadata: {} } },",
+                "  async head(pathname) { return { pathname, contentType: 'image/jpeg', size: 3, etag: '\"photo-v1\"', uploadedAt: new Date(0), metadata: {} } },",
                 "  async get() { return new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' }) },",
                 "})",
                 "export const blob = { store() { return {",

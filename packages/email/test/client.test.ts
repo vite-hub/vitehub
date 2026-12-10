@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { createEmail } from "../src/index.ts"
 import { emailProviderError } from "../src/provider.ts"
@@ -23,7 +23,7 @@ const message: EmailMessage = {
   headers: { "X-Trace-Id": "trace-1" },
   html: "<p>Hello</p>",
   replyTo: "support@example.com",
-  scheduledAt: new Date("2026-08-09T15:00:00.000Z"),
+  delay: "1h",
   subject: "Welcome",
   tags: [{ name: "kind", value: "welcome" }],
   text: "Hello",
@@ -43,6 +43,27 @@ function fixtureDriver(
 }
 
 describe("createEmail", () => {
+  it("keeps the results of finished batch chunks when the send times out", async () => {
+    const message: EmailMessage = { from: "hello@example.com", subject: "Hi", text: "Hello", to: "maxi@example.com" }
+    let calls = 0
+    const driver: EmailDriver = {
+      batchSize: 2,
+      name: "chunked",
+      send: async () => [undefined, { at: new Date(), driver: "chunked", id: "single" }],
+      sendBatch: async (messages) => {
+        calls++
+        if (calls === 2) return await new Promise(() => undefined)
+        return { created: messages.map((_item, index) => ({ index, result: { at: new Date(), driver: "chunked", id: `id-${index}` } })), errors: [] }
+      },
+    }
+    const client = createEmail({ driver })
+
+    const result = await client.sendBatch([message, message, message], { timeout: "50ms" })
+
+    expect(result.created.map(item => item.index)).toEqual([0, 1])
+    expect(result.errors).toMatchObject([{ index: 2, error: { code: "EMAIL_TIMEOUT" } }])
+  })
+
   it("rejects an invalid eager driver", () => {
     expect(() => createEmail({ driver: {} as EmailDriver })).toThrow("name")
   })
@@ -262,7 +283,10 @@ describe("createEmail", () => {
     const cause = Object.assign(new Error("slow down"), { code: "RATE_LIMIT" as const, driver: "custom", retryable: true })
     const client = createEmail({ driver: fixtureDriver(async () => [cause, undefined]) })
 
-    expect(await sendError(client)).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
+    const error = await sendError(client)
+    expect(error).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
+    expectTypeOf(error?.toJSON().retryable).toEqualTypeOf<boolean | undefined>()
+    expect(error?.toJSON().retryable).toBe(true)
   })
 })
 

@@ -1,4 +1,3 @@
-import { notifyRealtimeRoom } from "@vite-hub/realtime/server"
 import { describe, expect, it, vi } from "vitest"
 
 import { defineComments } from "../src/index.ts"
@@ -12,7 +11,11 @@ import { ada, anchor, createDatabase } from "./harness.ts"
 import { H3Event } from "h3"
 import type { RealtimeAuthorizeContext, RealtimeUser } from "@vite-hub/realtime"
 
-vi.mock("@vite-hub/realtime/server", async original => ({ ...await original<typeof import("@vite-hub/realtime/server")>(), notifyRealtimeRoom: vi.fn(async () => undefined) }))
+const notify = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => [undefined, { delivered: 0 }]))
+vi.mock("@vite-hub/realtime/server", async original => ({
+  ...await original<typeof import("@vite-hub/realtime/server")>(),
+  useRealtime: (definition: string) => ({ room: (room: string) => ({ notify: (body: unknown) => notify(definition, room, body) }) }),
+}))
 
 function authorizer(definition: ReturnType<typeof commentsRealtime>) {
   const { authorize } = definition
@@ -191,7 +194,7 @@ describe("server writes", () => {
     installComments(comments, { database: await createDatabase(), realtime: async () => ({ notifyCommentsChange }) })
     const [error] = await comments.create({ subject, anchor, body: "Fix the title", author: ada })
     expect(error).toBeUndefined()
-    expect(notifyRealtimeRoom).toHaveBeenCalledWith("comments-notices", documentId, commentsChangeNotice)
+    expect(notify).toHaveBeenCalledWith("comments-notices", documentId, commentsChangeNotice)
   })
 
   it("keeps an HTTP write alive for a best-effort notice without Forge", async () => {

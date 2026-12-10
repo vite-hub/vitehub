@@ -99,7 +99,7 @@ function notesSchema(columns: string[]) {
   ].join("\n")
 }
 
-async function createProject() {
+async function createProject(tableContributionsByDatabase: ResolvedDBViteConfig["tableContributionsByDatabase"] = {}) {
   const rootDir = await mkdtemp(join(import.meta.dirname, ".drizzle-migrate-"))
   tempDirs.push(rootDir)
   await writeFile(join(rootDir, "drizzle.config.ts"), [
@@ -124,7 +124,7 @@ async function createProject() {
     definitions: [{ name: "default", schemaSources }],
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     rootDir,
-    tableContributionsByDatabase: {},
+    tableContributionsByDatabase,
   }) as unknown as ResolvedDBViteConfig)!
 
   async function declareNotes() {
@@ -1023,6 +1023,32 @@ describe("vitehub database migrate", () => {
     expect(spawn).not.toHaveBeenCalled()
   }, 120_000)
 
+  it("resumes generation after a custom snapshot baselines contributed Postgres tables", async () => {
+    const project = await createProject({ default: [{
+      database: "default",
+      definition: { module: "./schema.ts", export: "journal" },
+      name: "journal",
+      plugin: "fixture",
+      tables: { journal: "vitehub_journal" },
+    }] })
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+    await writeFile(join(project.rootDir, "schema.ts"), "import { integer, pgTable } from 'drizzle-orm/pg-core'\nexport const journal = pgTable('vitehub_journal', { id: integer().primaryKey() })\n")
+    const migrationsDir = project.database.migrationsDir
+    await folder(migrationsDir, "20260101000000_init", "CREATE TABLE public.vitehub_journal (id integer PRIMARY KEY);\nINSERT INTO public.vitehub_journal VALUES (1);\n")
+    await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
+    await expect(project.run("generate")).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("--custom --schema-snapshot") })
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(["20260101000000_init"])
+
+    await expect(project.run("generate", ["--custom", "--schema-snapshot", "--name", "baseline"])).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    const tags = await migrationTags(migrationsDir)
+    expect(tags).toEqual(["20260101000000_init", expect.stringMatching(/^\d{14}_baseline$/)])
+    await expect(project.run("generate")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
+    await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
+    await expect(pgliteRows(project.rootDir, "select id from vitehub_journal")).resolves.toEqual([{ id: 1 }])
+  }, 120_000)
+
   it("applies a column drop on a new Postgres database when the same run created the table, and refuses it on a database that has the column", async () => {
     const init = "CREATE TABLE \"account\" (\n\t\"id\" serial PRIMARY KEY,\n\t\"issuer\" text\n);\n"
     const dropIssuer = "ALTER TABLE \"account\" DROP COLUMN \"issuer\";"
@@ -1824,6 +1850,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0009_drop_admin_plugin_columns.sql",
       "0010_cli_account_wide_keys.sql",
       "0011_member_apps.sql",
+      "0012_invitation_apps.sql",
     ]
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir

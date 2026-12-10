@@ -10,7 +10,7 @@ icon: i-lucide-code-2
 
 | Import | Use |
 | --- | --- |
-| `createDatabaseAuthEventStore` from `vite-hub/auth` | Create the opt-in SQLite or D1 [event log](/docs/auth/events). |
+| `createDatabaseAuthEventStore` from `vite-hub/auth` | Create the opt-in SQLite, D1, or Postgres [event log](/docs/auth/events). |
 | `getAuthEvents`, `listAuthEvents`, `aggregateAuthEvents` from `vite-hub/auth/server` | Read events and daily counts from server code. |
 | `defineAuth` from `vite-hub/auth` | Declare the Primary Auth Definition. |
 | `checkGitHubOrgMember` from `vite-hub/auth` | Check that a GitHub token belongs to an active [organization member](#github-organization-membership). It returns `[error]` with the reason when it fails. |
@@ -23,7 +23,7 @@ icon: i-lucide-code-2
 | `withAuthorization` from `vite-hub/auth/server` | Run a handler only after `true` or an `authorize` callback accepts the request. Never redirects to sign-in. |
 | `requireAuth`, `requireAuthorization` from `vite-hub/auth/server` | Check the session inside a handler. They return the checked session or throw an HTTP error. |
 | `authMiddleware` from `vite-hub/auth/server` | Check the session in route `middleware`, before H3 validates the request. See [Check access before validation](#check-access-before-validation). |
-| `requireCaller` from `vite-hub/auth/server` | Return who calls: a person with a session or an Agent with an [MCP access token](/docs/auth/configure#sign-mcp-clients-in). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
+| `checkCaller` and `requireCaller` from `vite-hub/auth/server` | Return who calls: a person with a session or an Agent with an [MCP access token](/docs/auth/configure#sign-mcp-clients-in). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
 | `requireServiceToken`, `checkServiceToken` from `vite-hub/env` | Check the bearer token of a route that a script or a runner calls. No session and no Auth setup. See [Service tokens](/docs/env/service-tokens). |
 | `defineAbilities`, `deny`, `guest` from `vite-hub/auth/abilities` | Write the rules of `shared/abilities.ts`. See [Abilities](/docs/auth/abilities). |
 | `requireAbility`, `can`, `AbilityError` from `vite-hub/auth/server` | Check a rule of `shared/abilities.ts` in server code. |
@@ -227,15 +227,14 @@ export default defineValidatedHandler({
 
 ### Tell a person from an Agent
 
-`requireAuth()` accepts only a session. When your app also signs MCP clients in with [`mcpOAuth()`](/docs/auth/configure#sign-mcp-clients-in), call `requireCaller(event)`. It returns `[error, caller]`. `caller.kind` is `'browser'` for a person with a session, and `'agent'` for an MCP client with the person's access token:
+`requireAuth()` accepts only a session. When your app also signs MCP clients in with [`mcpOAuth()`](/docs/auth/configure#sign-mcp-clients-in), call `requireCaller(event)`. It returns the caller, or throws a `401` `HTTPError` with the error code in `data.code`. `caller.kind` is `'browser'` for a person with a session, and `'agent'` for an MCP client with the person's access token:
 
 ```ts [server/api/notes/[id].delete.ts]
 import { defineHandler, HTTPError } from 'vite-hub/server'
 import { requireCaller } from 'vite-hub/auth/server'
 
 export default defineHandler(async (event) => {
-  const [error, caller] = await requireCaller(event)
-  if (error) throw new HTTPError({ status: 401, message: error.why })
+  const caller = await requireCaller(event)
   if (caller.kind === 'agent') {
     throw new HTTPError({ status: 403, message: `${caller.client.name ?? 'An Agent'} cannot delete notes. Do it in the browser.` })
   }
@@ -252,6 +251,7 @@ export default defineHandler(async (event) => {
 - Another bearer token, such as a session token of `bearer()`, is read as a session. Without MCP OAuth, also with `disableJwtPlugin`, `requireCaller()` reads only the session.
 - Both caller kinds omit user fields marked `returned: false`. With `advanced.trustedProxyHeaders` enabled, Auth uses the forwarded origin to match MCP resources.
 - Errors are `AUTH_SIGNED_OUT` without a session or a token, and `AUTH_MCP_TOKEN_INVALID` for a token that fails a check.
+- To branch on the error, call `checkCaller(event)`. It returns `[error, caller]` and does not throw.
 - All calls for one request share one read, so middleware and the handler can both call it.
 
 ## Server helpers
@@ -268,7 +268,8 @@ export default defineHandler(async (event) => {
 | `requireAuth(event, definition?)` | Returns the checked `authorization` when a session exists. Otherwise it throws an `HTTPError` with the status and headers of the `withAuth()` response. |
 | `requireAuthorization(event, authorize, definition?)` | Returns the checked `authorization` when allowed. Otherwise it throws an `HTTPError` with the status and headers of the `withAuthorization()` response. |
 | `authMiddleware(authorize?)` | Returns route middleware that returns nothing when the check passes. Otherwise it throws the error of `requireAuth()`, or of `requireAuthorization()` when you pass `authorize`. |
-| `requireCaller(event, definition?)` | Returns `[error, caller]`: a person with a session (`kind: 'browser'`) or an Agent with an MCP access token (`kind: 'agent'`). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
+| `checkCaller(event, definition?)` | Returns `[error, caller]`: a person with a session (`kind: 'browser'`) or an Agent with an MCP access token (`kind: 'agent'`). See [Tell a person from an Agent](#tell-a-person-from-an-agent). |
+| `requireCaller(event, definition?)` | Returns the caller of `checkCaller()`. Otherwise it throws an `HTTPError` with status `401` and the error code in `data.code`. |
 | `requireAbility(event, name, ...args)` | Returns `authorization` when the [ability](/docs/auth/abilities) allows the caller. Else throws `AbilityError`, which H3 sends with status `401`, `403`, or the status of `deny()`, and `{ code, details }` in `data`. |
 | `can(event, name, ...args)` | Returns `true` when the ability allows the caller, else `false`. |
 | `checkAuthMember(userId, event?)` | Checks [`VITEHUB_MEMBERS`](/docs/auth/configure#choose-who-can-sign-in) for a user without a session. See [Check a member without a session](#check-a-member-without-a-session). |
@@ -495,7 +496,9 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 | `code` | Better Auth's error code, such as `INVALID_EMAIL_OR_PASSWORD`, the `error` of an OAuth error response such as `invalid_grant` or of an OAuth callback redirect, or the code of a guard refusal: `SIGNED_OUT` or `FORBIDDEN`. |
 | `userId` | The user of a completed sign-in or sign-up. |
 
-When a guard such as `requireAuth()` or `withAuth()` resolves a session, the event also names the signed-in user: `user.id`, `user.role` when the user has one, and `session.impersonatedBy` during an impersonation. Auth sets them from the session it already read, so there is no extra lookup, and a route that never reads the session sets nothing.
+When a guard finds a signed-in user, the event also names that user: `user.id`, `user.role` when the user has one, and `session.impersonatedBy` during an impersonation. These guards set the fields: `requireAuth()`, `withAuth()`, `requireAuthorization()`, `withAuthorization()`, `withAnonymousAuthorization()`, `requireAbility()`, `can()`, `checkCaller()`, `requireCaller()`, also for an Agent with an MCP access token, and the `access.routes` checks. Auth uses the credentials the guards already checked, with no extra lookup. If an `access.routes` role check uses the session, that session takes precedence over other guard identities, including an Agent token. If the role check reads the stored session and finds it has ended, Auth removes the earlier identity fields. Without a session role check, a verified Agent token takes precedence over an ordinary session read.
+
+These fields identify people. To keep them out of your logs, add their paths to Evlog's `redact` option, for example `observability: { evlog: { redact: { paths: ['user.id', 'session.impersonatedBy'] } } }`. To show the events on the person's profile with Evlog's PostHog drain, set `createPostHogDrain({ distinctIdField: 'user.id' })`. The drain reads `userId` by default.
 
 Better Auth's warnings and errors also go on the event, with `[Better Auth]` before the message. Auth keeps your `logger` option: your `logger.log`, or Better Auth's console output, still gets every message.
 

@@ -23,13 +23,16 @@ import type { Alias, ConfigEnv, UserConfig } from "vite"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { blob, inputCommands, mcp, title, transcribe } from "../src/capabilities.ts"
-import { channelAdapter, discord, github, telegram, webChat } from "../src/channels.ts"
+import { channelAdapter, webChat } from "../src/channels.ts"
+import { github } from "@vite-hub/channels/adapters"
+import { discord, telegram } from "@vite-hub/channels/adapters"
 import { agentWorkflow, defineAgent, defineCapability, loadAgent } from "../src/index.ts"
 import { agentChatApprovedTools } from "../src/internal/chat-approvals.ts"
-import { createAgentWebhookRequest, createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
+import { createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { installStubPackages } from "./support/stub-packages.ts"
-import { agentRuntimeModule, hubAgent } from "../src/vite.ts"
+import { createWebhookRequest } from "@vite-hub/channels/server/internal"
+import { agentRuntimeModule, channelsRuntimeModule, hubAgent } from "../src/vite.ts"
 
 import type { AgentMessageDeliveryKind, AgentRunContext, AgentRunInput } from "../src/index.ts"
 import type { AgentChannelChatRouteStandardSchemaV1 } from "../src/server.ts"
@@ -178,7 +181,7 @@ function githubSignature(secret: string, body: string) {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
 }
 
-function testTelegram(telegram: (typeof import("../src/channels.ts"))["telegram"], options: NonNullable<Parameters<typeof telegram>[0]>) {
+function testTelegram(telegram: (typeof import("@vite-hub/channels/adapters"))["telegram"], options: NonNullable<Parameters<typeof telegram>[0]>) {
   return telegram({
     ...options,
     ...(options.webhooks === undefined && options.webhookSecret === undefined ? { webhooks: { secret: false } } : {}),
@@ -215,7 +218,6 @@ async function stubNetlifyAgentRuntime(root: string) {
     "export const installHostedVercelBlobWorkspaceRuntime = () => {}",
     "export const resolveAgentInspectionMetadata = () => undefined",
     "export const agentGeneratedRuntimeError = (_code, message) => new Error(message)",
-    "export const createAgentWebhookRequest = () => { throw new Error('Unexpected webhook request') }",
     "export const createChannelChatRouteHandler = () => { throw new Error('Unexpected chat handler') }",
     "export const createChannelWebhookRouteHandler = () => undefined",
     "export const hasChannelChatRoute = () => false",
@@ -622,7 +624,7 @@ describe("agent Vite plugin", () => {
     try {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(projectRoot, "nuxt.config.ts"), "export default {}\n", "utf8")
-      await writeFile(join(projectRoot, "cleanup.schedule.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', handler: () => 'ok' })\n", "utf8")
+      await writeFile(join(projectRoot, "cleanup.schedule.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })\n", "utf8")
       const artifacts = await generateProviderOutputs({ rootDir: projectRoot, clientOutDir: "dist/client" })
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ runtime: "deno" })
@@ -676,7 +678,7 @@ describe("agent Vite plugin", () => {
       : undefined
 
     expect(result ? mergeConfig(environment, result).resolve.noExternal : undefined).toEqual(
-      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@t3tools/provider-runtime"])],
+      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])],
     )
   })
 
@@ -2012,7 +2014,7 @@ describe("agent Vite plugin", () => {
       expect(gatewayRoute).toContain("waitUntil: waitUntilFromContext(request)")
       expect(gatewayRoute).not.toContain("'h3'")
       expect(gatewayRoute).toContain("webhookUrl")
-      expect(gatewayRoute).not.toContain("@vite-hub/schedule/runtime")
+      expect(gatewayRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
       const handlerSource = gatewayRoute.slice(gatewayRoute.indexOf("const discordGatewayRoutePattern")).replace("export default ", "return ")
       const { code } = await transform(handlerSource, { loader: "ts" })
@@ -2122,7 +2124,7 @@ describe("agent Vite plugin", () => {
 
       for (const route of [webhookRoute, gatewayRoute]) {
         expect(route).not.toContain("#vitehub/schedule/registry")
-        expect(route).not.toContain("@vite-hub/schedule/runtime")
+        expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
         expect(route).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
         expect(route).toContain("const vitehubAgentRouteCapabilities = { connections: vitehubConnections }")
         expect(route).toContain("capabilities: vitehubAgentRouteCapabilities")
@@ -2142,7 +2144,7 @@ describe("agent Vite plugin", () => {
       }
       const denoServer = await readFile(join(root, ".vitehub/agent/deno-server.ts"), "utf8")
       expect(denoServer).not.toContain("schedule-registry.js")
-      expect(denoServer).not.toContain("@vite-hub/schedule/runtime")
+      expect(denoServer).not.toContain("@vite-hub/schedule/internal/runtime")
       expect(denoServer).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
       expect(denoServer).toContain('import { agentDb as vitehubDb } from "@vite-hub/database/runtime/registry"')
       expect(denoServer).toContain("vitehubSetAgentHostCapabilities(vitehubAgentRouteCapabilities)")
@@ -2168,7 +2170,7 @@ describe("agent Vite plugin", () => {
       for (const route of [wrapper, bundle]) {
         expect(route).not.toContain("#vitehub/schedule/registry")
         expect(route).not.toContain("schedule-registry.js")
-        expect(route).not.toContain("@vite-hub/schedule/runtime")
+        expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
       }
       expect(wrapper).toContain("Object.hasOwn(values, key)")
     } finally {
@@ -2628,8 +2630,9 @@ describe("agent Vite plugin", () => {
 
       const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
 
-      const serverInternal = JSON.stringify(agentRuntimeModule("server/internal")).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-      expect(webhookRoute).toMatch(new RegExp(`import \\{[^}]*\\bcreateAgentWebhookRequest, createChannelChatRouteHandler[^}]*\\} from ${serverInternal}`))
+      const escape = (value: string) => JSON.stringify(value).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+      expect(webhookRoute).toMatch(new RegExp(`import \\{[^}]*\\bcreateChannelChatRouteHandler[^}]*\\} from ${escape(agentRuntimeModule("server/internal"))}`))
+      expect(webhookRoute).toMatch(new RegExp(`import \\{ createWebhookRequest \\} from ${escape(channelsRuntimeModule("server/internal"))}`))
       expect(webhookRoute).toContain("createChannelChatRouteHandler")
       expect(webhookRoute).toContain("withWorkspaceSourceRoot(agentWithColocatedInstructions(resolveAgentModule")
       expect(webhookRoute).toContain('agentWithColocatedInstructions(resolveAgentModule(agent0), "Use support instructions.\\n")')
@@ -2654,8 +2657,8 @@ describe("agent Vite plugin", () => {
       expect(webhookRoute).toContain(
         "return await handler(toWebhookRequest(request), { agentIdentity: agentIdentities[agent], cloudflare, runtime: 'vite', event: request, waitUntil })",
       )
-      expect(webhookRoute).toContain("return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
-      expect(webhookRoute).not.toContain("@vite-hub/schedule/runtime")
+      expect(webhookRoute).toContain("return createWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
+      expect(webhookRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
       const patterns = webhookRoute.slice(webhookRoute.indexOf("const chatRoutePattern"), webhookRoute.indexOf("const webhookAliases"))
       const { code } = await transform(patterns, { loader: "ts", format: "esm" })
@@ -2671,7 +2674,7 @@ describe("agent Vite plugin", () => {
 
   it("passes the host abort signal to webhook requests", async () => {
     const portableController = new AbortController()
-    const portable = createAgentWebhookRequest({
+    const portable = createWebhookRequest({
       method: "POST",
       signal: portableController.signal,
       url: "https://example.com/webhook",
@@ -2690,7 +2693,7 @@ describe("agent Vite plugin", () => {
         join(root, "server", "agents", "calories", "agent.ts"),
         `
 import { defineAgent } from "@vite-hub/agent"
-import { telegram } from "@vite-hub/agent/channels"
+import { telegram } from "@vite-hub/channels/adapters"
 
 export default defineAgent({
   channels: {
@@ -3110,7 +3113,8 @@ export default defineAgent({
         expect(queuePlugin).toContain("stop = resumeWebhookQueues(waitUntil, recoverInterruptedBefore)")
         expect(queuePlugin).toContain("if (!stopping) stopping = stop?.()")
         expect(queuePlugin).toContain("if (stopping) waitUntil?.(stopping)")
-        expect(queuePlugin).toContain(`import { drainInlineChatInvocations, onAgentRoutesLoad, registerChannelTaskQueueStarter, onShutdown, webhookQueueShutdown } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
+        expect(queuePlugin).toContain(`import { drainInlineChatInvocations, onAgentRoutesLoad, registerChannelTaskQueueStarter, onShutdown } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
+        expect(queuePlugin).toContain(`import { webhookQueueShutdown } from ${JSON.stringify(channelsRuntimeModule("server"))}`)
         expect(queuePlugin).not.toContain("SIGTERM")
         expect(queuePlugin).not.toContain("process.exit")
         expect(queuePlugin).not.toContain("VITEHUB_SHUTDOWN_DRAIN_MS")
@@ -3306,7 +3310,7 @@ export default defineAgent({
       expect(denoServer).toContain(
         "return isWebhookRoute ? await handler(request, webhook, { agentIdentity: agentIdentities[agent], state: viteHubChatStateResolver, webhookState: viteHubChatStateResolver }) : await handler(request, { agentIdentity: agentIdentities[agent], state: viteHubChatStateResolver })",
       )
-      expect(denoServer).not.toContain("@vite-hub/schedule/runtime")
+      expect(denoServer).not.toContain("@vite-hub/schedule/internal/runtime")
       expect(denoServer).toContain("function resolveDenoServeOptions(args)")
       expect(denoServer).toContain("const serveOptions = resolveDenoServeOptions(Deno.args)")
       expect(denoServer).toContain("const stopWebhookQueues = resumeWebhookQueues()")
@@ -3451,7 +3455,7 @@ describe("server helpers", () => {
       const workspace = useWorkspace("support-runtime")
 
       expect(preparedAgent).toBe(agent)
-      expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Support\n")
+      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Support\n"])
       await expect(
         runAgentInline(
           preparedAgent,
@@ -3502,7 +3506,7 @@ describe("server helpers", () => {
       const workspace = useWorkspace(workspaceName)
 
       expect(preparedAgent.__vitehubWorkspaceAgentOptions.workspace).toBe(workspaceName)
-      expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Registered\n")
+      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -3544,7 +3548,7 @@ describe("server helpers", () => {
         mode: "write",
         name: workspaceName,
       })
-      expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Registered\n")
+      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -9086,11 +9090,14 @@ describe("server helpers", () => {
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     let draft = true
     let head = "a".repeat(40)
-    let releaseFirst!: () => void
-    const first = new Promise<void>(resolve => { releaseFirst = resolve })
+    const firstStarted = deferred<void>()
+    const first = deferred<void>()
     let calls = 0
     const run = vi.fn(async (_args: { input: AgentRunInput }) => {
-      if (++calls === 1) await first
+      if (++calls === 1) {
+        firstStarted.resolve()
+        await first.promise
+      }
       return "accepted"
     })
     const fetcher = vi.fn(async (input: string | URL | Request) => Response.json(
@@ -9140,14 +9147,16 @@ describe("server helpers", () => {
       method: "POST",
     })
     try {
-      expect((await handler(request(1), "github", { agentName: "review", webhookState: state })).status).toBe(200)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+      const admitted = await handler(request(1), "github", { agentName: "review", webhookState: state })
+      expect(admitted.status).toBe(200)
+      await expect(admitted.json()).resolves.toMatchObject({ accepted: true, queued: true })
+      await firstStarted.promise
       expect((await handler(request(2), "github", { agentName: "review", webhookState: state })).status).toBe(200)
       expect(run).toHaveBeenCalledOnce()
       fetcher.mockClear()
       draft = false
       head = "b".repeat(40)
-      releaseFirst()
+      first.resolve()
       await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2), { timeout: 5_000 })
       await Promise.all(complete.mock.results.map(result => result.value))
       expect(fetcher).toHaveBeenCalledTimes(3)
@@ -9161,7 +9170,7 @@ describe("server helpers", () => {
       await expect(filtered.json()).resolves.toMatchObject({ accepted: false })
       expect(run).toHaveBeenCalledTimes(2)
     } finally {
-      releaseFirst()
+      first.resolve()
       await stop()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })
@@ -14820,7 +14829,7 @@ describe("server helpers", () => {
   }, 10_000)
 
   it("restores the queued portable Capability mask from persistent State", async () => {
-    const blobList = vi.fn(async () => ({ blobs: [] }))
+    const blobList = vi.fn(async () => ({ items: [] }))
     const blobPrimitive = { list: blobList }
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-capabilities-"))
     const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
@@ -16584,7 +16593,7 @@ describe("server helpers", () => {
       return await replaceQueueHead(...args)
     })
     const adapter = createTestChatAdapter()
-    const blobPrimitive = { list: vi.fn(async () => ({ blobs: [] })) }
+    const blobPrimitive = { list: vi.fn(async () => ({ items: [] })) }
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
@@ -16918,7 +16927,7 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-terminal-state-failure-"))
     const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
     const adapter = createTestChatAdapter()
-    const blobPrimitive = { list: vi.fn(async () => ({ blobs: [] })) }
+    const blobPrimitive = { list: vi.fn(async () => ({ items: [] })) }
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     let failDeliveryRead = false
     const originalGet = state.get.bind(state)

@@ -23,8 +23,9 @@ Most applications use the `vite-hub/presets/*` imports of the `vite-hub` framewo
 - `@vite-hub/agent/process`: `withAgentProcessHost()` attaches the Babysitter host.
   The `vitehub.agent` field of this package.json tells the Vite plugin which subpaths
   attach a process host or select a provider Driver.
-- `@vite-hub/agent/channels`: `channelEnv()` and `channelEnvValue()` read the Server Env of a
-  built-in Channel, and `channelMessageContextKey` reads the Channel message in `intercept`.
+- `@vite-hub/channels/server`: `channelEnv()` and `channelEnvValue()` read the Server Env of a
+  built-in Channel.
+- `@vite-hub/agent/channels`: `channelMessageContextKey` reads the Channel message in `intercept`.
 - `@vite-hub/agent`: the Babysitter worker builds its Agent from the configured one with
   `agentSettings()`, removes the host GitHub token with `withoutForgeAccess()`, and reaches the
   provider Sandbox with `activeProviderSandbox()`.

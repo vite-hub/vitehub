@@ -1,5 +1,8 @@
+import { parseDuration } from "@vite-hub/runtime/duration"
+import type { Duration } from "@vite-hub/runtime/duration"
+
 import { resolveRegisteredWorkspaceDefinition } from "../core/registry.ts"
-import { useWorkspaceFiles } from "../core/use.ts"
+import { openWorkspaceFiles } from "../core/use.ts"
 import { normalizeWorkspaceSources } from "../sources/config.ts"
 
 import type {
@@ -36,7 +39,7 @@ export interface WorkspacePreparationOptions<Name extends WorkspaceName = Worksp
   onStateChange?: (state: WorkspacePreparationState) => void
   /** Fail readiness when a selected source contains no files. Empty sources are allowed by default. */
   requireNonEmpty?: boolean
-  retryDelayMs?: number
+  retryDelay?: Duration
   sources?: readonly string[]
   validate?: (result: WorkspaceMaterializeSourcesResult) => void | Promise<void>
   workspace: Name
@@ -79,16 +82,16 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
   if (options.sources !== undefined && (!Array.isArray(options.sources) || options.sources.some(source => typeof source !== "string" || !source.trim()))) {
     throw workspaceErrorDiagnostics.WORKSPACE_R0035({ message: "[vitehub] Workspace preparation sources must be non-empty strings." })
   }
-  const retryDelayMs = options.retryDelayMs ?? 10_000
-  if (!Number.isFinite(retryDelayMs) || retryDelayMs < 0 || retryDelayMs > MAX_TIMER_DELAY_MS) {
-    throw workspaceErrorDiagnostics.WORKSPACE_R0036({ message: `[vitehub] Workspace preparation retryDelayMs must be between 0 and ${MAX_TIMER_DELAY_MS}.` })
+  const retryDelayMs = parseDuration(options.retryDelay ?? "10s", "retryDelay")
+  if (retryDelayMs > MAX_TIMER_DELAY_MS) {
+    throw workspaceErrorDiagnostics.WORKSPACE_R0036({ message: `[vitehub] Workspace preparation retryDelay must be at most ${MAX_TIMER_DELAY_MS} milliseconds.` })
   }
 
   const workspaceName = options.workspace.trim()
   const sources = options.sources === undefined
     ? undefined
     : [...new Set(options.sources.map(source => source.trim()))]
-  let workspace = useWorkspaceFiles(workspaceName, { mode: "write" })
+  let workspace = openWorkspaceFiles(workspaceName, { mode: "write" })
   let state: WorkspacePreparationState = Object.freeze({
     stoppedAt: new Date().toISOString(),
     status: "stopped",
@@ -135,7 +138,7 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
           .map(source => source.key)
 
         const result = await workspace.materializeSources({
-          abortSignal: controller.signal,
+          signal: controller.signal,
           sources: selectedSources,
         })
         if (!selectedSources.length) {
@@ -164,7 +167,7 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
       }
       catch (error) {
         if (controller.signal.aborted) {
-          workspace = useWorkspaceFiles(workspaceName, { mode: "write" })
+          workspace = openWorkspaceFiles(workspaceName, { mode: "write" })
         }
         if (stopped || attemptLifecycle !== lifecycle) return state
         const finishedAtMs = Date.now()

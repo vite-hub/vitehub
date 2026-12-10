@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { runInNewContext } from "node:vm"
 
@@ -62,12 +62,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { hubAuth } from "@vite-hub/auth/vite"
-import { hubSource, mergeGeneratedSourceNitroConfig, prepareSourceGeneration, toRuntimeModuleSpecifier, toTypeModuleSpecifier } from "@vite-hub/source/vite"
+import { hubSource, mergeGeneratedSourceNitroConfig, prepareSourceGeneration, toRuntimeModuleSpecifier } from "@vite-hub/source/vite"
 
 import { viteHubTypesPlugin } from "../src/internal/types.ts"
 
 import type { ViteHubCliContext, ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
 import type { Plugin } from "vite"
+
+function collectionTypeSpecifier(root: string, file: string): string {
+  return JSON.stringify(relative(join(root, ".vitehub/types/source"), file).replaceAll("\\", "/"))
+}
 
 const tempDirectories: string[] = []
 
@@ -295,9 +299,6 @@ describe("framework generated types", () => {
     expect(toRuntimeModuleSpecifier(String.raw`C:\repo\server\collections\meals.ts`)).toBe(
       "file:///C:/repo/server/collections/meals.ts",
     )
-    expect(toTypeModuleSpecifier(String.raw`C:\repo\server\collections\meals.ts`)).toBe(
-      "C:/repo/server/collections/meals.ts",
-    )
   })
 
   it("writes a sorted self-excluding entry at the ViteHub project root", async () => {
@@ -444,7 +445,7 @@ describe("framework generated types", () => {
     await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./types/env.d.ts")
     await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./types/source/collections.d.ts")
     await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
-      `"meals": typeof import(${JSON.stringify(join(root, "server/collections/meals.ts"))})["meals"]`,
+      `"meals": typeof import(${collectionTypeSpecifier(root, join(root, "server/collections/meals.ts"))})["meals"]`,
     )
     expect(stdout.write).toHaveBeenCalledWith("types: prepared .vitehub/types.d.ts\n")
   })
@@ -462,7 +463,7 @@ describe("framework generated types", () => {
     await prepareFeature(plugin).run([], context)
 
     await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
-      JSON.stringify(join(serverDir, "collections/meals.ts")),
+      collectionTypeSpecifier(root, join(serverDir, "collections/meals.ts")),
     )
   })
 
@@ -552,9 +553,9 @@ describe("framework generated types", () => {
       [
         `declare global {`,
         `  interface ViteHubCollectionMap {`,
-        `    "*/specials": typeof import(${JSON.stringify(join(root, "server/collections/*/specials.ts"))})["specials"]`,
-        `    "admin/history": typeof import(${JSON.stringify(join(root, "server/collections/admin/history.ts"))})["history"]`,
-        `    "meals": typeof import(${JSON.stringify(join(root, "server/collections/meals.ts"))})["meals"]`,
+        `    "*/specials": typeof import(${collectionTypeSpecifier(root, join(root, "server/collections/*/specials.ts"))})["specials"]`,
+        `    "admin/history": typeof import(${collectionTypeSpecifier(root, join(root, "server/collections/admin/history.ts"))})["history"]`,
+        `    "meals": typeof import(${collectionTypeSpecifier(root, join(root, "server/collections/meals.ts"))})["meals"]`,
         `  }`,
         `}`,
         ``,
@@ -991,7 +992,7 @@ export default defineContent(${options})
         route: "/api/meals",
       },
     ])
-    expect(collectionTypes).toContain(JSON.stringify(join(collectionsDirectory, moduleFile)))
+    expect(collectionTypes).toContain(collectionTypeSpecifier(root, join(collectionsDirectory, moduleFile)))
     expect(collectionTypes).not.toContain(declarationFile)
   })
 
@@ -2286,7 +2287,7 @@ export default defineContent(${options})
 
     expect(handlers.map((handler: { route: string }) => handler.route)).toEqual(["/api/audit", "/api/meals"])
     await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
-      JSON.stringify(join(firstServerDir, "collections/meals.ts")),
+      collectionTypeSpecifier(root, join(firstServerDir, "collections/meals.ts")),
     )
 
     await writeFile(join(secondServerDir, "collections/meals.ts"), collectionModule("meals"))
@@ -2389,7 +2390,7 @@ export default defineContent(${options})
 
     await expect(readFile(join(first.root, ".vitehub/types/source/collections.d.ts"), "utf8")).rejects.toThrow()
     await expect(readFile(join(second.root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
-      JSON.stringify(secondCollection),
+      collectionTypeSpecifier(second.root, secondCollection),
     )
   })
 

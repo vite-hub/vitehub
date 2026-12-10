@@ -4,7 +4,7 @@ import type { SandboxTaskDefinitionOptions } from './module-types'
 import { sandboxTaskErrorDiagnostics } from "./error-diagnostics.ts"
 import { loadTypeScript } from './internal/typescript'
 
-const sandboxTaskDefinitionSyntax = '`defineSandboxTask({ handler, ...options })`'
+const sandboxTaskDefinitionSyntax = '`defineSandboxTask({ run, ...options })`'
 
 export interface ExtractedSandboxTaskDefinitionMetadata {
   options?: SandboxTaskDefinitionOptions
@@ -166,17 +166,17 @@ export async function extractSandboxTaskDefinitionMetadata(file: string): Promis
 
   const options: Record<string, unknown> = {}
   let project: boolean | undefined
-  let hasHandler = false
+  let hasRun = false
   for (const property of input.properties) {
     const key = propertyName(property)
-    if (key === 'handler' && ts.isShorthandPropertyAssignment(property)) {
-      hasHandler = true
+    if (key === 'run' && ts.isShorthandPropertyAssignment(property)) {
+      hasRun = true
       continue
     }
     if (!key || (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)))
       throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_C0006({ message: `[vitehub] ${sandboxTaskDefinitionSyntax} requires explicit object properties.` })
-    if (key === 'handler') {
-      hasHandler = true
+    if (key === 'run') {
+      hasRun = true
       continue
     }
     if (!ts.isPropertyAssignment(property))
@@ -196,8 +196,8 @@ export async function extractSandboxTaskDefinitionMetadata(file: string): Promis
       })
     }
   }
-  if (!hasHandler)
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_C0009({ message: `[vitehub] ${sandboxTaskDefinitionSyntax} requires a \`handler\`.` })
+  if (!hasRun)
+    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_C0009({ message: `[vitehub] ${sandboxTaskDefinitionSyntax} requires a \`run\` function.` })
   // SAFETY: readStaticValue parsed every option into the JSON-compatible Definition option contract.
   const runtimeOptions = Object.keys(options).length ? options as SandboxTaskDefinitionOptions : undefined
   return runtimeOptions || project !== undefined

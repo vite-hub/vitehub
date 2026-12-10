@@ -10,7 +10,8 @@ import { resetWorkflowRuntime, setWorkflowRuntimeConfig } from "@vite-hub/workfl
 
 import { access } from "../src/capabilities/access.ts"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
-import { channelAdapter, discord, slack, teams, telegram } from "../src/channels.ts"
+import { channelAdapter } from "../src/channels.ts"
+import { discord, slack, teams, telegram } from "@vite-hub/channels/adapters"
 import { defineAgent } from "../src/index.ts"
 import { channelSimulationEnv, createSimulatedChatAdapter, isChannelSimulated } from "../src/internal/channel-simulation.ts"
 import { inspectMessageChannelInstructions } from "../src/internal/channels.ts"
@@ -361,11 +362,12 @@ describe("simulated chat Channels", () => {
   })
 
   it("keeps the Channel instructions and turns off provider listeners and webhook verification", () => {
-    const polling = telegram({ mode: "polling" })
+    const channels = defineAgent({ channels: { polling: telegram({ mode: "polling" }), webhook: telegram() }, driver: { run: () => "ok" } }).channels
+    const polling = channels.polling
     expect(inspectMessageChannelInstructions({ telegram: polling }).join("\n")).toContain("Telegram")
     expect(polling.listener).toBeUndefined()
     expect(polling.webhooks).toEqual({ secret: false })
-    expect(telegram().webhooks).toMatchObject({ secret: false })
+    expect(channels.webhook.webhooks).toMatchObject({ secret: false })
   })
 
   it.each([undefined, true])("keeps buffered replies in the request with an active Workflow (durable: %s)", async (durable) => {
@@ -482,6 +484,13 @@ describe("simulated chat Channels", () => {
     delete process.env[channelSimulationEnv]
     expect(hasDiscordGatewayChannel(defineAgent({ channels: { discord: discord({ adapter: true }) }, driver: { run: () => "ok" } }))).toBe(true)
     expect(hasDiscordGatewayChannel(defineAgent({ channels: { discord: discord({ adapter: true, messages: false }) }, driver: { run: () => "ok" } }))).toBe(false)
+  })
+
+  it("keeps no Discord Gateway listener open for a Discord Channel that a Daemon owns", () => {
+    delete process.env[channelSimulationEnv]
+    const agent = defineAgent({ channels: { support: discord({ adapter: true }) }, driver: { run: () => "ok" } })
+    expect(hasDiscordGatewayChannel(agent, ["support"])).toBe(false)
+    expect(hasDiscordGatewayChannel(agent, ["other"])).toBe(true)
   })
 
   it("leaves Channels alone when simulation is off", () => {

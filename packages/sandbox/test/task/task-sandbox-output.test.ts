@@ -20,7 +20,7 @@ function sessionWith(overrides: Partial<SandboxSession>) {
   return {
     cwd: "/workspace",
     executionAuthority: unknownExecutionAuthority,
-    files: {} as SandboxSession["files"],
+    fs: {} as SandboxSession["fs"],
     id: "output",
     close: async () => {},
     exec: vi.fn(async () => ({ code: 0, ok: true, stderr: "", stdout: "" })),
@@ -36,7 +36,7 @@ describe("Sandbox Task output lines", () => {
   it("emits whole lines from both streams and returns the full output", async () => {
     const process = processOf(["one\ntw", "o\r\n", `${EXEC_STDIO_OUTPUT_MARKER}{"ok":true}\n`, "last", `${EXEC_STDIO_OUTPUT_MARKER}{}`], ["warn\n"], 3)
     const spawn = vi.fn(async () => process)
-    const sandbox = createTaskSandbox(sessionWith({ spawn }), "container", true)
+    const sandbox = createTaskSandbox(sessionWith({ spawn }), "container", false)
     const lines: SandboxTaskOutputLine[] = []
 
     const result = await sandbox.exec("node", ["entry.mjs"], { cwd: "/w", onOutput: line => lines.push(line), timeout: 1_000 })
@@ -56,14 +56,14 @@ describe("Sandbox Task output lines", () => {
   it("uses exec and emits the lines after exit when the runtime cannot spawn", async () => {
     const exec = vi.fn(async () => ({ code: 0, ok: true, stderr: "", stdout: "a\nb\n" }))
     const lines: SandboxTaskOutputLine[] = []
-    await createTaskSandbox(sessionWith({ exec }), "cloudflare", true).exec("node", [], { onOutput: line => lines.push(line) })
+    await createTaskSandbox(sessionWith({ exec }), "cloudflare", false).exec("node", [], { onOutput: line => lines.push(line) })
     expect(lines).toEqual([{ stream: "stdout", text: "a" }, { stream: "stdout", text: "b" }])
   })
 
   it("does not spawn without onOutput", async () => {
     const spawn = vi.fn()
     const session = sessionWith({ spawn })
-    await createTaskSandbox(session, "container", true).exec("node", [])
+    await createTaskSandbox(session, "container", false).exec("node", [])
     expect(spawn).not.toHaveBeenCalled()
     expect(session.exec).toHaveBeenCalledOnce()
   })
@@ -71,7 +71,7 @@ describe("Sandbox Task output lines", () => {
   it.each([false, true])("propagates an async listener rejection (spawn = %s)", async (canSpawn) => {
     const process = processOf(["a\nb\n"], [])
     const exec = async () => ({ code: 0, ok: true, stderr: "", stdout: "a\nb\n" })
-    const sandbox = createTaskSandbox(sessionWith({ exec, ...(canSpawn ? { spawn: async () => process } : {}) }), "cloudflare", false)
+    const sandbox = createTaskSandbox(sessionWith({ exec, ...(canSpawn ? { spawn: async () => process } : {}) }), "cloudflare", true)
     const failure = new Error("async listener failed")
     const onOutput = vi.fn(async () => { throw failure })
     await expect(sandbox.exec("node", [], { onOutput })).rejects.toMatchObject({ cause: failure })
@@ -91,7 +91,7 @@ describe("Sandbox Task output lines", () => {
       stdout: new ReadableStream<Uint8Array>({ start: controller => controller.error(failure) }),
       wait: () => exit,
     }
-    const sandbox = createTaskSandbox(sessionWith({ spawn: async () => process }), "cloudflare", false)
+    const sandbox = createTaskSandbox(sessionWith({ spawn: async () => process }), "cloudflare", true)
     const settled = vi.fn()
     const run = sandbox.exec("node", [], { onOutput: () => {} }).catch(settled)
     try {
@@ -108,7 +108,7 @@ describe("Sandbox Task output lines", () => {
 
   it("stops the process and throws when onOutput throws", async () => {
     const process = processOf(["a\nb\n"], [])
-    const sandbox = createTaskSandbox(sessionWith({ spawn: async () => process }), "container", true)
+    const sandbox = createTaskSandbox(sessionWith({ spawn: async () => process }), "container", false)
     const failure = new Error("listener failed")
     const onOutput = vi.fn(() => { throw failure })
     await expect(sandbox.exec("node", [], { onOutput })).rejects.toMatchObject({ cause: failure })
@@ -122,7 +122,7 @@ describe("Sandbox Task output lines", () => {
     process.kill.mockImplementation(async () => finish())
     const onOutput = vi.fn(() => new Promise<void>(() => {}))
     const controller = new AbortController()
-    const run = createTaskSandbox(sessionWith({ spawn: async () => process }), "container", true)
+    const run = createTaskSandbox(sessionWith({ spawn: async () => process }), "container", false)
       .exec("node", [], { onOutput, signal: controller.signal })
     await vi.waitFor(() => expect(onOutput).toHaveBeenCalledOnce())
     const reason = new Error("aborted")

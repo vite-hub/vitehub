@@ -4,7 +4,7 @@ import { createMemoryScheduleRunStore } from "./store.ts"
 import { isRecordOrFunction as isObjectRecord } from "@vite-hub/internal/object"
 
 import type { OccurrenceClaims } from "./claims.ts"
-import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRegistryDefinition, ScheduleRunStore, StartedScheduleStore } from "../types.ts"
+import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRegistryDefinition, ScheduleRunStore } from "../types.ts"
 
 type ProcessScheduleTimingRecord = Pick<ScheduleDefinition, "cron" | "timeZone">
 
@@ -13,19 +13,10 @@ interface HostScheduleInventory {
   registry?: ScheduleDefinitionRegistry
 }
 
-/** What `startSchedule()` and the started-Schedule tick use. The generated Nitro plugin installs it. */
+/** What `useSchedule(name).start()` checks. The generated Nitro plugin installs it. */
 export interface StartedScheduleRuntime {
-  /** How far back the first tick after a start runs cron minutes that no tick checked. */
-  catchUpMs: number
-  /** Last minute, in epoch milliseconds, that a tick of this process checked. */
-  checkedThrough?: number
-  /** Occurrences that another process held at a tick, by run id. The next tick tries them again. */
-  held?: Map<string, { scheduledAt: Date, scheduleId: string }>
-  /** The cause that each failing started Schedule last logged, by id. A held occurrence fails again each tick. */
-  failing?: Map<string, string>
   /** Schedule Definitions without `cron`, by name. */
   registry: ScheduleDefinitionRegistry
-  store: StartedScheduleStore
 }
 
 let runtimeRegistry: ScheduleDefinitionRegistry | undefined
@@ -45,8 +36,8 @@ const loadingRegistryStorage = new AsyncLocalStorage<Set<string>>()
 
 function isScheduleDefinition(value: unknown): value is ScheduleRegistryDefinition {
   return isObjectRecord(value)
-    && Object.hasOwn(value, "handler")
-    && typeof Reflect.get(value, "handler") === "function"
+    && Object.hasOwn(value, "run")
+    && typeof Reflect.get(value, "run") === "function"
 }
 
 export function setScheduleRuntimeRegistry(registry: ScheduleDefinitionRegistry | undefined): void {

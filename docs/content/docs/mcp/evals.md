@@ -94,7 +94,7 @@ The output folder has five files:
 
 - `results.jsonl`: one line for each sample, with each tool call, its arguments, the size of its result in characters, the checks, the final text, and the token usage with cache tokens. An executed call also has `ms`, the time the server took to answer, and `isError`. Each sample has `ms`, from the prompt to the final text, and `mcpMs`, the time in which at least one call waited for the server.
 - `tools.json`: the raw `tools/list` result.
-- `size.json`: the characters the model reads, in total and for each tool: the server instructions, and the name, description, and input schema of each tool. Output schemas and annotations do not count, because the model does not get them. `tokens` holds [is-mcp-ok](https://ismcpok.dev)'s Claude token estimates for the raw `tools/list` and instructions: `total`, `instructions`, and one estimate for each tool. These match `npx is-mcp-ok` on the same input; they are not measured model usage. The file holds no tool result.
+- `size.json`: the characters the model reads, in total and for each tool: the server instructions, and the name, description, and input schema of each tool. Output schemas and annotations do not count, because the model does not get them. `budget` holds [is-mcp-ok](https://ismcpok.dev)'s Claude token budget for the raw `tools/list` and instructions, as `mcpBudget()` returns it: the characters for each token (`ratio`), `instructions`, `total` for the tool entries, and the tokens of each tool. These match `npx is-mcp-ok` on the same input; they are not measured model usage. The file holds no tool result.
 - `run.json`: the run in one small file, to commit as the baseline.
 - `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, the tokens, tool calls, and time, and the tool list size.
 
@@ -134,7 +134,7 @@ Copy `run.json` from a full run, without `--case`, to the file you commit. Then 
 
 In a model run, `summary.md` adds a `Baseline` and a `Delta` column next to `Pass rate`. The delta is in points. The summary only compares cases with the same ID and case hash. For a new or edited case, it shows `n/a` in both columns. An unchanged case is a regression when it passed every baseline sample and its pass rate is now 0.5 or less. The summary warns when the model key or ID differs. Compare runs of the same model. The baseline does not change the exit code of a model run.
 
-With a baseline, `summary.md` and the dry run show the change in characters of the total and of each tool.
+With a baseline, `summary.md` and the dry run show the change in characters of the total and of each tool. When the baseline has a `budget` with the same `ratio`, they also show the change in is-mcp-ok's Claude tokens, from `mcpBudgetDiff()`.
 
 In a dry run with a `run.json` baseline, the eval compares the live surface and the cases with the baseline, with no model call. It reports differences alongside case validation errors. It exits with code `1` when the surface is different, when a case was added, removed, or changed, or when validation fails. It exits with code `0` when both match and validation passes.
 

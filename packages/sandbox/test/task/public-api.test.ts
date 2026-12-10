@@ -4,41 +4,41 @@ import { join } from "node:path"
 import { build as viteBuild, type Rolldown } from "vite"
 import { describe, expect, it } from "vitest"
 
-import { defineSandboxTask, runSandboxTask } from "../../src/task/index.ts"
+import { defineSandboxTask, useSandboxTask } from "../../src/task/index.ts"
 
 describe("sandbox public api", () => {
   it("keeps the handler out of the definition options", () => {
     const definition = defineSandboxTask({
       env: { FOO: "bar" },
-      handler: async (payload?: { value?: string }) => payload?.value,
-      timeout: 1_000,
+      run: async (payload?: { value?: string }) => payload?.value,
+      timeout: "1s",
     })
 
     expect(definition.options).toEqual({
       env: { FOO: "bar" },
-      timeout: 1_000,
+      timeout: "1s",
     })
   })
 
   it("keeps the project policy out of runtime Definition options", () => {
     const definition = defineSandboxTask({
       project: false,
-      handler: async () => "self-contained",
-      timeout: 1_000,
+      run: async () => "self-contained",
+      timeout: "1s",
     })
 
-    expect(definition.options).toEqual({ timeout: 1_000 })
+    expect(definition.options).toEqual({ timeout: "1s" })
     expect(() => defineSandboxTask({
       project: "auto",
-      handler: async () => null,
+      run: async () => null,
     } as never)).toThrow("project must be a boolean")
   })
 
   it("returns failures as [error, undefined]", async () => {
-    const [error, data] = await runSandboxTask("missing")
+    const [error, data] = await useSandboxTask("missing").run()
 
     expect(data).toBeUndefined()
-    expect(error).toMatchObject({ code: "SANDBOX_TASK_RUN_FAILED", status: 500, cause: { message: expect.stringContaining('"missing". Sandbox Tasks are not enabled in this build.') } })
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_R0053", status: 500, details: { message: expect.stringContaining('"missing". Sandbox Tasks are not enabled in this build.') } })
   })
 
   it("emits extensioned provider loader imports for published ESM", async () => {

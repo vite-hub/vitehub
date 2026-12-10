@@ -34,22 +34,32 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass a positive integer, for example `kv.list({ limit: 100 })`.",
     },
     KV_INVALID_OPTION: {
-      why: ({ operation, option }: { operation: "set" | "setIfAbsent" | "setMany", option: string }) => `kv.${operation}() does not accept the option \`${option}\`. It accepts only \`ttl\`.`,
-      fix: "Pass `{ ttl: seconds }` to expire the value, or no options to keep it. KV has no Cloudflare `expirationTtl`, `expiration`, or `metadata` option.",
+      why: ({ operation, option }: { operation: "increment" | "set" | "setIfAbsent" | "setMany", option: string }) => operation === "increment"
+        ? `kv.increment() does not accept ${option === "by" ? "this value for `by`" : `\`${option}\``}. It accepts \`{ by, ttl }\`, and \`by\` is a safe integer.`
+        : `kv.${operation}() does not accept ${option === "metadata" ? "this value for `metadata`" : option === "expiresAt" ? "`expiresAt` together with `ttl`" : `the option \`${option}\``}. It accepts \`ttl\` or \`expiresAt\`${operation === "setIfAbsent" ? "" : ", and `metadata`, a plain object"}.`,
+      fix: "For a write, pass `{ ttl: \"1h\" }` or `{ expiresAt: new Date(...) }` to expire the value, and `{ metadata: { owner: \"ana\" } }` to keep JSON data with it. For `kv.increment()`, pass `{ by: 5, ttl: \"1m\" }`.",
     },
     KV_INVALID_TTL: {
-      why: "`ttl` must be a positive number of seconds within the safe integer range, or a duration such as `\"1h\"`.",
-      fix: "Pass the TTL in seconds or as a duration, for example `kv.set('session', value, { ttl: 60 })` or `kv.set('session', value, { ttl: \"1h\" })`.",
+      why: "`ttl` must be a duration longer than 0 such as `\"1h\"`, and `expiresAt` must be a `Date` in the future.",
+      fix: "Pass the TTL as a duration, for example `kv.set('session', value, { ttl: \"1h\" })`, or an `expiresAt` that has not passed.",
     },
     KV_INVALID_VALUE: {
-      why: ({ operation, problem }: { operation: "deleteIfEquals" | "setIfAbsent", problem: "missing" | "unserializable" }) => problem === "missing"
-        ? `kv.${operation}() needs a value. Use kv.delete() to remove a key.`
-        : "KV cannot serialize this value.",
-      fix: "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key.",
+      why: ({ operation, problem }: { operation: "deleteIfEquals" | "get" | "getMany" | "set" | "setIfAbsent" | "setMany", problem: "missing" | "nul" | "schema" | "unserializable" }) => problem === "schema"
+        ? `The value that kv.${operation}() read does not match \`schema\`.`
+        : problem === "missing"
+          ? `kv.${operation}() needs a value. Use kv.delete() to remove a key.`
+          : problem === "nul"
+            ? `kv.${operation}() cannot store a string with a NUL character (\\u0000). The \`database\` driver cuts the string at the NUL on SQLite and rejects it on Postgres.`
+            : "KV cannot serialize this value.",
+      fix: ({ problem }: { problem: "missing" | "nul" | "schema" | "unserializable" }) => {
+        if (problem === "schema") return "Read `error.cause` for the schema issues. A value that an older deployment wrote can have an older shape: write the key again, or read it without `schema`."
+        if (problem === "nul") return "Pass a string without a NUL character. To keep a NUL character, put the string inside an object or an array, because JSON writes it as `\\u0000`."
+        return "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key."
+      },
     },
     KV_INVALID_WAIT: {
-      why: "`wait` must be zero or a positive number of seconds.",
-      fix: "Pass the wait in seconds, for example `kv.lock('jobs:report', { ttl: 60, wait: 5 })`, or omit `wait` to return at once.",
+      why: "`wait` must be a duration such as `\"5s\"`. A number is not a duration.",
+      fix: "Pass the wait as a duration, for example `kv.lock('jobs:report', { ttl: \"1m\", wait: \"5s\" })`, or omit `wait` to return at once.",
     },
     KV_KEY_TOO_LONG: {
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `The key is ${bytes} bytes in UTF-8. Cloudflare KV accepts keys of at most ${limit} bytes.`,
@@ -62,18 +72,6 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
     KV_OPERATION_FAILED: {
       why: ({ operation, store }: { operation: KVOperation, store: string }) => `kv.${operation}() failed on the "${store}" store.`,
       fix: "Read `error.cause` for the provider error. Retry when the provider is available again.",
-    },
-    KV_UNSUPPORTED_OPERATION: {
-      why: ({ operation, store }: { operation: KVOperation, store: string }) => operation === "setIfAbsent"
-        ? `kv.setIfAbsent() needs an atomic write, and the "${store}" store cannot give one. Cloudflare KV is eventually consistent, so two requests can both see a missing key.`
-        : operation === "lock"
-          ? `kv.lock() needs \`setIfAbsent()\` with a TTL and \`deleteIfEquals()\`, and the "${store}" store does not support both.`
-          : `kv.${operation}() needs atomic operations, and the "${store}" store does not support them.`,
-      fix: ({ operation }: { operation: KVOperation, store: string }) => operation === "setIfAbsent"
-        ? "On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `claims: { driver: 'database' }` to `kv.stores` and call `kv.store('claims').setIfAbsent()`. A Durable Object also works. Elsewhere, use the `redis`, `database`, `upstash`, `deno-kv`, or `fs-lite` driver for this store."
-        : operation === "lock"
-          ? "Use the `redis`, `database`, or `upstash` driver for this store, or `fs-lite` on one host. On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `locks: { driver: 'database' }` to `kv.stores` and call `kv.store('locks').lock()`."
-          : "Use the `redis`, `database`, or `upstash` driver for this store. For request budgets, use the Rate Limit primitive.",
     },
 
     // Operation errors.

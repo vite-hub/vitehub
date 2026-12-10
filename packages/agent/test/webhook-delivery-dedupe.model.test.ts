@@ -19,7 +19,7 @@ import { POSTGRES_STATE_DATABASE_NOW } from "../src/internal/state-database-cloc
 import { createPostgresAgentState } from "../src/state/postgres.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 
-import type { AgentWebhookQueueDelivery, AgentWebhookQueueLease } from "../src/internal/webhook-queue.ts"
+import type { WebhookQueueDelivery, WebhookQueueLease } from "@vite-hub/channels/server/internal"
 import type { ViteHubSqliteAgentStateAdapter } from "../src/state/sqlite.ts"
 
 const scopes = ["s1", "s2"] as const
@@ -100,7 +100,7 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 
 const scenario = fc.record({ limit: fc.constantFrom(1, 2, 50), commands: fc.array(command, { minLength: 1, maxLength: 30, size: "max" }) })
 
-function delivery(scopeName: Scope, deliveryId: Id, key: Key | undefined, now: number, limit: number): AgentWebhookQueueDelivery {
+function delivery(scopeName: Scope, deliveryId: Id, key: Key | undefined, now: number, limit: number): WebhookQueueDelivery {
   return {
     concurrencyGroup: "group",
     concurrencyLimit: limit,
@@ -196,7 +196,7 @@ function rowKey(scopeName: string, deliveryId: string): string {
   return `${scopeName}/${deliveryId}`
 }
 
-function summary(lease: AgentWebhookQueueLease | null): Claimed {
+function summary(lease: WebhookQueueLease | null): Claimed {
   if (!lease) return null
   return { id: lease.deliveryId, attempts: lease.attempts, ...(lease.failure ? { failure: { ...lease.failure } } : {}) }
 }

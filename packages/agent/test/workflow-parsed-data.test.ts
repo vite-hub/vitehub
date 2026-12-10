@@ -9,13 +9,13 @@ import { markAgentInvocationCallerAbortSignal } from "../src/internal/invocation
 import { hasResolvedAgentInvokerInput, withResolvedAgentInvokerInput } from "../src/invoker.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
-import { useWorkspace } from "@vite-hub/workspace"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 
 const recoveryWorkflowPrefix = "vitehub-agent-invocation-recovery-"
 
-vi.mock("@vite-hub/workspace", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vite-hub/workspace")>()
-  return { ...actual, useWorkspace: vi.fn(actual.useWorkspace) }
+vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>()
+  return { ...actual, useWorkspaceFacade: vi.fn(actual.useWorkspaceFacade) }
 })
 
 vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }))
@@ -172,7 +172,7 @@ describe("durable Agent data handoff", () => {
       ...(hostName ? { agentIdentity: { name: hostName } } : {}),
     }
     await runAgentInline(agent, runtime, { prompt: "Direct execution." })
-    const directWorkspaceName = vi.mocked(useWorkspace).mock.calls.at(-1)?.[0]
+    const directWorkspaceName = vi.mocked(useWorkspaceFacade).mock.calls.at(-1)?.[0]
     expect(directWorkspaceName).toBe(hostName ?? "discovered-agent")
     let payload: unknown
     setAgentWorkflowRuntimeLoaders({
@@ -201,7 +201,7 @@ describe("durable Agent data handoff", () => {
       id: "discovered-run", name: "discovered-workflow",
       payload: payload as never, driver: "openworkflow",
     }, runAgentInline)).resolves.toBe("completed")
-    expect(vi.mocked(useWorkspace).mock.calls.at(-1)?.[0]).toBe(directWorkspaceName)
+    expect(vi.mocked(useWorkspaceFacade).mock.calls.at(-1)?.[0]).toBe(directWorkspaceName)
     const { invocations: records } = await invocations.list({ limit: 10 })
     expect(records).toHaveLength(2)
     expect(records).toEqual(expect.arrayContaining([expect.objectContaining({ origin: "workflow:openworkflow", agentName: hostName ?? "discovered-agent", status: "completed" })]))

@@ -4,42 +4,40 @@ export { onShutdown } from "@vite-hub/runtime/internal/shutdown"
 import { isRecordOrFunction as isObject } from "@vite-hub/internal/object"
 import { emitLogEvent } from "@vite-hub/internal/runtime/request-log"
 
-import { createMemoryLeaseStore, getInstanceId } from "@vite-hub/runtime"
+import { createMemoryLeaseStore, getInstanceId, parseDuration } from "@vite-hub/runtime"
 
 import { parseScheduleCronExpression } from "../cron.ts"
 import { createProcessWakeDriver, DEFAULT_CATCH_UP_MS } from "../internal/process-wake-runtime.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { createScheduleError } from "../errors.ts"
 import { createOccurrenceClaims } from "./claims.ts"
-import { scheduleIdempotencyKey } from "./date.ts"
 import { isScheduleDue } from "./due.ts"
 import { executeStaticSchedule, toRunId } from "./execute.ts"
 import { markLoggedScheduleError } from "./static.ts"
-import { runStartedSchedules } from "./started.ts"
 import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeRegistry, registerProcessScheduleDefinitions, setProcessScheduleRuntimeInstallation, setScheduleOccurrenceClaims, setScheduleRunStore, setScheduleRuntimeRegistry } from "./state.ts"
 
-import type { LeaseStore } from "@vite-hub/runtime"
+import type { Duration, LeaseStore } from "@vite-hub/runtime"
 import type { ProcessScheduleWake, ProcessWakeContext } from "../internal/process-wake-runtime.ts"
 import type { ScheduleCronRecord } from "./due.ts"
 import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunStore } from "../types.ts"
 
 export interface ProcessScheduleRuntimeOptions {
   /**
-   * How far back, in milliseconds, the runtime runs due minutes that it did not check, such as minutes during a
+   * How far back, as a duration such as `"1h"`, the runtime runs due minutes that it did not check, such as minutes during a
    * restart. It catches up Schedules with a prior cron-triggered run.
-   * Defaults to one hour. `0` disables it.
+   * Defaults to one hour. `"0s"` disables it.
    */
-  catchUpMs?: number
+  catchUp?: Duration
   /** Maximum number of Schedule runs at the same time. Defaults to `1`. */
   concurrency?: number
-  /** Milliseconds between two checks, from 1 to 60000. Defaults to `60000`. */
-  intervalMs?: number
+  /** Time between two checks, as a duration from `"1ms"` to `"1m"`. Defaults to `"1m"`. */
+  interval?: Duration
   /**
-   * Milliseconds that a process holds an occurrence after it stops renewing it, for example after a crash. Then another
-   * process runs the occurrence, if no process finished it. The holder renews it every third of this time. Defaults to
-   * `60000`.
+   * How long a process holds an occurrence after it stops renewing it, for example after a crash, as a duration. Then
+   * another process runs the occurrence, if no process finished it. The holder renews it every third of this time.
+   * Defaults to `"1m"`.
    */
-  leaseTtlMs?: number
+  leaseTtl?: Duration
   /**
    * Where processes claim each occurrence, so one process runs it. Give every process the same shared store, such as
    * `createSqlLeaseStore()` from `@vite-hub/runtime` on the app Database. Defaults to `createMemoryLeaseStore()`, which
@@ -82,8 +80,8 @@ interface StaticScheduleEntry extends ProcessScheduleTiming {
 function isStaticScheduleDefinition(value: unknown): value is CronScheduleDefinition {
   return isObject(value)
     && Object.hasOwn(value, "cron")
-    && Object.hasOwn(value, "handler")
-    && typeof value.handler === "function"
+    && Object.hasOwn(value, "run")
+    && typeof value.run === "function"
 }
 
 function unwrapDefinition(loaded: unknown): CronScheduleDefinition | undefined {
@@ -142,18 +140,19 @@ function createErrorReporter(onError: ProcessScheduleRuntimeOptions["onError"]):
 const DEFAULT_LEASE_TTL_MS = 60_000
 const minuteMs = 60_000
 
-function resolveLeaseTtlMs(value: unknown): number {
+function resolveLeaseTtlMs(value: Duration | undefined): number {
   if (value === undefined) return DEFAULT_LEASE_TTL_MS
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw scheduleErrorDiagnostics.SCHEDULE_R0024({ message: "Process Schedule Runtime leaseTtlMs must be a positive number." })
+  const milliseconds = parseDuration(value, "leaseTtl")
+  if (milliseconds <= 0) {
+    throw scheduleErrorDiagnostics.SCHEDULE_R0024({ message: "Process Schedule Runtime leaseTtl must be longer than zero." })
   }
-  return value
+  return milliseconds
 }
 
 /**
  * Runs Static Schedule Definitions on their cron, in their `timeZone` (UTC by default), in this long-running process. It checks every minute, runs each
  * due minute once, and records each run in `scheduleRunStore`. After a restart it runs the minutes that no process
- * checked, within `catchUpMs`, for Schedules with a prior cron-triggered run.
+ * checked, within `catchUp`, for Schedules with a prior cron-triggered run.
  * Processes that share `leases` run each occurrence once between them. Call `close()` during host shutdown.
  */
 export function installProcessScheduleRuntime(options: ProcessScheduleRuntimeOptions): Promise<ScheduleRuntimeController> {
@@ -172,8 +171,8 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   const previousScheduleRunStore = getScheduleRunStore()
   const previousClaims = getScheduleOccurrenceClaims()
   const reportError = createErrorReporter(options.onError)
-  const leaseTtlMs = resolveLeaseTtlMs(options.leaseTtlMs)
-  const catchUpMs = options.catchUpMs ?? DEFAULT_CATCH_UP_MS
+  const leaseTtlMs = resolveLeaseTtlMs(options.leaseTtl)
+  const catchUpMs = options.catchUp === undefined ? DEFAULT_CATCH_UP_MS : parseDuration(options.catchUp, "catchUp")
   const claims = createOccurrenceClaims({
     doneTtlMs: catchUpMs + leaseTtlMs + 2 * minuteMs,
     leases: options.leases ?? createMemoryLeaseStore(),
@@ -222,17 +221,6 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
           throw createScheduleError("SCHEDULE_NOT_DUE")
         }
         const definition = await entry.definition()
-        if (definition.handler === runStartedSchedules) {
-          await runStartedSchedules({
-            id: `tick_${input.scheduledAt.toISOString()}`,
-            idempotencyKey: scheduleIdempotencyKey(entry.name, input.scheduledAt),
-            scheduledAt: input.scheduledAt,
-            scheduleId: entry.name,
-            target: entry.name,
-            waitUntil,
-          })
-          return
-        }
         const runId = toRunId("static", entry.name, input.scheduledAt)
         let logged = false
         try {
@@ -273,7 +261,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
           if (!isScheduleDue(cron, scheduledAt)) continue
           const run = await options.scheduleRunStore.getRun(toRunId("static", entry.name, scheduledAt))
           if (!run) continue
-          if (run.status !== "pending" && run.status !== "running") continue
+          if (run.status !== "queued" && run.status !== "running") continue
           held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
         }
       }

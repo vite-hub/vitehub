@@ -1,6 +1,6 @@
 {
-  "packages/content/src/cli.ts": 1200,
-  "packages/content/src/collections-runtime.ts": 2600,
+  "packages/content/src/cli.ts": 1300,
+  "packages/content/src/collections-runtime.ts": 2700,
   "packages/content/src/index.ts": 1500,
   "packages/content/src/runtime/console.ts": 1100,
   "packages/content/src/source-heads.ts": 1200

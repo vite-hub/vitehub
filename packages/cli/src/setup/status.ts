@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { parse } from "@babel/parser"
-import { cmsPresetStoreSync } from "@vite-hub/cms/preset-discovery"
+import { cmsStoreSync } from "@vite-hub/cms/store-discovery"
 import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
 import { featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -28,7 +28,8 @@ export interface SetupStatus {
   schemaVersion: 1
   root: string
   framework: SetupProject["framework"]
-  config: { file: string, form: ConfigForm } | { file?: string, manual: ManualReason, line?: number }
+  /** `vitehubConfig` is the `vitehub.config.*` file whose keys are the lowest layer. */
+  config: { file: string, form: ConfigForm, vitehubConfig?: string } | { file?: string, manual: ManualReason, line?: number }
   host: { name: ViteHubHost | "unknown", source: "config" | "env" | "default" }
   packageManager: SetupPackageManager
   features: readonly SetupFeatureStatus[]
@@ -106,7 +107,7 @@ export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fil
   const fromConfig = host?.kind === "literal" && typeof host.value === "string" ? hostFromNitroPreset(host.value) : undefined
   if (fromConfig) return { name: fromConfig, source: "config" }
   if (host || site?.spread) return { name: "unknown", source: "config" }
-  if (project.viteHubConfigRoot && !fileOptions) return { name: "unknown", source: "config" }
+  if (project.viteHubConfigRoot && !fileOptions && !(config?.ok && project.vitehubConfig?.config.ok)) return { name: "unknown", source: "config" }
   if (fileOptions?.host !== undefined) {
     const fromFile = typeof fileOptions.host === "string" ? hostFromNitroPreset(fileOptions.host) : undefined
     return { name: fromFile ?? "unknown", source: "config" }
@@ -124,7 +125,7 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   const hasKey = features[id].configKey !== false
   const value = hasKey ? config.site.keys[id] : undefined
   if (value?.kind === "expression") return { enabled: "unknown", reason: "config" }
-  if (value) return { enabled: value.value === false ? "off" : "on", reason: "config" }
+  if (value) return { enabled: value.value === false || (id === "sandbox" && isRecord(value.value) && !value.value.tasks) ? "off" : "on", reason: "config" }
   if (hasKey && config.site.spread) return { enabled: "unknown", reason: "config" }
   if (features[id].enabledByDefault) return { enabled: "on", reason: "default" }
   if (withoutDefinitions?.has(id)) return { enabled: "off", reason: "default" }
@@ -138,10 +139,10 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   return { enabled: discovered ? "on" : "off", reason: "default" }
 }
 
-export function setupContentStore(project: SetupProject): ReturnType<typeof cmsPresetStoreSync> {
+export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {
   if (project.framework === "nuxt" && !project.serverDirs?.length) return
   try {
-    return cmsPresetStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
+    return cmsStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
       sourceType: "unambiguous",
       plugins: ["estree", ...(lang === "ts" || lang === "tsx" ? ["typescript" as const] : []), ...(lang === "jsx" || lang === "tsx" ? ["jsx" as const] : [])],
     }).program)
@@ -168,7 +169,7 @@ function kvStores(value: unknown) {
 }
 
 export function missingProviderOption(project: SetupProject, option: string, value?: unknown): string | undefined {
-  const [id, key] = option.split(".") as [string, string]
+  const [id = "", ...path] = option.split(".")
   const configured = project.config?.ok ? project.config.site.keys[id] : undefined
   if (configured?.kind === "expression") return
   const options = value ?? configured?.value
@@ -179,7 +180,8 @@ export function missingProviderOption(project: SetupProject, option: string, val
     if (driver !== "upstash" && driver !== "redis" && driver !== "database") return kvDefaultStoreOption
     return
   }
-  if (!isRecord(options) || !(key in options)) return option
+  const found = path.reduce<unknown>((current, key) => isRecord(current) ? current[key] : undefined, options)
+  if (found === undefined) return option
 }
 
 export function rateLimitUsesVercelKV(host: ViteHubHost | "unknown", value: JsonValue | undefined): boolean {
@@ -231,7 +233,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
   const config: SetupStatus["config"] = !project.config
     ? { manual: "no-vitehub" }
     : project.config.ok
-      ? { file: project.configFile!, form: project.config.site.form }
+      ? { file: project.configFile!, form: project.config.site.form, ...(project.vitehubConfig ? { vitehubConfig: project.vitehubConfig.file } : {}) }
       : { file: project.configFile!, manual: project.config.reason, ...(project.config.line === undefined ? {} : { line: project.config.line }) }
 
   const literalValue = (id: FeatureId): JsonValue | undefined => {
@@ -248,7 +250,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
         : id === "content" && state.enabled === "on" && contentStore !== "blob-database"
           ? { level: "unknown", detail: "The editable Blob and Database starter is not selected." }
           : id === "workspace" && state.reason === "implied" && contentStore
-            ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The CMS preset selects its own Workspace store.", guarantee: "native" }
+            ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The Content store selects its own Workspace store.", guarantee: "native" }
             : featureSupport(id, host.name)
       const definition = features[id]
       const literal = literalValue(id)

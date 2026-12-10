@@ -62,8 +62,8 @@ describe("Connection activity retention", () => {
     expect(await ids(db)).toEqual([events[2]!.id, current.id])
   })
 
-  it("drops events older than maxAgeMs", async () => {
-    const { db, store } = setup({ maxAgeMs: 60_000 })
+  it("drops events older than maxAge", async () => {
+    const { db, store } = setup({ maxAge: "1m" })
     const envStore = createDatabaseEnvStore({ db, encryptionKeys, namespace: "connections" })
     await envStore.access.append(event(new Date(Date.now() - 120_000).toISOString()))
     const recent = event(new Date(Date.now() - 30_000).toISOString())
@@ -82,8 +82,21 @@ describe("Connection activity retention", () => {
     expect(await ids(db)).toEqual([old.id, current.id])
   })
 
-  it.each([{ maxRecords: 0 }, { maxRecords: 2.5 }, { maxAgeMs: 0 }, { maxAgeMs: -1 }, { maxAgeMs: Number.NaN }, { maxAgeMs: Number.MAX_SAFE_INTEGER + 1 }])("rejects %j", (activityRetention) => {
-    expect(() => setup(activityRetention)).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_CONFIG", fix: expect.stringContaining("activityRetention: { maxAgeMs: 1_209_600_000, maxRecords: 10_000 }"), message: expect.stringMatching(/activityRetention\.max(AgeMs|Records) must be a positive integer/) }))
+  it.each<ConnectionActivityRetention>([{ maxRecords: 0 }, { maxRecords: 2.5 }, { maxAge: "0s" }])("rejects %j", (activityRetention) => {
+    expect(() => setup(activityRetention)).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_CONFIG", fix: expect.stringContaining('activityRetention: { maxAge: "14d", maxRecords: 10_000 }'), message: expect.stringMatching(/activityRetention\.max(Age|Records) must be positive/) }))
+  })
+
+  it.each<[unknown, string]>([[60_000, '"1m"'], [-1, "one unit"], [Number.NaN, "one unit"]])("rejects the maxAge %j with RUNTIME_DURATION_INVALID", (maxAge, fix) => {
+    const activityRetention = { maxAge } as ConnectionActivityRetention
+    expect(() => setup(activityRetention)).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining(fix) }))
+  })
+
+  it("rejects the legacy age limit before the store can prune activity", () => {
+    const activityRetention = { maxAgeMs: 30 * day } as unknown as ConnectionActivityRetention
+    expect(() => setup(activityRetention)).toThrow(expect.objectContaining({
+      code: "CONNECTIONS_INVALID_CONFIG",
+      fix: expect.stringContaining('maxAge: "30d"'),
+    }))
   })
 
   it("prunes after every event", async () => {
@@ -124,7 +137,7 @@ describe("Connection activity retention", () => {
   })
 
   it("prunes old events around a malformed payload and keeps the payload until the count cap drops it", async () => {
-    const { db, store } = setup({ maxAgeMs: 60_000, maxRecords: 3 })
+    const { db, store } = setup({ maxAge: "1m", maxRecords: 3 })
     const envStore = createDatabaseEnvStore({ db, encryptionKeys, namespace: "connections" })
     const old = event(new Date(Date.now() - 120_000).toISOString())
     const broken = event()
@@ -142,7 +155,7 @@ describe("Connection activity retention", () => {
   })
 
   it("prunes an event written after a newer one by its own timestamp", async () => {
-    const { db, store } = setup({ maxAgeMs: 60_000 })
+    const { db, store } = setup({ maxAge: "1m" })
     const envStore = createDatabaseEnvStore({ db, encryptionKeys, namespace: "connections" })
     const live = event()
     await envStore.access.append(live)
@@ -174,7 +187,7 @@ describe("Connection activity retention", () => {
   })
 
   it("never deletes activity of other namespaces", async () => {
-    const { db, store } = setup({ maxAgeMs: 1, maxRecords: 1 })
+    const { db, store } = setup({ maxAge: "1ms", maxRecords: 1 })
     const other = createDatabaseEnvStore({ db, encryptionKeys, namespace: "default" })
     const otherEvents = [event(new Date(Date.now() - 365 * day).toISOString()), event(), event()]
     for (const item of otherEvents) await other.access.append(item)

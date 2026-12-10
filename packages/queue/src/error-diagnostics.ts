@@ -2,7 +2,7 @@ import { defineErrors } from "@vite-hub/runtime"
 
 import type { QueueDriver } from "./types.ts"
 
-export type QueueProviderOperation = "create-client" | "send" | "send-batch"
+export type QueueProviderOperation = "create-client" | "jobs" | "send" | "send-batch" | "stats"
 
 export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/queue/diagnostics",
@@ -12,17 +12,34 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue }: { queue: string }) => `This worker lost the claim of a running "${queue}" job, so another worker can run it. ViteHub aborted the job's signal and failed this attempt, and the attempt's staged writes are dropped.`,
       fix: "Keep the event loop free and the jobs database reachable, so the worker renews the claim in time. Pass `job.signal` to `fetch()` and other calls, so they stop when the claim is lost. Delivery is at least once, so make side effects safe to repeat.",
     },
+    QUEUE_DEDUPE_NEEDS_KEY: {
+      why: "A send has `dedupeFor` but its `idempotencyKey` is missing or empty. The window belongs to a key, so there is nothing to hold. ViteHub sent nothing.",
+      fix: "Add an `idempotencyKey` to the send, such as `capture:example.com`, or remove `dedupeFor`.",
+    },
+    QUEUE_DEDUPE_WINDOW_TOO_LONG: {
+      why: ({ driver, max }: { driver: string, max: string }) => `The ${driver} driver holds an \`idempotencyKey\` for at most ${max}, and the send asks for a longer \`dedupeFor\`. ViteHub sent nothing.`,
+      fix: "Send with a shorter `dedupeFor`, and a `retention` that is at least as long as it. For a longer window, use a driver that keeps keys in your database: `postgres` or Cloudflare with a Default Database.",
+    },
+    QUEUE_DELAY_TOO_LONG: {
+      why: ({ driver, max, queue }: { driver: string, max: string, queue: string }) => `A "${queue}" job asked for a \`delay\` longer than the ${max} that the ${driver} driver keeps. ViteHub sent nothing.`,
+      fix: "Send with a shorter `delay`, or start a Workflow and call `step.sleep()` for a longer wait. `useQueue(name).capabilities.delay.max` is the longest delay of the driver.",
+    },
     QUEUE_IDEMPOTENCY_NEEDS_DATABASE: {
       why: "The Cloudflare queue provider keeps `idempotencyKey` values in the Default Database, and this app has none. ViteHub sent nothing.",
       fix: "Add a Default Database, for example a D1 binding in `server/databases/default.ts`, or remove `idempotencyKey` from the send.",
     },
     QUEUE_JOB_TIMEOUT: {
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
-      fix: "Make the handler finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A handler that ignores the signal keeps running and can overlap the retry.",
+      fix: "Make `run` finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A `run` that ignores the signal keeps running and can overlap the retry.",
     },
     QUEUE_NETLIFY_SEND_REFUSED: {
       why: ({ event }: { event: string }) => `Netlify did not accept the Async Workloads event "${event}". ViteHub sent nothing.`,
       fix: "Turn on the Async Workloads extension for the team and the site in the Netlify UI, then deploy again, so the build adds the event router and the `AWL_API_KEY` variable. The function log shows the response of the router.",
+    },
+    QUEUE_PAYLOAD_INVALID: {
+      why: ({ issues, queue }: { issues: string, queue: string }) => `The payload of a "${queue}" job does not match the \`schema\` of its Queue Definition: ${issues}. ViteHub sent nothing.`,
+      fix: "Send a payload that the `schema` of `defineQueue()` accepts. `error.data.issues` lists each problem with its path.",
+      data: ({ paths, queue }: { issues: string, paths: Array<{ message: string, path: string }>, queue: string }) => ({ issues: paths, queue }),
     },
     QUEUE_PROVIDER_FAILED: {
       why: ({ operation, provider }: { operation: QueueProviderOperation, provider: QueueDriver }) => `The ${provider} queue provider failed during ${operation}.`,
@@ -42,17 +59,11 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_TRANSACTION_DATABASE_MISMATCH: {
       why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
-        database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
-        driver: "`transaction` is not a Drizzle transaction from a ViteHub Postgres Database on postgres.js or node-postgres. ViteHub sent nothing.",
+        database: "The transaction runs on another database than the Queue jobs table or the outbox of the Default Database. ViteHub sent nothing.",
+        driver: "`transaction` is not the `tx` of `db.transaction()` on a ViteHub Database. ViteHub sent nothing.",
         scope: "The transaction callback has already ended. ViteHub sent nothing.",
       }[reason]),
-      fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
-    },
-    QUEUE_UNSUPPORTED_OPTION: {
-      why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
-      fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("`transaction`")
-        ? "Remove `transaction`. Only `sendQueue()` and `send()` on the postgres provider accept it, because they save the job in the same Postgres database. `deferQueue()` sends after the response, when the transaction has ended."
-        : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
+      fix: "Await the send inside `db.transaction()` on the Default Database and pass the callback's `tx` to the send. With the postgres driver, the transaction can also run on the database of `QUEUE_POSTGRES_URL`.",
     },
 
     // Provider cause errors.
@@ -102,6 +113,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The job is running now.",
       fix: "Wait for the attempt to end, then run `vitehub queue jobs get` for its state.",
     },
+    QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED: {
+      why: "The Queue outbox stores only JSON payloads and does not support `bytes` or `v8` content types. ViteHub saved nothing.",
+      fix: "Pass a JSON value to `stage()` or transactional `send()`. To send bytes or a v8 payload, use `send()` outside a transaction.",
+    },
+    QUEUE_OUTBOX_UNAVAILABLE: {
+      why: "The app has no Default Database, so it has no Queue outbox.",
+      fix: "Add a Default Database to the app. Sends with `transaction` on a driver other than postgres keep their jobs in its outbox.",
+    },
 
     // Config errors.
     QUEUE_BINDING_NOT_FOUND: {
@@ -132,7 +151,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MISSING_EVENT: {
       why: "A direct Netlify queue client needs an `event` name.",
-      fix: "Pass the Async Workloads event name as `event` to `createQueueClient()`, or use `useQueue()` for a discovered Queue Definition.",
+      fix: "Pass the Async Workloads event name as `event`, or use `useQueue()` for a discovered Queue Definition.",
     },
     QUEUE_MISSING_REGION: {
       why: "The installed `@vercel/queue` needs a region, and ViteHub cannot find one.",
@@ -140,7 +159,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MISSING_QUEUE: {
       why: "A direct local queue client needs a `queue` name.",
-      fix: "Pass the name of a Queue Definition as `queue` to `createQueueClient()`, or use `useQueue()`.",
+      fix: "Send through `useQueue(name)` with the name of a Queue Definition.",
     },
     QUEUE_LOCAL_MODE_MISMATCH: {
       why: "The local Queue directory already has an engine with a different development error disclosure mode.",
@@ -148,7 +167,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MISSING_TOPIC: {
       why: "A direct Vercel queue client needs a `topic`.",
-      fix: "Pass `topic` to `createQueueClient()`, or use `useQueue()` for a discovered Queue Definition.",
+      fix: "Send through `useQueue(name)` with the name of a discovered Queue Definition.",
     },
     QUEUE_NETLIFY_SDK_UNAVAILABLE: {
       why: "`@netlify/async-workloads` cannot be loaded, or it has no `AsyncWorkloadsClient`.",
@@ -192,17 +211,21 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
 
     // Definition and build errors.
+    QUEUE_BATCH_TIMEOUT_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`maxBatchTimeout\` must be a duration from 0 to 60 seconds, such as \`"5s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `maxBatchTimeout` as a string such as `\"5s\"`, from `\"0s\"` to `\"60s\"`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
+    },
     QUEUE_BINDING_CONFLICT: {
       why: "A custom `queue.binding` works with one Queue Definition only, and this app has more.",
       fix: "Remove `queue.binding`, so that each Queue Definition gets its own generated binding.",
     },
     QUEUE_BUILD_OPTIONS_UNREADABLE: {
-      why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer, the Netlify workload, and the Vercel trigger, so that object cannot be a variable or use a spread or a computed key.`,
-      fix: "Write the options directly in the object of `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, handler })`, without a variable, a spread, or a computed key.",
+      why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer, the Netlify workload, and the Vercel trigger, so that object must be a literal, or a top-level \`const\` of the file or of a relatively imported file, and it cannot use a computed key or a spread of a value that is not such a constant.`,
+      fix: "Write the options as an object literal in `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, run })`, or keep shared values in a `const` that the file declares or imports with a relative path. Do not use a computed key, a value from a call, or a `let`.",
     },
     QUEUE_CONCURRENCY_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`concurrency\` must be a whole number of 1 or more, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to limit the queue on Cloudflare and Vercel.`,
-      fix: "Write `concurrency` as a whole number of 1 or more, such as `concurrency: 2`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+      fix: "Write `concurrency` as a whole number of 1 or more, such as `concurrency: 2`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_CONTRIBUTION_INVALID: {
       why: ({ message }: { message: string }) => message,
@@ -211,6 +234,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_CRYPTO_UNAVAILABLE: {
       why: "Cloudflare queue names for long Queue Definition names need the `node:crypto` module, and this runtime does not have it.",
       fix: "Enable the `nodejs_compat` compatibility flag, or use a shorter Queue Definition name.",
+    },
+    QUEUE_DEAD_LETTER_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`deadLetter\` must be the name of a Queue Definition, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `deadLetter` as the name of another Queue Definition, such as `deadLetter: \"emails-failed\"`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_DEFINITIONS_CHANGED: {
       why: ({ context }: { context: string }) => `The ${context} Queue Definitions changed after Vite resolved the config.`,
@@ -226,7 +253,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_INVALID_DEFINITION: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass one object with a `handler` function and the options next to it, for example `defineQueue({ handler: async ({ payload }) => { ... }, concurrency: 2 })`.",
+      fix: "Pass one object with a `run` function and the options next to it, for example `defineQueue({ run: async ({ payload }) => { ... }, concurrency: 2 })`.",
     },
     QUEUE_INVALID_DRIVER: {
       why: ({ driver }: { driver: string }) => `\`queue.driver\` "${driver}" is not a Queue driver.`,
@@ -238,7 +265,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MAX_BATCH_SIZE_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`maxBatchSize\` must be a whole number from 1 to 100, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `maxBatchSize` as a whole number from 1 to 100, such as `maxBatchSize: 5`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+      fix: "Write `maxBatchSize` as a whole number from 1 to 100, such as `maxBatchSize: 5`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
     },
     QUEUE_MISSING_DRIVER: {
       why: ({ hosting }: { hosting: string }) => `ViteHub cannot select a Queue driver for ${hosting} hosting.`,
@@ -260,9 +287,13 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "Cloudflare returned an invalid queue list during provisioning.",
       fix: "Run `vitehub provision run --host cloudflare --dry-run` again, and check the Cloudflare token permissions.",
     },
+    QUEUE_RETRIES_DELAY_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`retries.delay\` must be a duration from 0 to 12 hours, such as \`"30s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `retries.delay` as a string such as `\"30s\"`, in `export default defineQueue({ ... })`, as a literal or a `const` that holds one.",
+    },
     QUEUE_RETRIES_LIMIT_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer, the Netlify workload, and the Vercel trigger. It cannot read a variable, a spread, or a computed key in \`retries\`.`,
-      fix: "Write `retries` as an object directly in `export default defineQueue({ ... })`, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
+      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer, the Netlify workload, and the Vercel trigger. It cannot read a computed key, or a value from a call, a package import, or a \`let\`, in \`retries\`.`,
+      fix: "Write `retries` as an object, or a `const` that holds one, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
     },
   },
 })

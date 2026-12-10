@@ -167,7 +167,7 @@ export async function executeWorkspaceCommand(
   if (activeExecute) {
     options.executionBudget?.recordToolCall(inputBytes)
     const result = await activeExecute(command, args, {
-      abortSignal: signal,
+      signal,
       cwd: options.cwd,
       env: options.env,
       timeout: options.timeout,
@@ -179,7 +179,7 @@ export async function executeWorkspaceCommand(
     return result
   }
   assertWorkspace(workspace, "[vitehub] Capability command execution requires an execution-capable Workspace Session.")
-  const session = await workspace.startSession({ abortSignal: signal })
+  const session = await workspace.startSession({ signal })
   if (session.executionAuthority?.processes === "none") {
     await session.close()
     throw agentDiagnostics.AGENT_R0293({ message: "[vitehub] Capability command execution requires a Workspace Session host that permits processes." })
@@ -188,7 +188,7 @@ export async function executeWorkspaceCommand(
   try {
     options.executionBudget?.recordToolCall(inputBytes)
     result = await session.exec(command, args, {
-      abortSignal: signal,
+      signal,
       cwd: options.cwd ?? "/workspace",
       env: options.env,
       timeout: options.timeout,

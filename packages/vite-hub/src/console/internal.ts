@@ -22,7 +22,10 @@ export const consoleSchedulesKey: unique symbol = Symbol.for("vitehub.console.sc
 
 /** The Console reads each database with `db` and lists its tables from `schema`. A Definition is SQLite or Postgres. */
 export type ConsoleDatabaseEntry =
-  | Pick<RuntimeDatabaseEntry<Record<string, unknown>>, "db" | "schema">
+  | {
+    db: Pick<RuntimeDatabaseEntry<Record<string, unknown>>["db"], "all" | "run" | "select">
+    schema: Record<string, unknown>
+  }
   | {
     db: Pick<RuntimeDatabaseEntry<Record<string, unknown>, "postgresql">["db"], "select" | "execute">
     schema: Record<string, unknown>

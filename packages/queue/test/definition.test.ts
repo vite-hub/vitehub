@@ -1,50 +1,73 @@
+import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 
 import { defineQueue } from "../src/definition.ts"
 
 describe("defineQueue", () => {
-  it("returns the handler and options as one object", () => {
-    const handler = async ({ payload }: { payload: { email: string } }) => payload.email
-    expect(defineQueue({ handler, concurrency: 2 })).toEqual({ handler, concurrency: 2 })
+  it("returns run and the options as one object", () => {
+    const run = async ({ payload }: { payload: { email: string } }) => payload.email
+    expect(defineQueue({ run, concurrency: 2 })).toEqual({ run, concurrency: 2 })
+  })
+
+  it("keeps a Standard Schema", () => {
+    const schema = v.object({ email: v.string() })
+    expect(defineQueue({ schema, run: async ({ payload }) => payload.email }).schema).toBe(schema)
   })
 
   it.each([
-    ["a handler function", [async () => {}], "`defineQueue()` expects one object with `handler`."],
-    ["no object", [undefined], "`defineQueue()` expects one object with `handler`."],
-    ["no handler", [{ concurrency: 2 }], "`defineQueue()` needs a `handler` function."],
-    ["an unknown option", [{ handler: async () => {}, priority: 3 }], "`defineQueue()` does not support the \"priority\" option."],
-    ["a number of retries", [{ handler: async () => {}, retries: 3 }], "`retries` must be an object"],
-    ["an unknown retries option", [{ handler: async () => {}, retries: { attempts: 3 } }], "`retries` does not support the \"attempts\" option."],
-    ["a retries limit above 100", [{ handler: async () => {}, retries: { limit: 101 } }], "`retries.limit` must be a whole number from 0 to 100."],
-    ["a negative retries limit", [{ handler: async () => {}, retries: { limit: -1 } }], "`retries.limit` must be a whole number from 0 to 100."],
-    ["an unknown backoff", [{ handler: async () => {}, retries: { backoff: "linear" } }], "`retries.backoff` must be \"constant\" or \"exponential\"."],
+    ["no object", [undefined], "`defineQueue()` expects one object with `run`."],
+    ["no run", [{ concurrency: 2 }], "`defineQueue()` needs a `run` function."],
+    ["a schema that is not a Standard Schema", [{ run: async () => {}, schema: { parse: () => {} } }], "`schema` must be a Standard Schema"],
+    ["an unknown option", [{ run: async () => {}, priority: 3 }], "`defineQueue()` does not support the \"priority\" option."],
+    ["a retries limit above 100", [{ run: async () => {}, retries: { limit: 101 } }], "`retries.limit` must be a whole number from 0 to 100."],
   ])("rejects %s with QUEUE_INVALID_DEFINITION", (_, args, message) => {
     // @ts-expect-error The test passes the removed and invalid forms.
     expect(() => defineQueue(...args)).toThrow(expect.objectContaining({ code: "QUEUE_INVALID_DEFINITION", message: expect.stringContaining(message) }))
   })
 
+  it.each([
+    ["a number of retries", 3, "`retries`"],
+    ["an unknown retries option", { attempts: 3 }, "`retries.attempts`"],
+    ["a negative retries limit", { limit: -1 }, "`retries.limit`"],
+    ["an unknown backoff", { backoff: "random" }, "`retries.backoff`"],
+  ])("rejects %s with RUNTIME_RETRIES_INVALID", (_, retries, message) => {
+    // @ts-expect-error The test passes invalid retries.
+    expect(() => defineQueue({ run: async () => {}, retries })).toThrow(expect.objectContaining({ code: "RUNTIME_RETRIES_INVALID", message: expect.stringContaining(message) }))
+  })
+
   it.each([0, 101, 2.5, Number.NaN])("rejects maxBatchSize %s with QUEUE_MAX_BATCH_SIZE_INVALID", (maxBatchSize) => {
-    expect(() => defineQueue({ handler: async () => {}, maxBatchSize })).toThrow(expect.objectContaining({ code: "QUEUE_MAX_BATCH_SIZE_INVALID" }))
+    expect(() => defineQueue({ run: async () => {}, maxBatchSize })).toThrow(expect.objectContaining({ code: "QUEUE_MAX_BATCH_SIZE_INVALID" }))
+  })
+
+  it.each(["61s", "2m", "soon"])("rejects maxBatchTimeout %s with QUEUE_BATCH_TIMEOUT_INVALID", (maxBatchTimeout) => {
+    // @ts-expect-error The test passes an invalid duration.
+    expect(() => defineQueue({ run: async () => {}, maxBatchTimeout })).toThrow(expect.objectContaining({ code: "QUEUE_BATCH_TIMEOUT_INVALID" }))
+  })
+
+  it("accepts maxBatchTimeout and deadLetter, and rejects a dead letter queue that is not a name", () => {
+    expect(defineQueue({ deadLetter: "failed", maxBatchTimeout: "60s", run: async () => {} })).toMatchObject({ deadLetter: "failed", maxBatchTimeout: "60s" })
+    expect(() => defineQueue({ deadLetter: "not a name", run: async () => {} })).toThrow(expect.objectContaining({ code: "QUEUE_DEAD_LETTER_INVALID" }))
   })
 
   it.each([0, -1, 1.5, Number.NaN])("rejects concurrency %s with QUEUE_CONCURRENCY_INVALID", (concurrency) => {
-    expect(() => defineQueue({ handler: async () => {}, concurrency })).toThrow(expect.objectContaining({ code: "QUEUE_CONCURRENCY_INVALID" }))
+    expect(() => defineQueue({ run: async () => {}, concurrency })).toThrow(expect.objectContaining({ code: "QUEUE_CONCURRENCY_INVALID" }))
   })
 
   it("accepts a timeout and rejects a zero or invalid one", () => {
-    expect(defineQueue({ handler: async () => {}, timeout: "5 minutes" }).timeout).toBe("5 minutes")
-    expect(() => defineQueue({ handler: async () => {}, timeout: "0s" })).toThrow(expect.objectContaining({ code: "QUEUE_INVALID_DEFINITION" }))
+    expect(defineQueue({ run: async () => {}, timeout: "5 minutes" }).timeout).toBe("5 minutes")
+    expect(() => defineQueue({ run: async () => {}, timeout: "0s" })).toThrow(expect.objectContaining({ code: "QUEUE_INVALID_DEFINITION" }))
     // @ts-expect-error A number is not a Duration.
-    expect(() => defineQueue({ handler: async () => {}, timeout: 60 })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+    expect(() => defineQueue({ run: async () => {}, timeout: 60 })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
   })
 
-  it("accepts retries and rejects a retry delay that is not a Duration", () => {
+  it("accepts retries with every backoff and rejects a retry delay that is not a Duration", () => {
     const retries = { backoff: "constant", delay: "30s", limit: 0 } as const
-    expect(defineQueue({ handler: async () => {}, retries }).retries).toBe(retries)
+    expect(defineQueue({ run: async () => {}, retries }).retries).toBe(retries)
+    expect(defineQueue({ run: async () => {}, retries: { backoff: "linear" } }).retries).toEqual({ backoff: "linear" })
     // @ts-expect-error A number is not a Duration.
-    expect(() => defineQueue({ handler: async () => {}, retries: { delay: 30 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
-    expect(defineQueue({ handler: async () => {}, retries: { maxDelay: "5m" } }).retries).toEqual({ maxDelay: "5m" })
+    expect(() => defineQueue({ run: async () => {}, retries: { delay: 30 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+    expect(defineQueue({ run: async () => {}, retries: { maxDelay: "5m" } }).retries).toEqual({ maxDelay: "5m" })
     // @ts-expect-error A number is not a Duration.
-    expect(() => defineQueue({ handler: async () => {}, retries: { maxDelay: 300 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", message: expect.stringContaining("retries.maxDelay") }))
+    expect(() => defineQueue({ run: async () => {}, retries: { maxDelay: 300 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", message: expect.stringContaining("retries.maxDelay") }))
   })
 })

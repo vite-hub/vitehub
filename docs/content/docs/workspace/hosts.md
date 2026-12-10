@@ -6,7 +6,20 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
-This page covers generated output and the Cloudflare Artifacts Store. A Store keeps Workspace files. [Store drivers](/docs/workspace/configure#store-drivers) lists each host's default.
+This page covers generated output and the Cloudflare Artifacts Store. A Store keeps Workspace files. [Workspace Stores](/docs/workspace/stores) lists each host's default.
+
+## Compare the Stores
+
+`ws.capabilities` returns these flags for the Store of a writable Workspace. You can read it before the first Workspace call. If the Store is not yet known, every flag is `false` with a reason; call `await ws.loadCapabilities()` to load the Definition and get `[error, capabilities]`.
+
+| Capability | Local | Memory | GitHub | Cloudflare Artifacts | Vercel Blob | Blob + Database |
+| --- | --- | --- | --- | --- | --- | --- |
+| `persistent` | Yes, on the server disk. | No. Files go away when the process stops. | Yes | Yes | Yes | Yes |
+| `retainedHistory` | No | No | Yes. Refs are branches. | No | No | Yes |
+| `conditionalWrites` | Yes | Yes | Yes | Yes | No. The last write wins. | Yes |
+| `deleteRef` | No | No | Yes, except `main` and the default branch. | No | No | Yes. It also deletes unshared bytes. |
+| `revisionStats` | No | No | Yes | No | No | Yes |
+| `gitAuthor` | No | No | Yes | Yes | No | No |
 
 ## Provider output
 
@@ -30,7 +43,7 @@ Add the generated types so `useWorkspace()` accepts only discovered Workspace na
 
 ## Blob + Database history
 
-The [Blob + Database Store](/docs/workspace/configure#blob-database-store) keeps history the same way on D1, D1 HTTP, local or hosted libSQL, and Postgres. On D1 and libSQL, it publishes with one atomic batch of conditional SQL statements, not interactive transactions, which D1 does not support. On Postgres, it publishes in one transaction that first locks the Workspace row, so commits to one Workspace run one after another across all instances. Postgres uses the schema from `vite-hub/workspace/blob-database/postgres`, with the same table names. If the Postgres Database uses Hyperdrive, disable query caching so all instances read the current head.
+The [Blob + Database Store](/docs/workspace/stores#blob-database-store) keeps history the same way on D1, D1 HTTP, local or hosted libSQL, and Postgres. On D1 and libSQL, it publishes with one atomic batch of conditional SQL statements, not interactive transactions, which D1 does not support. On Postgres, it publishes in one transaction that first locks the Workspace row, so commits to one Workspace run one after another across all instances. Postgres uses the schema from `vite-hub/workspace/blob-database/postgres`, with the same table names. If the Postgres Database uses Hyperdrive, disable query caching so all instances read the current head.
 
 | Table | Stores |
 | --- | --- |

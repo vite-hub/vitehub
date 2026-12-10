@@ -182,7 +182,7 @@ A build that breaks one of these rules fails with `WORKFLOW_VERCEL_RUN_UNSUPPORT
 
 ### OpenWorkflow storage and worker
 
-OpenWorkflow reads its storage at runtime. Set `workflow.sqlite.path` or `workflow.postgres.url` to select it yourself, not both. An explicit value wins over environment variables. Without it, `OPENWORKFLOW_SQLITE_PATH` selects SQLite, then `OPENWORKFLOW_POSTGRES_URL` selects Postgres, then a Postgres Default Database (`getPostgresConnectionUrl()` from `@vite-hub/database`). A `DATABASE_URL` alone is not used. If it holds a `postgres://` URL and storage would fall back to SQLite, resolution fails with `WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED`. With no configuration, runs go to `.vitehub/data/openworkflow.sqlite.db`, and the server logs that other instances do not see them. `vite dev` keeps runs in that local file unless `workflow.remote` is `true`. `workflow.database` is not an option and rejects.
+OpenWorkflow reads its storage at runtime. Set `workflow.sqlite.path` or `workflow.postgres.url` to select it yourself, not both. An explicit value wins over environment variables. Without it, `OPENWORKFLOW_SQLITE_PATH` selects SQLite, then `OPENWORKFLOW_POSTGRES_URL` selects Postgres, then a Postgres Default Database (`getPostgresConnectionUrl()` from `@vite-hub/database/postgres`). A `DATABASE_URL` alone is not used. If it holds a `postgres://` URL and storage would fall back to SQLite, resolution fails with `WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED`. With no configuration, runs go to `.vitehub/data/openworkflow.sqlite.db`, and the server logs that other instances do not see them. `vite dev` keeps runs in that local file unless `workflow.remote` is `true`. `workflow.database` is not an option and rejects.
 
 `start()` only puts an OpenWorkflow run in storage, and a worker runs it. With `vitehub()`, the Nitro startup plugin of a Node or Docker server starts one worker when the registry has discovered Workflows or Agents. It runs 10 runs at once. Set `workflow.worker.concurrency` to change it. Each Agent turn uses two runs. The worker stops when Nitro closes or the process gets `SIGTERM`. Several servers can share one Postgres database: they set up the schema one at a time under an advisory lock, and OpenWorkflow claims each run with `FOR UPDATE SKIP LOCKED`, so one worker runs it. When setup or the worker start fails, the server reports the error and tries again with a growing delay, up to 30 seconds, except for the two `DATABASE_URL` errors, where only a config change helps.
 
@@ -198,6 +198,32 @@ const worker = await startOpenWorkflowWorker();
 ```
 
 `startOpenWorkflowWorker()` installs `SIGINT` and `SIGTERM` handlers. If the host owns shutdown, await `worker.stop()` there. The worker runs the Workflows of the build registry, so give it the same storage as the servers. `installWorkflowRuntime()` is your own file that calls `setWorkflowRuntimeConfig()` and `setWorkflowRuntimeRegistry()` from `@vite-hub/workflow/runtime/state` with the same driver config and registry as the build.
+
+## Add a Workflow from another plugin
+
+A package can add a Workflow Definition from its Vite plugin, so the app needs no file in `server/workflows/`. Put the entry in `vitehub.workflows`:
+
+```ts
+import { fileURLToPath } from "node:url"
+
+import type { Plugin } from "vite"
+import type { WorkflowContributingPlugin } from "@vite-hub/workflow/vite"
+
+export function reminders(): Plugin & WorkflowContributingPlugin {
+  return {
+    name: "@acme/reminders",
+    vitehub: {
+      workflows: [{
+        name: "acme/remind",
+        definition: { module: fileURLToPath(new URL("./remind.js", import.meta.url)) },
+        reason: "Sends a reminder after a delay.",
+      }],
+    },
+  }
+}
+```
+
+`definition.module` is an absolute path or `file:` URL of a module with `export default defineWorkflow(...)`. `vitehub.workflows` can also be a function that gets `{ root, projectRoot, serverDirs }` and returns the list. The build treats the entry like a discovered file on every host: it goes in the registry and the generated types, gets its Cloudflare Workflow class and binding, runs on Vercel and OpenWorkflow, and shows in `vitehub inspect` with the plugin and the reason. A name that a file or another plugin also uses fails with `WORKFLOW_DEFINITION_DUPLICATE`. An invalid entry fails with `WORKFLOW_CONTRIBUTION_INVALID`.
 
 ## Inspect from the CLI
 

@@ -13,13 +13,11 @@ A preview cookie lets one browser see drafts through your real pages. Requests w
 `content.preview.enable(event)` signs a token and sets it as a cookie on the response. `content.preview.disable(event)` clears it. The routes below preview this `posts` collection:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   authorize: ({ user, action }) => action === 'read' || (action === 'read-draft' && Boolean(user)),
   collections: {
     posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),
@@ -84,7 +82,7 @@ Call `content.preview.run(event, callback)` yourself only for requests outside N
 
 ## Preview frames
 
-A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
+A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The side preview in the Content page of the Console uses it when the Console runs on your app or on the same origin. A Console for an app on another origin does not show it. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
 
 ```ts [server/content.ts] fragment
 posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),
@@ -136,12 +134,12 @@ A browser with a preview cookie reads drafts on every page. A request with `?vit
 
 ## Draft and Published on the page
 
-In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the pill has a switch with **Draft** and **Published**:
+In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the pill has a **Draft** action, in the **More** menu by default. While the page shows the draft, **Draft** is pressed in the bar:
 
-- **Published** loads the page with `?vitehub-content-published`, as a guest sees it.
-- **Draft** opens the document in the Console. The Console signs the person in, checks that they may read the draft, and sends the browser back to the page with the stored draft. The page shows the saved draft, not edits that are not saved yet.
+- Press **Draft** while it is pressed to load the page with `?vitehub-content-published`, as a guest sees it.
+- Press **Draft** to open the document in the Console. The Console signs the person in, checks that they may read the draft, and sends the browser back to the page with the stored draft. The page shows the saved draft, not edits that are not saved yet.
 
-A page that renders content with its own components, such as a Markdown AST that a route fetches on the server, has no `data-content-field` elements, so the tool has no document to open. It shows no **Draft** and **Published** switch. On a page opened with `?vitehub=content` or in a draft preview, the pill says that the page has no content marks. Bind [`contentField()`](/docs/content/server-api#field-addresses) on the elements that show the document, such as the title and the body.
+A page that renders content with its own components, such as a Markdown AST that a route fetches on the server, has no `data-content-field` elements, so the tool has no document to open. It shows no **Draft** action. On a page opened with `?vitehub=content` or in a draft preview, the pill says that the page has no content marks. Bind [`contentField()`](/docs/content/server-api#field-addresses) on the elements that show the document, such as the title and the body.
 
 The Draft view is live. When the stored draft changes, from a save in the Console, from an Agent through the CLI or the MCP, or from a Realtime room, the page loads the new draft and keeps its scroll position. Your app does not change:
 

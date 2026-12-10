@@ -102,9 +102,21 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass non-empty strings to `tags` and `invalidateTag()`, for example `[\"posts\", \"post:1\"]`.",
     },
+    VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE: {
+      why: ({ file, name, tag }: { file: string, name: string, tag: string }) => `The migration "${tag}" in ${file} lists \`${name}\` under \`new_classes\`. ViteHub keeps the data of this Durable Object in SQLite, so the object fails on its first request with key-value storage.`,
+      fix: "Move the class from `new_classes` to `new_sqlite_classes` in that migration, or remove the migration to let ViteHub add its own. Cloudflare cannot change the storage of a class that it already created, so for a deployed Worker, delete the class in a new migration and create it again with `new_sqlite_classes`.",
+    },
     VITE_HUB_CLOUDFLARE_EXPORT_CONFLICT: {
       why: ({ file, names }: { file: string, names: string }) => `${file} exports ${names}, but the Worker entry already has an export of that name. The default export of the entry is the app.`,
       fix: "Export each Durable Object, Workflow, or `WorkerEntrypoint` class from `server/cloudflare.ts` with a named export that no other export of the Worker uses, such as `export class Counter extends DurableObject {}`. Remove a default export.",
+    },
+    VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_INVALID: {
+      why: ({ file }: { file: string }) => `${file} is not a valid ViteHub lock file. The root, Cloudflare section, and environment sections must be objects. Each migration list must contain unique, non-empty tags.`,
+      fix: "Restore the file from Git. If that is not possible, use the migration order of your last deployed Wrangler config to restore each list.",
+    },
+    VITE_HUB_CLOUDFLARE_MIGRATIONS_LOCK_OUTDATED: {
+      why: ({ file }: { file: string }) => `${file} is missing one or more migration tags. CI cannot add tags to a lock file that must persist between deploys.`,
+      fix: "If the Worker is already deployed and has no lock file, seed it from the last deployed Wrangler config. Run the Cloudflare build locally, then commit the updated lock file before deploying.",
     },
     VITE_HUB_CLOUDFLARE_RESOURCE_MISSING: {
       why: ({ file, resources }: { file: string, resources: string }) => `${file} lacks ${resources}. ViteHub generates these resources for this build, and the Worker fails when code first reads a missing one.`,
@@ -113,6 +125,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_CONFIG_FILE_INVALID: {
       why: ({ file, why }: { file: string, why: string }) => `ViteHub cannot use ${file} because ${why}`,
       fix: "Make the file export its options as the default export, such as `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. Fix the error that the file throws, or delete the file and pass the options to `vitehub()` or `vitehub:` in nuxt.config.ts.",
+    },
+    VITE_HUB_CONTENT_STORE_AMBIGUOUS: {
+      why: ({ file }: { file: string }) => `[vitehub] ${file}: The build cannot read the Content store choice.`,
+      fix: "After the last spread or computed key, set `workspace: 'name'` for your own Workspace, or install `@vite-hub/cms` and set `store` to an object with literal options. Use `store: {}` for the default store without options.",
     },
     VITE_HUB_DATABASE_PLUGIN_CONFLICT: {
       why: "The Vite config has `vitehub()` and a separate `hubDatabase()` plugin. Database has one owner: the Database that `vitehub()` turns on is the one that the Console, the `databases.*` operations, `vitehub database`, and the integrations that use Database see.",
@@ -677,7 +693,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED: {
       ...dynamicError,
-      fix: "Remove `driver` to use the Sandbox of the host, use `sandboxTask: { driver: \"vercel\" }` with Vercel credentials, or use the host that the driver names: `cloudflare` for Cloudflare Sandbox, `node` for the container Sandbox.",
+      fix: "Remove `driver` to use the Sandbox of the host, use `sandbox: { tasks: { driver: \"vercel\" } }` with Vercel credentials, or use the host that the driver names: `cloudflare` for Cloudflare Sandbox, `node` for the container Sandbox.",
     },
     VITE_HUB_SECURITY_HEADER_INVALID: {
       why: ({ name }: { name: string }) => `\`security.headers\` sets ${name}, which is not a valid header name, or its value has a line break or a character that a header cannot hold.`,

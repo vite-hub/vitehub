@@ -1,4 +1,4 @@
-import type { ReadonlyWorkspaceFiles } from "@vite-hub/workspace/files"
+import type { ReadonlyWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import * as v from "valibot"
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 import { consoleHttpError } from "./http-error.ts"
@@ -157,7 +157,7 @@ export async function historyMetadata(history: WorkspaceHistoryReader, ref: stri
     return await loadHistoryPage(history, ref, cursor)
   }
   catch (error) {
-    if (required || record(error)?.code !== "WORKSPACE_R0069") throw error
+    if (required || record(error)?.code !== "WORKSPACE_OPERATION_UNSUPPORTED") throw error
     return undefined
   }
 }

@@ -1,3 +1,4 @@
+import { BlobError } from "@vercel/blob"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { blobDocument } from "../../realtime/src/blob-document.ts"
@@ -8,13 +9,14 @@ import { setBlobRuntimeConfig } from "../src/runtime/state.ts"
 import type { BlobOptions } from "../src/types.ts"
 
 const vercel = vi.hoisted(() => ({
+  createMultipartUpload: vi.fn(),
   head: vi.fn(),
   put: vi.fn(async (pathname: string, _body: unknown, _options: { access?: string }) => ({ contentType: "text/plain", pathname, url: `https://store.blob.vercel-storage.com/${pathname}` })),
 }))
 
 vi.mock("@vercel/blob", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@vercel/blob")>()
-  return { ...actual, head: vercel.head, put: vercel.put }
+  return { ...actual, createMultipartUpload: vercel.createMultipartUpload, head: vercel.head, put: vercel.put }
 })
 
 const env = { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" }
@@ -48,6 +50,26 @@ describe("Vercel Blob store access", () => {
     expect(await accessSent({ access: "public", driver: "vercel" })).toBe("public")
     expect(await accessSent({ access: "public", driver: "vercel", serve: { access: "public" } })).toBe("public")
     expect(await accessSent({ access: "private", driver: "vercel", serve: { access: "public" } })).toBe("private")
+  })
+
+  it("names the access when a private store refuses a public write", async () => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", env.BLOB_READ_WRITE_TOKEN)
+    setBlobRuntimeConfig(normalizeBlobOptions({ driver: "vercel", serve: { access: "public" } }, { env }))
+    vercel.put.mockRejectedValueOnce(new BlobError("Cannot use public access on a private store"))
+    const [error] = await blob.put("a.txt", "a")
+    expect(error).toMatchObject({ code: "BLOB_STORE_ACCESS_MISMATCH" })
+    expect(error?.message).toContain("private store")
+    expect(error?.fix).toContain("access: \"private\"")
+  })
+
+  it("names the access when a public store refuses private multipart creation", async () => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", env.BLOB_READ_WRITE_TOKEN)
+    setBlobRuntimeConfig(normalizeBlobOptions({ access: "private", driver: "vercel" }, { env }))
+    const cause = new BlobError("Cannot use private access on a public store")
+    vercel.createMultipartUpload.mockRejectedValueOnce(cause)
+    const [error] = await blob.createMultipartUpload("a.txt")
+    expect(error).toMatchObject({ cause, code: "BLOB_STORE_ACCESS_MISMATCH" })
+    expect(error?.why).toContain('`access: "private"`: Cannot use private access on a public store')
   })
 
   it("rejects a public provider store behind an authorized route", () => {

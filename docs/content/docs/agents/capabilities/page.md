@@ -7,7 +7,7 @@ navigation.group: Capabilities
 icon: i-lucide-mouse-pointer-click
 ---
 
-`page()` lets an Agent work the page the person has open. The page runs [ui-sdk's agent bridge](https://ui-sdk.dev/docs/agents/connect-an-agent), `createAgent()`. The Agent gets its three methods as tools, and each call goes over [Realtime](/docs/realtime/server-api#requests-to-a-browser) to that browser tab:
+`page()` lets an Agent work the page the person has open. The page runs [ui-sdk's agent bridge](https://ui-sdk.dev/docs/agents/connect-an-agent), `createAgent()`. The Agent gets its three methods as tools, and each call goes over [Realtime](/docs/realtime/presence#requests-to-a-browser) to that browser tab:
 
 | Tool | What it does |
 | --- | --- |
@@ -52,7 +52,7 @@ Give the Agent the Capability and a web chat. With [Auth](/docs/auth), `authenti
 ```ts [server/agents/settings.ts]
 import { defineAgent } from 'vite-hub/agent'
 import { page } from 'vite-hub/agent/capabilities'
-import { webChat } from 'vite-hub/channels/adapters'
+import { webChat } from 'vite-hub/agent/channels'
 import { authenticated } from 'vite-hub/auth/agent'
 
 export default defineAgent({

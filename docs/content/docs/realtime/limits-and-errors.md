@@ -106,7 +106,7 @@ The server answered with an error that names no Realtime code, or the network re
 
 ## Room request errors
 
-`requestRealtimeRoom()` returns them as `[error, undefined]`. It never throws.
+`room.request()` returns them as `[error, undefined]`. It never throws.
 
 ### REALTIME_ROOM_ABORTED
 
@@ -134,7 +134,9 @@ The Realtime Definition does not take requests. Define it with `defineRealtime({
 
 ### REALTIME_ROOM_TIMEOUT
 
-The browser did not answer in `timeout` milliseconds, 30 seconds by default.
+The browser did not answer in `timeout`, `"30s"` by default.
+
+`room.request()` returns `RUNTIME_DURATION_INVALID` in the tuple when `timeout` or `wait` is not a duration such as `"30s"`. It does not throw.
 
 ## Room errors
 

@@ -19,10 +19,10 @@ afterEach(() => {
 })
 
 const known = {
-  counters: [{ limit: 5, remaining: 3, resetAt: 1_780_000_000_000, used: 2, window: "1m", windowMs: 60_000 }],
+  counters: [{ limit: 5, remaining: 3, resetAt: "2026-05-28T20:26:40.000Z", used: 2, window: "1m", windowMs: 60_000 }],
   key: "192.0.2.1",
   name: "login",
-  provider: "memory",
+  driver: "memory",
   scope: "process",
   status: "known",
 }
@@ -32,20 +32,20 @@ describe("Console Rate Limit counters", () => {
     answer = known
     const peek = await peekConsoleRateLimit("/app/_vitehub/api/rate-limit", "login", "192.0.2.1")
     expect(calls).toEqual([{ input: { key: "192.0.2.1", name: "login" }, operation: "rate-limit.peek" }])
-    expect(peek).toEqual({ counters: [{ limit: 5, remaining: 3, resetAt: 1_780_000_000_000, used: 2, window: "1m" }], key: "192.0.2.1", name: "login", provider: "memory", scope: "process", status: "known" })
+    expect(peek).toEqual({ counters: [{ limit: 5, remaining: 3, resetAt: "2026-05-28T20:26:40.000Z", used: 2, window: "1m" }], key: "192.0.2.1", name: "login", driver: "memory", scope: "process", status: "known" })
   })
 
   it("keeps the global scope of a kv counter", () => {
-    expect(parseConsoleRateLimitPeek({ ...known, provider: "kv", scope: "global" })).toMatchObject({ provider: "kv", scope: "global", status: "known" })
+    expect(parseConsoleRateLimitPeek({ ...known, driver: "kv", scope: "global" })).toMatchObject({ driver: "kv", scope: "global", status: "known" })
   })
 
   it("keeps the reason when no counter can be read", async () => {
-    answer = { key: "k", name: "login", provider: "cloudflare", reason: "The binding cannot be read.", status: "unsupported" }
+    answer = { key: "k", name: "login", driver: "cloudflare-binding", reason: "The binding cannot be read.", status: "unsupported" }
     expect(await peekConsoleRateLimit("/_vitehub/api/rate-limit", "login", "k")).toMatchObject({ counters: [], reason: "The binding cannot be read.", status: "unsupported" })
   })
 
   it("resets one key through the rate-limit.reset operation", async () => {
-    answer = { key: "192.0.2.1", name: "login", provider: "memory", scope: "process", status: "reset" }
+    answer = { key: "192.0.2.1", name: "login", driver: "memory", scope: "process", status: "reset" }
     expect(await resetConsoleRateLimit("/_vitehub/api/rate-limit", "login", "192.0.2.1")).toMatchObject({ status: "reset" })
     expect(calls).toEqual([{ input: { key: "192.0.2.1", name: "login" }, operation: "rate-limit.reset" }])
   })

@@ -31,7 +31,7 @@ import { codexLaunchArgs } from "../src/internal/codex-launch-args.ts";
 import type { AgentProviderEnvironmentResolver } from "../src/types.ts";
 import { isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts";
 import { title } from "../src/capabilities.ts";
-import { telegram } from "../src/channels.ts";
+import { telegram } from "@vite-hub/channels/adapters";
 import { claudeCodeDriver, codexDriver, createMessage, defineAgent } from "../src/index.ts";
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 

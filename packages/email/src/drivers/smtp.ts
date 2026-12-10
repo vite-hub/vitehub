@@ -1,3 +1,4 @@
+import { smtpCapabilities } from "../capabilities.ts"
 import { emailErrorDiagnostics } from "../error-diagnostics.ts"
 import { emailProviderError, isEmailProviderError } from "../provider.ts"
 import {
@@ -24,7 +25,7 @@ type Nodemailer = typeof import("nodemailer")
 const unsupportedFields = [
   ["tags", "tags"],
   ["metadata", "metadata"],
-  ["scheduledAt", "scheduled delivery"],
+  ["delay", "delayed delivery"],
   ["idempotencyKey", "idempotency keys"],
 ] as const
 
@@ -89,7 +90,7 @@ function sendFailure(cause: unknown): EmailProviderError {
   const status = typeof details.responseCode === "number" ? details.responseCode : undefined
   return emailProviderError("smtp", code, "The SMTP server did not accept the message.", {
     cause,
-    retryable: code === "NETWORK" || code === "TIMEOUT" || code === "RATE_LIMIT" || (status !== undefined && status >= 400 && status < 500),
+    retryable: code === "RATE_LIMIT" || (status !== undefined && status >= 400 && status < 500),
     status,
   })
 }
@@ -119,6 +120,8 @@ function mailOptions(message: EmailMessage) {
   }
 }
 
+export { smtpCapabilities as capabilities } from "../capabilities.ts"
+
 export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailDriver {
   requiredOption("smtp", options?.host, "host")
   if (Boolean(options.user) !== Boolean(options.pass)) {
@@ -127,6 +130,7 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
   const secure = readSecure(options.secure, options.port)
   const port = readPort(options.port, secure)
   return {
+    capabilities: smtpCapabilities,
     name: "smtp",
     async initialize() {
       await loadNodemailer()

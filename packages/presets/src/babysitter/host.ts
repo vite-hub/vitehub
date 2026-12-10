@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { channelEnv } from "@vite-hub/agent/channels";
+import { channelEnv } from "@vite-hub/channels/server";
 import { defineAgent } from "@vite-hub/agent";
 import type { AgentInput, AgentCallbackContext } from "@vite-hub/agent";
 import type { GitHubPullRequestFilter } from "@vite-hub/agent/channels";

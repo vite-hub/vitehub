@@ -8,24 +8,30 @@
 
 `@vite-hub/workspace` gives agents and server code a file-system context they can read, diff, and, when opened in write mode, update.
 
-## File access without Agent tools
+Every time that a Workspace returns is a `Date`: `createdAt` of a revision, a snapshot, a checkpoint and a `lastChanged()` entry. Over JSON they are ISO strings.
 
-Use `useWorkspaceFiles()` from `@vite-hub/workspace/files` for file, history, and Content operations that do not need Agent tools. It accepts the same name, mode, and definition options as `useWorkspace()`, and returns the same facade without `tools`. This entry skips constructing and loading Agent tools, including when Workspace is external to a consumer bundle.
+## One way in
+
+`useWorkspace(name)` is the only public entry. Each async method returns `[error, data]`, including the methods of the revision that `history.open(id)` returns. Check `error` first.
 
 ```ts
-import { useWorkspaceFiles } from "@vite-hub/workspace/files"
+import { useWorkspace } from "@vite-hub/workspace"
 
-const workspace = useWorkspaceFiles("docs", { mode: "write" })
-await workspace.fs.writeFile("guide.md", "# Guide\n")
-await workspace.history.checkpoint({ message: "Update guide" })
+export async function updateGuide() {
+  const workspace = useWorkspace("docs", { mode: "write" })
+  const [writeError] = await workspace.fs.writeFile("guide.md", "# Guide\n")
+  if (writeError) return writeError
+  const [error, snapshot] = await workspace.history.checkpoint({ message: "Update guide" })
+  return error ?? snapshot
+}
 ```
 
-Use `useWorkspace()` when you need `workspace.tools`.
+Pass `signal` in the options of `startSession()`, `exec()`, and `materializeSources()` to cancel them.
 
 ## Install
 
 ```sh
-pnpm add vite-hub @vite-hub/workspace vite nitro h3
+pnpm add vite-hub @vite-hub/workspace vite nitro
 pnpm add -D typescript @types/node
 ```
 
@@ -83,19 +89,20 @@ import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(async () => {
   const workspace = useWorkspace("docs", { mode: "write" })
-  const sync = await workspace.sync({ sources: "all", details: "paths" })
+  const [syncError, sync] = await workspace.sync({ sources: "all", details: "paths" })
+  if (syncError) throw syncError
+  const [globError, files] = await workspace.fs.glob("**/*.md")
+  if (globError) throw globError
+  const [readError, readme] = await workspace.fs.readFile("README.md", { encoding: "utf8" })
+  if (readError) throw readError
 
-  return {
-    sync,
-    files: await workspace.fs.glob("**/*.md"),
-    readme: await workspace.fs.readFile("README.md", { encoding: "utf8" }),
-  }
+  return { sync, files, readme }
 })
 ```
 
 `workspace.fs.glob("*.md", { cwd: "guides" })` matches Markdown files directly inside `guides`. It returns Workspace-relative paths such as `guides/start.md`. Pattern arrays and recursive patterns use the same directory.
 
-`useWorkspace(name)` returns read access. For read-only inspection of an existing Workspace, use `useWorkspace("docs", { refresh: false })` to reuse current persisted snapshots of Sources with `materialize: "startup"`. Snapshots are reused when they are ready and match the current Source configuration, even if upstream content has changed. Missing snapshots or snapshots that no longer match the configuration still materialize. Omitting `refresh`, or setting it to `true`, keeps normal startup Source refresh behavior. Custom Stores that omit `getMeta` or `setMeta` retain ownership and Source snapshots only for the lifetime of the Store instance.
+`useWorkspace(name)` returns read access. Every async method on the Workspace, `workspace.fs`, and `workspace.history` returns `[error, data]` and does not throw. `workspace.tools` keeps its own shape. For read-only inspection of an existing Workspace, use `useWorkspace("docs", { refresh: false })` to reuse current persisted snapshots of Sources with `materialize: "startup"`. Snapshots are reused when they are ready and match the current Source configuration, even if upstream content has changed. Missing snapshots or snapshots that no longer match the configuration still materialize. Omitting `refresh`, or setting it to `true`, keeps normal startup Source refresh behavior. Custom Stores that omit `getMeta` or `setMeta` retain ownership and Source snapshots only for the lifetime of the Store instance.
 
 Workspace shell tools exclude controlled `curl` by default. Set `sourceRequests: true` in `createWorkspaceTools(workspace, { sourceRequests: true })` or `workspace.tools.inspect({ sourceRequests: true })` to permit requests to visible Source targets. This does not grant access to other network targets. The Agent `workspaceShell()` Capability enables these scoped Source requests explicitly.
 
@@ -141,11 +148,23 @@ The Request alone cannot distinguish overlapping application and route bases.
 
 ## Retained folder history
 
-Use `@vite-hub/workspace/blob-database` for immutable folder versions backed by
-ViteHub Blob and Database. Include `workspaceHistorySchema` in a Database
-Definition, apply its migrations, and pass
-`createBlobDatabaseWorkspaceStore({ blob, database, workspace })` as the
-Workspace Definition's `store`. The framework also exports
+Use the `database` Store driver for immutable folder versions backed by ViteHub
+Blob and Database. Include `workspaceHistorySchema` in a Database Definition,
+apply its migrations, and set `store: { driver: "database" }`. `blob` and
+`database` default to `"default"`, and the Workspace name is the Store
+identity.
+
+```ts [server/workspaces/notes.ts]
+import { defineWorkspace } from "@vite-hub/workspace"
+
+export default defineWorkspace({
+  store: { driver: "database", blob: "workspace-history", database: "history" },
+})
+```
+
+To set another Store identity, or to pass objects, pass
+`createBlobDatabaseWorkspaceStore({ blob, database, workspace })` from
+`@vite-hub/workspace/blob-database` as the `store`. The framework also exports
 `vite-hub/workspace/blob-database`.
 
 `blob` names a Blob store and `database` names a Database. The Store looks
@@ -191,36 +210,40 @@ are both shared. With objects, it trusts them, as it does a custom Store.
 import { useWorkspace } from "@vite-hub/workspace"
 
 const workspace = useWorkspace("notes", { mode: "write" })
-const revision = await workspace.history.commit({
-  ifHead: (await workspace.history.head())?.id ?? null,
+const [, head] = await workspace.history.head()
+const [commitError, revision] = await workspace.history.commit({
+  ifHead: head?.id ?? null,
   files: { "index.html": "<h1>Hello</h1>" },
   message: "Publish",
   metadata: { author: "ada" },
 })
-const version = await workspace.history.open(revision.id)
+if (commitError) throw commitError
+const [openError, version] = await workspace.history.open(revision.id)
+if (openError) throw openError
 await version.readFile("index.html")
-await workspace.history.list({ limit: 20 })
-await workspace.history.usage()
+const [, page] = await workspace.history.list({ limit: 20 })
+const [, usage] = await workspace.history.usage()
 ```
 
 Commits publish the complete desired file set with an atomic head comparison.
 Catch `isWorkspaceConflict(error)` for a stale `ifHead`. Omitted paths disappear
 from the new revision; earlier versions retain their bytes. Read mode exposes
 `head`, `list`, `refs`, `open`, `diff`, and `usage`. Stores without retained history
-throw `WORKSPACE_R0069`. Existing checkpoint and rebase behavior is unchanged.
+throw `WORKSPACE_OPERATION_UNSUPPORTED`. Existing checkpoint and rebase behavior is unchanged.
 
 History has named refs. Calls without `ref` use `main`. Each ref has its own head
 and timeline, and revisions and bytes are shared across refs. A `changes` commit
 patches the ref head, so saving one draft file does not resend the folder:
 
 ```ts fragment
-const draft = await workspace.history.head({ ref: "draft" })
-await workspace.history.commit({
+const [, draft] = await workspace.history.head({ ref: "draft" })
+const [commitError] = await workspace.history.commit({
   ref: "draft",
   ifHead: draft?.id ?? null,
   changes: { put: { "posts/hello.md": markdown }, delete: ["posts/old.md"] },
 })
-await workspace.history.refs() // [{ name: "draft", head }, { name: "main", head }]
+if (commitError) throw commitError
+const [, refs] = await workspace.history.refs() // [{ name: "draft", head }, { name: "main", head }]
 ```
 
 `history.diff({ from, to })` lists the files that were added, modified, or removed
@@ -228,26 +251,27 @@ between two revisions, also on different refs. Changes to bytes, media type, or
 retained metadata count as modifications:
 
 ```ts fragment
-const [published, saved] = await Promise.all([
+const [[, published], [, saved]] = await Promise.all([
   workspace.history.head({ ref: "published" }),
   workspace.history.head({ ref: "draft" }),
 ])
 if (saved) {
-  const { entries } = await workspace.history.diff({ from: published?.id, to: saved.id })
-  // [{ path: "posts/hello.md", type: "modified", before, after }]
+  const [error, diff] = await workspace.history.diff({ from: published?.id, to: saved.id })
+  if (error) throw error
+  // diff.entries: [{ path: "posts/hello.md", type: "modified", before, after }]
 }
 ```
 
 Use `isWorkspaceName(name)` to check a Workspace name from a request or a database
-before you pass it to `useWorkspace()` or `useWorkspaceFiles()`.
+before you pass it to `useWorkspace()`.
 
 `history.deleteRef({ ref, ifHead? })` deletes a ref. It returns `false` when the ref
 does not exist and no `ifHead` was supplied. It cannot delete `main` or the Store's
 working ref:
 
 ```ts fragment
-const head = await workspace.history.head({ ref: runId })
-await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
+const [, head] = await workspace.history.head({ ref: runId })
+const [error, deleted] = await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
 ```
 
 Blob + Database checks `ifHead` atomically with ref deletion and also removes the
@@ -277,7 +301,7 @@ or after stopping abandoned uploads. Failed publications can leave reusable
 objects outside retained usage accounting until deletion. `history.deleteRef()` deletes
 one ref and the objects that no other revision uses.
 Use a strongly consistent Blob backend and small folders. See
-[configuration](https://vitehub.dev/docs/workspace/configure#blob-database-store)
+[configuration](https://vitehub.dev/docs/workspace/stores#blob-database-store)
 and [server API](https://vitehub.dev/docs/workspace/server-api#retained-folder-history).
 
 Read history from the CLI. The commands are operations that run in the Nitro
@@ -292,7 +316,7 @@ vitehub workspace get content draft posts/hello.md
 ```
 
 Add `--json` for machine-readable output. A Store without retained history
-fails with `WORKSPACE_R0069`.
+fails with `WORKSPACE_OPERATION_UNSUPPORTED`.
 
 Work on one ref in a local folder, as with `git pull` and `git push`:
 
@@ -374,7 +398,7 @@ import { defineWorkspace } from "@vite-hub/workspace"
 
 const docs = glob({ cwd: "docs", include: "**/*.md" })
 const reader = useSource(docs)
-await reader.read("intro.md")
+const [error, intro] = await reader.read("intro.md")
 
 export default defineWorkspace({
   sources: {
@@ -472,15 +496,7 @@ export default defineNuxtConfig({
 })
 ```
 
-Cloudflare-hosted apps outside Nuxt can install the public runtime setup instead of importing internal runtime state or store adapters:
-
-```ts
-import { configureCloudflareWorkspaceRuntime } from "@vite-hub/workspace/cloudflare"
-
-configureCloudflareWorkspaceRuntime()
-```
-
-`useWorkspace()` will then resolve `cloudflare` Workspace Stores from the configured runtime store or the Workspace Definition's `store` option.
+The `vitehub()` Vite plugin installs the Store runtime on every host, so `useWorkspace()` resolves a `cloudflare` Store from `workspace.store` or from the `store` of the Workspace Definition. There is no runtime setup to import.
 
 Select Cloudflare Artifacts explicitly when a Cloudflare Worker needs durable, versioned Workspace state:
 

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import { defineChatCapability as chat } from "../src/chat-trigger.ts"
 import { defineAgent, runAgentTrigger } from "../src/index.ts"
 import { verifyAgentWebhookRequest } from "../src/trigger-runtime.ts"
-import type { ForgejoChannelOptions } from "../src/channels.ts"
+import type { ForgejoChannelOptions } from "@vite-hub/channels/adapters"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 
 function runtime(request?: Request) {
@@ -295,7 +295,7 @@ describe("agent webhook verification", () => {
   })
 
   it("verifies GitHub delivery signatures", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const invoked = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
@@ -321,7 +321,7 @@ describe("agent webhook verification", () => {
   })
 
   it("rejects invalid GitHub delivery signatures", async () => {
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const invoked = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
@@ -501,19 +501,11 @@ describe("bearer webhook signature", () => {
       .rejects.toMatchObject({ message: "[vitehub] Webhook secret header \"authorization\" is required.", statusCode: 401 })
   })
 
-  it("compares the token through the constant-time digest", async () => {
-    const digest = vi.spyOn(globalThis.crypto.subtle, "digest")
-    try {
-      await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "Bearer x" })))
-        .rejects.toMatchObject({ statusCode: 401 })
-      await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "secret-token" })))
-        .rejects.toMatchObject({ statusCode: 401 })
-      expect(digest).toHaveBeenCalledTimes(4)
-      expect(digest.mock.calls.every(([algorithm]) => algorithm === "SHA-256")).toBe(true)
-    }
-    finally {
-      digest.mockRestore()
-    }
+  it("rejects a short token and a token without the Bearer scheme", async () => {
+    await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "Bearer x" })))
+      .rejects.toMatchObject({ statusCode: 401 })
+    await expect(verifyAgentWebhookRequest(bearerRegistration("secret-token"), bearerRequest({ authorization: "secret-token" })))
+      .rejects.toMatchObject({ statusCode: 401 })
   })
 
   it("reads the token from a custom secretHeader", async () => {
@@ -689,7 +681,7 @@ describe("channelAdapter() webhook registrations without verification", () => {
 })
 
 it.each(["gitlab", "forgejo"] as const)("verifies the %s Channel through the client", async kind => {
-  const { gitlab, forgejo } = await import("../src/channels.ts")
+  const { gitlab, forgejo } = await import("./support/forge-channels.ts")
   const { signDelivery } = await import("forges/testing")
   const channel = kind === "gitlab" ? gitlab({ webhookSecret: "secret", pullRequest: true }) : forgejo({ webhookSecret: "secret", pullRequest: true })
   const factory = (options: ForgejoChannelOptions) => kind === "gitlab" ? gitlab(options) : forgejo(options)

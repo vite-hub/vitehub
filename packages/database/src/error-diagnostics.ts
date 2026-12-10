@@ -124,6 +124,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/database/diagnostics",
   codes: {
     // Runtime errors. A Drizzle query rejects with them, because Drizzle owns the query API.
+    DATABASE_AFTER_COMMIT_NO_TRANSACTION: {
+      why: "The value is not the `tx` of a ViteHub `db.transaction()` callback.",
+      fix: "Pass `tx` from inside `db.transaction(async (tx) => ...)` of a ViteHub Database. On Cloudflare D1, use `db.batch([...])` for operations that support it.",
+    },
+    DATABASE_AFTER_COMMIT_WRONG_DATABASE: {
+      why: "The transaction belongs to a different Database than the one the operation writes to. ViteHub saved nothing for this operation.",
+      fix: "Pass a transaction from the Database that owns the data. Daemon state and the Queue outbox use the Default Database.",
+    },
     DATABASE_CHUNK_INVALID_COUNT: {
       why: ({ min, name, value }: { min: number, name: string, value: number }) => `chunkParameters() needs \`${name}\` to be an integer of ${min} or more, not ${value}.`,
       fix: "Pass whole numbers to `chunkParameters(values, { per, reserved, limit })`: `per` and `limit` of 1 or more, and `reserved` of 0 or more.",
@@ -146,19 +154,19 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_D1_TOO_MANY_PARAMETERS: {
       why: ({ count, limit }: { count: number, limit: number }) => `The query binds ${count} parameters. Cloudflare D1 accepts at most ${limit} bound parameters per query.`,
-      fix: "Split the values with `chunkParameters()` from `vite-hub/database`, and run one query for each chunk.",
+      fix: "Split the values with `chunkParameters()` from `vite-hub/database`. Run reads as one query for each chunk, and send the chunks of a write in one `db.batch()` so they commit together.",
     },
     DATABASE_D1_VALUE_TOO_LARGE: {
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `A bound value is ${bytes} bytes. Cloudflare D1 accepts strings and BLOBs of at most ${limit} bytes.`,
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
     DATABASE_TRANSACTION_ENDED: {
-      why: "The `db.transaction()` callback has already ended, so `tx.$query()` cannot run on its transaction.",
-      fix: "Await every `tx.$query()` inside the `db.transaction()` callback, and do not keep `tx` after it.",
+      why: "The `db.transaction()` callback has already ended, so `tx` cannot add work to its transaction.",
+      fix: "Await every `tx.$query()`, `afterCommit(tx, ...)`, and transactional send inside the `db.transaction()` callback, and do not keep `tx` after it.",
     },
     DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
-      why: "The driver client of this transaction has no `query` or `unsafe` function, so `tx.$query()` cannot run on it.",
-      fix: "Use a ViteHub Postgres Database on postgres.js, node-postgres, drizzle-postgres, or PGlite.",
+      why: "This database or transaction has no driver session that can run `db.$query()` or `tx.$query()`.",
+      fix: "Get `db` from `useDatabase()` or use the `tx` passed to a ViteHub `db.transaction()` callback.",
     },
     DATABASE_WRITE_INSIDE_TRANSACTION: {
       why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,
@@ -169,8 +177,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_IDEMPOTENCY_INVALID_OPTIONS: {
       why: ({ option }: { option: "key" | "timeout" | "ttl" }) => option === "key"
         ? "`withIdempotency()` needs a key that is a non-empty string."
-        : `\`${option}\` of \`withIdempotency()\` must be a positive number of seconds.`,
-      fix: "Pass a key that names the work, such as `stripe:${event.id}`, and `ttl` and `timeout` in seconds, for example `withIdempotency(key, fn, { ttl: 86400, timeout: 60 })`.",
+        : `\`${option}\` of \`withIdempotency()\` must be a duration longer than 0.`,
+      fix: "Pass a key that names the work, such as `stripe:${event.id}`, and `ttl` and `timeout` as durations, for example `withIdempotency(key, fn, { ttl: '1d', timeout: '1m' })`.",
     },
     DATABASE_IDEMPOTENCY_IN_PROGRESS: {
       why: ({ key }: { key: string }) => `Another call with the key ${JSON.stringify(key)} is running.`,
@@ -178,6 +186,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
 
     // Config errors. ViteHub throws them when code first uses the database, because the code or the deployment must change.
+    DATABASE_CONNECTION_URL_ON_PGLITE: {
+      why: ({ database }: { database: string }) => `The database "${database}" runs on PGlite in this process, so it has no connection URL that another Postgres client can open.`,
+      fix: "Query it through `useDatabase().db` in this process. App tests run every Postgres Database on an in-memory PGlite, so a package that opens its own client needs its own test setup.",
+    },
     DATABASE_DISABLED: {
       why: "Database is not configured in this runtime.",
       fix: "If the app has only Named Databases, read one with `useDatabase('<name>')`, or add a Default Database. Otherwise, set `database` in `vitehub()`. With `@vite-hub/database` alone, add `hubDatabase()` to the Vite plugins and do not pass `false` to it.",
@@ -208,13 +220,17 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_NO_D1_BINDING: {
       why: ({ database }: { database: string }) => `The database "${database}" has no Cloudflare D1 binding in this runtime.`,
-      fix: "Call `useDatabaseBinding()` where the Database runs on a D1 binding, such as a Cloudflare Worker. On other hosts and over D1 HTTP, query it with `useDatabase(name).db`.",
+      fix: "Import `useDatabaseBinding` from `vite-hub/database/cloudflare` and call it where the Database runs on a D1 binding, such as a Cloudflare Worker. On other hosts and over D1 HTTP, query it with `useDatabase(name).db`.",
     },
     DATABASE_PGLITE_NOT_INSTALLED: {
-      why: ({ database, reason }: { database: string, reason: "driver" | "no-connection" }) => reason === "driver"
-        ? `The database "${database}" sets \`driver: "pglite"\`, but the app cannot load \`@electric-sql/pglite\`.`
-        : `The database "${database}" has no \`connection.url\` or PG* variables, so development runs it on PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
-      fix: "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. To use a Postgres server instead, set `connection.url` and remove `driver: \"pglite\"`.",
+      why: ({ database, reason }: { database: string, reason: "driver" | "no-connection" | "test" }) => ({
+        "driver": `The database "${database}" sets \`driver: "pglite"\`, but the app cannot load \`@electric-sql/pglite\`.`,
+        "no-connection": `The database "${database}" has no \`connection.url\` or PG* variables, so development runs it on PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
+        "test": `The database "${database}" is Postgres, and app tests run it on an in-memory PGlite, but the app cannot load \`@electric-sql/pglite\`.`,
+      })[reason],
+      fix: ({ reason }: { reason: "driver" | "no-connection" | "test" }) => reason === "test"
+        ? "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. App tests never connect to the configured Postgres server."
+        : "Install PGlite in the app, for example with `pnpm add -D @electric-sql/pglite`. To use a Postgres server instead, set `connection.url` and remove `driver: \"pglite\"`.",
     },
     DATABASE_NOT_FOUND: {
       why: ({ choices, database }: { choices?: readonly string[], database: string }) => `The database "${database}" is not configured.${choices ? ` Database Definitions: ${choices.length ? quoteList(choices) : "none"}.` : ""}`,
@@ -260,7 +276,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_MIGRATION_DATA_LOSS: {
       why: ({ database, statements }: { database: string, statements: readonly string[] }) => `Pending migrations of the database "${database}" lose data:${fileList(statements)}`,
-      fix: "Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`, or set `database.migrateOnStart: { allowDataLoss: true }` for the next build. To accept it for one start of a built server, such as a container, set `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1`.",
+      fix: "Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`. At startup, list the reviewed migration folder names in `migrateOnStart.allowDataLoss`, or set `VITEHUB_DATABASE_ALLOW_DATA_LOSS` to a comma-separated list for one start. Use `databaseName:folderName` when Databases share a folder name. To allow every migration, set `allowDataLoss: true` or `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1`.",
     },
     DATABASE_MIGRATION_FAILED: {
       why: ({ database, kept, migration, problem }: { database: string, kept?: readonly string[], migration: string, needsMarker?: boolean, problem: string }) => `The migration "${migration}" of the database "${database}" failed: ${problem} ${kept
@@ -284,8 +300,12 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Use a `file:` connection URL, or remove `backup` and back up the database with its own tools, such as `pg_dump` or the snapshots of your libSQL provider. Set `keep` to a whole number of 1 or more.",
     },
     DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED: {
-      why: ({ database, problem }: { database?: string, problem: string }) => `\`database.migrateOnDeploy\` applies migrations only to Cloudflare D1 bindings, with \`wrangler d1 migrations apply\` before \`wrangler deploy\`${database ? `, and cannot migrate the database "${database}"` : ""}. ${problem}`,
-      fix: "Build with the Cloudflare host and give each database a D1 binding. Otherwise, remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy.",
+      why: ({ database, problem }: { database?: string, problem: string }) => `\`database.migrateOnDeploy\` applies migrations to Cloudflare D1 bindings, and to Postgres servers on Cloudflare and Vercel${database ? `. It cannot migrate the database "${database}"` : ""}. ${problem}`,
+      fix: "Build with the Cloudflare or Vercel host, and give each database a D1 binding or a Postgres server. Otherwise, remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy.",
+    },
+    DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING: {
+      why: ({ databases }: { databases: readonly string[] }) => `\`database.migrateOnDeploy\` applies the Postgres migrations of this deploy build, and the build environment has no migration URL for ${quoteList(databases)}: \`connection.url\` is empty and no PG* variable is set. The deploy stopped before any migration.`,
+      fix: "Set the variable that `connection.url` reads, such as `DATABASE_URL`, or PG* variables such as `PGHOST`, in the build environment: the Vercel build, or the shell of `vitehub deploy`. Use a direct Postgres URL, not the Hyperdrive binding.",
     },
     DATABASE_MIGRATIONS_MISSING: {
       why: ({ database, dir, tables }: { database: string, dir: string, tables: readonly string[] }) => `The Definitions of the database "${database}" declare tables, and ${dir} has no migrations, so \`vitehub database migrate\` would create none of them:${fileList(tables)}`,

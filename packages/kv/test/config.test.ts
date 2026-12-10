@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { kvInferredStoreNotice, kvRedisEnvHint, normalizeKVOptions, warnVercelKVFallback } from "../src/config.ts"
+import { kvInferredStoreNotice, kvRedisEnvHint, normalizeKVOptions, warnVercelKVFallback } from "../src/store-options.ts"
 import { configureCloudflareKV } from "../src/integrations/cloudflare.ts"
 
 describe("normalizeKVOptions", () => {

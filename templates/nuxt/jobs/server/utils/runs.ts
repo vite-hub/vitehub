@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm"
 import { useDatabase } from "vite-hub/database"
-import { notifyRealtimeRoom } from "vite-hub/realtime/server"
+import { useRealtime } from "vite-hub/realtime"
 import { useWorkflow } from "vite-hub/workflow"
 
 import { stepNames, type Repository, type Run, type RunNotice, type RunStep, type StepName } from "#shared/jobs"
@@ -63,7 +63,7 @@ export async function setStep(run: StoredRun, name: StepName, patch: Omit<Partia
   if (patch.status === "running") step.startedAt ??= new Date().toISOString()
   if (patch.status === "passed" || patch.status === "failed" || patch.status === "skipped") step.finishedAt = new Date().toISOString()
   await saveRun(run, { steps: run.steps, status: run.status === "queued" ? "running" : run.status })
-  await notifyRealtimeRoom("repositories", run.repositoryId, { type: "step", runId: run.id, step, status: run.status } satisfies RunNotice)
+  await useRealtime("repositories").room(run.repositoryId).notify({ type: "step", runId: run.id, step, status: run.status } satisfies RunNotice)
 }
 
 const linesPerD1Insert = 20
@@ -75,6 +75,6 @@ export async function log(run: StoredRun, step: StepName, ...lines: string[]): P
   for (let start = 0; start < added.length; start += linesPerD1Insert) {
     const chunk = added.slice(start, start + linesPerD1Insert)
     await db.insert(runLogs).values(chunk)
-    await notifyRealtimeRoom("repositories", run.repositoryId, { type: "log", runId: run.id, lines: chunk.map(({ runId: _runId, ...line }) => line) } satisfies RunNotice)
+    await useRealtime("repositories").room(run.repositoryId).notify({ type: "log", runId: run.id, lines: chunk.map(({ runId: _runId, ...line }) => line) } satisfies RunNotice)
   }
 }

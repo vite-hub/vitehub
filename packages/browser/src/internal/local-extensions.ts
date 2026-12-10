@@ -5,7 +5,8 @@
 import { resolve } from "node:path"
 import { isRecord } from "@vite-hub/internal/object"
 import { cdp } from "../controllers/cdp.ts"
-import { browserErrorDiagnostics } from "../error-diagnostics.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { localBrowserCapabilities } from "./capabilities.ts"
 import { attachCDPPage } from "./cdp-page.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
@@ -18,16 +19,14 @@ const readExtensions = `new Promise(resolve => {
 })`
 
 export async function confirmLocalExtensions(connection: CDPBrowserConnection, context: BrowserControllerContext, paths: string[], timeoutMs: number): Promise<void> {
-  const unsupported = () => browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
-    reason: "Local Chromium did not confirm that all requested extensions loaded.",
-  })
+  const unsupported = () => unsupportedOperation("BROWSER", localBrowserCapabilities, "extensions", "Local Chromium did not confirm that all requested extensions loaded.")
   const lease = await cdp().attach(connection, context)
   try {
     await withBrowserTimeout((async () => {
       const { targetId } = await lease.client.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })
       try {
         const { page } = await attachCDPPage({ ...lease.client, preferredTargetId: targetId })
-        await page.goto("chrome://extensions/", { timeoutMs })
+        await page.goto("chrome://extensions/", { timeout: `${timeoutMs}ms` })
         const extensions = await page.evaluate(readExtensions)
         const loaded = Array.isArray(extensions)
           ? extensions.flatMap(extension => isRecord(extension) && extension.state === "ENABLED" && typeof extension.path === "string" ? [resolve(extension.path)] : [])

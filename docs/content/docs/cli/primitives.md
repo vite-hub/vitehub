@@ -88,6 +88,12 @@ pnpm vitehub env check [--stage <name>] [--json]
 
 Both load the Vite config in the stage mode, with `.env.<stage>` files, and process values win. They list each declared variable with status, source, and required and secret flags. `--json` also lists the host variable `names` of each env declaration, in read order. `env check` exits with status `1` when Server Env would fail to load, so it can gate CI or deploys.
 
+`env example` writes `.env.example` from the same declarations: one empty assignment per env-backed value, under the name that Server Env reads first, with its description and `@required` or `@optional` and `@sensitive` markers. It never writes a value or a default. With `--check`, it writes nothing and exits with status `1` when `.env.example` lacks a declared variable. It also lists the variables that the file assigns and no declaration reads.
+
+```bash [Terminal]
+pnpm vitehub env example [--check] [--stage <name>] [--json]
+```
+
 ## Check and push host env
 
 ::copy-prompt
@@ -539,7 +545,7 @@ pnpm vitehub schedule run sync --at 2026-01-31T23:59:00Z
 pnpm vitehub schedule run sync --url https://app.example.com
 ```
 
-`--at` runs the definition as if its cron fired at that time, without checking the cron. The handler gets it as `scheduledAt`, and `vitehub schedule runs list <name>` lists the run under it. Use it to test code that depends on the fire time, such as a job near midnight or on a month's last day. The value is an ISO 8601 date-time with `Z` or an offset, such as `2026-01-31T23:59:00+01:00`. No time zone, a date only, or a day that does not exist (`2026-02-30`) fails with `SCHEDULE_INVALID_SCHEDULED_AT` (`400`), and nothing runs.
+`--at` runs the definition as if its cron fired at that time, without checking the cron. `run` gets it as `scheduledAt`, and `vitehub schedule runs list <name>` lists the run under it. Use it to test code that depends on the fire time, such as a job near midnight or on a month's last day. The value is an ISO 8601 date-time with `Z` or an offset, such as `2026-01-31T23:59:00+01:00`. No time zone, a date only, or a day that does not exist (`2026-02-30`) fails with `SCHEDULE_INVALID_SCHEDULED_AT` (`400`), and nothing runs.
 
 `schedule run` is the `schedule.run` [operation](/docs/console/operations) of the Schedules section. Without `--url`, the dev server runs the definition in its Nitro runtime, with the app's Nitro plugins and dev bindings, and the run shows in `vitehub schedule runs list <name>`. With `--url`, it calls the deployment with the [credentials below](/docs/cli/agents#inspect-and-cancel-on-a-deployed-app). The deployment runs only definitions that the [Console](/docs/console) installed with `invoke: true`, which is on in development and off in a production build.
 
@@ -560,7 +566,7 @@ pnpm vitehub schedule runs get srun_static_digest_2026-05-22T07:00:00.000Z
 
 ```txt [Output]
 RUN                                          SCHEDULE  STATUS     SCHEDULED AT              ATTEMPTS  ERROR
-srun_static_digest_2026-05-22T07:00:00.000Z  digest    succeeded  2026-05-22T07:00:00.000Z  1         -
+srun_static_digest_2026-05-22T07:00:00.000Z  digest    completed  2026-05-22T07:00:00.000Z  1         -
 ```
 
 Without a name, `runs list` lists the runs of every Schedule, newest first. Pass a Schedule Definition name or a started Schedule id to list the runs of one Schedule.
@@ -573,7 +579,7 @@ morning-brief  0 9 * * 1-5 (Europe/Copenhagen)
 pr-upkeep      */15 * * * *
 ```
 
-`start` and `cancel` work on the Schedules that code starts with [`startSchedule()`](/docs/schedule/server-api#start-a-schedule-from-code). The Definition has no `cron`. `start` takes `--at` for one run, or `--cron` and `--time-zone` for a repeating one. To pass a payload, give the whole input as JSON with `--input`.
+`start` and `cancel` work on the Schedules that code starts with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code). The Definition has no `cron`. `start` takes `--at` for one run, or `--cron` and `--time-zone` for a repeating one. To pass a payload, give the whole input as JSON with `--input`.
 
 ```bash [Terminal]
 pnpm vitehub schedule start reminder --at 2026-11-08T09:00:00Z
@@ -678,6 +684,6 @@ c08f4415a5303b77a6a0e58436b885215950ed298e3e6cebbc85c18f2b97edb9  draft      202
 
 `AUTHOR` is the revision `metadata.author`, or `-`. Times are ISO 8601 UTC. Blob + Database revision ids are SHA-256 digests of the revision manifest. Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. With `--json`, the CLI prints revision objects with `id`, `ref`, `parentId`, `createdAt`, `message`, `metadata`, `author`, `files`, and `bytes`, and `get` returns content as `utf8` text or `base64` bytes. Errors go to stderr, or to the JSON body with `--json`, with exit status 1.
 
-A Workspace whose Store keeps no revisions fails with `WORKSPACE_R0069` and names the [Blob + Database Store](/docs/workspace/configure#blob-database-store), which keeps refs and revisions.
+A Workspace whose Store keeps no revisions fails with `WORKSPACE_OPERATION_UNSUPPORTED` and names the [Blob + Database Store](/docs/workspace/stores#blob-database-store), which keeps refs and revisions.
 
 The commands are the `workspace.history`, `workspace.refs`, and `workspace.show` [operations](/docs/console/operations) of the Workspaces section. They run in the app's Nitro runtime, so they work on the dev server and on a deployed app. All three read, so `console.authorize` grants them with `workspaces` or `workspaces:read`.

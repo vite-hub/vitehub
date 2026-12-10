@@ -1,13 +1,17 @@
 import type { Duration, LeaseStore, Result, ResultError } from "@vite-hub/runtime"
+import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 
 import type { channelDefinitionBrand } from "./brand.ts"
+import type { ChannelCapabilities } from "./capabilities.ts"
 
 type MaybePromise<T> = T | Promise<T>
 
 /** What an adapter's `send()` returns. */
 export interface ChannelSendReceipt {
-  /** The provider's message ID. */
+  /** The provider's message ID. Pass it to `message(id)`. */
   id?: string
+  /** Where the adapter posted, such as a Chat SDK thread ID. Pass it to `message(id, { recipient })`. */
+  recipient?: string
   raw?: unknown
 }
 
@@ -19,10 +23,16 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 }
 
 /** Codes of the errors that `send()` returns. */
-export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
+export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
 
-/** Codes of the errors that `receive()` returns. */
-export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+/** Codes of the errors that `receive()` and `pull()` return. */
+export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_PULL_FAILED" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+
+/** Codes of the errors that the methods of `message(id)` return. */
+export type ChannelMessageErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_MESSAGE" | "CHANNEL_MESSAGE_FAILED" | "CHANNEL_OPERATION_UNSUPPORTED"
+
+/** The error of an operation that the Channel's adapter cannot run. `data.reason` says why. */
+export type ChannelOperationUnsupportedError = ResultError<"CHANNEL_OPERATION_UNSUPPORTED", OperationUnsupportedData>
 
 /** What `receive()` returns on success. */
 export interface ChannelReceiveResult {
@@ -41,6 +51,82 @@ export interface ChannelReceiveResult {
 
 /** What `receive()` returns: `[undefined, result]` or `[error, undefined]`. */
 export type ChannelReceiveOutcome = Result<ChannelReceiveResult, ChannelReceiveErrorCode>
+
+/** The options of `pull()`. */
+export interface ChannelPullOptions {
+  /** The `cursor` that the last `pull()` returned. Without it, the Channel reads the cursor that it kept, and keeps the next one. */
+  cursor?: string
+  /** The most events that the adapter reads in one page. */
+  limit?: number
+}
+
+/** What an adapter's `pull()` reads: raw events, oldest first, as the adapter's `receive()` takes them. */
+export interface ChannelPullPage {
+  events: unknown[]
+  /** Pass it to the next `pull()`. It stays the same when the adapter found no new events. */
+  cursor?: string
+}
+
+/** What `pull()` returns on success. */
+export interface ChannelPullResult {
+  channel: string
+  /** Pass it to the next `pull()`. */
+  cursor?: string
+  /** One result for each pulled event, in the order that the adapter read them. */
+  results: ChannelReceiveResult[]
+}
+
+/** What `pull()` returns: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelPullOutcome = Result<ChannelPullResult, ChannelReceiveErrorCode>
+
+/** What an adapter's `firehose()` takes for one connection. */
+export interface ChannelFirehoseConnectOptions {
+  /** The record collections to read, such as `"app.bsky.feed.post"`. */
+  collections: readonly string[]
+  /** Start after this cursor. Without it, start at the live tail. */
+  cursor?: string
+  /** Close the connection and end the iteration when it aborts. */
+  signal: AbortSignal
+}
+
+/**
+ * One event of an adapter's `firehose()`, with the cursor to resume after it. An item without `event` is a start
+ * position: the Channel keeps it before the first batch, so a failed first batch comes again.
+ */
+export type ChannelFirehoseItem<TEvent = unknown> = { cursor: string, event: TEvent } | { cursor: string }
+
+/** The options of `firehose()`. */
+export interface ChannelFirehoseOptions<TEvent = unknown> {
+  /** The record collections to read, such as `["app.bsky.feed.post"]`. */
+  collections: readonly string[]
+  /**
+   * Takes each batch of events, oldest first. The Channel keeps the cursor of the batch only after it resolves. When it
+   * throws, `firehose()` returns `CHANNEL_FIREHOSE_HANDLER_FAILED`, and the next run reads the batch again.
+   */
+  onEvents: (events: TEvent[]) => unknown
+  /**
+   * Stops the firehose. Pass the `signal` of a Daemon. Events that no batch took yet come again on the next run. Without
+   * it, `firehose()` runs until the handler or the store fails.
+   */
+  signal?: AbortSignal
+  /** The most events in one batch. Defaults to `100`. */
+  batchSize?: number
+  /** How long a batch waits for more events before `onEvents` takes it, such as `"500ms"`. Defaults to `"1s"`. */
+  batchWait?: Duration
+}
+
+/** What `firehose()` returns when its `signal` aborts. */
+export interface ChannelFirehoseResult {
+  channel: string
+  /** The cursor of the last batch that `onEvents` took. */
+  cursor?: string
+}
+
+/** Codes of the errors that `firehose()` returns. */
+export type ChannelFirehoseErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_FIREHOSE_HANDLER_FAILED" | "CHANNEL_INVALID_FIREHOSE" | "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_STORE_FAILED"
+
+/** What `firehose()` returns: `[undefined, result]` after `signal` aborts, or `[error, undefined]`. */
+export type ChannelFirehoseOutcome = Result<ChannelFirehoseResult, ChannelFirehoseErrorCode>
 
 /** The Queue job that runs one `on` handler. `runChannelEvent()` runs it. */
 export interface ChannelEventJob {
@@ -67,36 +153,44 @@ export interface ChannelSendPacedError extends ResultError<"CHANNEL_SEND_PACED">
 }
 
 /** The error that `send()` returns. Check `error.code` to read `retryAfter` on `CHANNEL_SEND_PACED`. */
-export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_SEND_PACED">> | ChannelSendPacedError
+export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_OPERATION_UNSUPPORTED" | "CHANNEL_SEND_PACED">> | ChannelOperationUnsupportedError | ChannelSendPacedError
 
 /** What `send()` returns: `[undefined, receipt]` or `[error, undefined]`. */
-export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult]
+export type ChannelSendOutcome<TReceipt extends ChannelSendReceipt = ChannelSendReceipt> = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult & TReceipt]
 
 /**
- * Where Channels keeps send keys, received event IDs, and interval leases. With a Database, servers share them.
+ * Where Channels keeps send keys, received event IDs, pull cursors, and interval leases. With a Database, servers share them.
  * Otherwise, they live in memory.
  */
 export interface ChannelStore {
   /**
-   * Runs `fn` once for `key` and stores its JSON result for `ttl` seconds. A repeat gets the stored result. A repeat
+   * Runs `fn` once for `key` and stores its JSON result for `ttl`. A repeat gets the stored result. A repeat
    * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
    * `vite-hub/database` has this contract.
    */
-  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: number }) => Promise<Result<T>>
+  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: Duration }) => Promise<Result<T>>
   /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
   useLeases?: () => LeaseStore
+  /** Keeps the cursor of each `pull()`, such as `useScheduleStorage()` from `vite-hub/database`. Defaults to memory. */
+  cursors?: { get: (key: string) => Promise<unknown>, set: (key: string, value: string) => Promise<void> }
 }
 
 /**
  * The connection of a Channel to one platform, such as Slack, Teams, Stripe, or your own API.
  * `send` sends one outbound message. Adapters that receive messages carry more data that the Agent package reads.
  */
-export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
+export interface ChannelAdapter<TSendOptions = never, TMessage = string, TMessageOptions = never, TUpdateMessage = TMessage> {
   /** The platform, such as `"slack"` or `"stripe"`. Logs and the Console show it. */
   readonly kind: string
   /**
+   * What the adapter can do, from `defineDriverCapabilities()`. `useChannel(name).capabilities` returns it. Without it,
+   * each flag tells whether the adapter has the method of the same name, and `thread` is `true`, because Channels then
+   * passes `thread` to the adapter as is.
+   */
+  readonly channelCapabilities?: ChannelCapabilities
+  /**
    * Sends one message: text, or any object that the adapter accepts, such as a card. Without it,
-   * `useChannel(name).send()` returns `CHANNEL_INVALID_SEND`.
+   * `useChannel(name).send()` returns `CHANNEL_OPERATION_UNSUPPORTED`.
    */
   send?: (message: TMessage, options: TSendOptions) => MaybePromise<ChannelSendReceipt>
   /**
@@ -112,6 +206,22 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
    * `{ name, id, data }` as is. In both cases `data` must use JSON values that round-trip without loss.
    */
   receive?: (raw: never) => MaybePromise<ChannelEvent | undefined>
+  /**
+   * Reads the raw events that the platform has kept since `cursor`, such as a notification list, for a Schedule that
+   * reconciles what a live feed missed. `useChannel(name).pull()` gives each event to `receive()`.
+   */
+  pull?: (options: ChannelPullOptions) => MaybePromise<ChannelPullPage>
+  /**
+   * Opens one live connection to the platform's event stream and yields its events after `cursor`, oldest first. The
+   * iteration ends or throws when the connection closes. `useChannel(name).firehose()` reconnects and keeps the cursor.
+   */
+  firehose?: (options: ChannelFirehoseConnectOptions) => AsyncIterable<ChannelFirehoseItem>
+  /** Edits the message `id` to `message`. `useChannel(name).message(id, options).update(message)` calls it. */
+  update?: (id: string, message: TUpdateMessage, options: TMessageOptions) => MaybePromise<ChannelSendReceipt>
+  /** Removes the message `id`. A message that the platform no longer has counts as removed. */
+  delete?: (id: string, options: TMessageOptions) => MaybePromise<void>
+  /** Adds the reaction `emoji`, such as `"thumbs_up"` or `"👍"`, to the message `id`. */
+  react?: (id: string, emoji: string, options: TMessageOptions) => MaybePromise<void>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -181,13 +291,16 @@ export interface WebhookAdapterBaseOptions<TData = unknown> {
   id?: (payload: TData, request: ChannelWebhookRequest) => string | undefined
   /**
    * The State and queue scope of the webhook. Set it to an old scope to keep queued deliveries, cursors, and Channel
-   * State when a Channel moves.
+   * State when a Channel moves. Needs `@vite-hub/agent`.
    */
   stateScope?: string
-  /** Rejects requests with 503 unless the Agent State is durable. */
+  /** Rejects requests with 503 unless the Agent State is durable. Needs `@vite-hub/agent`, or the build fails. */
   durableState?: boolean
-  /** How long the route can take to answer, in milliseconds. Defaults to 5000. `false` waits for admission. */
-  ackTimeoutMs?: number | false
+  /**
+   * How long the route can take to answer, such as `"10s"`. Defaults to `"5s"`. `false` waits for admission. Needs
+   * `@vite-hub/agent`, or the build fails.
+   */
+  ackTimeout?: Duration | false
 }
 
 /**
@@ -243,8 +356,8 @@ export interface ChannelHandlerContext {
 }
 
 /**
- * Handles one inbound event after ViteHub claims its ID. A throw or a returned failed `Result`, such as the
- * result of `sendQueue()`, marks the event as failed. Whether it is retried depends on how it was received.
+ * Handles one inbound event after ViteHub stored the delivery. A throw or a returned failed `Result`, such as the
+ * result of `useQueue(name).send()`, retries the delivery.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 
@@ -315,9 +428,87 @@ type SendArguments<TOptions> = [TOptions] extends [never]
   ? [options?: Record<string, unknown> & ChannelDeliveryOptions]
   : undefined extends TOptions ? [options?: TOptions & ChannelDeliveryOptions] : [options: TOptions & ChannelDeliveryOptions]
 
-export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent = ChannelEvent> {
+/** The options of `message(id)`: what the adapter's `update`, `delete`, and `react` take, such as `{ recipient }`. */
+export type ChannelMessageOptions<TAdapter> = MessageOperationOptions<TAdapter, "update", "2">
+  & MessageOperationOptions<TAdapter, "delete", "1">
+  & MessageOperationOptions<TAdapter, "react", "2">
+
+type MessageOperationOptions<TAdapter, TOperation extends PropertyKey, TIndex extends string> = TOperation extends keyof TAdapter
+  ? NonNullable<TAdapter[TOperation]> extends (...args: infer TArguments) => unknown
+    ? TIndex extends keyof TArguments ? TArguments[TIndex] : unknown
+    : unknown
+  : unknown
+
+type ChannelUpdateMessage<TAdapter> = TAdapter extends { update?: (id: string, message: infer TUpdate, options: never) => unknown } ? TUpdate : ChannelMessage<TAdapter>
+
+type ReceiptOf<TAdapter, TMethod extends PropertyKey> = TMethod extends keyof TAdapter
+  ? NonNullable<TAdapter[TMethod]> extends (...args: never[]) => infer TReceipt ? Awaited<TReceipt> : never
+  : never
+
+type GuaranteedReceipt<TReceipt> = {
+  [TKey in "id" | "recipient" as [TReceipt] extends [never] ? never : [TReceipt] extends [Record<TKey, string>] ? TKey : never]: string
+}
+
+type ChannelFirehoseEvent<TAdapter> = TAdapter extends { firehose?: (options: never) => AsyncIterable<infer TItem> } ? TItem extends { event: infer TEvent } ? TEvent : never : unknown
+
+export type ChannelClientFor<TAdapter> = ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>, ChannelInboundEvent<TAdapter>, ChannelMessageOptions<TAdapter>, ChannelUpdateMessage<TAdapter>, GuaranteedReceipt<ReceiptOf<TAdapter, "send"> | ReceiptOf<TAdapter, "sendPaced">>, ChannelFirehoseEvent<TAdapter>>
+
+type MessageArguments<TOptions> = [TOptions] extends [never]
+  ? [options?: Record<string, unknown>]
+  : undefined extends TOptions ? [options?: TOptions] : [options: TOptions]
+
+/** What the methods of `message(id)` return on success. */
+export interface ChannelMessageResult {
+  channel: string
+  /** The provider's message ID. */
+  id: string
+  raw?: unknown
+}
+
+/** The error that the methods of `message(id)` return. */
+export type ChannelMessageError = ResultError<Exclude<ChannelMessageErrorCode, "CHANNEL_OPERATION_UNSUPPORTED">> | ChannelOperationUnsupportedError
+
+/** What the methods of `message(id)` return: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelMessageOutcome = [error: ChannelMessageError, data: undefined] | [error: undefined, data: ChannelMessageResult]
+
+/** One sent message. `capabilities.update`, `delete`, and `react` tell which methods the adapter supports. */
+export interface ChannelMessageHandle<TMessage = string> {
+  readonly id: string
+  /** Edits the message to `message`. */
+  update: (message: TMessage) => Promise<ChannelMessageOutcome>
+  /** Removes the message. A message that the platform no longer has counts as removed. */
+  delete: () => Promise<ChannelMessageOutcome>
+  /** Adds the reaction `emoji`, such as `"thumbs_up"` or `"👍"`. */
+  react: (emoji: string) => Promise<ChannelMessageOutcome>
+}
+
+/** The built-in adapters whose flags the build knows before the Channel loads. */
+export type KnownChannelAdapter = "bluesky" | "stripe" | "webhook"
+
+export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent = ChannelEvent, TMessageOptions = never, TUpdateMessage = TMessage, TReceipt extends ChannelSendReceipt = ChannelSendReceipt, TFirehoseEvent = unknown> {
   readonly name: string
-  send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<ChannelSendOutcome>
+  /**
+   * What the Channel's adapter can do. An operation whose flag is `false` returns `CHANNEL_OPERATION_UNSUPPORTED` with
+   * the reason. It is right on the first read for a Channel that calls `webhook()`, `stripe()` or `bluesky()`. For
+   * another adapter, each flag is `false` until the Channel loads: `await loadCapabilities()` reads the real flags.
+   */
+  readonly capabilities: ChannelCapabilities
+  /** `false` while `capabilities` is the placeholder, `true` when it reports the adapter. */
+  readonly capabilitiesLoaded: boolean
+  /** Loads the adapter's capabilities without calling an operation. */
+  loadCapabilities: () => Promise<Result<ChannelCapabilities, "CHANNEL_DEFINITION_FAILED">>
+  /**
+   * The message `id` from the receipt of `send()`. Chat adapters also need `{ recipient }`, the `recipient` of the
+   * receipt.
+   *
+   * ```ts
+   * const [error, sent] = await channel.send("Drafting…", { recipient })
+   * if (error) throw error
+   * if (sent.id) await channel.message(sent.id, { recipient: sent.recipient }).update("Done")
+   * ```
+   */
+  message: (id: string, ...options: MessageArguments<TMessageOptions>) => ChannelMessageHandle<TUpdateMessage>
+  send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<ChannelSendOutcome<TReceipt>>
   /**
    * Gives the Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that
    * pulls notifications. The adapter reads it, and a second event with the same ID is a `duplicate`. The `on` handler
@@ -325,4 +516,26 @@ export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent =
    * whether the handler runs inline or through the Queue.
    */
   receive: (event: TEvent) => Promise<ChannelReceiveOutcome>
+  /**
+   * Reads the events that the adapter's `pull()` finds since `cursor`, and gives each one to `receive()`. Keep the
+   * returned `cursor` for the next call. Events that an earlier `receive()` took are `duplicate`. Without a `pull()` on
+   * the adapter, it returns `CHANNEL_OPERATION_UNSUPPORTED`.
+   */
+  pull: (options?: ChannelPullOptions) => Promise<ChannelPullOutcome>
+  /**
+   * Reads the adapter's live event stream until `signal` aborts, for a Daemon. It gives batches to `onEvents` and keeps
+   * the cursor of each batch after the handler resolves, in the store of `pull()`. When the connection drops, it
+   * reconnects with backoff from the kept cursor, so no handled event comes again. Without a `firehose()` on the
+   * adapter, it returns `CHANNEL_OPERATION_UNSUPPORTED`.
+   *
+   * ```ts
+   * export default defineDaemon({
+   *   run: async ({ signal }) => {
+   *     const [error] = await useChannel('bluesky').firehose({ collections: ['app.bsky.feed.post'], onEvents: savePosts, signal })
+   *     if (error) throw error
+   *   },
+   * })
+   * ```
+   */
+  firehose: (options: ChannelFirehoseOptions<TFirehoseEvent>) => Promise<ChannelFirehoseOutcome>
 }

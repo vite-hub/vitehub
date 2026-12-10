@@ -245,8 +245,8 @@ function readPostgresServerOptions(env: NodeJS.ProcessEnv) {
 export function connectPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv): postgres.Sql {
   const commonJsOrEsmNamespace = requireProjectDriver("postgres", projectRoot) as typeof postgres | { default: typeof postgres }
   const connect = typeof commonJsOrEsmNamespace === "function" ? commonJsOrEsmNamespace : commonJsOrEsmNamespace.default
-  const options = { ...readPostgresServerOptions(env), connect_timeout: 10, max: 1, onnotice: () => {} }
-  return target.url ? connect(target.url, options) : connect(options)
+  const options = { connect_timeout: 10, max: 1, onnotice: () => {} }
+  return target.url ? connect(target.url, options) : connect({ ...readPostgresServerOptions(env), ...options })
 }
 
 function connectMigrationPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv, driver?: string): CliPostgresClient {

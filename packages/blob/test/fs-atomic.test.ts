@@ -33,7 +33,7 @@ it.each(["bytes", "metadata", "publication"] as const)("keeps partial %s hidden 
   const root = await mkdtemp(join(scratch, "blob-atomic-"))
   roots.push(root)
   const driver = createDriver({ driver: "fs", base: root })
-  await driver.put("file.txt", "old", { contentType: "text/plain", customMetadata: { version: "old" } })
+  await driver.put("file.txt", "old", { contentType: "text/plain", metadata: { version: "old" } })
   let release!: () => void
   let reached!: () => void
   const paused = new Promise<void>(resolve => { release = resolve })
@@ -56,17 +56,17 @@ it.each(["bytes", "metadata", "publication"] as const)("keeps partial %s hidden 
     await paused
     await actual.writeFile(path, data)
   })
-  const publication = driver.put("file.txt", "complete", { contentType: "application/custom", customMetadata: { version: "new" } })
+  const publication = driver.put("file.txt", "complete", { contentType: "application/custom", metadata: { version: "new" } })
   await started
   try {
-    expect((await driver.list()).blobs.map(blob => blob.pathname)).toEqual(["file.txt"])
+    expect((await driver.list()).items.map(blob => blob.pathname)).toEqual(["file.txt"])
     const reader = createDriver({ driver: "fs", base: root })
     const blob = await reader.get("file.txt")
     expect(await blob?.text()).toBe("old")
     expect(blob?.type).toBe("text/plain")
-    const expected = { size: 3, contentType: "text/plain", customMetadata: { version: "old" } }
+    const expected = { size: 3, contentType: "text/plain", metadata: { version: "old" } }
     expect(await reader.head("file.txt")).toMatchObject(expected)
-    expect((await reader.list()).blobs).toEqual([expect.objectContaining(expected)])
+    expect((await reader.list()).items).toEqual([expect.objectContaining(expected)])
   }
   finally {
     release()
@@ -75,9 +75,9 @@ it.each(["bytes", "metadata", "publication"] as const)("keeps partial %s hidden 
   const blob = await driver.get("file.txt")
   expect(await blob?.text()).toBe("complete")
   expect(blob?.type).toBe("application/custom")
-  const expected = { size: 8, contentType: "application/custom", customMetadata: { version: "new" } }
+  const expected = { size: 8, contentType: "application/custom", metadata: { version: "new" } }
   expect(await driver.head("file.txt")).toMatchObject(expected)
-  expect((await driver.list()).blobs).toEqual([expect.objectContaining(expected)])
+  expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
 })
 
 
@@ -93,14 +93,14 @@ it("retries a read spanning publication and deletes only the observed generation
     const bytes = await actual.readFile(...args)
     if (!replaced && args[0] === join(root, "file.txt")) {
       replaced = true
-      await writer.put("file.txt", "new bytes", { contentType: "text/html", customMetadata: { version: "new" } })
+      await writer.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
     }
     return bytes
   })
   const blob = await driver.get("file.txt")
   expect(await blob?.text()).toBe("new bytes")
   expect(blob?.type).toBe("text/html")
-  expect(await driver.head("file.txt")).toMatchObject({ size: 9, customMetadata: { version: "new" } })
+  expect(await driver.head("file.txt")).toMatchObject({ size: 9, metadata: { version: "new" } })
   await driver.delete("file.txt")
   expect(await generationSidecars(root)).toEqual(oldMetadata)
   expect(await driver.get("file.txt")).toBeNull()
@@ -137,13 +137,13 @@ it("preserves a replacement prepared before concurrent deletion", async () => {
     }
     await actual.rename(from, to)
   })
-  const publication = writer.put("file.txt", "new bytes", { contentType: "text/html", customMetadata: { version: "new" } })
+  const publication = writer.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
   await started
   try {
     await driver.delete("file.txt")
     expect(await driver.get("file.txt")).toBeNull()
     expect(await driver.head("file.txt")).toBeNull()
-    expect((await driver.list()).blobs).toEqual([])
+    expect((await driver.list()).items).toEqual([])
   }
   finally {
     release()
@@ -152,9 +152,9 @@ it("preserves a replacement prepared before concurrent deletion", async () => {
   const blob = await driver.get("file.txt")
   expect(await blob?.text()).toBe("new bytes")
   expect(blob?.type).toBe("text/html")
-  const expected = { size: 9, contentType: "text/html", customMetadata: { version: "new" } }
+  const expected = { size: 9, contentType: "text/html", metadata: { version: "new" } }
   expect(await driver.head("file.txt")).toMatchObject(expected)
-  expect((await driver.list()).blobs).toEqual([expect.objectContaining(expected)])
+  expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
   await driver.delete("file.txt")
   expect(await driver.get("file.txt")).toBeNull()
   expect(await sidecarFiles(root)).toEqual([])
@@ -192,7 +192,7 @@ it("moves the deleted payload aside before a post-removal writer publishes", asy
     if (String(to).includes(".vitehub/blob-deletes/") && !published) {
       published = true
       expect(await driver.get("file.txt")).toBeNull()
-      await writer.put("file.txt", "new bytes", { contentType: "text/html", customMetadata: { version: "new" } })
+      await writer.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
     }
   })
   await driver.delete("file.txt")
@@ -200,9 +200,9 @@ it("moves the deleted payload aside before a post-removal writer publishes", asy
   const blob = await driver.get("file.txt")
   expect(await blob?.text()).toBe("new bytes")
   expect(blob?.type).toBe("text/html")
-  const expected = { size: 9, contentType: "text/html", customMetadata: { version: "new" } }
+  const expected = { size: 9, contentType: "text/html", metadata: { version: "new" } }
   expect(await driver.head("file.txt")).toMatchObject(expected)
-  expect((await driver.list()).blobs).toEqual([expect.objectContaining(expected)])
+  expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
 })
 
 it.each([false, true])("keeps concurrent deletion idempotent with replacement=%s", async (replace) => {
@@ -226,7 +226,7 @@ it.each([false, true])("keeps concurrent deletion idempotent with replacement=%s
         await actual.rename(from, to)
       }
       catch (error) {
-        if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", customMetadata: { version: "new" } })
+        if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
         throw error
       }
     }
@@ -235,7 +235,7 @@ it.each([false, true])("keeps concurrent deletion idempotent with replacement=%s
         await actual.rename(from, to)
       }
       catch (error) {
-        if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", customMetadata: { version: "new" } })
+        if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
         throw error
       }
     }
@@ -255,9 +255,9 @@ it.each([false, true])("keeps concurrent deletion idempotent with replacement=%s
     const blob = await driver.get("file.txt")
     expect(await blob?.text()).toBe("new bytes")
     expect(blob?.type).toBe("text/html")
-    const expected = { size: 9, contentType: "text/html", customMetadata: { version: "new" } }
+    const expected = { size: 9, contentType: "text/html", metadata: { version: "new" } }
     expect(await driver.head("file.txt")).toMatchObject(expected)
-    expect((await driver.list()).blobs).toEqual([expect.objectContaining(expected)])
+    expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
   }
   else {
     expect(await driver.get("file.txt")).toBeNull()

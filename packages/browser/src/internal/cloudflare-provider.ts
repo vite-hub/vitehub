@@ -1,10 +1,14 @@
-import { runtimeBinding } from "./runtime-binding.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { parseDuration } from "@vite-hub/runtime/duration"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
+import { cloudflareBrowserCapabilities } from "./capabilities.ts"
 import { cloudflareBrowserTerminated } from "./connections.ts"
+import { fitsKitesurfViewport } from "./kitesurf.ts"
+import { runtimeBinding } from "./runtime-binding.ts"
 
-import type { BrowserEngine, BrowserDriver } from "../types.ts"
+import type { BrowserDriver, BrowserDriverOpenOptions } from "../types.ts"
 import type { CloudflareBrowserBindingConnection } from "./connections.ts"
 
 interface CloudflareBrowserHandle {
@@ -23,40 +27,45 @@ export interface CloudflarePlaywrightDriver {
 export interface CloudflareBrowserOptions {
   binding?: string | unknown
   driver?: CloudflarePlaywrightDriver
-  engine?: BrowserEngine
   resolveBinding?: (name: string) => unknown | Promise<unknown>
 }
 
 export type LoadCloudflarePlaywright = () => Promise<CloudflarePlaywrightDriver>
 
+function fitsKitesurf({ idleTimeout, require = [], viewport }: BrowserDriverOpenOptions): boolean {
+  return idleTimeout === undefined && require.length === 0 && (!viewport || fitsKitesurfViewport(viewport))
+}
+
 export function createCloudflareBrowser(
   options: CloudflareBrowserOptions,
   loadCloudflarePlaywright: LoadCloudflarePlaywright,
 ): BrowserDriver<CloudflareBrowserBindingConnection> {
+  if (Object.hasOwn(options, "engine")) {
+    throw browserErrorDiagnostics.BROWSER_B0002({ message: "[vitehub:browser] cloudflareBrowser() has no `engine` option. The driver picks the engine for each session." })
+  }
   const bindingOption = options.binding ?? "BROWSER"
-  const engine = options.engine ?? "kitesurf"
   return {
+    capabilities: cloudflareBrowserCapabilities,
     features: {
-      liveHandoff: engine === "chromium",
+      liveHandoff: true,
     },
     isolation: "provider",
     name: "cloudflare",
     async open(openOptions = {}) {
+      const keepAlive = openOptions.idleTimeout === undefined ? undefined : parseDuration(openOptions.idleTimeout, "idleTimeout")
+      if (openOptions.network === "public") throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", "Use a Browser Definition to install request checks on Cloudflare Browser Run.")
       const binding = typeof bindingOption === "string"
         ? await options.resolveBinding?.(bindingOption) ?? await runtimeBinding(bindingOption)
         : bindingOption
       if (typeof (binding as { fetch?: unknown } | null | undefined)?.fetch !== "function") {
         throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: String(bindingOption) })
       }
-      if (engine === "kitesurf") {
-        if (openOptions.idleTimeoutMs !== undefined) {
-          throw browserProviderError("cloudflare", "configure an idle timeout for Kitesurf")
-        }
+      if (fitsKitesurf(openOptions)) {
         return {
           close() {},
           connection: {
             binding,
-            engine,
+            engine: "kitesurf",
             kind: "cloudflare-binding",
           },
           features: { liveHandoff: false },
@@ -66,8 +75,8 @@ export function createCloudflareBrowser(
       const driver = options.driver || await loadCloudflarePlaywright()
       let acquired: { sessionId: string }
       try {
-        acquired = openOptions.idleTimeoutMs
-          ? await driver.acquire(binding, { keep_alive: openOptions.idleTimeoutMs })
+        acquired = keepAlive !== undefined
+          ? await driver.acquire(binding, { keep_alive: keepAlive })
           : await driver.acquire(binding)
       }
       catch (error) {

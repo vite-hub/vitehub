@@ -236,7 +236,7 @@ Upgrade the Console before upgrading `@vite-hub/cli`. The new `vitehub whoami`, 
 1. Back up the `/data` volume.
 2. Pull and replace the container. With Docker, run `docker pull ghcr.io/vite-hub/console:main`, then [recreate the container](#apply-configuration-changes). With Compose, run `docker compose pull` and `docker compose up -d --no-build`. On Kubernetes, apply the new image in the manifest or run `kubectl rollout restart deployment/vitehub-console` to pull the current `main` tag.
 
-The server runs the database migrations when it starts. Keep the same secrets. Record the image digest before you upgrade. To roll back, stop the Console, restore the volume backup, and start the previous image by digest. Pin an image digest in production.
+The server runs the database migrations when it starts. Before it applies a pending migration, it copies the SQLite database to `/data/database/backups/`, and keeps the 3 newest copies. A start with nothing to migrate makes no copy. Keep the same secrets. Record the image digest before you upgrade. To roll back, stop the Console, restore the volume backup, and start the previous image by digest. Pin an image digest in production.
 
 ## Reference
 

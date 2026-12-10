@@ -1,27 +1,26 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
+import { ambiguousContentStorage, isNode, isUndefinedExpression, propertyName, selectContentStorage, stringValue, unwrap, type ContentDefinitionParser } from "@vite-hub/internal/build/content-storage"
+
 import { renderDatabaseLookup } from "./database-lookup.injected.ts"
 import { cmsErrorDiagnostics } from "./error-diagnostics.ts"
-import { cmsGitHubDefaults, cmsOptionKeys, cmsOptionProblem, cmsOptionsProblem, cmsStoreOf } from "./options.ts"
+import { contentExtendsRemovedError, contentStoreDefaultWorkspace, contentStoreGitHubDefaults, contentStoreOptionKeys, contentStoreOptionProblem, contentStoreOptionsProblem, contentStoreTypeOf } from "@vite-hub/content/store"
 
-import type { CmsPresetOptions } from "./index.ts"
+import type { ContentStoreOptions } from "@vite-hub/content/store"
 
-/** Import paths that select the `cms` preset in `server/content.ts`. */
-export const cmsPresetModules: readonly string[] = ["vite-hub/cms", "@vite-hub/cms"]
-
-/** How `server/content.ts` selects the `cms` preset, read from its source without running it. */
-export interface CmsPresetUsage {
+/** How `server/content.ts` selects the default store, read from its source without running it. */
+export interface CmsStoreUsage {
   /** The Content Definition file. */
   file: string
-  /** Options from `extends: [cms, options]`. Empty for `extends: cms`. */
-  options: CmsPresetOptions
+  /** Options from `store: { ... }`. Empty without `store`. */
+  options: ContentStoreOptions
   /** Whether `defineContent()` passes its own `authorize`, or a spread makes its presence unknown. */
   authorize?: true | "unknown"
 }
 
-/** The GitHub store of the `cms` preset, with defaults filled in. */
+/** The GitHub store, with defaults filled in. */
 export interface CmsGitHubPlan {
   /** `owner/name`. Without it the store reads `VITEHUB_WORKSPACE_GITHUB_REPOSITORY` when it is first used. */
   repo?: string
@@ -34,8 +33,8 @@ export interface CmsGitHubPlan {
   publish: "commit" | "pr"
 }
 
-/** The resources that the `cms` preset borrows, resolved for one app. */
-export interface CmsPresetPlan extends CmsPresetUsage {
+/** The resources that the default store borrows, resolved for one app. */
+export interface CmsStorePlan extends CmsStoreUsage {
   /** Where documents live: the Blob + Database store, or a GitHub repository. */
   store: "blob-database" | "github"
   /** The Blob store. Undefined for the GitHub store, which keeps files in Git. */
@@ -51,252 +50,60 @@ export interface CmsPresetPlan extends CmsPresetUsage {
   workspace: string
 }
 
-interface AstNode {
-  type: string
-  [key: string]: unknown
-}
-
-type ParseAst = (source: string, options: { lang: "ts" | "tsx" | "js" | "jsx" }) => unknown
-
-function isNode(value: unknown): value is AstNode {
-  return value !== null && Object(value) === value && String(Reflect.get(Object(value), "type")) === Reflect.get(Object(value), "type")
-}
-
-function unwrap(node: unknown): unknown {
-  let current = node
-  while (isNode(current) && ["ParenthesizedExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion"].includes(current.type)) {
-    current = current.expression
-  }
-  return current
-}
-
-function propertyName(node: AstNode): string | undefined {
-  if (node.type !== "Property" || node.computed === true) return
-  const key = node.key
-  if (!isNode(key)) return
-  if (key.type === "Identifier") return String(key.name)
-  if (key.type === "Literal" && String(key.value) === key.value) return key.value
-}
-
-function literalValue(node: unknown): string | true | undefined {
-  const value = unwrap(node)
-  if (isNode(value) && value.type === "Literal" && value.value === true) return true
-  return stringValue(value)
-}
-
-function stringValue(node: unknown): string | undefined {
-  const value = unwrap(node)
-  if (!isNode(value)) return
-  if (value.type === "Literal" && String(value.value) === value.value) return value.value
-  if (value.type === "TemplateLiteral" && Array.isArray(value.expressions) && !value.expressions.length && Array.isArray(value.quasis) && value.quasis.length === 1) {
-    const quasi = value.quasis[0]
-    const cooked: unknown = isNode(quasi) ? Reflect.get(Object(quasi.value), "cooked") : undefined
-    if (String(cooked) === cooked) return cooked
-  }
-}
-
 function displayPath(file: string, projectRoot: string): string {
   return JSON.stringify(relative(projectRoot, file).replaceAll("\\", "/"))
 }
 
-function presetError(file: string, projectRoot: string, message: string): Error {
+function storeError(file: string, projectRoot: string, message: string): Error {
   return cmsErrorDiagnostics.CONTENT_B0001({ message: `[vitehub] ${displayPath(file, projectRoot)}: ${message}` })
 }
 
-/** The app lacks something the preset needs. */
+/** The app lacks something the default store needs. */
 export function cmsRequirementError(file: string, projectRoot: string, message: string): Error {
-  return cmsErrorDiagnostics.CONTENT_B0002({ message: `[vitehub] ${displayPath(file, projectRoot)} uses the Content cms preset: ${message}` })
+  return cmsErrorDiagnostics.CONTENT_B0002({ message: `[vitehub] ${displayPath(file, projectRoot)} stores its collections in the default store: ${message}` })
 }
 
-/**
- * Read how `server/content.ts` selects the `cms` preset. The build cannot run the Definition, so the preset must be
- * imported from `vite-hub/cms` or `@vite-hub/cms` and passed as `extends: cms` or `extends: [cms, { ... }]` with
- * literal options. Returns undefined when the file does not import the preset.
- */
-export function readCmsPresetUsage(source: string, file: string, projectRoot: string, parseAst: ParseAst): CmsPresetUsage | undefined {
-  return readCmsPresetUsageInternal(source, file, projectRoot, parseAst, new Set(), "default")
-}
+/** Read the default store options without evaluating the Content Definition. */
+export function readCmsStoreUsage(source: string, file: string, projectRoot: string, parseAst: ContentDefinitionParser): CmsStoreUsage | undefined {
+  const selection = selectContentStorage(source, file, parseAst)
+  file = selection.file
+  if (selection.kind === "extends") throw contentExtendsRemovedError()
+  if (selection.kind === "ambiguous") throw storeError(file, projectRoot, ambiguousContentStorage)
+  if (selection.kind === "conflict") throw storeError(file, projectRoot, "Set either store or workspace, not both.")
+  if (selection.kind !== "default") return
+  const { store: storeNode, authorize } = selection
+  const access = authorize ? { authorize } : {}
+  if (storeNode === undefined) return { file, options: {}, ...access }
 
-function readCmsPresetUsageInternal(source: string, file: string, projectRoot: string, parseAst: ParseAst, seen: Set<string>, exportName: string): CmsPresetUsage | undefined {
-  const resolvedFile = resolve(file)
-  if (seen.has(resolvedFile)) return
-  seen.add(resolvedFile)
-  const lang = /\.[cm]?tsx$/.test(file) ? "tsx" : /\.[cm]?jsx$/.test(file) ? "jsx" : /\.[cm]?ts$/.test(file) ? "ts" : "js"
-  const program = parseAst(source, { lang })
-  if (!isNode(program)) return
-  for (const statement of Array.isArray(program.body) ? program.body : []) {
-    if (!isNode(statement) || statement.type !== "ExportNamedDeclaration" || !isNode(statement.source)) continue
-    let targetExport: string | undefined
-    for (const specifier of Array.isArray(statement.specifiers) ? statement.specifiers : []) {
-      if (!isNode(specifier) || specifier.type !== "ExportSpecifier" || !isNode(specifier.exported) || !isNode(specifier.local)) continue
-      const name = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value
-      if (name === exportName) targetExport = String(specifier.local.type === "Identifier" ? specifier.local.name : specifier.local.value)
-    }
-    const specifier = statement.source.value
-    if (!targetExport || typeof specifier !== "string" || !specifier.startsWith(".")) continue
-    const base = resolve(file, "..", specifier)
-    const candidates = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].map(ext => `${base}${ext}`), ...["index.ts", "index.tsx", "index.js", "index.jsx", "index.mts", "index.cts", "index.mjs", "index.cjs"].map(name => join(base, name))]
-    const target = candidates.find(candidate => existsSync(candidate))
-    if (target) {
-      const usage = readCmsPresetUsageInternal(readFileSync(target, "utf8"), target, projectRoot, parseAst, seen, targetExport)
-      if (usage) return usage
-    }
+  const usage = `Pass it as defineContent({ store: { ${contentStoreOptionKeys.join(", ")} } }) with literal values.`
+  if (!isNode(storeNode) || storeNode.type !== "ObjectExpression") {
+    throw storeError(file, projectRoot, `store must be an object literal. ${usage}`)
   }
-  for (const statement of Array.isArray(program.body) ? program.body : []) {
-    if (exportName === "default") break
-    if (!isNode(statement) || statement.type !== "ExportAllDeclaration" || !isNode(statement.source)) continue
-    const specifier = statement.source.value
-    if (typeof specifier !== "string" || !specifier.startsWith(".")) continue
-    const base = resolve(file, "..", specifier)
-    const candidates = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].map(ext => `${base}${ext}`), ...["index.ts", "index.tsx", "index.js", "index.jsx", "index.mts", "index.cts", "index.mjs", "index.cjs"].map(name => join(base, name))]
-    const target = candidates.find(candidate => existsSync(candidate))
-    if (target) {
-      const usage = readCmsPresetUsageInternal(readFileSync(target, "utf8"), target, projectRoot, parseAst, seen, exportName)
-      if (usage) return usage
-    }
-  }
-  if (!cmsPresetModules.some(module => source.includes(module))) return
-  const bindings = new Set<string>()
-  const namespaces = new Set<string>()
-  for (const statement of Array.isArray(program.body) ? program.body : []) {
-    if (!isNode(statement) || statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
-    const from = isNode(statement.source) ? statement.source.value : undefined
-    if (String(from) !== from || !cmsPresetModules.includes(from)) continue
-    for (const specifier of Array.isArray(statement.specifiers) ? statement.specifiers : []) {
-      if (!isNode(specifier) || !isNode(specifier.local) || specifier.importKind === "type") continue
-      const local = String(specifier.local.name)
-      if (specifier.type === "ImportDefaultSpecifier") bindings.add(local)
-      else if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(local)
-      else if (specifier.type === "ImportSpecifier" && isNode(specifier.imported)) {
-        const imported = specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
-        if (imported === "cms" || imported === "default") bindings.add(local)
-      }
-    }
-  }
-  if (!bindings.size && !namespaces.size) return
-
-  const defineContentBindings = new Set<string>()
-  for (const statement of Array.isArray(program.body) ? program.body : []) {
-    if (!isNode(statement) || statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
-    const from = isNode(statement.source) ? statement.source.value : undefined
-    if (from !== "vite-hub/content" && from !== "@vite-hub/content") continue
-    for (const specifier of Array.isArray(statement.specifiers) ? statement.specifiers : []) {
-      if (!isNode(specifier) || specifier.type !== "ImportSpecifier" || !isNode(specifier.local) || !isNode(specifier.imported)) continue
-      const imported = specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
-      if (imported === "defineContent") defineContentBindings.add(String(specifier.local.name))
-    }
-  }
-
-  const isPreset = (node: unknown): boolean => {
-    const value = unwrap(node)
-    if (!isNode(value)) return false
-    if (value.type === "Identifier") return bindings.has(String(value.name))
-    if (value.type !== "MemberExpression" || value.computed === true || !isNode(value.object) || !isNode(value.property)) return false
-    return value.object.type === "Identifier" && namespaces.has(String(value.object.name))
-      && (value.property.name === "cms" || value.property.name === "default")
-  }
-
-  const exportedContentBindings = new Set<string>()
-  for (const statement of Array.isArray(program.body) ? program.body : []) {
-    if (!isNode(statement)) continue
-    if (statement.type === "ExportDefaultDeclaration") {
-      const value = unwrap(statement.declaration)
-      if (exportName === "default" && isNode(value) && value.type === "Identifier") exportedContentBindings.add(String(value.name))
-      continue
-    }
-    if (statement.type !== "ExportNamedDeclaration" || isNode(statement.source)) continue
-    const declaration = statement.declaration
-    if (isNode(declaration) && declaration.type === "VariableDeclaration") {
-      for (const declarator of Array.isArray(declaration.declarations) ? declaration.declarations : []) {
-        if (isNode(declarator) && isNode(declarator.id) && declarator.id.type === "Identifier" && declarator.id.name === exportName) {
-          exportedContentBindings.add(String(declarator.id.name))
-        }
-      }
-    }
-    for (const specifier of Array.isArray(statement.specifiers) ? statement.specifiers : []) {
-      if (!isNode(specifier) || specifier.type !== "ExportSpecifier" || !isNode(specifier.local) || !isNode(specifier.exported)) continue
-      const exported = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value
-      if (exported === exportName) exportedContentBindings.add(String(specifier.local.name))
-    }
-  }
-  let contentOptions: AstNode | undefined
-  for (const statement of Array.isArray(program.body) ? program.body : []) {
-    if (!isNode(statement)) continue
-    if (statement.type === "ExportDefaultDeclaration") {
-      const init = unwrap(statement.declaration)
-      if (exportName === "default" && isNode(init) && init.type === "CallExpression" && isNode(init.callee) && init.callee.type === "Identifier" && defineContentBindings.has(String(init.callee.name))) {
-        const argument = unwrap(Array.isArray(init.arguments) ? init.arguments[0] : undefined)
-        if (isNode(argument) && argument.type === "ObjectExpression") contentOptions = argument
-      }
-      continue
-    }
-    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
-    if (!isNode(declaration) || declaration.type !== "VariableDeclaration") continue
-    for (const declarator of Array.isArray(declaration.declarations) ? declaration.declarations : []) {
-      if (!isNode(declarator) || !isNode(declarator.id) || declarator.id.type !== "Identifier" || !exportedContentBindings.has(String(declarator.id.name))) continue
-      const init = unwrap(declarator.init)
-      if (!isNode(init) || init.type !== "CallExpression" || !isNode(init.callee) || init.callee.type !== "Identifier" || !defineContentBindings.has(String(init.callee.name))) continue
-      const argument = unwrap(Array.isArray(init.arguments) ? init.arguments[0] : undefined)
-      if (isNode(argument) && argument.type === "ObjectExpression") contentOptions = argument
-    }
-  }
-
-  const selections: unknown[] = []
-  if (contentOptions) {
-    for (const property of Array.isArray(contentOptions.properties) ? contentOptions.properties : []) {
-      if (!isNode(property) || propertyName(property) !== "extends") continue
-      const value = unwrap(property.value)
-      if (isPreset(value)) selections.push(value)
-      else if (isNode(value) && value.type === "ArrayExpression" && Array.isArray(value.elements) && isPreset(value.elements[0])) selections.push(value)
-    }
-  }
-
-  const usage = `Pass it as defineContent({ extends: cms }) or defineContent({ extends: [cms, { ${cmsOptionKeys.join(", ")} }] }) in the exported content Definition.`
-  if (!selections.length) throw presetError(file, projectRoot, `imports the Content cms preset but does not select it with extends. ${usage}`)
-  if (selections.length > 1) throw presetError(file, projectRoot, `selects the Content cms preset more than once. ${usage}`)
-  const selection = selections[0]
-  let ownPolicy: CmsPresetUsage["authorize"]
-  for (const property of Array.isArray(contentOptions?.properties) ? contentOptions.properties : []) {
-    if (!isNode(property)) continue
-    if (property.type === "SpreadElement") {
-      ownPolicy = "unknown"
-      continue
-    }
-    if (propertyName(property) !== "authorize") continue
-    const value = unwrap(property.value)
-    const absent = isNode(value) && ((value.type === "Identifier" && value.name === "undefined") || (value.type === "UnaryExpression" && value.operator === "void"))
-    ownPolicy = absent ? undefined : true
-  }
-  const access = ownPolicy ? { authorize: ownPolicy } : {}
-  if (!isNode(selection) || selection.type !== "ArrayExpression") return { file, options: {}, ...access }
-
-  const elements = Array.isArray(selection.elements) ? selection.elements : []
-  const optionsNode = unwrap(elements[1])
-  if (elements.length !== 2 || !isNode(optionsNode) || optionsNode.type !== "ObjectExpression") {
-    throw presetError(file, projectRoot, `the cms preset tuple must be [cms, { ... }] with an object literal. ${usage}`)
-  }
-  const options: CmsPresetOptions = {}
-  for (const property of Array.isArray(optionsNode.properties) ? optionsNode.properties : []) {
+  const options: ContentStoreOptions = {}
+  for (const property of Array.isArray(storeNode.properties) ? storeNode.properties : []) {
     const key = isNode(property) ? propertyName(property) : undefined
     if (!isNode(property) || key === undefined || property.kind !== "init" || property.method === true) {
-      throw presetError(file, projectRoot, "cms preset options must be plain properties with literal values, because the build reads them without running the file.")
+      throw storeError(file, projectRoot, "store options must be plain properties with literal values, because the build reads them without running the file.")
     }
-    if (!cmsOptionKeys.includes(key)) {
-      throw presetError(file, projectRoot, `unknown cms preset option ${JSON.stringify(key)}. Use ${cmsOptionKeys.join(", ")}.`)
+    if (!contentStoreOptionKeys.includes(key)) {
+      throw storeError(file, projectRoot, `unknown store option ${JSON.stringify(key)}. Use ${contentStoreOptionKeys.join(", ")}.`)
     }
     const valueNode = unwrap(property.value)
-    if (isNode(valueNode) && valueNode.type === "Identifier" && valueNode.name === "undefined") continue
-    const value = literalValue(valueNode)
-    if (value === undefined) {
-      throw presetError(file, projectRoot, `cms preset option ${JSON.stringify(key)} must be a ${key === "roles" ? "`true`" : "string"} literal, because the build reads it without running the file.`)
+    if (isUndefinedExpression(valueNode)) {
+      Reflect.deleteProperty(options, key)
+      continue
     }
-    const problem = cmsOptionProblem(key, value)
-    if (problem) throw presetError(file, projectRoot, `cms preset option ${JSON.stringify(key)} ${problem}`)
+    const value = stringValue(valueNode)
+    if (value === undefined) {
+      throw storeError(file, projectRoot, `store option ${JSON.stringify(key)} must be a string literal, because the build reads it without running the file.`)
+    }
+    const problem = contentStoreOptionProblem(key, value)
+    if (problem) throw storeError(file, projectRoot, `store option ${JSON.stringify(key)} ${problem}`)
     // SAFETY: key is one of the option names and value is a valid literal for it, both checked above.
     Reflect.set(options, key, value)
   }
-  const problem = cmsOptionsProblem(options)
-  if (problem) throw presetError(file, projectRoot, `cms preset ${problem}`)
+  const problem = contentStoreOptionsProblem(options)
+  if (problem) throw storeError(file, projectRoot, `store ${problem}`)
   return { file, options, ...access }
 }
 
@@ -306,13 +113,13 @@ export interface CmsDatabaseChoices {
   resolveDefault(names: readonly string[]): { status: "resolved", name: string, reason: "default" | "only" } | { status: "ambiguous", names: string[] } | { status: "none" }
 }
 
-/** Pick the Database, Blob store, and Workspace name that the preset uses. Fails with the option to set. */
-export function resolveCmsPresetPlan(usage: CmsPresetUsage, databases: CmsDatabaseChoices, projectRoot: string): CmsPresetPlan {
-  const store = cmsStoreOf(usage.options)
+/** Pick the Database, Blob store, and Workspace name that the default store uses. Fails with the option to set. */
+export function resolveCmsStorePlan(usage: CmsStoreUsage, databases: CmsDatabaseChoices, projectRoot: string): CmsStorePlan {
+  const store = contentStoreTypeOf(usage.options)
   const stored = store === "github"
-    ? { store, github: githubPlan(usage.options) } satisfies Pick<CmsPresetPlan, "github" | "store">
-    : { store, blob: usage.options.blob ?? "default" } satisfies Pick<CmsPresetPlan, "blob" | "store">
-  const workspace = usage.options.workspace ?? "content"
+    ? { store, github: githubPlan(usage.options) } satisfies Pick<CmsStorePlan, "github" | "store">
+    : { store, blob: usage.options.blob ?? "default" } satisfies Pick<CmsStorePlan, "blob" | "store">
+  const workspace = usage.options.workspace ?? contentStoreDefaultWorkspace
   const choices = databases.names.length ? [...databases.names].sort().map(name => JSON.stringify(name)).join(", ") : "none"
   if (usage.options.database !== undefined) {
     if (!databases.names.includes(usage.options.database)) {
@@ -323,39 +130,39 @@ export function resolveCmsPresetPlan(usage: CmsPresetUsage, databases: CmsDataba
   const resolution = databases.resolveDefault(databases.names)
   if (resolution.status === "none") return { ...usage, ...stored, database: "default", databaseReason: "implicit", workspace }
   if (resolution.status === "ambiguous") {
-    throw cmsRequirementError(usage.file, projectRoot, `it needs one Database, but the app has several and none is named "default": ${choices}. Choose one with extends: [cms, { database: ${JSON.stringify(resolution.names[0])} }].`)
+    throw cmsRequirementError(usage.file, projectRoot, `it needs one Database, but the app has several and none is named "default": ${choices}. Choose one with store: { database: ${JSON.stringify(resolution.names[0])} }.`)
   }
   return { ...usage, ...stored, database: resolution.name, databaseReason: resolution.reason, workspace }
 }
 
-function githubPlan(options: CmsPresetOptions): CmsGitHubPlan {
+function githubPlan(options: ContentStoreOptions): CmsGitHubPlan {
   return {
     ...(options.repo === undefined ? {} : { repo: options.repo }),
-    branch: options.branch ?? cmsGitHubDefaults.branch,
-    draftBranch: options.draftBranch ?? cmsGitHubDefaults.draftBranch,
-    root: options.root ?? cmsGitHubDefaults.root,
-    publish: options.publish ?? cmsGitHubDefaults.publish,
+    branch: options.branch ?? contentStoreGitHubDefaults.branch,
+    draftBranch: options.draftBranch ?? contentStoreGitHubDefaults.draftBranch,
+    root: options.root ?? contentStoreGitHubDefaults.root,
+    publish: options.publish ?? contentStoreGitHubDefaults.publish,
   }
 }
 
-/** Read the Definition file and its preset usage. */
-export async function readCmsPresetUsageFile(file: string, projectRoot: string, parseAst: ParseAst): Promise<CmsPresetUsage | undefined> {
-  return readCmsPresetUsage(await readFile(file, "utf8"), resolve(file), projectRoot, parseAst)
+/** Read the Definition file and its store usage. */
+export async function readCmsStoreUsageFile(file: string, projectRoot: string, parseAst: ContentDefinitionParser): Promise<CmsStoreUsage | undefined> {
+  return readCmsStoreUsage(await readFile(file, "utf8"), resolve(file), projectRoot, parseAst)
 }
 
 const contentFilePattern = /^content\.[cm]?[jt]s$/
 
 /**
- * Whether `server/content.ts` selects the `cms` preset, read synchronously so `vitehub()` can enable Workspace,
+ * Whether `server/content.ts` selects the default store, read synchronously so `vitehub()` can enable Workspace,
  * Database, and Blob while Vite filters plugins. Returns false when the file is missing or ambiguous; the Source and
  * Content plugins report those cases.
  */
-export function usesCmsPresetSync(input: { projectRoot: string, serverDirs?: readonly string[] }, parseAst: ParseAst): boolean {
-  return cmsPresetStoreSync(input, parseAst) !== undefined
+export function usesCmsStoreSync(input: { projectRoot: string, serverDirs?: readonly string[] }, parseAst: ContentDefinitionParser): boolean {
+  return cmsStoreSync(input, parseAst) !== undefined
 }
 
-/** The selected preset store, without executing the Content Definition. */
-export function cmsPresetStoreSync(input: { projectRoot: string, serverDirs?: readonly string[] }, parseAst: ParseAst): "blob-database" | "github" | undefined {
+/** The selected default store, without executing the Content Definition. */
+export function cmsStoreSync(input: { projectRoot: string, serverDirs?: readonly string[] }, parseAst: ContentDefinitionParser): "blob-database" | "github" | undefined {
   const root = resolve(input.projectRoot)
   const serverDirs = input.serverDirs?.map(directory => resolve(root, directory)) ?? [resolve(root, "server")]
   const files = serverDirs.flatMap((directory) => {
@@ -371,21 +178,25 @@ export function cmsPresetStoreSync(input: { projectRoot: string, serverDirs?: re
   if (files.length !== 1) return undefined
   const file = files[0]!
   const source = readFileSync(file, "utf8")
-  if (lastPresetCheck?.file !== file || lastPresetCheck.source !== source) {
-    const usage = readCmsPresetUsage(source, file, root, parseAst)
-    lastPresetCheck = { file, source, store: usage ? cmsStoreOf(usage.options) : undefined }
+  if (lastStoreCheck?.file !== file || lastStoreCheck.source !== source) {
+    const usage = readCmsStoreUsage(source, file, root, parseAst)
+    lastStoreCheck = { file, source, store: usage ? contentStoreTypeOf(usage.options) : undefined }
   }
-  return lastPresetCheck.store
+  return lastStoreCheck.store
 }
 
-let lastPresetCheck: { file: string, source: string, store: "blob-database" | "github" | undefined } | undefined
+let lastStoreCheck: { file: string, source: string, store: "blob-database" | "github" | undefined } | undefined
 
 /** Import paths that the generated Workspace module uses. */
 export interface CmsWorkspaceImports {
   /** Exports `createBlobDatabaseWorkspaceStore` and `workspaceHistorySchema`. */
   blobDatabase: string
-  /** Exports `contentSessionsSchema`, the presence and edit lease table that the preset adds to its Database. */
+  /** Exports `workspaceHistorySchema` for Postgres. */
+  blobDatabasePostgres?: string
+  /** Exports `contentSessionsSchema`, the presence and edit lease table that the store adds to its Database. */
   contentDatabase?: string
+  /** Exports `contentSessionsSchema` for Postgres. */
+  contentDatabasePostgres?: string
   /** Exports `databases`, the runtime Database registry. */
   database: string
   /** Exports `defineWorkspace`. */
@@ -400,10 +211,10 @@ export const cmsWorkspaceExport = "contentWorkspace"
  * Workspace assets. The Blob + Database Store looks up its Blob store and Database by name on first use, so durability
  * can read both. The GitHub store reads its token on first use.
  */
-export function renderCmsWorkspaceModule(plan: CmsPresetPlan, imports: CmsWorkspaceImports): string {
+export function renderCmsWorkspaceModule(plan: CmsStorePlan, imports: CmsWorkspaceImports): string {
   if (plan.store === "github" && plan.github) return renderGitHubWorkspaceModule(plan, plan.github, imports)
   return [
-    "// Generated by @vite-hub/cms for the cms preset in server/content.ts. Do not edit.",
+    "// Generated by @vite-hub/cms for the store of server/content.ts. Do not edit.",
     `import { defineWorkspace } from ${JSON.stringify(imports.workspace)}`,
     `import { createBlobDatabaseWorkspaceStore } from ${JSON.stringify(imports.blobDatabase)}`,
     "",
@@ -418,9 +229,9 @@ export function renderCmsWorkspaceModule(plan: CmsPresetPlan, imports: CmsWorksp
   ].join("\n")
 }
 
-function renderGitHubWorkspaceModule(plan: CmsPresetPlan, github: CmsGitHubPlan, imports: CmsWorkspaceImports): string {
+function renderGitHubWorkspaceModule(plan: CmsStorePlan, github: CmsGitHubPlan, imports: CmsWorkspaceImports): string {
   return [
-    "// Generated by @vite-hub/cms for the cms preset in server/content.ts. Do not edit.",
+    "// Generated by @vite-hub/cms for the store of server/content.ts. Do not edit.",
     `import { useDatabase } from ${JSON.stringify(imports.database)}`,
     `import { defineWorkspace } from ${JSON.stringify(imports.workspace)}`,
     "",

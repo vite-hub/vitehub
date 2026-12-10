@@ -1,7 +1,8 @@
 import { createMemoryLeaseStore } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { startAgentRecoverySweep } from "../src/server/recovery-sweep.ts"
+import { agentDiagnostics } from "../src/agent-diagnostics.ts"
+import { reportAgentRecoveryFailure, startAgentRecoverySweep } from "../src/server/recovery-sweep.ts"
 
 import type { AgentRecoverySweep } from "../src/server/recovery-sweep.ts"
 
@@ -137,5 +138,19 @@ describe("startAgentRecoverySweep", () => {
     }
     expect(await scan).toBe(false)
     expect(recover).not.toHaveBeenCalled()
+  })
+})
+
+describe("reportAgentRecoveryFailure", () => {
+  it("logs a missing journal table once and other failures every time", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const missing = () => agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: "default", tables: ["vitehub_default_agent_invocations"] })
+    for (let index = 0; index < 18; index++) reportAgentRecoveryFailure("[vitehub] Webhook inbox replay failed.", missing())
+    reportAgentRecoveryFailure("[vitehub] Webhook inbox replay failed.", new Error("offline"))
+    reportAgentRecoveryFailure("[vitehub] Webhook inbox replay failed.", new Error("offline"))
+
+    expect(log).toHaveBeenCalledTimes(3)
+    expect(log.mock.calls[0]?.[1]).toMatchObject({ code: "AGENT_INVOCATION_POSTGRES_TABLES_MISSING" })
+    log.mockRestore()
   })
 })

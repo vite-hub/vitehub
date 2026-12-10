@@ -1,3 +1,5 @@
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
 import { byteRangeBounds } from "../internal/byte-range.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
@@ -6,6 +8,8 @@ import { r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.t
 import { createFilesSdkDriver } from "./files-sdk.ts"
 
 import type { BlobDriverAdapter, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
+import { cloudflareCapabilities } from "../capabilities.ts"
+import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 
 const s3PeerInstall = "@aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner"
@@ -13,7 +17,7 @@ const s3PeerInstall = "@aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presi
 function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const bucketName = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
   if (!bucketName) {
-    throw blobErrorDiagnostics.BLOB_R0003({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
+    throw blobErrorDiagnostics.BLOB_R2_BUCKET_NAME_MISSING({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
   }
   return createFilesSdkDriver({
     ...options,
@@ -33,15 +37,12 @@ function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDri
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
-  if (signOptions.method === "PUT" && signOptions.maxSize !== undefined) {
-    throw blobErrorDiagnostics.BLOB_R0025({ message: "Cloudflare R2 cannot bind `maxSize` to a signed request. Bind the exact size with `contentLength`." })
-  }
   const accountId = runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
   const accessKeyId = r2Credential(options, "accessKeyId")
   const secretAccessKey = r2Credential(options, "secretAccessKey")
   const bucket = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
-    throw blobErrorDiagnostics.BLOB_R0004({ message: "Cloudflare R2 signed requests require `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName` HTTP credentials." })
+    throw unsupportedOperation("BLOB", cloudflareCapabilities, signOptions.method === "GET" ? "signGet" : "signPut")
   }
 
   const [{ GetObjectCommand, PutObjectCommand, S3Client }, { getSignedUrl }] = await Promise.all([
@@ -90,22 +91,27 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
 
   return {
     name: "cloudflare",
+    get capabilities() {
+      return getOptionalBucket(options) ? nativeDriver.capabilities : cloudflareHttpCapabilities
+    },
     options,
     copy: (from, to) => activeDriver().copy!(from, to),
+    createMultipartUpload: (pathname, multipartOptions) => activeDriver().createMultipartUpload!(pathname, multipartOptions),
     delete: pathnames => activeDriver().delete(pathnames),
     get: pathname => activeDriver().get(pathname),
     getArrayBuffer: pathname => activeDriver().getArrayBuffer(pathname),
+    getBounded: (pathname, maxBytes) => activeDriver().getBounded!(pathname, maxBytes),
     async getStream(pathname, streamOptions = {}) {
       if (getOptionalBucket(options)) return nativeDriver.getStream!(pathname, streamOptions)
       const driver = activeDriver()
       const object = await driver.head(pathname)
       if (!object) return null
-      if (streamOptions.etag && object.httpEtag !== streamOptions.etag) return false
+      if (streamOptions.etag && object.etag !== streamOptions.etag) return false
       const body = await driver.get(pathname)
       if (!body) return null
       const after = await driver.head(pathname)
       if (!after) return null
-      if (after.httpEtag !== object.httpEtag || after.contentType !== object.contentType) return false
+      if (after.etag !== object.etag || after.contentType !== object.contentType) return false
       const { range } = streamOptions
       const bounds = range ? byteRangeBounds(range, body.size) : { start: 0, end: body.size - 1 }
       return { body: (bounds ? body.slice(bounds.start, bounds.end + 1) : new Blob([])).stream(), object: { ...object, size: body.size } }
@@ -114,6 +120,8 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     list: options => activeDriver().list(options),
     put: (pathname, body, options) => activeDriver().put(pathname, body, options),
     putIf: (pathname, body, options, condition) => activeDriver().putIf!(pathname, body, options, condition),
+    resumeMultipartUpload: (pathname, uploadId) => activeDriver().resumeMultipartUpload!(pathname, uploadId),
     sign: (pathname, signOptions) => signRequest(options, pathname, signOptions),
+    url: async pathname => getOptionalBucket(options) ? undefined : await activeDriver().url?.(pathname),
   }
 }

@@ -138,14 +138,14 @@ describe("nuxt-server-imports", () => {
 
   it("adds a new import next to a type import of the same entry", async () => {
     const { after } = await migrate({
-      "server/api/a.ts": "import type { QueueJob } from \"vite-hub/queue\"\nexport default { fetch: (job: QueueJob) => sendQueue(\"a\", job) }\n",
+      "server/api/a.ts": "import type { QueueJob } from \"vite-hub/queue\"\nexport default { fetch: (job: QueueJob) => useQueue(\"a\").send(job) }\n",
     })
-    expect(after("server/api/a.ts")).toBe("import type { QueueJob } from \"vite-hub/queue\"\nimport { sendQueue } from \"vite-hub/queue\"\nexport default { fetch: (job: QueueJob) => sendQueue(\"a\", job) }\n")
+    expect(after("server/api/a.ts")).toBe("import type { QueueJob } from \"vite-hub/queue\"\nimport { useQueue } from \"vite-hub/queue\"\nexport default { fetch: (job: QueueJob) => useQueue(\"a\").send(job) }\n")
   })
 
   it("puts the import below a shebang", async () => {
-    const { after } = await migrate({ "server/tasks/run.mjs": "#!/usr/bin/env node\nawait sendQueue(\"a\", {})\n" })
-    expect(after("server/tasks/run.mjs")).toBe("#!/usr/bin/env node\nimport { sendQueue } from \"vite-hub/queue\"\n\nawait sendQueue(\"a\", {})\n")
+    const { after } = await migrate({ "server/tasks/run.mjs": "#!/usr/bin/env node\nawait useQueue(\"a\").send({})\n" })
+    expect(after("server/tasks/run.mjs")).toBe("#!/usr/bin/env node\nimport { useQueue } from \"vite-hub/queue\"\n\nawait useQueue(\"a\").send({})\n")
   })
 
   it("follows serverDir", async () => {

@@ -19,8 +19,6 @@ export type DelayInput = Duration | Date
 export interface ParseDelayOptions {
   /** The option name that the error shows, such as `"delay"`. */
   option?: string
-  /** The unit of a bare number in the old API of the option. It changes only the fix text. */
-  legacyUnit?: "ms" | "s"
   /** The current time in milliseconds. The default is `Date.now()`. */
   now?: number
 }
@@ -114,7 +112,7 @@ function isDate(value: unknown): value is Date {
 
 /**
  * Reads a {@link DelayInput} and returns the milliseconds to wait from `now`. A `Date` in the past returns `0`. A value
- * that is not a duration throws `RUNTIME_DURATION_INVALID`, with the fix for a bare number in `legacyUnit`. An invalid
+ * that is not a duration throws `RUNTIME_DURATION_INVALID`, with a duration string for a bare number of milliseconds. An invalid
  * `Date`, or a time that a `Date` cannot hold, throws `RUNTIME_DELAY_INVALID`. A `Date` from another realm also works.
  *
  * ```ts
@@ -123,13 +121,13 @@ function isDate(value: unknown): value is Date {
  * ```
  */
 export function parseDelay(value: DelayInput, options: ParseDelayOptions = {}): number {
-  const { legacyUnit = "ms", now = Date.now(), option } = options
+  const { now = Date.now(), option } = options
   if (isDate(value)) {
     const at = Date.prototype.getTime.call(value)
     if (!Number.isFinite(at)) throw runtimeErrorDiagnostics.RUNTIME_DELAY_INVALID({ option, value: "an invalid Date" })
     return Math.max(0, at - now)
   }
-  const milliseconds = parseDuration(value, option, undefined, legacyUnit)
+  const milliseconds = parseDuration(value, option)
   if (now + milliseconds > maximumTime) throw runtimeErrorDiagnostics.RUNTIME_DELAY_INVALID({ option, value: describe(value) })
   return milliseconds
 }

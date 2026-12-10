@@ -19,7 +19,7 @@ export interface DeploymentServices {
   blob: SupportedDeploymentServicePolicy<"cloudflare" | "fs" | "netlify-blobs" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
   browser: SupportedDeploymentServicePolicy<"cdp" | "cloudflare" | "local", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
   queue: SupportedDeploymentServicePolicy<"cloudflare" | "local" | "netlify" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
-  rateLimit: SupportedDeploymentServicePolicy<"cloudflare" | "kv" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
+  rateLimit: SupportedDeploymentServicePolicy<"durable-object" | "kv" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
   realtime: SupportedDeploymentServicePolicy<"cloudflare" | "node", "native"> | UnsupportedDeploymentServicePolicy
   sandbox: SupportedDeploymentServicePolicy<"cloudflare" | "container" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
 }
@@ -52,7 +52,7 @@ const plans = {
       blob: { driver: "cloudflare", guarantee: "native", supported: true },
       browser: { driver: "cloudflare", guarantee: "native", supported: true },
       queue: { driver: "cloudflare", guarantee: "native", supported: true },
-      rateLimit: { driver: "cloudflare", guarantee: "native", supported: true },
+      rateLimit: { driver: "durable-object", guarantee: "native", supported: true },
       realtime: { driver: "cloudflare", guarantee: "native", supported: true },
       sandbox: { driver: "cloudflare", guarantee: "native", supported: true },
     },
@@ -141,8 +141,10 @@ const serviceOptions = {
   queue: "queue",
   rateLimit: "rateLimit",
   realtime: "realtime",
-  sandbox: "sandboxTask",
+  sandbox: "sandbox",
 } as const satisfies Record<DeploymentService, string>
+
+const stopOptions: Partial<Record<DeploymentService, string>> = { sandbox: "sandbox: { tasks: false }" }
 
 /** The hosts whose Deployment Plan provides `service`, such as `["cloudflare", "vercel"]` for `sandbox`. */
 export function hostsProviding(service: DeploymentService): ViteHubHost[] {
@@ -158,7 +160,7 @@ export function assertDeploymentService(plan: DeploymentPlan, service: Deploymen
   if (policy.supported) return
   const option = serviceOptions[service]
   const hosts = new Intl.ListFormat("en", { type: "disjunction" }).format(hostsProviding(service).map(host => JSON.stringify(host)))
-  const stopFix = importSource ? `remove the \`${importSource}\` import` : `set \`${option}: false\``
+  const stopFix = importSource ? `remove the \`${importSource}\` import` : `set \`${stopOptions[service] ?? `${option}: false`}\``
   const hostFix = `Build for ${hosts}, or ${stopFix}.`
   throw internalErrorDiagnostics.INTERNAL_R0002({
     message: `[vitehub] The ${JSON.stringify(plan.host)} host cannot provide \`${option}\`. ${policy.reason}`,

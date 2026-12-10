@@ -303,9 +303,9 @@ async function ensureHostWorkspaceRoot(host: WorkspaceSessionHost, root: string,
   const symlink = await isHostPath(host, root, "-L", abortSignal)
   const directory = !symlink && await isHostPath(host, root, "-d", abortSignal)
   if (directory) return false
-  if (symlink || await inspectHost(host, async () => await host.files.exists(root, { signal: abortSignal }), abortSignal))
-    await host.files.remove(root, { recursive: false, signal: abortSignal })
-  await host.files.mkdir(root, { recursive: true, signal: abortSignal })
+  if (symlink || await inspectHost(host, async () => await host.fs.exists(root, { signal: abortSignal }), abortSignal))
+    await host.fs.rm(root, { recursive: false, signal: abortSignal })
+  await host.fs.mkdir(root, { recursive: true, signal: abortSignal })
   await assertHostWorkspaceRoot(host, root, abortSignal)
   return true
 }
@@ -316,7 +316,7 @@ async function removeHostSymlinkAncestors(host: WorkspaceSessionHost, root: stri
     ancestor = posix.join(ancestor, component)
     abortSignal?.throwIfAborted()
     if (!await isHostPath(host, ancestor, "-L", abortSignal)) continue
-    await host.files.remove(ancestor, { recursive: false, signal: abortSignal })
+    await host.fs.rm(ancestor, { recursive: false, signal: abortSignal })
     if (await isHostPath(host, ancestor, "-L", abortSignal))
       throw workspaceError(`[vitehub] Failed to remove Workspace symlink ancestor: ${ancestor}.`)
     return
@@ -326,7 +326,7 @@ async function removeHostSymlinkAncestors(host: WorkspaceSessionHost, root: stri
 async function removeHostPath(host: WorkspaceSessionHost, root: string, path: string, recursive: boolean, abortSignal?: AbortSignal) {
   abortSignal?.throwIfAborted()
   await removeHostSymlinkAncestors(host, root, path, abortSignal)
-  await host.files.remove(path, { recursive: await isHostPath(host, path, "-L", abortSignal) ? false : recursive, signal: abortSignal })
+  await host.fs.rm(path, { recursive: await isHostPath(host, path, "-L", abortSignal) ? false : recursive, signal: abortSignal })
 }
 
 async function assertNoHostSymlinkParent(host: WorkspaceSessionHost, root: string, target: string, abortSignal?: AbortSignal) {
@@ -354,7 +354,7 @@ function toWorkspaceEntry(root: string, entry: WorkspaceSessionHostFileEntry): W
 async function ensureHostParent(host: WorkspaceSessionHost, path: string, abortSignal?: AbortSignal) {
   const parent = posix.dirname(path)
   if (parent && parent !== "." && parent !== "/")
-    await host.files.mkdir(parent, { recursive: true, signal: abortSignal })
+    await host.fs.mkdir(parent, { recursive: true, signal: abortSignal })
 }
 
 async function readHostSymlinkTarget(host: WorkspaceSessionHost, root: string, path: string, abortSignal?: AbortSignal, batch?: { assertActive: () => void, fail: (error: unknown) => void }): Promise<string> {
@@ -377,8 +377,8 @@ async function writeHostSymlink(host: WorkspaceSessionHost, root: string, path: 
 
 async function readHostFile(host: WorkspaceSessionHost, root: string, path: string, abortSignal?: AbortSignal): Promise<WorkspaceFile | undefined> {
   await assertHostWorkspaceRoot(host, root, abortSignal)
-  if (!await inspectHost(host, async () => await host.files.exists(path, { signal: abortSignal }), abortSignal)) return undefined
-  const content = await inspectHost(host, async () => await host.files.read(path, { signal: abortSignal }), abortSignal)
+  if (!await inspectHost(host, async () => await host.fs.exists(path, { signal: abortSignal }), abortSignal)) return undefined
+  const content = await inspectHost(host, async () => await host.fs.readFile(path, { signal: abortSignal }), abortSignal)
   return content ? { content, path: fromHostPath(root, path) } : undefined
 }
 
@@ -393,7 +393,7 @@ async function removeHostGitMetadata(host: WorkspaceSessionHost, root: string, s
   for (let index = 0; index < directories.length; index++) {
     signal?.throwIfAborted()
     const directory = directories[index]!
-    for (const entry of await inspectHost(host, async () => await host.files.list(toHostPath(root, directory), { signal }), signal)) {
+    for (const entry of await inspectHost(host, async () => await host.fs.list(toHostPath(root, directory), { signal }), signal)) {
       const path = fromHostPath(root, entry.path)
       const gitRoot = gitMetadataRoot(path)
       if (gitRoot) {
@@ -421,7 +421,7 @@ async function listHostEntries(
   const workspacePath = normalizeSafeWorkspacePath(path, { allowEmpty: true, allowReserved: true })
   if (isExcludedWorkspacePath(workspacePath, excluded)) return []
   const hostExcluded = excluded.map(item => toHostPath(root, normalizeWorkspacePath(item)))
-  const listed = await inspectHost(host, async () => await host.files.list(toHostPath(root, workspacePath), { exclude: hostExcluded, recursive, signal: abortSignal }), abortSignal)
+  const listed = await inspectHost(host, async () => await host.fs.list(toHostPath(root, workspacePath), { exclude: hostExcluded, recursive, signal: abortSignal }), abortSignal)
   const entries = listed
     .map(entry => ({ executable: entry.executable, workspaceEntry: toWorkspaceEntry(root, entry) }))
     .filter(({ workspaceEntry }) => !isExcludedWorkspacePath(workspaceEntry.path, excluded) && (!include || include(workspaceEntry)))
@@ -453,7 +453,7 @@ async function captureHostState(host: WorkspaceSessionHost, root: string, name?:
   abortSignal?.throwIfAborted()
   if (await isHostPath(host, root, "-L", abortSignal))
     throw workspaceError(`[vitehub] Workspace host root must be a directory: ${root}.`)
-  if (!await inspectHost(host, async () => await host.files.exists(root, { signal: abortSignal }), abortSignal)) {
+  if (!await inspectHost(host, async () => await host.fs.exists(root, { signal: abortSignal }), abortSignal)) {
     return { contents: new Map<string, Uint8Array | string>(), snapshot: await createSnapshotFromEntries([], name) }
   }
   const entries = await listHostEntries(host, root, "", true, undefined, false, [], abortSignal)
@@ -468,7 +468,7 @@ async function captureHostEntriesState(host: WorkspaceSessionHost, root: string,
     const content = isGitSymlinkEntry(entry)
       ? await readHostSymlinkTarget(host, root, toHostPath(root, entry.path), abortSignal, batch)
       : await inspectHost(host, async () => {
-          const content = await host.files.read(toHostPath(root, entry.path), { signal: abortSignal })
+          const content = await host.fs.readFile(toHostPath(root, entry.path), { signal: abortSignal })
           if (content === null) throw workspaceError(`[vitehub] Workspace host file disappeared while snapshotting: ${entry.path}.`)
           return content
         }, abortSignal, batch)
@@ -490,7 +490,7 @@ async function captureExcludedHostState(host: WorkspaceSessionHost, root: string
   abortSignal?.throwIfAborted()
   if (await isHostPath(host, root, "-L", abortSignal))
     throw workspaceError(`[vitehub] Workspace host root must be a directory: ${root}.`)
-  if (!await inspectHost(host, async () => await host.files.exists(root, { signal: abortSignal }), abortSignal)) return await captureHostEntriesState(host, root, [], "host-excluded", abortSignal)
+  if (!await inspectHost(host, async () => await host.fs.exists(root, { signal: abortSignal }), abortSignal)) return await captureHostEntriesState(host, root, [], "host-excluded", abortSignal)
   const entries = await listHostEntries(host, root, "", true, entry => isInsideExcludedWriteBackPath(entry.path, excluded), true, [], abortSignal)
   return await captureHostEntriesState(host, root, entries, "host-excluded", abortSignal)
 }
@@ -532,7 +532,7 @@ async function restoreHostEntries(
     const target = toHostPath(root, path)
     await removeHostSymlinkAncestors(host, root, target, abortSignal)
     if (entry.type === "directory") {
-      await host.files.mkdir(target, { recursive: true, signal: abortSignal })
+      await host.fs.mkdir(target, { recursive: true, signal: abortSignal })
       continue
     }
     const content = contents.get(path)
@@ -540,7 +540,7 @@ async function restoreHostEntries(
     await ensureHostParent(host, target, abortSignal)
     if (entry.metadata?.gitMode === "120000") await writeHostSymlink(host, root, target, String(content), abortSignal)
     else {
-      await host.files.write(target, contentToBytes(content), { signal: abortSignal })
+      await host.fs.writeFile(target, contentToBytes(content), { signal: abortSignal })
       if (entry.metadata?.gitMode === "100755") await makeHostFileExecutable(host, root, target, abortSignal)
     }
   }
@@ -597,7 +597,7 @@ async function restoreAttachedHost(
 
 async function resetHostWorkspaceRoot(host: WorkspaceSessionHost, root: string, abortSignal?: AbortSignal) {
   if (await ensureHostWorkspaceRoot(host, root, abortSignal)) return
-  for (const entry of await inspectHost(host, async () => await host.files.list(root, { signal: abortSignal }), abortSignal)) {
+  for (const entry of await inspectHost(host, async () => await host.fs.list(root, { signal: abortSignal }), abortSignal)) {
     abortSignal?.throwIfAborted()
     await removeHostPath(host, root, entry.path, true, abortSignal)
   }
@@ -694,9 +694,9 @@ async function extractRevisionArchive(
   const stagingRoot = posix.join(root, `.vitehub-workspace-${randomUUID()}`)
   const archive = posix.join(stagingRoot, "revision.tar.gz")
   const staging = posix.join(stagingRoot, "extracted")
-  await host.files.mkdir(stagingRoot, { recursive: true, signal })
-  await host.files.write(archive, materialization.archive, { signal })
-  await host.files.mkdir(staging, { recursive: true, signal })
+  await host.fs.mkdir(stagingRoot, { recursive: true, signal })
+  await host.fs.writeFile(archive, materialization.archive, { signal })
+  await host.fs.mkdir(staging, { recursive: true, signal })
   try {
     const listed = await inspectHost(host, async () => await host.exec("tar", ["-tzf", archive], { signal }), signal)
     if (listed.code !== 0) {
@@ -713,7 +713,7 @@ async function extractRevisionArchive(
     if (extracted.code !== 0) {
       throw workspaceError(`[vitehub] Failed to extract Workspace revision ${materialization.revision}: ${extracted.stderr || "tar failed"}`)
     }
-    const roots = (await inspectHost(host, async () => await host.files.list(staging, { signal }), signal)).filter(entry => entry.type === "directory")
+    const roots = (await inspectHost(host, async () => await host.fs.list(staging, { signal }), signal)).filter(entry => entry.type === "directory")
     if (roots.length !== 1) {
       throw workspaceError(`[vitehub] Workspace revision archive must contain one repository root.`)
     }
@@ -744,9 +744,9 @@ async function extractRevisionArchive(
     else {
       for (const path of paths) {
         const selected = posix.join(source, path)
-        if (!await inspectHost(host, async () => await host.files.exists(selected, { signal }), signal)) continue
+        if (!await inspectHost(host, async () => await host.fs.exists(selected, { signal }), signal)) continue
         const destination = toHostPath(root, posix.dirname(path) === "." ? "" : posix.dirname(path))
-        await host.files.mkdir(destination, { recursive: true, signal })
+        await host.fs.mkdir(destination, { recursive: true, signal })
         const copied = await host.exec("cp", ["-a", selected, destination], { signal })
         if (copied.code !== 0) {
           throw workspaceError(`[vitehub] Failed to materialize Workspace revision ${materialization.revision}: ${copied.stderr || "copy failed"}`)
@@ -766,7 +766,7 @@ async function extractSessionArchive(host: WorkspaceSessionHost, root: string, a
   const path = posix.join(root, `.vitehub-workspace-${randomUUID()}.tar.gz`)
   signal?.throwIfAborted()
   try {
-    await host.files.write(path, archive, { signal })
+    await host.fs.writeFile(path, archive, { signal })
     signal?.throwIfAborted()
     const extracted = await host.exec("tar", ["-xzf", path, "-C", root], { signal })
     signal?.throwIfAborted()
@@ -778,7 +778,7 @@ async function extractSessionArchive(host: WorkspaceSessionHost, root: string, a
   }
   finally {
     try {
-      if (await host.files.exists(path)) await host.files.remove(path, { recursive: false })
+      if (await host.fs.exists(path)) await host.fs.rm(path, { recursive: false })
     }
     finally {
       signal?.throwIfAborted()
@@ -793,8 +793,8 @@ async function sanitizeHostSymlinks(host: WorkspaceSessionHost, root: string, ab
     const path = toHostPath(root, entry.path)
     const target = await readHostSymlinkTarget(host, root, path, abortSignal)
     if (isSafeHostSymlink(root, entry.path, target)) continue
-    await host.files.remove(path, { recursive: false, signal: abortSignal })
-    await host.files.write(path, contentToBytes(target), { signal: abortSignal })
+    await host.fs.rm(path, { recursive: false, signal: abortSignal })
+    await host.fs.writeFile(path, contentToBytes(target), { signal: abortSignal })
   }
 }
 
@@ -825,7 +825,7 @@ async function materializeWorkspace(
   onHostMutation?: () => void,
   captureSnapshot = true,
 ): Promise<{ revision?: string, snapshot: WorkspaceSnapshot | undefined }> {
-  const abortSignal = options?.abortSignal
+  const abortSignal = options?.signal
   abortSignal?.throwIfAborted()
   const paths = normalizeSessionPaths(options)
   const materializer = useRevisionMaterializer ? resolveWorkspaceRevisionMaterializer(workspace) : undefined
@@ -835,7 +835,7 @@ async function materializeWorkspace(
         id: "workspace.prepare.revision",
         label: "Resolving workspace revision",
       }, async () => await materializer.materializeRevision({
-        abortSignal: options?.abortSignal,
+        abortSignal: options?.signal,
         paths,
       }))
     : undefined
@@ -857,7 +857,7 @@ async function materializeWorkspace(
       },
       id: "workspace.prepare.extract-archive",
       label: "Extracting workspace revision",
-    }, async () => await extractRevisionArchive(host, root, { ...revision, archive: revision.archive! }, options?.abortSignal))
+    }, async () => await extractRevisionArchive(host, root, { ...revision, archive: revision.archive! }, options?.signal))
     abortSignal?.throwIfAborted()
     await Promise.all(defaultExcludedSessionPaths.map(path => removeHostPath(host, root, toHostPath(root, path), true, abortSignal)))
     await removeHostGitMetadata(host, root, abortSignal)
@@ -920,7 +920,7 @@ async function materializeWorkspace(
     if (archiveBudget > 0 && files.length >= sessionArchiveMinFiles && bytes <= archiveBudget && await tryArchive()) return
     for (const entry of entries.filter(entry => entry.type === "directory")) {
       abortSignal?.throwIfAborted()
-      await host.files.mkdir(toHostPath(root, entry.path), { recursive: true, signal: abortSignal })
+      await host.fs.mkdir(toHostPath(root, entry.path), { recursive: true, signal: abortSignal })
     }
     abortSignal?.throwIfAborted()
     await mapHostMaterialization(host, files, async (entry) => {
@@ -936,18 +936,18 @@ async function materializeWorkspace(
           await writeHostSymlink(host, root, target, symlinkTarget, abortSignal)
         else {
           matchesRetained = false
-          await host.files.write(target, contentToBytes(symlinkTarget), { signal: abortSignal })
+          await host.fs.writeFile(target, contentToBytes(symlinkTarget), { signal: abortSignal })
         }
       }
       else {
-        await host.files.write(target, content, { signal: abortSignal })
+        await host.fs.writeFile(target, content, { signal: abortSignal })
         if (entry.metadata?.gitMode === "100755") await makeHostFileExecutable(host, root, target, abortSignal)
       }
       if (matchesRetained && !await matchesRetainedWorkspaceFile(workspace, entry, content, retained?.files.get(entry.path))) matchesRetained = false
       abortSignal?.throwIfAborted()
     }, abortSignal)
   })
-  if (revision && await materializer?.currentRevision({ abortSignal: options?.abortSignal }) !== revision.revision) {
+  if (revision && await materializer?.currentRevision({ abortSignal: options?.signal }) !== revision.revision) {
     throw workspaceConflict(`[vitehub] Workspace revision changed while this Session materialized: ${revision.revision}.`)
   }
   const snapshot = captureSnapshot
@@ -1015,8 +1015,8 @@ export async function createHostedWorkspaceSession(
     ...(options.writeBack && options.writeBack.exclude || []).map(path => normalizeSafeWorkspacePath(path, { allowReserved: true })),
   ]
   let closed = false
-  const existingExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.abortSignal)
-  let attachedState = options.attach ? await captureHostState(host, root, "host-attach", options.abortSignal) : undefined
+  const existingExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.signal)
+  let attachedState = options.attach ? await captureHostState(host, root, "host-attach", options.signal) : undefined
   let materialization: { revision?: string, snapshot: WorkspaceSnapshot }
   let materializedExcludedState: Awaited<ReturnType<typeof captureExcludedHostState>> | undefined
   let setupMutatedHost = false
@@ -1025,7 +1025,7 @@ export async function createHostedWorkspaceSession(
       ? { snapshot: attachedState.snapshot }
       : await materializeWorkspace(workspace, host, root, options, true, () => { setupMutatedHost = true })
     if (!attachedState)
-      materializedExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.abortSignal)
+      materializedExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.signal)
   }
   catch (error) {
     if (attachedState || !setupMutatedHost || options.disposableTarget) throw error
@@ -1033,7 +1033,7 @@ export async function createHostedWorkspaceSession(
       host.detachAbortSignal?.()
       await materializeWorkspace(workspace, host, root, {
         ...options,
-        abortSignal: undefined,
+        signal: undefined,
         onProgress: undefined,
       }, false, undefined, false)
       await restoreExcludedHostState(host, root, excludedWriteBackPaths, existingExcludedState)
@@ -1085,7 +1085,7 @@ export async function createHostedWorkspaceSession(
       if (symlinkTarget !== undefined && isSafeHostSymlink(root, fromHostPath(root, target), symlinkTarget))
         await writeHostSymlink(host, root, target, symlinkTarget)
       else {
-        await host.files.write(target, contentToBytes(content))
+        await host.fs.writeFile(target, contentToBytes(content))
         const workspacePath = fromHostPath(root, target)
         const preserveExecutable = writeOptions?.metadata?.gitMode === "100755"
           || baseline.entries[workspacePath]?.metadata?.gitMode === "100755"
@@ -1100,7 +1100,7 @@ export async function createHostedWorkspaceSession(
       const target = assertPathInSessionScope(normalizeSafeWorkspacePath(path, { allowEmpty: true }), sessionPaths, { mkdir: true })
       const hostTarget = toHostPath(root, target)
       await assertNoHostSymlinkParent(host, root, hostTarget)
-      await host.files.mkdir(hostTarget, { recursive: mkdirOptions.recursive })
+      await host.fs.mkdir(hostTarget, { recursive: mkdirOptions.recursive })
     },
     async rm(path: string, rmOptions?: RmOptions) {
       assertOpen()
@@ -1141,7 +1141,7 @@ export async function createHostedWorkspaceSession(
       const hits: WorkspaceSearchHit[] = []
       for (const entry of filterSessionEntries(await listHostEntries(host, root, "", true), sessionPaths).filter(item => item.type === "file")) {
         if (scopedSearchRoots.length && !scopedSearchRoots.some(path => entry.path === path || entry.path.startsWith(`${path}/`))) continue
-        const content = await inspectHost(host, async () => await host.files.read(toHostPath(root, entry.path)))
+        const content = await inspectHost(host, async () => await host.fs.readFile(toHostPath(root, entry.path)))
         if (content === null) continue
         const text = new TextDecoder().decode(content)
         hits.push(...searchText(entry.path, text, { ...scoped, limit: limit - hits.length }))
@@ -1153,14 +1153,14 @@ export async function createHostedWorkspaceSession(
       if (options.writeBack === false) {
         throw workspaceError("[vitehub] Workspace Session diff is unavailable when writeBack is false.")
       }
-      return filterSessionDiff(await currentDiff(diffOptions?.abortSignal), sessionPaths)
+      return filterSessionDiff(await currentDiff(diffOptions?.signal), sessionPaths)
     },
     async commit(commitOptions) {
       assertOpen()
       if (options.writeBack === false) {
         throw workspaceError("[vitehub] Workspace Session commit is unavailable when writeBack is false.")
       }
-      const abortSignal = commitOptions?.abortSignal ?? options.abortSignal
+      const abortSignal = commitOptions?.signal ?? options.signal
       abortSignal?.throwIfAborted()
       const capturedState = await captureHostState(host, root, commitOptions?.message || "host-commit", abortSignal)
       const diff = filterWriteBackDiff(diffSnapshots(baseline, capturedState.snapshot), excludedWriteBackPaths)
@@ -1212,7 +1212,7 @@ export async function createHostedWorkspaceSession(
           if (content === undefined) continue
           const target = toHostPath(root, entry.path)
           await removeHostPath(host, root, target, false)
-          await host.files.write(target, contentToBytes(content))
+          await host.fs.writeFile(target, contentToBytes(content))
         }
         try {
           await commitHostChanges(workspace, publicationDiff, capturedState.contents, mediaTypes, commitOptions?.message)
@@ -1242,14 +1242,14 @@ export async function createHostedWorkspaceSession(
       const result = await host.exec(command, args, {
         cwd: toHostCwd(root, execOptions.cwd),
         env: execOptions.env,
-        signal: execOptions.abortSignal,
+        signal: execOptions.signal,
         timeout: execOptions.timeout,
       })
       return { args, command, exitCode: result.code, stderr: result.stderr, stdout: result.stdout }
     },
     async close(closeOptions) {
       if (closed) return
-      const abortSignal = closeOptions?.abortSignal
+      const abortSignal = closeOptions?.signal
       abortSignal?.throwIfAborted()
       host.detachAbortSignal?.()
       if (options.disposableTarget) {
@@ -1260,7 +1260,7 @@ export async function createHostedWorkspaceSession(
       if (options.writeBack === false && !options.attach) {
         await materializeWorkspace(workspace, host, root, {
           ...options,
-          abortSignal,
+          signal: abortSignal,
           onProgress: undefined,
         }, true, undefined, false)
         await restoreExcludedHostState(host, root, excludedWriteBackPaths, excludedState, abortSignal)
@@ -1306,7 +1306,7 @@ export async function createHostedWorkspaceSession(
         if (!restoreError && (diff?.entries.length || revisionChanged)) {
           await materializeWorkspace(workspace, host, root, {
             ...options,
-            abortSignal,
+            signal: abortSignal,
             onProgress: undefined,
           }, true, undefined, false)
         }

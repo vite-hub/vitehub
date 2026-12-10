@@ -10,7 +10,7 @@ import { invocationOperationNames, operationCredentialHint, operationRpcPath, si
 import { agentInvocationsDevGuard, agentInvocationsDevRoute, agentInvocationsDevRuntimeUnavailableMessage, agentInvocationsDevTokenServerHeader } from "../invocations-dev.ts"
 import { readWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/workspace/server"
 import { isCompatibleAgentDevServerRoot } from "./agent-dev-loop-cli.ts"
-import type { AgentInvocationCancelResult, AgentInvocationListResult, AgentInvocationRecord, AgentInvocationRecordStatus, AgentInvocationStore } from "../invocations.ts"
+import type { AgentInvocationCancelResult, AgentInvocationListResult, AgentInvocationRecord, AgentInvocationRecordStatus, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentInvocationsDevRequestBody } from "../invocations-dev.ts"
 import { parseInvocationDetailResponse, parseInvocationListResponse, type AgentInvocationDetailResult } from "../invocation-response.ts"
 import { formatRuntimeDiagnosticError, type RuntimeDiagnosticError } from "@vite-hub/runtime"
@@ -488,10 +488,10 @@ function parseInvocationList(value: unknown): AgentInvocationListResult {
   return parseInvocationListResponse(value, () => agentDiagnostics.AGENT_R0508({ message: "Invocation inspection returned an invalid list response." }))
 }
 
-function parseInvocationDetail(value: unknown): AgentInvocationDetailResult {
+function parseInvocationDetail(value: unknown, previousInvocation?: AgentInvocationSummary): AgentInvocationDetailResult {
   return parseInvocationDetailResponse(value, failure => failure === "observation"
     ? agentDiagnostics.AGENT_R0510({ message: "Invocation inspection returned an invalid observation." })
-    : agentDiagnostics.AGENT_R0509({ message: "Invocation inspection returned an invalid detail response." }))
+    : agentDiagnostics.AGENT_R0509({ message: "Invocation inspection returned an invalid detail response." }), previousInvocation)
 }
 
 const consolePageLimit = 100
@@ -619,7 +619,7 @@ async function listConsoleInvocations(target: ConsoleTarget, wanted: number, sta
 
 interface InvocationsTarget {
   cancel: (id: string) => Promise<AgentInvocationCancelResult | undefined>
-  detail: (id: string, observations?: { count: number, cursor: string }) => Promise<AgentInvocationDetailResult>
+  detail: (id: string, observations?: { count: number, cursor: string, previousInvocation?: AgentInvocationSummary, summaryCursor?: string }) => Promise<AgentInvocationDetailResult>
   list: () => Promise<AgentInvocationListResult>
   scan: (statuses: readonly string[], timeout?: number) => Promise<InvocationSummary[]>
   usage?: (query: AgentUsageQuery, period: AgentUsagePeriod) => Promise<AgentUsageSummary>
@@ -630,8 +630,12 @@ function consoleInvocationsTarget(target: ConsoleTarget, parsed: ParsedArgs): In
     cancel: async id => await consoleCall(target, invocationOperationNames.cancel, { id }, parseCancelResult),
     detail: async (id, observations) => await consoleCall(target, invocationOperationNames.get, {
       id,
-      ...(observations === undefined ? {} : { observationCount: observations.count, observationCursor: observations.cursor }),
-    }, parseInvocationDetail),
+      ...(observations === undefined ? {} : {
+        observationCount: observations.count,
+        observationCursor: observations.cursor,
+        ...(observations.summaryCursor === undefined ? {} : { summaryCursor: observations.summaryCursor }),
+      }),
+    }, value => parseInvocationDetail(value, observations?.previousInvocation)),
     list: async () => ({
       invocations: await listConsoleInvocations(target, parsed.limit ?? consoleDefaultListLimit, parsed.status ? new Set([parsed.status]) : undefined, parsed.agent),
     }),
@@ -771,8 +775,9 @@ function localInvocationsTarget(parsed: ParsedArgs, context: AgentInvocationsCli
       if (observations) {
         url.searchParams.set("observationCount", String(observations.count))
         url.searchParams.set("observationCursor", observations.cursor)
+        if (observations.summaryCursor !== undefined) url.searchParams.set("summaryCursor", observations.summaryCursor)
       }
-      return await request(url, fetchImpl, timeout, parseInvocationDetail)
+      return await request(url, fetchImpl, timeout, value => parseInvocationDetail(value, observations?.previousInvocation))
     },
     list: async () => await request(endpoint(parsed), fetchImpl, timeout, parseInvocationList),
     scan: async (statuses, scanTimeout) => {
@@ -1428,11 +1433,17 @@ export async function runAgentInvocationsCli(
     }
 
     let sequence = 0
-    let observations: { count: number, cursor: string } | undefined
+    let observations: { count: number, cursor: string, previousInvocation?: AgentInvocationSummary, summaryCursor?: string } | undefined
     for (;;) {
       const detail = await target.detail(parsed.id!, observations)
       const count = detail.appendObservations && observations ? observations.count + detail.observations.length : detail.observations.length
-      observations = detail.observationCursor === undefined ? undefined : { count, cursor: detail.observationCursor }
+      observations = detail.observationCursor === undefined
+        ? undefined
+        : {
+            count,
+            cursor: detail.observationCursor,
+            ...(detail.summaryCursor === undefined ? {} : { previousInvocation: detail.invocation, summaryCursor: detail.summaryCursor }),
+          }
       const record = detailRecord(detail)
       for (const observation of record.observations.filter(observation => observation.sequence > sequence)) {
         sequence = Math.max(sequence, observation.sequence)

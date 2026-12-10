@@ -8,14 +8,14 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
+import { registerWorkspacePlugin } from "@vite-hub/workspace"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createFakeGitHub, textSha } from "../../workspace/test/fake-github.ts"
 import { contentSessionsSchema } from "../src/database.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent, defineContentHandler } from "../src/index.ts"
-import { defineContentPreset } from "../src/presets.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
@@ -25,12 +25,6 @@ const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.m
 const cleanup: Array<() => Promise<void> | void> = []
 let fake: FakeGitHub
 let workspaces = 0
-
-const pullRequests = defineContentPreset({
-  name: "pull-requests",
-  options: { workspace: "content" },
-  configure: options => ({ workspace: options.workspace, publish: "pr" }),
-})
 
 const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\n---\n${body}`
 
@@ -77,7 +71,7 @@ async function setup(options: { authorize?: () => boolean, database?: boolean, f
     rules: { "**": { write: false } },
   })
   const content = defineContent({
-    ...(options.publish === "pr" ? { extends: [pullRequests, { workspace }] as const } : { workspace }),
+    ...(options.publish === "pr" ? { store: { repo: "onmax/repo", workspace, publish: "pr" as const } } : { workspace }),
     collections: { posts: documents({ path: options.path ?? ["content/posts/**/*.md"], fields: { title: z.string() }, ...(options.url ? { url: options.url } : {}) }) },
     logger: false,
     ...(options.authorize ? { authorize: options.authorize } : {}),
@@ -112,6 +106,20 @@ describe("Content on the GitHub store", () => {
     expect(await posts.get("a")).toMatchObject({ data: { title: "A" }, body: "Body\n" })
     expect((await posts.list()).items.map(item => item.id)).toEqual(["a"])
     expect(await posts.status("a")).toMatchObject({ state: "published" })
+  })
+
+  it("lists ordinary Git edits in dashboard recency but not in activity", async () => {
+    const { content } = await setup({ authorize: () => true })
+    const actions = createContentConsoleActions({ default: content })
+    const context = { user: { id: "ada" } }
+    const date = "2026-10-20T08:00:00.000Z"
+    fake.commit("main", { "content/posts/a.md": page("Edited in Git") }, { author: { date, name: "Ada" } })
+    fake.commit("main", { "README.md": "# Edited readme\n" })
+
+    expect(await actions.get({ collection: "posts", id: "a" }, context)).toMatchObject({ updatedAt: date })
+    const overview = await actions.overview({}, context)
+    expect(overview.activity).toEqual([])
+    expect(overview.collections[0]?.recent).toEqual([{ id: "a", title: "Edited in Git", updatedAt: date }])
   })
 
   it("reads documents and sitemap dates when GitHub file history times out", async () => {
@@ -224,7 +232,7 @@ describe("Content on the GitHub store", () => {
   it("denies writes outside the collections at the repository root", async () => {
     const { workspace, posts } = await setup()
     await posts.save("b", { data: { title: "B" }, body: "" })
-    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const head = (await history.head({ ref: "draft" }))!.id
     await expect(history.commit({ ref: "draft", ifHead: head, changes: { put: { "package.json": { content: "{\"name\":\"x\"}" } } } }))
       .rejects.toThrow("does not allow writeFile for package.json")
@@ -423,7 +431,7 @@ describe("Content on the GitHub store", () => {
         vi.advanceTimersByTime(6_000)
       }
       else {
-        const history = useWorkspace(workspace as never, { mode: "write" }).history
+        const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
         await history.commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/d.md": page("D") } } })
       }
       expect(await posts.status("a")).toMatchObject({ state: "published" })
@@ -437,7 +445,7 @@ describe("Content on the GitHub store", () => {
       const { posts, content, workspace } = await setup()
       await posts.save("a", { data: { title: "A draft" }, body: "" })
       onMain({ "content/posts/a.md": page("A main") })
-      const history = useWorkspace(workspace as never, { mode: "write" }).history
+      const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
       await history.commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/b.md": page("B") } } })
       const main = fake.head("main")
       await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "published", documents: [{ id: "a" }] } })
@@ -651,7 +659,7 @@ describe("Content on the GitHub store", () => {
       const { posts, workspace } = await setup({ publish: "pr" })
       await posts.save("b", { data: { title: 123 as never }, body: "" })
       const main = fake.head("main")
-      await expect(useWorkspace(workspace, { mode: "write" }).history.merge!({ from: "draft", into: "published" })).rejects.toThrow()
+      await expect(openWorkspaceFiles(workspace, { mode: "write" }).history.merge!({ from: "draft", into: "published" })).rejects.toThrow()
       expect(fake.head("main")).toBe(main)
       expect(fake.branchNames().filter(name => name.startsWith("vitehub/merge/"))).toEqual([])
     })
@@ -660,7 +668,7 @@ describe("Content on the GitHub store", () => {
       const { posts, workspace } = await setup({ publish: "pr" })
       const saved = await posts.save("b", { data: { title: "B" }, body: "" })
       const editor = defineContent({
-        extends: [pullRequests, { workspace }] as const,
+        store: { repo: "onmax/repo", workspace, publish: "pr" },
         collections: { posts: documents({ path: "content/posts/**/*.md", fields: { title: z.string() } }) },
         authorize: () => true,
         logger: false,
@@ -944,8 +952,7 @@ describe("Content on the GitHub store", () => {
     await expect(content.resolve("/intro")).resolves.toBeNull()
     await expect(content.resolve("/intro", { ref: "draft" })).resolves.toEqual({ collection: "posts", id: "docs/pages/intro" })
 
-    const { useWorkspace } = await import("@vite-hub/workspace")
-    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
     const draft = (await history.head({ ref: "draft" }))!.id
     await expect(history.commit({ ref: "draft", ifHead: draft, changes: { put: { "packages/core/src/notes.md": { content: "x" } } } })).rejects.toThrow("does not allow writeFile")
     await expect(history.commit({ ref: "draft", ifHead: draft, changes: { put: { "README.md": { content: "x" } } } })).rejects.toThrow("does not allow writeFile")
@@ -991,7 +998,7 @@ describe("Content reads on the GitHub store", () => {
       store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
       rules: { "**": { write: false } },
     })
-    const fresh = defineContent({ extends: [pullRequests, { workspace }] as const, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
+    const fresh = defineContent({ store: { repo: "onmax/repo", workspace, publish: "pr" }, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
     cleanup.push(() => fresh.dispose())
     fake.requests.length = 0
     const overview = await createContentConsoleActions({ default: fresh }).overview({}, { user: { id: "ada" } } as never)
@@ -1023,7 +1030,7 @@ describe("Content reads on the GitHub store", () => {
       store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
       rules: { "**": { write: false } },
     })
-    const fresh = defineContent({ extends: [pullRequests, { workspace }] as const, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
+    const fresh = defineContent({ store: { repo: "onmax/repo", workspace, publish: "pr" }, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
     cleanup.push(() => fresh.dispose())
     fake.requests.length = 0
     const listed = await createContentConsoleActions({ default: fresh }).list({ collection: "posts", limit: 50, sort: { field: "title", direction: "asc" } }, { user: { id: "ada" } } as never)

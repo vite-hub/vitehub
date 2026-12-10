@@ -24,7 +24,7 @@ pnpm vitehub --help
 
 `--help` lists the namespaces (command groups) that you have:
 
-- `agent` and `channels` when Agent is on. With the Console on, `agent` also has `list` and `invoke`.
+- `agent` when Agent is on, and `channels` when Agent or Channels is on. With the Console on, `agent` also has `list` and `invoke`.
 - `blob`, `daemon`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`. With Daemon on, `prepare` writes the host files of the Vercel Daemons.
 - `content` when the app defines `server/content.ts`.
 - `console` when `console` is enabled.
@@ -71,7 +71,7 @@ Available namespaces:
   bundle      Inspect the size of the last production build.
   i18n        Show translation coverage, and move translations to and from PO files.
   choices     List the Choices of the app and run one with a text. Does not load the project config.
-  sandbox     Serve and check an SSH Sandbox runner. Does not load the project config.
+  sandbox     Serve and check an SSH Sandbox runner, and print the status of a Sandbox. Does not load the project config.
   inspect     Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
   provision   Idempotently create missing provider resources.
   seed        Write the seed files of Database, KV, and Blob.
@@ -102,6 +102,8 @@ Available namespaces:
 | `vitehub members` | Available | ViteHub CLI | [List the members of a team, change their roles, and remove them](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub invitations` | Available | ViteHub CLI | [Invite people to a team by email or GitHub login, and resend, cancel, list, and accept invitations](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
+| `vitehub app-env` | Available | ViteHub CLI | [List, set, reveal, and delete the env values of an app](/docs/console/account/app-env) in the Console. Does not load the project config. |
+| `vitehub access` | Available | ViteHub CLI | [Invite guests to a site or its comments, and revoke their invitations and sessions](/docs/console/account/access) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |
 | `vitehub agent dev` | Available | Agent Package | Talk to a discovered Agent through a running Vite Development Server. |
@@ -116,10 +118,12 @@ Available namespaces:
 | `vitehub blob media` | Available | Blob Package | Show the media record of one blob: dimensions, hash, alt text, focal point, and crops. |
 | `vitehub blob variants` | Available | Blob Package | List the cached image variants of one blob. |
 | `vitehub agent conversations` | Available | Agent Package | `export` one conversation as Markdown or JSON, to stdout or to a directory with its attachments. |
+| `vitehub channels cursors` | Available | Channels Package | Show the driver, the `firehose` and `pull` support, and the kept firehose and pull cursors of each Channel, or of the Channel `name`. It needs no Agent. |
 | `vitehub channels history` | Available | Agent Package | Download one deployed conversation and its attachments with the webhook secret. It writes the same archive as `agent conversations export --format json --output`. |
 | `vitehub channels sync` | Available | Agent Package | Inspect or apply provider-owned webhook registrations for a deployed stage. |
 | `vitehub channels replay` | Available | Agent Package | Replay stored Channel history through an Agent on the dev server of this project, or on the app of `--url`. |
 | `vitehub content collections` | Available | Content Package | List collections and singletons with their fields and document counts. |
+| `vitehub content schema` | Available | Content Package | Show the fields and metadata of one collection. Use `--json` to include its JSON Schema. |
 | `vitehub content list` | Available | Content Package | List the documents of one collection with their state, title, and field issues. |
 | `vitehub content get` | Available | Content Package | Print the stored file of one document and its field issues. |
 | `vitehub content status` | Available | Content Package | Show whether each document is draft, published, changed, or deleted, with field issues and schedules. |
@@ -128,6 +132,7 @@ Available namespaces:
 | `vitehub content revisions` | Available | Content Package | List the revisions of one document, newest first. |
 | `vitehub content edit` | Available | Content Package | Edit one draft in `$EDITOR` or save it from a file. Honours edit leases unless `--override-lease`. |
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
+| `vitehub content rename` | Available | Content Package | Move one document and its translations to a new id on the draft, pinned to the draft digest that it read. The site keeps the old URL until the next publish. |
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |
 | `vitehub content previews` | Available | Content Package | Print pull request preview links as a Markdown comment, or create or update the comment with `comment --pr <n> --post`. See [Pull request previews](/docs/content/cli#pull-request-previews). |
@@ -139,7 +144,9 @@ Available namespaces:
 | `vitehub content advance` | Available | Content Package | Move the head of a `github()` Source to the latest commit of its branch when every document parses and `content check` finds no error. Exits 1 when the head is held back. |
 | `vitehub content pin` | Available | Content Package | Serve one commit of a `github()` Source until `unpin`, for example to roll back. |
 | `vitehub content unpin` | Available | Content Package | Remove the pin of a `github()` Source and move to the latest valid commit. |
-| `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents. With `--dir`, check a folder without an app. Exits 1 on errors. |
+| `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents, and each collection document against its fields. With `--dir`, check a folder without an app. Exits 1 on errors. |
+| `vitehub content infer` | Available | Content Package | Read the frontmatter of existing files and print the `documents()` call that describes them. Writes no file and needs no running app. |
+| `vitehub content import` | Available | Content Package | Save each Markdown, JSON, or YAML file of a folder as a draft of one collection. Skips files that the draft already holds. Exits 1 when a write fails. |
 | `vitehub daemon list` | Available | Daemon Package | List the Daemons with their status, holder, last heartbeat, restarts, and last error. |
 | `vitehub daemon get` | Available | Daemon Package | Show one Daemon with its stored state, and the role of the server that answered. |
 | `vitehub daemon restart` | Available | Daemon Package | Stop a Daemon and start it again. When another server holds it, the holder restarts it at its next heartbeat. |
@@ -147,6 +154,7 @@ Available namespaces:
 | `vitehub connections` | Available | Connections Package | Connect OAuth accounts, set API keys, list Connections, read activity, and approve or deny writes. |
 | `vitehub env list` | Available | Env Package | List declared Server Env variables and their status without values. With `--url <app>`, ask a running app, such as a deployment. |
 | `vitehub env check` | Available | Env Package | Fail CI or a deploy step when Server Env would not load for a stage. |
+| `vitehub env example` | Available | Env Package | Write a value-free `.env.example` from the Server Env declarations, or check it for missing entries. |
 | `vitehub env diff` | Available | ViteHub CLI | Compare the env names of the last build with the variables of the linked host. Exits with `1` when a required name is missing. Does not load the project config. |
 | `vitehub env push` | Available | ViteHub CLI | Set the host variables of the build's env names from the shell and `.env.<stage>`, with the host CLI. Does not load the project config. |
 | `vitehub env pull` | Available | ViteHub CLI | With `--from console`, write the env values of a stage from a self-hosted Console to `.env.<stage>`, with mode `600`. Does not load the project config. |
@@ -182,7 +190,7 @@ Available namespaces:
 | `vitehub schedule runs list` | Available | Schedule Package | List the recorded Schedule Runs, newest first, of every Schedule or of one. |
 | `vitehub schedule runs get` | Available | Schedule Package | List the attempts of one Schedule Run. |
 | `vitehub schedule run` | Available | Schedule Package | Run a manual Static Schedule Definition locally, or on a deployment with `--url`. |
-| `vitehub schedule list` | Available | Schedule Package | List the Static Schedule Definitions with their cron, and the Schedules that code started with `startSchedule()`. |
+| `vitehub schedule list` | Available | Schedule Package | List the Static Schedule Definitions with their cron, and the Schedules that code started with `useSchedule(name).start()`. |
 | `vitehub schedule start` | Available | Schedule Package | Start a Schedule Definition without `cron`, once with `--at` or on `--cron`. |
 | `vitehub schedule cancel` | Available | Schedule Package | Cancel a started Schedule. |
 | `vitehub i18n export` | Available | i18n Package | Write the messages and translations of one locale as a PO file. |
@@ -194,12 +202,14 @@ Available namespaces:
 | `vitehub queue list` | Available | Queue Package | List the Queue Definitions of the app and the provider that sends their jobs. |
 | `vitehub queue send` | Available | Queue Package | Send one job to a Queue Definition. |
 | `vitehub queue jobs` | Available | Queue Package | List, show, retry, or clear stored jobs in development or on a Node server with the local provider. Supports `--json` and `--url`. Clearing jobs asks for confirmation, or needs `--yes` without a terminal. |
+| `vitehub queue outbox` | Available | Queue Package | List, send, or retry the jobs in the outbox of the Default Database, which keeps a job that `send({ transaction })` saved until it is sent. Needs a Default Database. |
 | `vitehub task list` | Available | ViteHub Framework | List the Nitro tasks that the app registers. |
 | `vitehub task run` | Available | ViteHub Framework | Run one Nitro task, such as a seed or a backfill, with the app's bindings. |
 | `vitehub durability list` | Available | ViteHub Framework | Show where each primitive of a Node server keeps its state (`shared`, `host`, or `process`), and the instance count. See [Durability and instances](/docs/frameworks-hosts/node-self-hosted#durability-and-instances). |
 | `vitehub agent usage` | Available | ViteHub Framework | Read token use and cost of Agent Invocations over a time window. |
 | `vitehub sandbox check` | Available | Sandbox Package | Start the provider Driver through the SSH runner and report readiness. |
 | `vitehub sandbox serve` | Available | Sandbox Package | Serve authenticated SSH commands from this machine. With `--drain-timeout <ms>` or `VITEHUB_SANDBOX_DRAIN_TIMEOUT_MS`, SIGTERM and SIGINT stop new connections and wait up to that time for open ones to close. |
+| `vitehub sandbox status` | Available | Sandbox Package | Run `vitehub sandbox status <id>` to print what `useSandbox(id).status()` returns: the id, the driver, and the state of the ViteHub session. `--driver` picks the driver, and `--json` prints JSON. |
 | `vitehub workflow start` | Available | Workflow Package | Start a discovered Workflow, with an optional run `--id` and `--delay`. |
 | `vitehub workflow start-batch` | Available | Workflow Package | Start many runs of one Workflow from a JSON array. |
 | `vitehub workflow list` | Available | Workflow Package | List the runs of one Workflow, newest first, when the host can list runs. |

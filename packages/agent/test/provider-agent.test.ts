@@ -5979,7 +5979,7 @@ cli_auth_credentials_store = "keyring"
       await chmod(`${root}/group.sh`, 0o010)
       await chmod(`${root}/run.sh`, 0o755)
 
-      await expect(localWorkspaceHost().files.list(root)).resolves.toEqual(expect.arrayContaining([
+      await expect(localWorkspaceHost().fs.list(root)).resolves.toEqual(expect.arrayContaining([
         expect.objectContaining({ executable: false, path: `${root}/group.sh`, type: "file" }),
         expect.objectContaining({ executable: false, path: `${root}/README.md`, type: "file" }),
         expect.objectContaining({ executable: true, path: `${root}/run.sh`, type: "file" }),
@@ -5999,8 +5999,8 @@ cli_auth_credentials_store = "keyring"
       const reason = new DOMException("cleanup deadline", "TimeoutError")
       controller.abort(reason)
 
-      await expect(localWorkspaceHost().files.list(root, { recursive: true, signal: controller.signal })).rejects.toBe(reason)
-      await expect(localWorkspaceHost().files.read(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
+      await expect(localWorkspaceHost().fs.list(root, { recursive: true, signal: controller.signal })).rejects.toBe(reason)
+      await expect(localWorkspaceHost().fs.readFile(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -7918,8 +7918,8 @@ cli_auth_credentials_store = "keyring"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
       let observedSignal: AbortSignal | undefined
       const session = {
-        async close(options?: { abortSignal?: AbortSignal }) {
-          observedSignal = options?.abortSignal
+        async close(options?: { signal?: AbortSignal }) {
+          observedSignal = options?.signal
           if (!observedSignal) throw new Error("Expected bounded Workspace cleanup signal.")
           await new Promise<void>((_resolve, reject) => {
             const abort = () => reject(observedSignal!.reason)

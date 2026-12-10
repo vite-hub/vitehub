@@ -494,7 +494,7 @@ Product landing components become plain Markdown, with the hero tagline, hosts, 
 
 Every page gets its title, description, canonical link, Open Graph and Twitter tags, Schema.org (`WebSite`, `WebPage`, `TechArticle`, and a breadcrumb), and a share image, from its frontmatter and the `site` options. [Nuxt SEO](https://nuxtseo.com) does the work: `nuxt-site-config` takes `site`, `nuxt-schema-org` writes the graph, and `nuxt-og-image` renders each image while the build prerenders, so the server carries no renderer and a Worker stays small. The default image shows the site, the section, the page title, and the description. A page sets `seo.image` to share a file of its own. For another design, add `components/OgImage/Docs.takumi.vue` with the props `title`, `description`, `site`, `section`, `logo`, and `host`, and set `ogImage: { component: "Docs" }`. An app page, such as a playground, calls `useDocsSeo({ title, description })` to get the same tags and image.
 
-Search indexes every page by heading. `⌘K` opens it. Page titles rank first, then headings, then text, and a typo still finds the page. A production page loads the index from `/api/_docs/search.json` once it is idle, so the dialog has results at the first key press. With Save-Data on, and in development, the index loads when the dialog first opens. `::agent-only` content is not indexed.
+Search indexes every page by heading. `⌘K` opens it. Page titles rank first, then headings, then text, and a typo still finds the page. A production page loads the index from `/api/_docs/search.json` when a reader hovers or focuses a search button, or when the dialog first opens. With Save-Data on, and in development, the index loads only when the dialog first opens. `::agent-only` content is not indexed.
 
 ## Comments
 
@@ -583,16 +583,17 @@ The ViteHub Console edits, previews, and publishes pages through the CMS. Add `v
 ```ts
 // server/content.ts
 import { defineContent } from "vite-hub/content"
-import cms from "vite-hub/cms"
+import { cmsContentAuthorize } from "vite-hub/cms/access"
 import { docsCollection } from "@vite-hub/docs"
 
 export default defineContent({
-  extends: [cms, { repo: "owner/name", publish: "pr", roles: true }],
+  store: { repo: "owner/name", publish: "pr" },
+  authorize: cmsContentAuthorize,
   collections: { docs: docsCollection() },
 })
 ```
 
-`docsCollection({ path?, label? })` is a `documents()` collection over `content/**/*.md` with the page frontmatter as fields, and each document URL is its page URL. With `repo`, a save commits to a draft branch and a publish opens a pull request, so the site shows the change after it merges and builds. In the Console preview pane the page route renders the draft, uncached. Leave out the Content `seo` option: the docs module serves the sitemap and the Markdown copies, and Content's `.md` copies would compete with them in another format. See [Edit in the Console](https://vitehub.dev/docs/docs-site/configure#edit-in-the-console).
+`docsCollection({ path?, label? })` is a `documents()` collection over `content/**/*.md` with the page frontmatter as fields, and each document URL is its page URL. With `store.repo`, a save commits to a draft branch and a publish opens a pull request, so the site shows the change after it merges and builds. In the Console preview pane the page route renders the draft, uncached. Leave out the Content `seo` option: the docs module serves the sitemap and the Markdown copies, and Content's `.md` copies would compete with them in another format. See [Edit in the Console](https://vitehub.dev/docs/docs-site/configure#edit-in-the-console).
 
 ## Errors
 

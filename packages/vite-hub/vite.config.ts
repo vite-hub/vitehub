@@ -58,6 +58,7 @@ const runtimeEntries = [
   ...distributionEntries,
   "src/_internal/auth/internal/server.ts",
   "src/_internal/auth/runtime/server.ts",
+  "src/_internal/realtime/internal/server.ts",
   "src/_internal/runtime/browser-errors.ts",
   "src/_internal/runtime/internal/h3.ts",
   "src/_internal/runtime/request-policy.ts",
@@ -276,6 +277,10 @@ export default defineConfig({
         },
         {
           from: "src/console/runtime/components/console-account-menu.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-account-move.vue",
           to: "dist/console/runtime/components",
         },
         {
@@ -556,6 +561,9 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-app-logo.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-crumb.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/client/format.ts", to: "dist/console/runtime/client" },
+        { from: "src/console/runtime/client/markdown-fields.ts", to: "dist/console/runtime/client" },
+        { from: "src/console/runtime/client/references.ts", to: "dist/console/runtime/client" },
+        { from: "src/console/runtime/components/console-reference-field.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/client/highlight-languages.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/components/console-auth-overview.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-auth-activity.vue", to: "dist/console/runtime/components" },
@@ -588,6 +596,7 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-document-settings.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-seo-panel.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-setup-hint.vue", to: "dist/console/runtime/components" },
+        { from: "src/console/runtime/components/console-document-fields.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-document-list.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-document-editor.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-document-preview.vue", to: "dist/console/runtime/components" },

@@ -45,7 +45,7 @@ const workspaceStartSession = vi.hoisted(() => vi.fn(async () => ({
 })))
 const installHostedWorkspaceRuntime = vi.hoisted(() => vi.fn())
 const installHostedVercelBlobWorkspaceRuntime = vi.hoisted(() => vi.fn())
-const useWorkspace = vi.hoisted(() => vi.fn(() => ({
+const useWorkspaceFacade = vi.hoisted(() => vi.fn(() => ({
   diff,
   fs: {
     exists: vi.fn(),
@@ -82,17 +82,10 @@ vi.mock("@vite-hub/workspace/internal/runtime/hosted-vercel-blob", async (import
   }
 })
 
-vi.mock("@vite-hub/workspace", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vite-hub/workspace")>()
-  return {
-    ...actual,
-    useWorkspace,
-  }
-})
-
 vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => ({
   ...await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>(),
   resolveWorkspaceAutoCommit,
+  useWorkspaceFacade,
 }))
 
 function responseChunkText(chunk: unknown) {
@@ -232,7 +225,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     installHostedWorkspaceRuntime.mockClear()
     installHostedVercelBlobWorkspaceRuntime.mockClear()
     setWorkspaceHostedStoreLoader(undefined)
-    useWorkspace.mockClear()
+    useWorkspaceFacade.mockClear()
   })
 
   it("previews trigger finish effects before write workspace auto-commit completes", async () => {
@@ -311,7 +304,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       "workspace-diff",
       "workspace-snapshot",
     ])
-    expect(useWorkspace).toHaveBeenCalledWith("review", { mode: "write" })
+    expect(useWorkspaceFacade).toHaveBeenCalledWith("review", { mode: "write" })
     expect(replyEffect).not.toHaveBeenCalled()
   })
 
@@ -345,7 +338,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       const response = await invokeMiddleware(handlers, body, url, headers, { onRequest: (req) => { if (method) req.method = method } })
       expect([response.statusCode, response.body]).toEqual([403, "Forbidden Agent Dev Loop token."])
     }
-    expect(useWorkspace).not.toHaveBeenCalled()
+    expect(useWorkspaceFacade).not.toHaveBeenCalled()
 
     const discovery = await invokeMiddleware(handlers, {}, agentInvocationStreamRoute, guard, { onRequest: (req) => { req.method = "GET" } })
     expect(discovery.statusCode).toBe(200)
@@ -417,7 +410,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
 
     expect(response.statusCode).toBe(403)
     expect(response.body).toBe("Agent Dev Loop command requires workspace.mode: \"write\".")
-    expect(useWorkspace).not.toHaveBeenCalled()
+    expect(useWorkspaceFacade).not.toHaveBeenCalled()
   })
 
   it("runs Agent Workspace commands through prepared Workspace access", async () => {
@@ -459,11 +452,11 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       args: ["test", "--filter", "api"],
       command: "pnpm",
       exitCode: 0,
-      options: { abortSignal: {}, timeout: 1234 },
+      options: { signal: {}, timeout: 1234 },
       stderr: "",
       stdout: "ok\n",
     })
-    expect(useWorkspace).toHaveBeenCalledWith("shared", {
+    expect(useWorkspaceFacade).toHaveBeenCalledWith("shared", {
       definition: expect.objectContaining({
         name: "shared",
         sources: expect.objectContaining({
@@ -472,12 +465,12 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       }),
       mode: "write",
     })
-    expect(workspaceStartSession).toHaveBeenCalledWith(expect.objectContaining({ abortSignal: expect.any(AbortSignal), host: expect.objectContaining({
+    expect(workspaceStartSession).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.any(AbortSignal), host: expect.objectContaining({
       exec: expect.any(Function),
-      files: expect.any(Object),
+      fs: expect.any(Object),
     }), paths: undefined }))
     expect(workspaceSessionExec).toHaveBeenCalledWith("pnpm", ["test", "--filter", "api"], {
-      abortSignal: expect.any(AbortSignal),
+      signal: expect.any(AbortSignal),
       timeout: 1234,
     })
     expect(workspaceSessionDiff).toHaveBeenCalled()
@@ -635,7 +628,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     let closeRequest: (() => void) | undefined
 
     workspaceSessionExec.mockImplementationOnce(async (command: string, args: string[] = [], options?: Record<string, unknown>) => {
-      const signal = options?.abortSignal
+      const signal = options?.signal
       expect(signal).toBeInstanceOf(AbortSignal)
       closeRequest?.()
       await new Promise<void>((resolve) => {
@@ -670,7 +663,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
 
     expect(response.statusCode).toBe(200)
     expect(workspaceSessionExec).toHaveBeenCalledWith("pnpm", ["dev"], {
-      abortSignal: expect.any(AbortSignal),
+      signal: expect.any(AbortSignal),
       timeout: 90_000,
     })
     expect(JSON.parse(response.body)).toMatchObject({

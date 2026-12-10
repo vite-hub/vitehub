@@ -5,7 +5,7 @@
  * export of its `vite-hub/*` entry.
  *
  * Rules for an entry:
- * - Runtime helpers that server code calls in a handler, such as `kv` or `sendQueue`.
+ * - Runtime helpers that server code calls in a handler, such as `kv` or `useQueue`.
  * - `define*` helpers only when Nitro alone loads their Definition files. ViteHub also loads Agent, Auth, Comments,
  *   Database, Schedule, Workflow, and Workspace Definitions outside Nitro (Vite SSR, jiti, `runnerImport`, or
  *   provider bundles). Those files and their dependencies keep explicit imports for every helper they use.
@@ -13,9 +13,9 @@
  */
 export const viteHubServerImports = {
   agent: { "vite-hub/agent": ["runAgent", "streamAgent"] },
-  auth: { "vite-hub/auth/server": ["authMiddleware", "can", "requireAbility", "requireAuth", "requireAuthorization", "requireCaller", "useAuth", "withAnonymousAuthorization", "withAuth", "withAuthorization"] },
+  auth: { "vite-hub/auth/server": ["authMiddleware", "can", "checkCaller", "requireAbility", "requireAuth", "requireAuthorization", "requireCaller", "useAuth", "withAnonymousAuthorization", "withAuth", "withAuthorization"] },
   blob: { "vite-hub/blob": ["blob"] },
-  browser: { "vite-hub/browser": ["defineBrowser", "runBrowser"] },
+  browser: { "vite-hub/browser": ["defineBrowser", "useBrowser"] },
   cache: { "vite-hub/cache": ["invalidateTag"] },
   channels: { "vite-hub/channels": ["defineChannel", "useChannel"] },
   connections: { "vite-hub/connections": ["defineConnection", "useConnection"] },
@@ -24,11 +24,11 @@ export const viteHubServerImports = {
   env: { "vite-hub/env": ["checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"] },
   i18n: { "vite-hub/i18n/server": ["getRequestI18n", "useTranslations"] },
   kv: { "vite-hub/kv": ["kv"] },
-  queue: { "vite-hub/queue": ["defineQueue", "deferQueue", "useQueue", "sendQueue"] },
-  rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"] },
-  realtime: { "vite-hub/realtime": ["defineRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable", "refreshRealtimeDocument"] },
-  sandboxTask: { "vite-hub/sandbox/task": ["runSandboxTask"] },
-  schedule: { "vite-hub/schedule": ["cancelSchedule", "getSchedule", "listSchedules", "startSchedule"] },
+  queue: { "vite-hub/queue": ["defineQueue", "useQueue"] },
+  rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit", "useRateLimit"] },
+  realtime: { "vite-hub/realtime": ["defineRealtime", "useRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable"] },
+  sandbox: { "vite-hub/sandbox/task": ["useSandboxTask"] },
+  schedule: { "vite-hub/schedule": ["useSchedule"] },
   seo: { "vite-hub/seo": ["defineSitemap"] },
   source: { "vite-hub/source": ["useSource"] },
   workflow: { "vite-hub/workflow": ["useWorkflow"] },

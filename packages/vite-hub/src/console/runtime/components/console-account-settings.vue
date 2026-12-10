@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
 
 import type { ConsolePasskey } from "../client/account";
 import { addConsolePasskey, deleteConsolePasskey, earlyConsoleSignInState, linkConsoleGitHub, loadConsoleSignInState, renameConsoleAccount } from "../client/account";
@@ -13,14 +13,19 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
+import ConsoleField from "./console-field.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
-const name = ref(account.value?.user.name ?? "");
+const savedName = computed(() => account.value?.user.name ?? "");
+const name = ref(savedName.value);
+const normalized = (value: string) => value.replace(/\s+/g, " ").trim();
+const dirty = computed(() => normalized(name.value) !== normalized(savedName.value));
 const saving = ref(false);
+const nameProblem = ref<string>();
 const passkeys = shallowRef<ConsolePasskey[]>();
 const providers = shallowRef<string[]>();
 const githubAvailable = ref(false);
@@ -34,6 +39,10 @@ const passkeySupport = typeof window.PublicKeyCredential === "function";
 const github = computed(() => providers.value?.includes("github") ?? false);
 const methodCount = computed(() => (passkeys.value?.length ?? 0) + (github.value ? 1 : 0));
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+watch(savedName, (fresh, previous) => {
+  if (!saving.value && normalized(name.value) === normalized(previous)) name.value = fresh;
+}, { flush: "sync" });
 
 async function load(answer = loadConsoleSignInState()): Promise<void> {
   try {
@@ -88,17 +97,27 @@ function closeRemove(): void {
   removeProblem.value = undefined;
 }
 
+function discard(): void {
+  name.value = savedName.value;
+  nameProblem.value = undefined;
+}
+
 async function save(): Promise<void> {
-  if (saving.value) return;
+  if (saving.value || !dirty.value) return;
+  const submittedName = name.value;
   saving.value = true;
+  nameProblem.value = undefined;
   try {
-    await renameConsoleAccount(name.value);
-    window.location.reload();
+    const saved = await renameConsoleAccount(submittedName);
+    const current = projects.account.value;
+    if (current) projects.account.value = { ...current, user: { ...current.user, name: saved } };
+    if (name.value === submittedName) name.value = saved;
+    toast.show({ title: "Name saved" });
   }
   catch (error) {
-    toast.show({ title: error instanceof Error ? error.message : "Try again." });
-    saving.value = false;
+    nameProblem.value = error instanceof Error ? error.message : "The name was not saved. Try again.";
   }
+  saving.value = false;
 }
 
 function added(value: string | undefined): string {
@@ -109,11 +128,19 @@ function added(value: string | undefined): string {
 <template>
   <ConsoleSettings label="Account settings">
     <ConsoleSettingsCard title="Name">
-      <form id="vitehub-settings-name" @submit.prevent="save">
-        <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" />
+      <form id="vitehub-settings-name" novalidate @submit.prevent="save" @reset.prevent="discard">
+        <ConsoleField :error="nameProblem">
+          <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" maxlength="100" size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" @input="nameProblem = undefined" />
+        </ConsoleField>
       </form>
+      <template #footer>
+        <span role="status">{{ dirty ? "You have unsaved changes." : "" }}</span>
+      </template>
       <template #action>
-        <Button class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === account?.user.name) || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+        <div class="flex gap-2">
+          <Button v-if="dirty" class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="outline" data-size="sm" type="reset" :disabled="saving"><span data-slot="label">Discard</span></Button>
+          <Button class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="!dirty || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+        </div>
       </template>
     </ConsoleSettingsCard>
 

@@ -5,13 +5,13 @@ import { cloudflareRateLimitDriver } from "../src/drivers/cloudflare.ts"
 import { kvRateLimitDriver } from "../src/drivers/kv.ts"
 import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
 
-import type { RateLimitDriver } from "../src/index.ts"
+import type { RateLimitDriver, RateLimitDriverInput } from "../src/index.ts"
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
-const input = { key: "user", limit: 2, name: "uploads", windowMs: 60_000 }
+const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit: 2, name: "uploads", windowMs: 60_000 }
 
 function kvDriver() {
   const values = new Map<string, number>()
@@ -86,9 +86,9 @@ describe("custom Rate Limit drivers", () => {
       reset: () => [undefined, undefined],
     }
     const limiter = createRateLimiter({ driver, limit: 2, window: "1m" })
-    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, remaining: 1 })
-    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ status: "known", used: 1 })
-    await expect(limiter.reset({ key: "user" })).resolves.toEqual({ status: "reset" })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject([undefined, { remaining: 1 }])
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject([undefined, { used: 1 }])
+    await expect(limiter.reset({ key: "user" })).resolves.toEqual([undefined, undefined])
   })
 
   it("rejects the old null tuples with a fix that names the Result shape", async () => {

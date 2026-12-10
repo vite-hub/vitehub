@@ -1,0 +1,7 @@
+{
+  "rawErrors": {},
+  "codesWithoutFix": [],
+  "invariants": {
+    "packages/daemon/src/database.ts": 1
+  }
+}

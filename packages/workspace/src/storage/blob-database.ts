@@ -1,3 +1,4 @@
+import { blobDatabaseStoreCapabilities } from "../core/capabilities.ts"
 import { is } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
 import { ViteHubError } from "@vite-hub/runtime"
@@ -71,7 +72,7 @@ function publicRevision(row: HistoryRevisionRow): WorkspaceRevision {
     id: row.id,
     ref: row.ref,
     parentId: row.parentId,
-    createdAt: row.createdAt,
+    createdAt: new Date(row.createdAt),
     files: row.files,
     bytes: row.bytes,
   }
@@ -81,6 +82,7 @@ function publicRevision(row: HistoryRevisionRow): WorkspaceRevision {
 }
 
 class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
+  readonly capabilities = blobDatabaseStoreCapabilities
   #namespace: Promise<string[]>
   #ready?: Promise<string>
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>
@@ -436,9 +438,9 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     do {
       const [error, page] = await blob.list({ prefix: `${workspace}/sha256/`, cursor, limit: 1000 })
       if (error) throw error
-      remaining.push(...page.blobs.map(object => object.pathname))
-      cursor = page.hasMore ? page.cursor : undefined
-      if (page.hasMore && (!cursor || cursors.has(cursor))) throw workspaceError("[vitehub] History cleanup received an invalid Blob cursor.")
+      remaining.push(...page.items.map(object => object.pathname))
+      cursor = page.cursor ?? undefined
+      if (cursor && cursors.has(cursor)) throw workspaceError("[vitehub] History cleanup received an invalid Blob cursor.")
       if (cursor) cursors.add(cursor)
     } while (cursor)
     for (let offset = 0; offset < remaining.length; offset += 1000) {

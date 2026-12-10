@@ -82,7 +82,7 @@ describe("content.sources", () => {
     const head = await content.sources.head("docs")
     expect(head).toMatchObject({ source: "docs", live: true, sha: first, ref: "main", pinned: false, rejected: null })
     expect(Date.parse(head.movedAt!)).not.toBeNaN()
-    const [, stored] = await kv.get<{ sha: string }>("content:head:docs")
+    const [, stored] = await kv.get("content:head:docs")
     expect(stored).toMatchObject({ sha: first, ref: "main" })
   })
 

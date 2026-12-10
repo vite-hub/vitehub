@@ -1,7 +1,7 @@
 import { parseDuration } from "@vite-hub/runtime"
 
 import type { Duration } from "@vite-hub/runtime"
-import type { ScheduleRunAttemptRecord, ScheduleRunRecord, ScheduleRunListOptions, ScheduleRunStore } from "../types.ts"
+import type { ScheduleRunAttemptRecord, ScheduleRunRecord, ScheduleRunAttemptStatus, ScheduleRunListOptions, ScheduleRunStatus, ScheduleRunStore } from "../types.ts"
 import type { ScheduleKVStorage, ScheduleKVSetOptions } from "./kv-storage.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -115,6 +115,15 @@ async function withKVKeyLock<T>(key: string, operation: () => Promise<T>): Promi
   }
 }
 
+function runStatus(status: ScheduleRunStatus): ScheduleRunStatus {
+  const stored = String(status)
+  return stored === "pending" ? "queued" : stored === "succeeded" ? "completed" : status
+}
+
+function attemptStatus(status: ScheduleRunAttemptStatus): ScheduleRunAttemptStatus {
+  return String(status) === "succeeded" ? "completed" : status
+}
+
 function cloneScheduleRun(stored: (ScheduleRunRecord | StoredScheduleRunRecord) & { expiresAt?: number, oneShot?: boolean }): ScheduleRunRecord {
   const { expiresAt: _expiresAt, oneShot: _oneShot, ...record } = stored
   return {
@@ -125,6 +134,7 @@ function cloneScheduleRun(stored: (ScheduleRunRecord | StoredScheduleRunRecord) 
     response: record.response ? structuredClone(record.response) : undefined,
     scheduledAt: new Date(record.scheduledAt),
     startedAt: record.startedAt ? new Date(record.startedAt) : undefined,
+    status: runStatus(record.status),
     updatedAt: new Date(record.updatedAt),
   }
 }
@@ -137,6 +147,7 @@ function cloneScheduleRunAttempt(stored: (ScheduleRunAttemptRecord | StoredSched
     createdAt: new Date(record.createdAt),
     error: record.error ? { ...record.error } : undefined,
     startedAt: new Date(record.startedAt),
+    status: attemptStatus(record.status),
     updatedAt: new Date(record.updatedAt),
   }
 }
@@ -257,7 +268,8 @@ function listedSegments(key: string, count: number): string[] | undefined {
 }
 
 function isFinished(run: { status: ScheduleRunRecord["status"] }): boolean {
-  return run.status === "succeeded" || run.status === "failed"
+  const status = runStatus(run.status)
+  return status === "completed" || status === "failed"
 }
 
 async function mapInBatches<T, U>(items: readonly T[], map: (item: T) => Promise<U>): Promise<U[]> {

@@ -35,7 +35,7 @@ import type { AgentAdapterRunContext, AgentProviderLaunchCommand } from "../type
 import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent.ts"
 import type { startChatGPTTransport } from "./chatgpt-transport.ts"
 import { isAuxiliaryAgentAdapterContext } from "./channels.ts"
-import type { ProviderSandboxRelay, ProviderSandboxSession } from "./provider-box.ts"
+import type { ProviderSandboxRelay, ProviderSandboxSession } from "./provider-sandbox.ts"
 import { hasSafeProviderPath } from "./provider-skills.ts"
 
 export interface GeneratedProviderFile {
@@ -200,15 +200,15 @@ export async function closeWorkspace(context: AgentAdapterRunContext, session: W
   try {
     if (failed || !context.workspaceDefinition || context.workspaceMode !== "write") return
     if (workspaceAutoCommitDisabled(context.workspaceDefinition, context.workspaceAutoCommit)) return
-    const diff = await session.diff({ abortSignal })
+    const diff = await session.diff({ signal: abortSignal })
     const definition = workspaceDefinitionWithAutoCommitRules(context.workspaceDefinition, context.workspaceAutoCommit)
     const commit = resolveWorkspaceAutoCommit(definition, diff)
     if (!commit) return
-    await session.commit({ abortSignal, message: commit.message || "provider-workspace-session" })
+    await session.commit({ signal: abortSignal, message: commit.message || "provider-workspace-session" })
     setAgentWorkspaceDiff(context.context, diff)
   }
   finally {
-    await session.close({ abortSignal })
+    await session.close({ signal: abortSignal })
   }
 }
 

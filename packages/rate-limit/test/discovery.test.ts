@@ -31,6 +31,63 @@ describe("Rate Limit declarations", () => {
     }])
   })
 
+  it("collects useRateLimit() handles with the ID first", () => {
+    expect(extractRateLimitDeclarations("server/jobs/sync.ts", [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'const sync = useRateLimit("sync", { limit: 2, window: "10s" })',
+      "export const run = (key: string) => sync.check(key)",
+    ].join("\n"))).toEqual([{
+      guard: "useRateLimit",
+      name: "sync",
+      policy: { enforcement: "best-effort", failure: "deny", limit: 2, window: "10s" },
+      source: { column: 14, file: "server/jobs/sync.ts", line: 2 },
+    }])
+    expect(() => extractRateLimitDeclarations("server/jobs/sync.ts", [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'export const sync = useRateLimit("sync", { limit: 1, window: "1m" }, "extra")',
+    ].join("\n"))).toThrow("requires a stable ID and an optional static options object")
+  })
+
+  it("accepts useRateLimit(name) when another call declares the policy", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-reference-"))
+    roots.push(root)
+    await writeFile(join(root, "route.ts"), [
+      'import { requireRateLimit } from "vite-hub/rate-limit"',
+      'export async function route(event) { await requireRateLimit(event, "upload", { limit: 5, window: "1m" }) }',
+      "",
+    ].join("\n"))
+    await writeFile(join(root, "job.ts"), [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'export const upload = useRateLimit("upload")',
+      "",
+    ].join("\n"))
+
+    expect(extractRateLimitDeclarations("job.ts", 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload")')).toEqual([])
+    expect(discoverRateLimitDeclarations({ rootDir: root })).toMatchObject([{ guard: "requireRateLimit", name: "upload", policy: { limit: 5, window: "1m" } }])
+  })
+
+  it("fails the build when useRateLimit(name) has no policy anywhere", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-orphan-"))
+    roots.push(root)
+    await writeFile(join(root, "job.ts"), [
+      'import { useRateLimit } from "vite-hub/rate-limit"',
+      'export const upload = useRateLimit("upload")',
+      "",
+    ].join("\n"))
+
+    expect(() => discoverRateLimitDeclarations({ rootDir: root })).toThrow(/useRateLimit\("upload"\)` has no policy[\s\S]*job\.ts:2:/)
+  })
+
+  it("collects the algorithm and ignores the cost", () => {
+    const [declaration] = extractRateLimitDeclarations("server/api/scrape.ts", [
+      'import { checkRateLimit } from "vite-hub/rate-limit"',
+      "export default async (event) => {",
+      '  await checkRateLimit(event, "scrape", { algorithm: "sliding-window", cost: event.context.pages, limit: 20, window: "1m" })',
+      "}",
+    ].join("\n"))
+    expect(declaration?.policy).toEqual({ algorithm: "sliding-window", enforcement: "best-effort", failure: "deny", limit: 20, window: "1m" })
+  })
+
   it("collects checkRateLimit() calls like requireRateLimit() calls", () => {
     expect(extractRateLimitDeclarations("server/api/og.ts", [
       'import { checkRateLimit as check } from "vite-hub/rate-limit"',

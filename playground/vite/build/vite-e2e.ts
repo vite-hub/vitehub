@@ -8,14 +8,13 @@ import { normalizeBlobOptions } from "../../../packages/blob/src/config.ts"
 import { resolveDBViteConfig } from "../../../packages/database/src/config.ts"
 import { resolveCloudflareD1Bindings } from "../../../packages/database/src/internal/cloudflare.ts"
 import { configureCloudflareKV } from "../../../packages/kv/src/integrations/cloudflare.ts"
-import { normalizeKVOptions } from "../../../packages/kv/src/config.ts"
+import { normalizeKVOptions } from "../../../packages/kv/src/store-options.ts"
 import { normalizeQueueOptions } from "../../../packages/queue/src/config.ts"
 import { discoverQueueDefinitions } from "../../../packages/queue/src/discovery.ts"
 import { getCloudflareQueueName } from "../../../packages/queue/src/internal/cloudflare-resource-name.ts"
 import { getVercelQueueTopicName } from "../../../packages/queue/src/integrations/vercel.ts"
 import { createCloudflareQueueBindings, createVercelQueueTrigger, readQueueDefinitionsBuildOptions } from "../../../packages/queue/src/internal/vite-build.ts"
-import { discoverRateLimitDeclarations } from "../../../packages/rate-limit/src/discovery.ts"
-import { createCloudflareRateLimitBindings } from "../../../packages/rate-limit/src/internal/cloudflare-bindings.ts"
+import { rateLimitDurableObjectBinding, rateLimitDurableObjectClassName, rateLimitDurableObjectMigrationTag } from "../../../packages/rate-limit/src/internal/durable-object-counter.ts"
 import { discoverScheduleDefinitions } from "../../../packages/schedule/src/discovery.ts"
 import { getVercelSchedulePath } from "../../../packages/schedule/src/integrations/vercel.ts"
 import { readDefinitionCrons } from "../../../packages/schedule/src/internal/provider-output.ts"
@@ -46,7 +45,7 @@ import type { ResolvedBlobModuleOptions } from "../../../packages/blob/src/types
 import type { ResolvedDBViteConfig } from "../../../packages/database/src/types.ts"
 import type { ResolvedKVModuleOptions } from "../../../packages/kv/src/types.ts"
 import type { ResolvedQueueOptions } from "../../../packages/queue/src/types.ts"
-import type { AgentSandboxTaskConfig } from "../../../packages/sandbox/src/task/module-types.ts"
+import type { SandboxTaskConfig } from "../../../packages/sandbox/src/task/module-types.ts"
 import type { ResolvedWorkspaceModuleOptions } from "../../../packages/workspace/src/core/types.ts"
 import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions } from "../../../packages/workflow/src/types.ts"
 import type { Plugin } from "vite"
@@ -74,9 +73,9 @@ interface ViteE2EComposerOptions {
   hosting: HostedProvider
   kv?: false | ResolvedKVModuleOptions
   rootDir: string
-  sandbox?: false | AgentSandboxTaskConfig
+  sandbox?: false | SandboxTaskConfig
   queue?: false | ResolvedQueueOptions
-  rateLimit?: false | { namespace: string }
+  rateLimit?: boolean
   schedule?: false | true
   workspace?: false | ResolvedWorkspaceModuleOptions
   workflow?: false | ResolvedWorkflowOptions
@@ -98,7 +97,6 @@ interface CloudflareWranglerConfig {
     consumers: Array<{ max_batch_size?: number, max_concurrency?: number, max_retries?: number, queue: string }>
     producers: Array<{ binding: string, queue: string }>
   }
-  ratelimits?: Array<Record<string, unknown>>
   r2_buckets?: Array<{ binding: string, bucket_name: string }>
   artifacts?: Array<{ binding: string, namespace: string }>
   triggers?: { crons: string[] }
@@ -110,11 +108,10 @@ interface GeneratedFeatureArtifacts {
   generatedDir: string
   queueDefinitions: Array<{ name: string, handler: string }>
   queueRegistryFile?: string
-  rateLimitDeclarations: ReturnType<typeof discoverRateLimitDeclarations>
   scheduleCrons: Map<string, string>
   scheduleDefinitions: Array<{ name: string, handler: string }>
   scheduleRegistryFile?: string
-  sandboxTaskConfig?: false | AgentSandboxTaskConfig
+  sandboxTaskConfig?: false | SandboxTaskConfig
   workflowBindings: Array<{ binding: string, class_name: string, name: string }>
   workflowDefinitions: DiscoveredWorkflowDefinition[]
   workflowRegistryFile?: string
@@ -297,8 +294,7 @@ function renderQueueRuntimeModule(file: string) {
   return [
     `export { defineQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/definition.ts")))}`,
     `export { createQueueMessageId } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/enqueue.ts")))}`,
-    `export { deferQueue, sendQueue, useQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/client.ts")))}`,
-    `export { createQueueClient } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/create-client.ts")))}`,
+    `export { useQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/client.ts")))}`,
     "",
   ].join("\n")
 }
@@ -313,9 +309,7 @@ function renderScheduleRuntimeModule(file: string) {
 function renderSandboxTaskRuntimeModule(file: string) {
   return [
     `export { defineSandboxTask } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/runtime/registry")))}`,
-    `export { runSandboxTask } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/runtime/public")))}`,
-    `export { readValidatedPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/internal/shared/validation")))}`,
-    `export { readRequestPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/internal/shared/request-payload")))}`,
+    `export { useSandboxTask } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/runtime/runtime")))}`,
     "",
   ].join("\n")
 }
@@ -526,7 +520,7 @@ function renderWorkspaceRuntimeModule(file: string, assetsRegistryFile: string) 
     "createTools.inspect = () => ({})",
     "createTools.none = () => ({})",
     "createTools.write = () => ({})",
-    `export const useWorkspace = (name, options = {}) => {`,
+    `const useWorkspaceFacade = (name, options = {}) => {`,
     "  const store = getStore(name)",
     "  const fs = {",
     "    async readFile(path, readOptions) { return await readWorkspaceFile(name, store, path, readOptions) },",
@@ -570,12 +564,12 @@ function renderWorkspaceRuntimeModule(file: string, assetsRegistryFile: string) 
     "        for (const dir of [...store.dirs]) if (dir.startsWith(`${normalized}/`)) store.dirs.delete(dir)",
     "      }",
     "    },",
-    "    async movePath(from, to) {",
+    "    async rename(from, to) {",
     "      const content = await this.readFile(from)",
     "      await this.writeFile(to, content)",
     "      await this.rm(from)",
     "    },",
-    "    async copyPath(from, to) { await this.writeFile(to, await this.readFile(from)) },",
+    "    async copyFile(from, to) { await this.writeFile(to, await this.readFile(from)) },",
     "    async materializeSources(materializeOptions = {}) { return { bytes: 0, directories: 0, durationMs: 0, files: 0, path: materializeOptions.path || '', sources: [] } },",
     "  }",
     "  const facade = { fs, tools: createTools }",
@@ -587,18 +581,24 @@ function renderWorkspaceRuntimeModule(file: string, assetsRegistryFile: string) 
     "  }",
     "  return facade",
     "}",
+    "const toResult = async run => { try { return [undefined, await run()] } catch (error) { return [error, undefined] } }",
+    "const resultMethods = source => Object.fromEntries(Object.entries(source).map(([key, value]) => [key, (...args) => toResult(() => value.apply(source, args))]))",
+    `export const useWorkspace = (name, options = {}) => {`,
+    "  const { fs, tools, ...methods } = useWorkspaceFacade(name, options)",
+    "  return { ...resultMethods(methods), fs: resultMethods(fs), tools }",
+    "}",
     "export const createWorkspace = definition => {",
-    "  const workspace = useWorkspace(definition.name, { mode: 'write' })",
+    "  const workspace = useWorkspaceFacade(definition.name, { mode: 'write' })",
     "  workspace.startSession = async ({ host, target }) => {",
     "    const entries = await workspace.fs.list('', { recursive: true })",
     "    for (const entry of entries) {",
     "      const path = `${target}/${entry.path}`",
-    "      if (entry.type === 'directory') await host.files.mkdir(path, { recursive: true })",
+    "      if (entry.type === 'directory') await host.fs.mkdir(path, { recursive: true })",
     "      else {",
     "        const parent = path.slice(0, path.lastIndexOf('/'))",
-    "        if (parent) await host.files.mkdir(parent, { recursive: true })",
+    "        if (parent) await host.fs.mkdir(parent, { recursive: true })",
     "        const content = await workspace.fs.readFile(entry.path)",
-    "        await host.files.write(path, typeof content === 'string' ? new TextEncoder().encode(content) : content)",
+    "        await host.fs.write(path, typeof content === 'string' ? new TextEncoder().encode(content) : content)",
     "      }",
     "    }",
     "    return { async close() {} }",
@@ -704,9 +704,6 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   const queueDefinitions = options.queue
     ? discoverQueueDefinitions({ mode: "server-queues", scanDirs: [resolve(options.rootDir, "server")] })
     : []
-  const rateLimitDeclarations = options.rateLimit
-    ? discoverRateLimitDeclarations({ rootDir: options.rootDir, scanDirs: [resolve(options.rootDir, "src")] })
-    : []
   const scheduleDefinitions = options.schedule
     ? discoverScheduleDefinitions({ rootDir: options.rootDir })
     : []
@@ -791,7 +788,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
 
   if (typeof options.sandbox !== "undefined") {
     const sandboxTaskRuntimeFile = resolve(generatedDir, "sandbox-runtime.mjs")
-    alias["@vite-hub/sandbox/task/runtime/state"] = resolve(sandboxPackageDir, "src/task/runtime/state.ts")
+    alias["@vite-hub/sandbox/internal/task/runtime/state"] = resolve(sandboxPackageDir, "src/task/runtime/state.ts")
     alias["@vite-hub/sandbox/task"] = sandboxTaskRuntimeFile
     runtimeWrites.push(writeFile(sandboxTaskRuntimeFile, renderSandboxTaskRuntimeModule(sandboxTaskRuntimeFile), "utf8"))
   }
@@ -836,7 +833,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   }
   const scheduleCrons = await readDefinitionCrons(scheduleDefinitions)
 
-  let sandboxTaskConfig: false | AgentSandboxTaskConfig | undefined
+  let sandboxTaskConfig: false | SandboxTaskConfig | undefined
   if (options.sandbox) {
     sandboxTaskConfig = resolveSandboxTaskFeatureConfig(options.sandbox, options.hosting)
     const sandboxTaskProvider = sandboxTaskConfig.driver === "vercel" ? "vercel" : "cloudflare"
@@ -867,7 +864,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     alias["#vitehub-sandbox-task-registry"] = sandboxTaskRegistryFile
     for (const key of [
       "vitehub-sandbox-task-provider-loader",
-      "@vite-hub/sandbox/task/runtime/provider-loader",
+      "@vite-hub/sandbox/internal/task/runtime/provider-loader",
       "virtual:vitehub-sandbox-task-provider-loader",
       "#vitehub-sandbox-task-provider-loader",
     ]) {
@@ -892,7 +889,6 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     generatedDir,
     queueDefinitions,
     queueRegistryFile,
-    rateLimitDeclarations,
     scheduleCrons,
     scheduleDefinitions,
     scheduleRegistryFile,
@@ -919,7 +915,7 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     `import { resolveAppFetch } from ${JSON.stringify(createImportPath(file, resolveApp))}`,
     `import { clearActiveCloudflareEnv, createCloudflareRuntimeEvent, runWithActiveCloudflareEnv } from ${JSON.stringify(createImportPath(file, cloudflareEnv))}`,
     `import app from ${JSON.stringify(createImportPath(file, appEntry))}`,
-    `import { createCloudflareQueueBatchHandler } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/providers/cloudflare.ts")))}`,
+    `import { createCloudflareQueueBatchHandler } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/drivers/cloudflare.ts")))}`,
     `import { createCloudflareQueueRuntimeClient } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/runtime/cloudflare-client.ts")))}`,
     `import { runQueueJob } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/run-handler.ts")))}`,
     `import { createQueueJob } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/cloudflare-shared.ts")))}`,
@@ -988,7 +984,12 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     "setWorkflowRuntimeConfig(workflowConfig)",
     `setWorkflowRuntimeRegistry(${artifacts.workflowRegistryFile ? "workflowRegistry" : "undefined"})`,
     "setBlobRuntimeConfig(blobConfig)",
-    ...(options.rateLimit ? ["setRateLimitRuntimeConfig({ driver: 'cloudflare' })"] : []),
+    ...(options.rateLimit
+      ? [
+          "setRateLimitRuntimeConfig({ driver: 'durable-object' })",
+          `export { ${rateLimitDurableObjectClassName} } from ${JSON.stringify(createImportPath(file, resolve(rateLimitPackageDir, "src/runtime/cloudflare-counter.ts")))}`,
+        ]
+      : []),
     "setSandboxTaskRuntimeConfig(sandboxTaskConfig)",
     `setSandboxTaskRuntimeRegistry(${artifacts.alias["#vitehub-sandbox-task-registry"] ? "sandboxTaskRegistry" : "undefined"})`,
     "setWorkspaceRuntimeConfig(workspaceConfig)",
@@ -1333,9 +1334,6 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
 
   const d1Databases = createCloudflareD1Bindings(options.rootDir, options.db)
   const queueBindings = await createCloudflareQueueBindings(artifacts.queueDefinitions, options.queue ? options.queue.namePrefix : "")
-  const rateLimitBindings = options.rateLimit
-    ? createCloudflareRateLimitBindings(artifacts.rateLimitDeclarations, options.rateLimit.namespace)
-    : undefined
   const r2Buckets = createCloudflareR2Bindings(options.blob)
 
   const wranglerConfig: CloudflareWranglerConfig = {
@@ -1347,7 +1345,6 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
     observability: { enabled: true },
     ...(staticIndex ? { assets: { directory: "../client", run_worker_first: ["/api/*"] } } : {}),
     ...(queueBindings ? { queues: queueBindings } : {}),
-    ...(rateLimitBindings?.length ? { ratelimits: rateLimitBindings } : {}),
     ...(artifacts.scheduleCrons.size ? { triggers: { crons: [...new Set(artifacts.scheduleCrons.values())] } } : {}),
     ...(artifacts.workflowBindings.length ? { workflows: artifacts.workflowBindings } : {}),
     ...(r2Buckets ? { r2_buckets: r2Buckets } : {}),
@@ -1370,6 +1367,11 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
       name: toSafeAppName(`${workerName}-${sandboxClassName}`),
     })
     await writeCloudflareSandboxDockerfile(outputRoot)
+  }
+
+  if (options.rateLimit) {
+    wranglerConfig.durable_objects = { bindings: [...wranglerConfig.durable_objects?.bindings ?? [], { class_name: rateLimitDurableObjectClassName, name: rateLimitDurableObjectBinding }] }
+    wranglerConfig.migrations = [...wranglerConfig.migrations ?? [], { new_sqlite_classes: [rateLimitDurableObjectClassName], tag: rateLimitDurableObjectMigrationTag }]
   }
 
   // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
@@ -1573,7 +1575,7 @@ export function resolveViteE2EOptions(rootDir: string, hosting: string) {
     hosting: provider,
     kv: normalizeKVOptions(moduleOptions.kv, { hosting }),
     queue: normalizeQueueOptions(moduleOptions.queue, { hosting }) || false,
-    rateLimit: provider === "cloudflare" ? { namespace: "vitehub-playground-vite-e2e" } : false,
+    rateLimit: provider === "cloudflare",
     schedule: true,
     sandbox: resolveSandboxTaskFeatureConfig({}, hosting),
     workspace: normalizeWorkspaceOptions({}, { env: process.env, hosting, rootDir }),

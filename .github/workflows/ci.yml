@@ -158,7 +158,7 @@ jobs:
           args: -color
 
   # Doctor reports unsound type evidence on the lines that a pull request
-  # changes, then runs the separate strict scan against doctor-baseline.json.
+  # changes, then runs strict repository and app scans against their baselines.
   # A push has no pull request base, so it skips this job.
   doctor:
     name: doctor
@@ -173,6 +173,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
+      - name: Build the vite-hub Doctor rules
+        run: vp run --cache -t vite-hub#build
       - name: Check changed lines
         env:
           VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
@@ -502,8 +504,8 @@ jobs:
         if: ${{ steps.registry.outputs.run == 'true' }}
         run: node --test --test-timeout=2400000 test/registry-install/install.mjs
 
-  # Package tests that read VITEHUB_TEST_POSTGRES_URL or VITEHUB_TEST_REDIS_URL
-  # need a real Postgres and Redis. test/service-tests.mjs finds these files by
+  # Package tests that read VITEHUB_TEST_POSTGRES_URL, VITEHUB_TEST_REDIS_URL or
+  # VITEHUB_TEST_LIBSQL_URL need a real Postgres, Redis and libSQL server. test/service-tests.mjs finds these files by
   # the variable they read, so a new test file needs no change here.
   service-tests:
     name: postgres and redis tests
@@ -530,6 +532,18 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      libsql:
+        image: ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67
+        ports:
+          - 8080:8080
+      srh:
+        image: hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678 # 0.0.10
+        env:
+          SRH_MODE: env
+          SRH_TOKEN: local-srh-token
+          SRH_CONNECTION_STRING: redis://redis:6379
+        ports:
+          - 8079:80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -542,11 +556,25 @@ jobs:
           echo "found=${files:+true}" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.find.outputs.found == 'true' }}
         uses: ./.github/actions/setup
+      - name: Start MinIO
+        if: ${{ steps.find.outputs.found == 'true' }}
+        run: |
+          docker run -d --name minio --user 0:0 -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e server /data
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:9000/minio/health/ready && exit 0
+            sleep 2
+          done
+          docker logs minio
+          exit 1
       - if: ${{ steps.find.outputs.found == 'true' }}
         run: vp run test:services
         env:
+          BLOB_CONFORMANCE_MINIO_ENDPOINT: http://127.0.0.1:9000
           VITEHUB_TEST_POSTGRES_URL: postgres://postgres:vitehub@127.0.0.1:5432/postgres
           VITEHUB_TEST_REDIS_URL: redis://127.0.0.1:6379
+          VITEHUB_TEST_LIBSQL_URL: http://127.0.0.1:8080
+          VITEHUB_TEST_UPSTASH_TOKEN: local-srh-token
+          VITEHUB_TEST_UPSTASH_URL: http://127.0.0.1:8079
 
   # Real Codex against the AI emulator, with no AI key or secret. The emulator rejects request shapes that it does not
   # implement, such as the `namespace` and freeform tools that Codex sends by default, so this job fails when the
@@ -671,7 +699,7 @@ jobs:
       - name: Pull the Sandbox Task image
         run: docker pull --quiet node:24-bookworm
       - name: Install Chromium
-        run: pnpm exec playwright-core install --with-deps --only-shell chromium
+        run: pnpm exec playwright-core install --only-shell chromium
       - run: vp run test:consumer --shard=${{ matrix.shard }}
         timeout-minutes: 20
 
@@ -708,7 +736,7 @@ jobs:
       - name: Pull the Sandbox Task image
         run: docker pull --quiet node:24-bookworm
       - name: Install Chromium
-        run: pnpm exec playwright-core install --with-deps --only-shell chromium
+        run: pnpm exec playwright-core install --only-shell chromium
       - run: vp run test:consumer -t Nuxt
         env:
           VITEHUB_CONSUMER_NUXT: "4.7"
@@ -747,7 +775,7 @@ jobs:
       - if: ${{ steps.changed.outputs.run == 'true' }}
         run: vp run --cache -t @vite-hub/codemods#build
       - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.12.0"
       - name: Run the codemods CLI on Node.js 22.12

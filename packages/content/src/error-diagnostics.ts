@@ -180,7 +180,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0069: {
-      fix: "Name a Source from `defineContent({ sources })`, pass `sha` only for a `github()` Source, and check that GitHub can serve the commit. In local mode, pass a folder that exists.",
+      fix: "Name a Source from `defineContent({ sources })`, pass `sha` only for a `github()` Source or for collections on the GitHub store, and check that GitHub can serve the commit. In local mode, pass a folder that exists.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0070: {
@@ -225,12 +225,12 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
     },
     CONTENT_COLLECTIONS_UNDEFINED: {
-      fix: "Add `workspace` and `collections` to `defineContent()` in `server/content.ts`, or add `extends: cms` from `vite-hub/cms`.",
-      why: ({ method }: { method?: string }) => method === undefined ? "[vitehub] This Content runtime has no collections. Add defineContent({ workspace, collections })." : `[vitehub] content.preview.${method}() needs document collections. Add defineContent({ workspace, collections }).`,
+      fix: "Add `collections` to `defineContent()` in `server/content.ts`, with `@vite-hub/cms` installed, or set `workspace` to a Workspace with retained history.",
+      why: ({ method }: { method?: string }) => method === undefined ? "[vitehub] This Content runtime has no collections. Add defineContent({ collections })." : `[vitehub] content.preview.${method}() needs document collections. Add defineContent({ collections }).`,
     },
     CONTENT_COLLECTIONS_WORKSPACE_MISSING: {
-      fix: "Add `extends: cms` from `vite-hub/cms` to `defineContent()`, or set `workspace` to the name of a Workspace with retained history.",
-      why: () => "[vitehub] defineContent({ collections }) requires extends: cms from vite-hub/cms, or workspace: the name of a Workspace with retained history.",
+      fix: "Install `@vite-hub/cms` (or run `vitehub add content`) so collections use the default store, or set `workspace` to the name of a Workspace with retained history.",
+      why: ({ workspace }: { workspace: string }) => `[vitehub] defineContent({ collections }) stores in Workspace ${JSON.stringify(workspace)}, which is not registered. The default store comes from @vite-hub/cms. Install it, or set workspace to the name of a Workspace with retained history.`,
     },
     CONTENT_COLLECTION_DEFINITION_INVALID: {
       fix: "Define the collection with `documents()` or `singleton()` from `@vite-hub/content/collections`.",
@@ -280,9 +280,17 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set the `documents()` path to relative globs with `*`, `**`, or `?` that end in one shared extension, such as `posts/**/*.md`, and the `singleton()` path to one file, such as `settings.json`.",
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
     },
+    CONTENT_DOCUMENTS_SORT_INVALID: {
+      fix: "Set `sort` to `{ field, direction? }`, where `field` is the name of one of the fields and `direction` is `asc` or `desc`, such as `{ field: \"date\", direction: \"desc\" }`.",
+      why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
+    },
     CONTENT_DOCUMENTS_URL_INVALID: {
       fix: "Set `url` to a pattern that starts with `/` and names only `:id`, `:locale`, and fields, such as `/blog/:id`, or to a function that returns such a path or null. Set `markdown` to a function, and only with `url`.",
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
+    },
+    CONTENT_DOCUMENT_FIELDS_INVALID: {
+      fix: "Change the field that the finding names so it matches the `fields` of the collection, or change the `fields`. `vitehub content get <collection> <id>` shows the document.",
+      why: "A document of a Content collection does not match the `fields` of its collection, so `published` reads leave it out and `publish()` refuses it.",
     },
     CONTENT_DOCUMENT_ID_INVALID: {
       fix: "Pass a document id as a relative path without an extension, such as `hello` or `2026/hello`.",
@@ -296,6 +304,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ command, code }: { command: string, code: number | null }) => `The editor \`${command}\` exited with code ${code}.`,
       fix: "Set `$VISUAL` or `$EDITOR` to an editor command that waits until you close the file and then exits with code 0, such as `code --wait`. Or pass `--file <path>` to `vitehub content edit`.",
     },
+    CONTENT_EXTENDS_REMOVED: {
+      fix: "Remove `extends: cms` from `defineContent()`. Move the options of `extends: [cms, { ... }]` to `store: { ... }`, and rename the inner `store` option to `type`. Replace `roles: true` with `authorize: cmsContentAuthorize` from `vite-hub/cms/access`.",
+      why: () => "[vitehub] defineContent({ extends }) was removed. Collections use the default store without it.",
+    },
     CONTENT_HISTORY_CURSOR_INVALID: {
       fix: "Pass the `cursor` that the previous `content.history()` call returned, or no cursor for the first page.",
       why: ({ cursor }: { cursor: string }) => `[vitehub] content.history() received the cursor ${JSON.stringify(cursor)}, which is not a cursor of a Source page. Pass the cursor of the previous call.`,
@@ -303,6 +315,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_HISTORY_INPUT_INVALID: {
       fix: "Call `content.history(path, { limit })` with an app path such as `/docs/guide`, an options object, and a whole `limit` from 1 to 100.",
       why: ({ problem }: { problem: string }) => `[vitehub] content.history() ${problem}`,
+    },
+    CONTENT_INFER_NO_MATCH: {
+      fix: "Pass a glob such as `'posts/**/*.md'`, relative to the folder you run the command in, that matches at least one file. Quote it, so the shell does not expand it.",
+      why: ({ pattern }: { pattern: string }) => `[vitehub] vitehub content infer found no file for ${JSON.stringify(pattern)}.`,
     },
     CONTENT_LIVE_DOCUMENT_HELD: {
       why: ({ holder }: { holder: string }) => `${holder} is editing this document alone. Live edits save once they stop or someone takes over.`,
@@ -333,22 +349,6 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_PLUGINS_PARSE_PLUGIN: {
       fix: "Move the Comark parse plugin from `defineContent({ plugins })` to `defineContent({ markdown: { plugins } })`.",
       why: ({ name }: { name: string | undefined }) => `[vitehub] ${JSON.stringify(name)} is a Comark parse plugin, and defineContent({ plugins }) takes only Comark Content plugins. Pass it in defineContent({ markdown: { plugins } }).`,
-    },
-    CONTENT_PRESET_CONFIGURE_INVALID: {
-      fix: "Return an options object from the `configure()` function of the Content preset, with `authorize` as a function when it is set.",
-      why: ({ preset, returned }: { preset: string, returned: string }) => `[vitehub] Content preset ${JSON.stringify(preset)} must return ${returned} from configure().`,
-    },
-    CONTENT_PRESET_INVALID: {
-      fix: "Set `defineContent({ extends })` to a Content preset, such as `cms` from `vite-hub/cms`, or to a tuple `[cms, { ... }]` whose second item is a plain object.",
-      why: ({ reason }: { reason: string }) => reason,
-    },
-    CONTENT_PRESET_OPTION_UNKNOWN: {
-      fix: "Remove the option that the message names from `extends: [preset, { ... }]`, or correct its spelling to an option that the preset declares.",
-      why: ({ reason }: { reason: string }) => reason,
-    },
-    CONTENT_PRESET_WORKSPACE_CONFLICT: {
-      fix: "Remove `workspace` from `defineContent()`, and name the Workspace in the preset options, such as `extends: [cms, { workspace: \"content\" }]`.",
-      why: () => "[vitehub] defineContent({ extends }) sets workspace. Remove workspace, or name the Workspace in the preset options.",
     },
     CONTENT_PREVIEW_ASYNC_CONTEXT_MISSING: {
       fix: "Run Content on a host with `AsyncLocalStorage`. On Cloudflare Workers, add the `nodejs_als` compatibility flag to the Wrangler configuration.",
@@ -383,16 +383,40 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ readers, names, route }: { readers: string, names: string, route: boolean }) => `[vitehub] ${readers} would serve the potentially token-backed Source ${names} to everyone, and a github() Source or an opaque registered name, reader, or factory can read a private repository with a token. Set authorize to decide who may read (it gets action: "read"), or access: "public" when the content is public (or pass a direct non-GitHub Source definition).${route ? " route: false removes /api/content/**." : ""}`,
     },
     CONTENT_PUBLISH_PR_UNSUPPORTED: {
-      fix: "Set `publish: \"pr\"` only for a Workspace on the GitHub store, such as `extends: [cms, { repo, publish: \"pr\" }]`, or remove it.",
+      fix: "Set `publish: \"pr\"` only for a Workspace on the GitHub store, such as `store: { repo, publish: \"pr\" }`, or remove it.",
       why: ({ workspace }: { workspace: string }) => `[vitehub] publish: 'pr' needs a Workspace Store with pull requests, but Workspace ${JSON.stringify(workspace)} has none. Use the GitHub store.`,
     },
     CONTENT_READ_REF_CONFLICT: {
       fix: "Pass `ref` or `revision` to the read, not both.",
       why: ({ method }: { method: string }) => `[vitehub] Content ${method}() takes ref or revision, not both.`,
     },
+    CONTENT_REFERENCE_COLLECTION_UNKNOWN: {
+      fix: "Pass the name of a collection from `defineContent({ collections })` to `reference()`, or add the collection there.",
+      why: ({ name, field, collection, known }: { name: string, field: string, collection: string, known: string }) => `[vitehub] Field ${JSON.stringify(field)} of Content collection ${JSON.stringify(name)} references collection ${JSON.stringify(collection)}, which is not defined. Defined collections: ${known}.`,
+    },
+    CONTENT_REFERENCE_FIELD_INVALID: {
+      fix: "Call `reference()` with a collection name and optional `{ many: true }`, such as `reference(\"authors\")`.",
+      why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
+    },
+    CONTENT_REFERENCE_MISSING: {
+      fix: "Create the document that the reference names, or change the `reference()` field to the id of a document that exists. A missing target is a warning: the document stays valid.",
+      why: "A `reference()` field names a document that does not exist on the ref that the check read.",
+    },
     CONTENT_REF_INVALID: {
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,
+    },
+    CONTENT_RENAME_PUBLISH_PAIR_REQUIRED: {
+      fix: "Review and publish the old id's deletion and the new id's draft together.",
+      why: "Publishing one side of the rename would leave the rename incomplete. Nothing was published.",
+    },
+    CONTENT_RENAME_SCHEDULED: {
+      fix: "Cancel the schedule with `content.unschedule(id)` or `vitehub content unschedule <schedule>`, rename the document, then schedule the new id again.",
+      why: ({ collection, id, schedule }: { collection: string, id: string, schedule: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} cannot be renamed, because schedule ${JSON.stringify(schedule)} publishes it.`,
+    },
+    CONTENT_RENAME_TARGET_EXISTS: {
+      fix: "Pick another id, or delete the document that has this id from the draft first. `vitehub content status` lists the ids on the draft.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} already exists on the draft, so nothing was renamed to it.`,
     },
     CONTENT_RENDER_NODES_MISSING: {
       fix: "Pass a document from `get()`: `renderContentHtml(await content.get(path))` or `renderContentHtml(await content.collection(name).get(id))`. `list()` items and JSON or YAML documents have no Markdown to render.",
@@ -481,6 +505,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_SOURCE_WITHOUT_HEAD: {
       fix: "Pass the name of a `github()` Source from `defineContent({ sources })`, or omit it for the `default` Source.",
       why: ({ source, heads }: { source: string, heads: string }) => `[vitehub] Content source ${JSON.stringify(source)} has no head. Only github() Sources have one. Sources with a head: ${heads}.`,
+    },
+    CONTENT_STORE_OPTION_INVALID: {
+      fix: "Set each option of `defineContent({ store })` to a value that the message accepts. Use `repo`, `branch`, `draftBranch`, `root`, and `publish` only with the GitHub store, and `blob` only without it.",
+      why: ({ problem }: { problem: string }) => `[vitehub] defineContent({ store }) ${problem}`,
+    },
+    CONTENT_STORE_WORKSPACE_CONFLICT: {
+      fix: "Remove `workspace` from `defineContent()` to use a store, and name its Workspace with `store: { workspace }`. Or remove `store` to use your own Workspace.",
+      why: () => "[vitehub] defineContent({ store, workspace }) sets both. `store` adds a Workspace, and `workspace` names your own.",
     },
     CONTENT_WRITE_LEASE_INVALID: {
       fix: "Pass `lease: \"override\"` to write over the edit lease of another tab, or omit `lease`.",

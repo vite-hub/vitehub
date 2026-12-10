@@ -1,38 +1,35 @@
-import { parseDuration, toResultError } from "@vite-hub/runtime"
+import { parseDelay, parseDuration, toResultError } from "@vite-hub/runtime"
 import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagnostics"
 
-import type { Duration, Result } from "@vite-hub/runtime"
+import type { DelayInput, Duration, Result } from "@vite-hub/runtime"
 
-/** `delay` and `retention` in seconds, as the providers take them. */
+/** `delay`, `retention` and `dedupeFor` in seconds, as the providers take them. */
 export interface QueueTimes {
+  dedupeSeconds?: number
   delaySeconds?: number
   retentionSeconds?: number
 }
 
-function readRetentionSeconds(seconds: number, round: "ceil" | undefined): number {
-  if (!Number.isFinite(seconds) || seconds < 0) throw runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID({ option: "retention", value: String(seconds) })
-  return round === "ceil" ? Math.ceil(seconds) : seconds
-}
-
 /**
- * Reads `delay` and `retention` of a send. `delay` is a duration such as `"1m"`. `retention` is a duration or a number
- * of seconds. A value that is not a duration returns `RUNTIME_DURATION_INVALID`. Pass `"ceil"` for a provider that
- * takes whole seconds, so a job never runs earlier than the caller asked.
+ * Reads `delay` and `retention` of a send. `delay` is a duration such as `"1m"` or a `Date`. `retention` is a
+ * duration. A number returns `RUNTIME_DURATION_INVALID` with the fix for seconds, the unit of the old API. An invalid
+ * `Date` returns `RUNTIME_DELAY_INVALID`. Pass `"ceil"` for a provider that takes whole seconds, so a job never runs
+ * earlier than the caller asked.
  */
-export function readQueueTimes(options: { delay?: Duration, retention?: Duration | number }, round?: "ceil"): Result<QueueTimes, "RUNTIME_DURATION_INVALID"> {
+export function readQueueTimes(options: { dedupeFor?: Duration, delay?: DelayInput, retention?: Duration }, round?: "ceil"): Result<QueueTimes, "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
   const seconds = (milliseconds: number) => round === "ceil" ? Math.ceil(milliseconds / 1000) : milliseconds / 1000
   try {
-    const delaySeconds = options.delay === undefined ? undefined : seconds(parseDuration(options.delay, "delay"))
-    const retentionSeconds = typeof options.retention === "number"
-      ? readRetentionSeconds(options.retention, round)
-      : options.retention === undefined ? undefined : seconds(parseDuration(options.retention, "retention"))
+    const delaySeconds = options.delay === undefined ? undefined : seconds(parseDelay(options.delay, { option: "delay" }))
+    const retentionSeconds = options.retention === undefined ? undefined : seconds(parseDuration(options.retention, "retention"))
+    const dedupeSeconds = options.dedupeFor === undefined ? undefined : seconds(parseDuration(options.dedupeFor, "dedupeFor"))
     return [undefined, {
+      ...(dedupeSeconds === undefined ? {} : { dedupeSeconds }),
       ...(delaySeconds === undefined ? {} : { delaySeconds }),
       ...(retentionSeconds === undefined ? {} : { retentionSeconds }),
     }]
   }
   catch (error) {
-    if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return [toResultError(error), undefined]
+    if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error) || runtimeErrorDiagnostics.RUNTIME_DELAY_INVALID.is(error)) return [toResultError(error), undefined]
     throw error
   }
 }

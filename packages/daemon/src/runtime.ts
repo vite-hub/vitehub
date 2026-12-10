@@ -75,6 +75,8 @@ export interface DaemonHost {
   /** Whether a stop aborts `signal`, runs `onStop`, and waits for `shutdownTimeout`. `false` on Cloudflare. */
   gracefulStop: boolean
   role(): DaemonRole
+  /** Why this server keeps the Daemon off, from the `disabled()` of its Definition. */
+  disabled(): string | undefined
   /** The server that holds the Daemon, when this server knows it. */
   holder(): string | undefined
   owner: string
@@ -129,16 +131,21 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   let stopping = false
   let restartSeenAt = 0
 
-  async function writeHeld(patch: Parameters<DaemonStore["write"]>[1]): Promise<boolean> {
+  async function writeHeld(patch: Parameters<DaemonStore["write"]>[1], target = store): Promise<boolean> {
     const lease = loop?.current()
     if (!lease) return false
-    if (store.writeHeld) return await store.writeHeld(name, patch, lease)
-    await store.write(name, patch)
+    if (target.writeHeld) return await target.writeHeld(name, patch, lease)
+    await target.write(name, patch)
     return true
   }
 
   async function write(patch: Parameters<DaemonStore["write"]>[1]): Promise<void> {
     if (active) await writeHeld(patch).catch(report)
+  }
+
+  function storeIn(transaction: unknown): DaemonStore {
+    if (!store.inTransaction) throw daemonErrors.DAEMON_STATE_TRANSACTION_UNSUPPORTED({ name })
+    return store.inTransaction(transaction)
   }
 
   function stateOf(current: Attempt): DaemonState<unknown> {
@@ -149,8 +156,9 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
         })
         return record?.state === undefined ? undefined : JSON.parse(record.state)
       },
-      async set(value) {
+      async set(value, options) {
         if (!current.acceptsState) throw daemonErrors.DAEMON_STATE_CLOSED({ name })
+        const target = options?.transaction === undefined ? store : storeIn(options.transaction)
         let text: string | undefined
         try {
           text = JSON.stringify(value)
@@ -161,7 +169,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
         if (text === undefined) throw daemonErrors.DAEMON_STATE_INVALID({ name })
         const bytes = Buffer.byteLength(text)
         if (bytes > daemonStateLimit) throw daemonErrors.DAEMON_STATE_TOO_LARGE({ name, bytes })
-        const written = await writeHeld({ state: text }).catch((cause: unknown) => {
+        const written = await writeHeld({ state: text }, target).catch((cause: unknown) => {
           throw daemonErrors.DAEMON_STORE_FAILED({ name, cause })
         })
         if (!written) throw daemonErrors.DAEMON_STATE_CLOSED({ name })
@@ -283,11 +291,17 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     if (stopping) await writeHeld({ status: "stopped", holder: null }).catch(report)
   }
 
-  const enabled = options.enabled !== false
+  const enabled = options.enabled !== false && definition.instances !== 0
   let loop: LeaseLoop | undefined
+  let disabled: string | undefined
   const starting = enabled
-    ? Promise.resolve(options.after).catch(report).then(() => {
-        if (!stopping) loop = startLeaseLoop({ key: daemonLeaseKey(name), leases: options.leases, owner, ttlMs: timing.leaseTtlMs, intervalMs: timing.leaseIntervalMs, promote, demote, onError: report })
+    ? Promise.resolve(options.after).catch(report).then(async () => {
+        disabled = await Promise.resolve().then(() => definition.disabled?.()).catch((error: unknown) => {
+          report(error)
+          return undefined
+        })
+        if (disabled !== undefined) console.info(`[vitehub:daemon] ${name} is off.${disabled ? ` ${disabled}` : ""}`)
+        else if (!stopping) loop = startLeaseLoop({ key: daemonLeaseKey(name), leases: options.leases, owner, ttlMs: timing.leaseTtlMs, intervalMs: timing.leaseIntervalMs, promote, demote, onError: report })
       })
     : undefined
 
@@ -298,7 +312,8 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     owner,
     heartbeatMs: timing.heartbeatMs,
     gracefulStop: true,
-    role: () => !enabled ? "off" : loop?.current() ? "holder" : "standby",
+    role: () => !enabled || disabled !== undefined ? "off" : loop?.current() ? "holder" : "standby",
+    disabled: () => disabled,
     holder: () => loop?.holder(),
     restart,
     async stop() {
@@ -403,6 +418,8 @@ export interface DaemonInfo {
   restarts: number
   lastError?: { message: string, at: string }
   state?: unknown
+  /** Why this server keeps the Daemon off, such as a missing variable. */
+  disabled?: string
   /** Whether a stop runs `onStop` and waits for `shutdownTimeout`. `true` on Node, `false` on Cloudflare. */
   gracefulStop: boolean
   shutdownTimeout: string
@@ -413,9 +430,9 @@ export interface DaemonInfo {
 
 const iso = (time: number | undefined) => time === undefined ? undefined : new Date(time).toISOString()
 
-function toInfo(host: DaemonHost, record: DaemonRecord | undefined): DaemonInfo {
+async function toInfo(host: DaemonHost, record: DaemonRecord | undefined): Promise<DaemonInfo> {
   const stale = record?.heartbeatAt === undefined || Date.now() - record.heartbeatAt > 3 * host.heartbeatMs
-  const status = !record || (record.status !== "stopped" && stale) ? "stopped" : record.status
+  const status = host.definition.instances === 0 || !record || (record.status !== "stopped" && stale) ? "stopped" : record.status
   return {
     name: host.name,
     status,
@@ -425,6 +442,7 @@ function toInfo(host: DaemonHost, record: DaemonRecord | undefined): DaemonInfo 
     restarts: record?.restarts ?? 0,
     lastError: record?.lastError ? { message: record.lastError.message, at: new Date(record.lastError.at).toISOString() } : undefined,
     state: record?.state === undefined ? undefined : JSON.parse(record.state),
+    disabled: host.disabled() ?? (host.role() === "off" ? await host.definition.disabled?.() : undefined),
     gracefulStop: host.gracefulStop,
     shutdownTimeout: host.definition.shutdownTimeout ?? defaultDaemonShutdownTimeout,
     memory: host.definition.memory,
@@ -441,7 +459,7 @@ function hostOf(name: string): DaemonHost {
 /** Every Daemon of this server, without its state. */
 export async function listDaemons(): Promise<Omit<DaemonInfo, "state">[]> {
   return await Promise.all([...registry().values()].map(async (host) => {
-    const { state: _state, ...info } = toInfo(host, await host.read())
+    const { state: _state, ...info } = await toInfo(host, await host.read())
     return info
   }))
 }
@@ -449,7 +467,7 @@ export async function listDaemons(): Promise<Omit<DaemonInfo, "state">[]> {
 /** One Daemon with its state. Throws `DAEMON_NOT_FOUND`. */
 export async function getDaemon(name: string): Promise<DaemonInfo> {
   const host = hostOf(name)
-  return toInfo(host, await host.read())
+  return await toInfo(host, await host.read())
 }
 
 /** Restarts a Daemon: now when this server holds it, else at the next heartbeat of the holder. */

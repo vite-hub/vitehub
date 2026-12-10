@@ -14,7 +14,7 @@ it("filters cached capability candidates in cursor order and keeps pagination", 
     get(target, property) {
       if (property === "execute") return async (statement: InStatement) => {
         const sql = typeof statement === "string" ? statement : statement.sql
-        if (sql.startsWith("SELECT sequence, COALESCE(summary,") && sql.includes("ORDER BY sequence DESC LIMIT ?")) {
+        if (sql.startsWith("SELECT sequence, summary") && sql.includes("ORDER BY sequence DESC LIMIT ?")) {
           const plan = await target.execute(typeof statement === "string"
             ? `EXPLAIN QUERY PLAN ${statement}`
             : { ...statement, sql: `EXPLAIN QUERY PLAN ${statement.sql}` })

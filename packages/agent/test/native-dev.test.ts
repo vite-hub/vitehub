@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { cpSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -9,11 +10,12 @@ import { afterEach, describe, expect, it } from "vitest"
 import { transformWithOxc } from "vite"
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
-import { importOptionalKV, installAgentKV } from "../src/internal/optional-kv.ts"
-import { agentRuntimeModule, hubAgent } from "../src/vite.ts"
+import { importOptionalKV, installChannelKV } from "@vite-hub/channels/server/internal"
+import { agentRuntimeModule, channelsRuntimeModule, hubAgent } from "../src/vite.ts"
 
 const execFileAsync = promisify(execFile)
 const registryModule = agentRuntimeModule("server/registry")
+const channelsInternalModule = channelsRuntimeModule("server/internal")
 const registryModuleUrl = pathToFileURL(registryModule).href
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const roots: string[] = []
@@ -22,11 +24,44 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 type ConfigEnvironmentHook = (name: string, config: { consumer: string }, env: { command: string }) => { resolve?: { noExternal?: unknown } }
 
 describe("Agent package in vite dev", () => {
+  it("resolves both generated Channels imports from a nested Agent dependency", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nested-channels-"))
+    roots.push(root)
+    const app = join(root, "app")
+    const agent = join(app, "node_modules/@vite-hub/agent")
+    const channels = join(agent, "node_modules/@vite-hub/channels")
+    const channelsRoot = fileURLToPath(new URL(".", import.meta.resolve("@vite-hub/channels/package.json")))
+    await mkdir(channels, { recursive: true })
+    for (const [source, target] of [[packageRoot, agent], [channelsRoot, channels]]) {
+      cpSync(join(source, "package.json"), join(target, "package.json"))
+      cpSync(join(source, "dist"), join(target, "dist"), { recursive: true })
+    }
+    await Promise.all([
+      writeFile(join(app, "package.json"), "{}"),
+      symlink(join(packageRoot, "node_modules"), join(root, "node_modules"), "junction"),
+      symlink(join(channelsRoot, "node_modules"), join(channels, "node_modules"), "junction"),
+    ])
+    const probe = join(agent, "probe.mjs")
+    await writeFile(probe, `
+      import assert from "node:assert/strict"
+      import { pathToFileURL } from "node:url"
+      import { channelsRuntimeModule } from "@vite-hub/agent/vite"
+      for (const entry of ["server", "server/internal"]) {
+        const installed = import.meta.resolve("@vite-hub/channels/" + entry)
+        assert.equal(installed, new URL("./node_modules/@vite-hub/channels/dist/" + entry + ".js", import.meta.url).href)
+        const generated = pathToFileURL(channelsRuntimeModule(entry)).href
+        assert.equal(generated, installed)
+        assert.equal(await import(generated), await import(installed))
+      }
+    `)
+    await execFileAsync(process.execPath, [probe], { cwd: app, timeout: 10_000 })
+  })
+
   it("lets Node load the package in the Nitro environment of vite dev", () => {
     const configEnvironment = hubAgent().configEnvironment as ConfigEnvironmentHook
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "serve" }).resolve).toBeUndefined()
-    expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
-    expect(configEnvironment("ssr", { consumer: "server" }, { command: "serve" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@t3tools/provider-runtime"])
+    expect(configEnvironment("nitro", { consumer: "server" }, { command: "build" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])
+    expect(configEnvironment("ssr", { consumer: "server" }, { command: "serve" }).resolve?.noExternal).toEqual(["@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])
   })
 
   it("reads the registry that the vite dev Nitro plugin installs when Node loads the package", async () => {
@@ -76,8 +111,8 @@ describe("Agent package in vite dev", () => {
           'if (appRoot !== undefined) Reflect.set(globalThis, ["__VITEHUB_", "AGENT_APP_ROOT", "__"].join(""), appRoot)',
           `import { installAgentRegistry as viteHubInstall0 } from ${JSON.stringify(registryModule)}`,
           'import * as viteHubModule0 from "./registry.mjs"',
-          `import { installAgentKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
-          `import { installAgentServerEnv as viteHubInstall2 } from ${JSON.stringify(registryModule)}`,
+          `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(channelsInternalModule)}`,
+          `import { installChannelServerEnv as viteHubInstall2 } from ${JSON.stringify(channelsInternalModule)}`,
           "",
           "viteHubInstall0(viteHubModule0)",
           "viteHubInstall1(undefined)",
@@ -157,14 +192,14 @@ describe("Agent package in vite dev", () => {
     const resolvedConfig = { root, command: "serve", plugins: [{ name: "@vite-hub/kv/vite" }], build: { outDir: "dist" }, resolve: { alias: [] }, server: {}, createResolver: () => async () => undefined }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig)
     expect(await readFile(join(root, ".vitehub/agent/registry-dev-plugin.ts"), "utf8")).toContain([
-      `import { installAgentKV as viteHubInstall1 } from ${JSON.stringify(registryModule)}`,
+      `import { installChannelKV as viteHubInstall1 } from ${JSON.stringify(channelsInternalModule)}`,
       'import * as viteHubModule1 from "vite-hub/kv"',
     ].join("\n"))
 
     const module = { kv: { get: async () => "installed" } } as never
-    installAgentKV(module)
+    installChannelKV(module)
     expect(await importOptionalKV()).toBe(module)
-    installAgentKV(undefined)
+    installChannelKV(undefined)
   })
 
   it("hands the generated Server Env module to the native Agent and clears it when Env is removed", async () => {

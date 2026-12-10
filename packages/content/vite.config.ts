@@ -14,6 +14,7 @@ export default defineConfig({
       "client": "src/client.ts",
       "collections": "src/collections.ts",
       "database": "src/database.ts",
+      "database/postgres": "src/database-postgres.ts",
       "editor": "src/editor.ts",
       "index": "src/index.ts",
       "markdown": "src/markdown-entry.ts",
@@ -23,6 +24,7 @@ export default defineConfig({
       "runtime/console": "src/runtime/console.ts",
       "sqlite": "src/sqlite.ts",
       "sqlite-workerd": "src/sqlite-workerd.ts",
+      "store": "src/store-options.ts",
       "vite": "src/vite.ts",
     },
     exports: {

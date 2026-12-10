@@ -56,7 +56,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   realtime: "feature",
   redirects: "object",
   sameOriginWrites: "feature",
-  sandboxTask: "feature",
+  sandbox: "object",
   schedule: "feature",
   security: "object",
   seo: "object",
@@ -77,6 +77,10 @@ const acceptsForm: Readonly<Record<ViteHubOptionValueForm, (value: unknown) => b
   "string-or-function": value => typeof value === "string" || typeof value === "function",
 }
 
+const movedOptions: Readonly<Record<string, string>> = {
+  sandboxTask: "sandbox.tasks",
+}
+
 const movedNestedOptions: Readonly<Record<string, string>> = {
   "observability.logs": "logs",
   "logs.evlog": "observability.evlog",
@@ -85,6 +89,7 @@ const movedNestedOptions: Readonly<Record<string, string>> = {
 const nestedOptionKeys: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["cloudflare", new Set(["vars"])],
   ["logs", new Set(["source", "maxEntries", "maxEntryBytes"])],
+  ["sandbox", new Set(["driver", "tasks"])],
   ["observability", new Set(["service", "environment", "posthog", "evlog", "papercuts", "maxPending", "browserErrors"])],
 ])
 
@@ -118,6 +123,7 @@ function editDistance(left: string, right: string): number {
 
 /** The `vitehub()` option that `key` most likely means, such as `rateLimit` for `rate-limit`, or undefined. */
 export function closestViteHubOptionKey(key: string): string | undefined {
+  if (Object.hasOwn(movedOptions, key)) return movedOptions[key]
   const normalize = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "")
   const keys = Object.keys(viteHubOptionForms)
   const same = keys.find(candidate => normalize(candidate) === normalize(key))

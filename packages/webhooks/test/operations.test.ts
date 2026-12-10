@@ -13,7 +13,7 @@ import { createStandaloneOperationHandler } from "@vite-hub/internal/operations-
 
 import { runViteHubCli } from "../../cli/src/index.ts"
 import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
-import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../queue/src/providers/local.ts"
+import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../queue/src/drivers/local.ts"
 import { createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 import { defineWebhook, sendWebhook } from "../src/index.ts"
 import { webhooksOperations } from "../src/operations.ts"
@@ -21,7 +21,7 @@ import { deliverWebhookWake, installWebhooks, webhooksQueueName } from "../src/r
 import { hubWebhooks } from "../src/vite.ts"
 
 import type { IncomingHttpHeaders, Server } from "node:http"
-import type { LocalQueueEngine } from "../../queue/src/providers/local.ts"
+import type { LocalQueueEngine } from "../../queue/src/drivers/local.ts"
 import type { WebhookDefinition } from "../src/index.ts"
 
 declare module "../src/index.ts" {
@@ -68,7 +68,7 @@ beforeAll(async () => {
   base = await mkdtemp(join(tmpdir(), "vitehub-webhooks-ops-"))
   root = join(base, "app")
   await mkdir(root)
-  const queueDefinition = { handler: (job: { payload: unknown }) => deliverWebhookWake(job.payload), options: { concurrency: 4 } }
+  const queueDefinition = { run: (job: { payload: unknown }) => deliverWebhookWake(job.payload), options: { concurrency: 4 } }
   engine = createLocalQueueEngine({
     base: join(base, "queue"),
     load: async name => name === webhooksQueueName ? queueDefinition : undefined,

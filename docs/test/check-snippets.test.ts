@@ -374,10 +374,10 @@ export default { env: { public: { appName: env({ default: "Acme" }) } } }`),
     const pageRoot = join(repoRoot, "docs/.snippets/registry-page")
     const snippet = (label: string, code: string) => ({ code, file: join(pageRoot, label), fragment: false, label, line: 1, page: "registry-page.md", pageRoot })
     const snippets = [
-      snippet(`server/queues/welcome-email.${extension}`, "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue<{ email: string }>({ handler: async () => {} })"),
-      snippet("server/api/signup.ts", "import { sendQueue } from 'vite-hub/queue'\nexport const sent = sendQueue('welcome-email', { email: 'ada@example.com' })"),
-      snippet("server/api/typo.ts", "import { sendQueue } from 'vite-hub/queue'\nexport const sent = sendQueue('welcom-email', { email: 'ada@example.com' })"),
-      snippet("server/api/payload.ts", "import { sendQueue } from 'vite-hub/queue'\nexport const sent = sendQueue('welcome-email', { address: 'ada@example.com' })"),
+      snippet(`server/queues/welcome-email.${extension}`, "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue<{ email: string }>({ run: async () => {} })"),
+      snippet("server/api/signup.ts", "import { useQueue } from 'vite-hub/queue'\nexport const sent = useQueue('welcome-email').send({ email: 'ada@example.com' })"),
+      snippet("server/api/typo.ts", "import { useQueue } from 'vite-hub/queue'\nexport const sent = useQueue('welcom-email').send({ email: 'ada@example.com' })"),
+      snippet("server/api/payload.ts", "import { useQueue } from 'vite-hub/queue'\nexport const sent = useQueue('welcome-email').send({ address: 'ada@example.com' })"),
     ]
     const { failures } = checkSnippets(snippets, await generatedDeclarations(snippets))
 
@@ -449,7 +449,7 @@ export default { env: { public: { appName: env({ default: "Acme" }) } } }`),
     const pageRoot = join(repoRoot, "docs/.snippets/channel-page")
     const snippet = (label: string, code: string) => ({ code, file: join(pageRoot, label), fragment: false, label, line: 1, page: "channel-page.md", pageRoot })
     const snippets = [
-      snippet("server/channels/inbox.ts", "import { webChat } from 'vite-hub/channels/adapters'\nimport { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: webChat() })"),
+      snippet("server/channels/inbox.ts", "import { webChat } from 'vite-hub/agent/channels'\nimport { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: webChat() })"),
       snippet("server/channels/alerts.ts", "import { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: { kind: 'log', send: (text: string) => ({ id: text }) } })"),
       snippet("outbound.ts", "import { useChannel } from 'vite-hub/channels/server'\nuseChannel('alerts')"),
       snippet("agent.ts", "import { useChannel } from 'vite-hub/channels/server'\nuseChannel('inbox')"),

@@ -27,6 +27,7 @@ import type {
 } from "./types.ts"
 import type { BlobImagesOptions } from "./media/types.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
+import { readBlobDownloadTimeout } from "./internal/download-timeout.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
 import { assertSeparateStoreLocations } from "./store-locations.ts"
 
@@ -76,7 +77,7 @@ const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> 
     options: ["bucket", "endpoint", "publicBaseUrl", "region"],
     secrets: { "credentials.accessKeyId": "AWS_ACCESS_KEY_ID", "credentials.secretAccessKey": "AWS_SECRET_ACCESS_KEY", "credentials.sessionToken": "AWS_SESSION_TOKEN" },
   },
-  "vercel": { options: ["access"], secrets: { token: "BLOB_READ_WRITE_TOKEN" } },
+  "vercel": { options: ["access", "downloadTimeout"], secrets: { token: "BLOB_READ_WRITE_TOKEN" } },
 }
 
 const RESOLVED_STORE_OPTIONS = new Set(["driver", "localFallback", "secretEnv"])
@@ -141,11 +142,11 @@ function hideConfiguredSecrets(
   return { ...hidden, secretEnv } as ResolvedBlobStoreConfig
 }
 
-/** Reads a credential from the env variable that `hideConfiguredSecrets()` recorded, or fails with `BLOB_R0044`. */
+/** Reads a credential from the env variable that `hideConfiguredSecrets()` recorded, or fails with `BLOB_RUNTIME_ENV_MISSING`. */
 export function readBlobSecretEnv(env: Record<string, string | undefined>, name: string, option: string, driver: string): string {
   const value = readEnv(env, name)
   if (!value) {
-    throw blobErrorDiagnostics.BLOB_R0044({ message: `Missing runtime environment variable \`${name}\` for the \`${option}\` option of the ${driver} Blob store.` })
+    throw blobErrorDiagnostics.BLOB_RUNTIME_ENV_MISSING({ message: `Missing runtime environment variable \`${name}\` for the \`${option}\` option of the ${driver} Blob store.` })
   }
   return value
 }
@@ -362,7 +363,7 @@ const blobDriverOptions: Record<BlobStoreConfig["driver"], readonly string[]> = 
   "minio": ["accessKeyId", "bucket", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "secretAccessKey"],
   "netlify-blobs": ["consistency", "deployScoped", "name", "siteID", "token"],
   "s3": ["bucket", "credentials", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region"],
-  "vercel": ["access", "allowOverwrite", "downloadTimeoutMs", "token"],
+  "vercel": ["access", "allowOverwrite", "downloadTimeout", "token"],
 }
 
 const inferredBlobStoreOptions: Partial<Record<BlobStoreConfig["driver"], readonly string[]>> = {
@@ -371,6 +372,7 @@ const inferredBlobStoreOptions: Partial<Record<BlobStoreConfig["driver"], readon
 }
 
 function assertKnownBlobStoreKeys(store: object, driver: BlobStoreConfig["driver"] | undefined, path: string, extra: readonly string[] = [], inferredKeys: readonly string[] = []): void {
+  if (driver === "vercel" && Reflect.get(store, "downloadTimeout") !== undefined) readBlobDownloadTimeout(Reflect.get(store, "downloadTimeout"), `${path}.downloadTimeout`)
   const known = new Set(["driver", "remote", ...extra, ...(driver ? blobDriverOptions[driver] : inferredKeys)])
   const key = Object.keys(store).find(name => !known.has(name) && Reflect.get(store, name) !== undefined)
   if (key === undefined) return

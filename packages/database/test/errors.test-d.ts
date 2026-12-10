@@ -12,9 +12,12 @@ type DatabaseCatalogCode = InferDiagnosticCodes<typeof databaseErrorDiagnostics>
 describe("Database error types", () => {
   it("keeps one closed set of named codes", () => {
     expectTypeOf<DatabaseCatalogCode>().toEqualTypeOf<
+      | "DATABASE_AFTER_COMMIT_NO_TRANSACTION"
+      | "DATABASE_AFTER_COMMIT_WRONG_DATABASE"
       | "DATABASE_BINDING_CONFLICT"
       | "DATABASE_CHUNK_INVALID_COUNT"
       | "DATABASE_CHUNK_VALUE_TOO_LARGE"
+      | "DATABASE_CONNECTION_URL_ON_PGLITE"
       | "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED"
       | "DATABASE_D1_INVALID_RESPONSE"
       | "DATABASE_D1_MIGRATIONS_DIR_INVALID"
@@ -51,6 +54,7 @@ describe("Database error types", () => {
       | "DATABASE_LAYER_OPTIONS_CONFLICT"
       | "DATABASE_LAYER_TABLE_CONFLICT"
       | "DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED"
+      | "DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING"
       | "DATABASE_MIGRATE_ON_START_UNSUPPORTED"
       | "DATABASE_MIGRATION_BACKUP_FAILED"
       | "DATABASE_MIGRATION_BACKUP_UNSUPPORTED"

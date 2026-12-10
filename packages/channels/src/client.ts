@@ -1,20 +1,37 @@
 import { createMemoryLeaseStore, parseDuration, type Duration, type Lease, type Result } from "@vite-hub/runtime"
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { isRecord } from "@vite-hub/internal/object"
 
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
-import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelInboundEvent, ChannelMessage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelCapabilities } from "./capabilities.ts"
+import type { ChannelAdapter, ChannelClient, ChannelClientFor, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelFirehoseItem, ChannelFirehoseOptions, ChannelFirehoseOutcome, ChannelHandler, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
 import { isReceiveData } from "./receive-data.ts"
 
-const idempotencyTtlSeconds = 365 * 24 * 60 * 60
+const idempotencyTtl = "365d"
+const reconnectMin = 1_000
+const reconnectMax = 30_000
+
+/** The cursors that a Channel keeps in its store. */
+export interface ChannelKeptCursors {
+  firehose?: string
+  pull?: string
+}
+
+const cursorReaders = new WeakMap<object, () => Promise<ChannelKeptCursors>>()
+
+/** Reads the firehose cursor and the pull cursor that a client from `createChannel()` keeps, from the store that the client uses. */
+export async function readChannelCursors(channel: object): Promise<ChannelKeptCursors> {
+  return await cursorReaders.get(channel)?.() ?? {}
+}
 
 const memoryKeys = new Map<string, { done: boolean, expiresAt: number, result?: unknown }>()
 const memoryLeases = createMemoryLeaseStore()
 
 const memoryStore: ChannelStore = {
-  async withIdempotency<T>(key: string, fn: () => Promise<T>, { ttl }: { ttl: number }): Promise<Result<T>> {
+  async withIdempotency<T>(key: string, fn: () => Promise<T>, { ttl }: { ttl: Duration }): Promise<Result<T>> {
     const now = Date.now()
     const held = memoryKeys.get(key)
     if (held && held.expiresAt > now) {
@@ -26,7 +43,7 @@ const memoryStore: ChannelStore = {
     memoryKeys.set(key, claim)
     try {
       const result = await fn()
-      memoryKeys.set(key, { done: true, expiresAt: Date.now() + ttl * 1000, result })
+      memoryKeys.set(key, { done: true, expiresAt: Date.now() + parseDuration(ttl, "ttl"), result })
       return [undefined, result]
     }
     catch (error) {
@@ -81,7 +98,7 @@ function logDelivery(event: string, deliveryId: string, channel: string, kind: s
 function normalizeSendReceipt(result: object): ChannelSendReceipt {
   const entries: Array<[PropertyKey, unknown]> = []
   for (const key of unlessItThrows(() => Reflect.ownKeys(result)) ?? []) {
-    if (key === "id") continue
+    if (key === "id" || key === "recipient") continue
     unlessItThrows(() => {
       if (Object.prototype.propertyIsEnumerable.call(result, key)) entries.push([key, Reflect.get(result, key)])
     })
@@ -89,21 +106,24 @@ function normalizeSendReceipt(result: object): ChannelSendReceipt {
   const normalized: ChannelSendReceipt = Object.fromEntries(entries)
   const id = unlessItThrows(() => Reflect.get(result, "id"))
   if (typeof id === "string") normalized.id = id
+  const recipient = unlessItThrows(() => Reflect.get(result, "recipient"))
+  if (typeof recipient === "string") normalized.recipient = recipient
   return normalized
 }
 
-function replayReceipt({ channel, deliveryId, id, raw }: ChannelSendResult): ChannelSendResult {
+function replayReceipt({ channel, deliveryId, id, recipient, raw }: ChannelSendResult): ChannelSendResult {
   const json = unlessItThrows(() => JSON.stringify(raw))
   const replayRaw: unknown = json === undefined ? undefined : JSON.parse(json)
   return {
     channel,
     deliveryId,
     ...(id === undefined ? {} : { id }),
+    ...(recipient === undefined ? {} : { recipient }),
     ...(replayRaw === undefined ? {} : { raw: replayRaw }),
   }
 }
 
-function sendPacing(channel: string, ttl: number, store: ChannelStore) {
+function sendPacing(channel: string, ttl: Duration, store: ChannelStore) {
   const key = `channel:${channel}:interval`
   let lease: Lease | undefined
   let blocked: ChannelSendError | undefined
@@ -163,6 +183,67 @@ function readEvent(value: unknown): ChannelEvent | string {
   return { name, id, data }
 }
 
+function adapterCapabilities(adapter: ChannelAdapter<never, never, never>): ChannelCapabilities {
+  if (adapter.channelCapabilities) return adapter.channelCapabilities
+  const missing = (method: string) => `The "${adapter.kind}" adapter has no \`${method}()\`.`
+  return defineDriverCapabilities(adapter.kind, {
+    send: typeof adapter.send === "function",
+    pull: typeof adapter.pull === "function",
+    firehose: typeof adapter.firehose === "function",
+    thread: true,
+    update: typeof adapter.update === "function",
+    delete: typeof adapter.delete === "function",
+    react: typeof adapter.react === "function",
+  }, {
+    send: missing("send"),
+    pull: missing("pull"),
+    firehose: missing("firehose"),
+    thread: "Channels passes `thread` to the adapter as is.",
+    update: missing("update"),
+    delete: missing("delete"),
+    react: missing("react"),
+  })
+}
+
+type MessageOperation = "update" | "delete" | "react"
+
+function messageHandle(name: string, adapter: ChannelAdapter<never, never, never>, capabilities: ChannelCapabilities, id: string, options: unknown): ChannelMessageHandle<unknown> {
+  const { kind } = adapter
+  const invalid = (detail: string): ChannelMessageOutcome => [channelErrors.CHANNEL_INVALID_MESSAGE({ detail }), undefined]
+  const run = async (operation: MessageOperation, call: (() => unknown) | undefined, input?: () => string | undefined): Promise<ChannelMessageOutcome> => {
+    if (typeof id !== "string" || !id) return invalid(`Channel "${name}" \`message(id)\` needs a non-empty message ID.`)
+    if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
+      return invalid(`Channel "${name}" \`message(id, options)\` options must be an object.`)
+    }
+    if (!capabilities[operation]) return [unsupportedOperation("CHANNEL", capabilities, operation), undefined]
+    if (!call) return [unsupportedOperation("CHANNEL", capabilities, operation, `The "${kind}" adapter has no \`${operation}()\`.`), undefined]
+    const problem = input?.()
+    if (problem) return invalid(problem)
+    try {
+      const result = await call()
+      const returned = result && typeof result === "object" ? normalizeSendReceipt(result) : {}
+      return [undefined, { ...(returned.raw === undefined ? {} : { raw: returned.raw }), channel: name, id: returned.id ?? id }]
+    }
+    catch (thrown) {
+      return [channelErrors.CHANNEL_MESSAGE_FAILED({ cause: toError(thrown), channel: name, kind, operation }), undefined]
+    }
+  }
+  const { delete: remove, react, update } = adapter
+  // SAFETY: ChannelClient types the message and the options as the arguments of the adapter's methods.
+  const adapterOptions = (options ?? {}) as never
+  // SAFETY: ChannelClient types the update message as the message of the adapter's `update()`.
+  return {
+    id,
+    update: async message => await run("update", update && (() => update.call(adapter, id, message as never, adapterOptions)), () =>
+      (typeof message === "string" ? message.trim().length === 0 : (!message || typeof message !== "object" || Array.isArray(message)))
+        ? `Channel "${name}" \`message(id).update()\` needs non-empty text or an object that the adapter accepts.`
+        : undefined),
+    delete: async () => await run("delete", remove && (() => remove.call(adapter, id, adapterOptions))),
+    react: async emoji => await run("react", react && (() => react.call(adapter, id, emoji, adapterOptions)), () =>
+      typeof emoji === "string" && emoji.trim() ? undefined : `Channel "${name}" \`message(id).react()\` needs a non-empty emoji.`),
+  }
+}
+
 /** Options of `createChannel()`. */
 export interface CreateChannelOptions {
   /** Where the send keys, the received event IDs, and the interval leases live. Defaults to process memory. */
@@ -174,19 +255,49 @@ export interface CreateChannelOptions {
   enqueue?: (job: ChannelEventJob) => Promise<unknown>
 }
 
+function sleep(ms: number, signal?: AbortSignal): Promise<undefined> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", done)
+      resolve(undefined)
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener("abort", done, { once: true })
+  })
+}
+
 /** A client that sends and receives through the Channel's adapter. `useChannel()` returns the same client for discovered Channels. */
 export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   name: string,
   definition: ChannelDefinitionOptions<TAdapter>,
+  options?: CreateChannelOptions,
+): ChannelClientFor<TAdapter>
+export function createChannel(
+  name: string,
+  definition: ChannelDefinitionOptions<ChannelAdapter<never, never>>,
   options: CreateChannelOptions = {},
-): ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>, ChannelInboundEvent<TAdapter>> {
+): ChannelClient<unknown, unknown, unknown, unknown> {
   const channel = isChannelDefinition(definition) ? definition : defineChannel(definition)
-  const { adapter } = channel
+  const adapter: ChannelAdapter<never, never, never> = channel.adapter
+  const capabilities = adapterCapabilities(adapter)
   const store = options.store ?? memoryStore
+  const memoryCursors = new Map<string, string>()
+  const cursors = store.cursors ?? { get: async (key: string) => memoryCursors.get(key), set: async (key: string, value: string) => void memoryCursors.set(key, value) }
+  const cursorKey = `channel-cursor:${JSON.stringify([name])}`
+  const firehoseKey = `channel-firehose:${JSON.stringify([name])}`
   const enqueue = options.enqueue
 
-  return {
+  const client = {
     name,
+    capabilities,
+    capabilitiesLoaded: true,
+    async loadCapabilities(): ReturnType<ChannelClient["loadCapabilities"]> {
+      return [undefined, capabilities]
+    },
+    message(id: string, messageOptions?: unknown): ChannelMessageHandle<unknown> {
+      return messageHandle(name, adapter, capabilities, id, messageOptions)
+    },
     async receive(raw: unknown): Promise<ChannelReceiveOutcome> {
       const invalid = (detail: string, cause?: unknown): ChannelReceiveOutcome => [channelErrors.CHANNEL_INVALID_RECEIVE({ cause, detail }), undefined]
       let value: unknown
@@ -228,7 +339,7 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
             throw cause
           }
           return { ...received, status: enqueue ? "queued" : "handled" }
-        }, { ttl: idempotencyTtlSeconds })
+        }, { ttl: idempotencyTtl })
         if (held && ran) return [channelErrors.CHANNEL_STORE_FAILED({ cause: held, channel: name }), undefined]
         if (held) return [channelErrors.CHANNEL_RECEIVE_IN_PROGRESS({ cause: held, channel: name, id: event.id }), undefined]
         return [undefined, ran ? result : { ...received, status: "duplicate" }]
@@ -237,6 +348,155 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
         if (failed) return [channelErrors.CHANNEL_RECEIVE_FAILED({ cause, channel: name, name: event.name }), undefined]
         return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
       }
+    },
+    async pull(options: ChannelPullOptions = {}): Promise<ChannelPullOutcome> {
+      const { pull } = adapter
+      if (!capabilities.pull) return [unsupportedOperation("CHANNEL", capabilities, "pull"), undefined]
+      if (typeof pull !== "function") return [unsupportedOperation("CHANNEL", capabilities, "pull", `The "${adapter.kind}" adapter has no \`pull()\`.`), undefined]
+      let kept: unknown
+      if (options.cursor === undefined) {
+        try {
+          kept = await cursors.get(cursorKey)
+        }
+        catch (cause) {
+          return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+        }
+      }
+      const since = typeof kept === "string" ? kept : options.cursor
+      let page: ChannelPullPage
+      try {
+        page = await pull.call(adapter, since === undefined ? options : { ...options, cursor: since })
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_PULL_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+      }
+      const results: ChannelReceiveResult[] = []
+      for (const raw of page.events) {
+        const [error, result] = await client.receive(raw)
+        if (error) return [error, undefined]
+        results.push(result)
+      }
+      if (options.cursor === undefined && page.cursor !== undefined && page.cursor !== kept) {
+        try {
+          await cursors.set(cursorKey, page.cursor)
+        }
+        catch (cause) {
+          return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+        }
+      }
+      return [undefined, { channel: name, ...(page.cursor === undefined ? {} : { cursor: page.cursor }), results }]
+    },
+    async firehose(options: ChannelFirehoseOptions): Promise<ChannelFirehoseOutcome> {
+      const { firehose } = adapter
+      if (!capabilities.firehose) return [unsupportedOperation("CHANNEL", capabilities, "firehose"), undefined]
+      if (typeof firehose !== "function") return [unsupportedOperation("CHANNEL", capabilities, "firehose", `The "${adapter.kind}" adapter has no \`firehose()\`.`), undefined]
+      const { collections, onEvents, signal = new AbortController().signal, batchSize = 100 } = options
+      const invalid = (detail: string): ChannelFirehoseOutcome => [channelErrors.CHANNEL_INVALID_FIREHOSE({ detail }), undefined]
+      if (collections.length === 0) return invalid(`The firehose of Channel "${name}" needs at least one collection in \`collections\`.`)
+      if (!Number.isSafeInteger(batchSize) || batchSize < 1) return invalid(`The \`batchSize\` of the firehose of Channel "${name}" must be a positive integer.`)
+      const batchWait = parseDuration(options.batchWait ?? "1s", "batchWait")
+      let cursor: string | undefined
+      try {
+        const kept = await cursors.get(firehoseKey)
+        if (typeof kept === "string") cursor = kept
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+      }
+
+      let backoff = reconnectMin
+      while (!signal.aborted) {
+        const connection = new AbortController()
+        const close = () => connection.abort()
+        signal.addEventListener("abort", close, { once: true })
+        let iterator: AsyncIterator<ChannelFirehoseItem> | undefined
+        let batch: Array<{ cursor: string, event: unknown }> = []
+        const keep = async (next: string): Promise<ChannelFirehoseOutcome | undefined> => {
+          try {
+            await cursors.set(firehoseKey, next)
+          }
+          catch (cause) {
+            return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+          }
+          cursor = next
+        }
+        const flush = async (): Promise<ChannelFirehoseOutcome | undefined> => {
+          const last = batch.at(-1)
+          if (!last) return
+          const events = batch.map(item => item.event)
+          batch = []
+          try {
+            await onEvents(events)
+          }
+          catch (cause) {
+            return [channelErrors.CHANNEL_FIREHOSE_HANDLER_FAILED({ cause, channel: name }), undefined]
+          }
+          return await keep(last.cursor)
+        }
+        const read = async () => {
+          try {
+            iterator ??= firehose.call(adapter, { collections, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
+            return { step: await iterator.next() }
+          }
+          catch (error) {
+            return { error, step: undefined }
+          }
+        }
+        let dropped: unknown
+        try {
+          let next = read()
+          let due: Promise<undefined> | undefined
+          while (!signal.aborted) {
+            const result = due ? await Promise.race([next, due]) : await next
+            if (signal.aborted) break
+            if (result === undefined) {
+              due = undefined
+              const failed = await flush()
+              if (failed) return failed
+              continue
+            }
+            const { step } = result
+            if (!step) {
+              dropped = result.error
+              break
+            }
+            if (step.done) break
+            next = read()
+            const item = step.value
+            if (!("event" in item)) {
+              if (batch.length > 0 || item.cursor === cursor) continue
+              const failed = await keep(item.cursor)
+              if (failed) return failed
+              continue
+            }
+            batch.push({ cursor: item.cursor, event: item.event })
+            backoff = reconnectMin
+            due ??= sleep(batchWait)
+            if (batch.length >= batchSize) {
+              due = undefined
+              const failed = await flush()
+              if (failed) return failed
+            }
+          }
+        }
+        finally {
+          signal.removeEventListener("abort", close)
+          connection.abort()
+          try {
+            await iterator?.return?.()
+          }
+          catch (cause) {
+            console.warn(`[vitehub] Could not close the firehose iterator of Channel "${name}".`, cause)
+          }
+        }
+        if (signal.aborted) break
+        const failed = await flush()
+        if (failed) return failed
+        console.warn(`[vitehub] The firehose of Channel "${name}" closed. It reconnects in ${backoff} ms.`, ...(dropped === undefined ? [] : [dropped]))
+        await sleep(backoff, signal)
+        backoff = Math.min(backoff * 2, reconnectMax)
+      }
+      return [undefined, { channel: name, ...(cursor === undefined ? {} : { cursor }) }]
     },
     async send(message: unknown, options?: unknown): Promise<ChannelSendOutcome> {
       const invalid = (detail: string): ChannelSendOutcome => [channelErrors.CHANNEL_INVALID_SEND({ detail }), undefined]
@@ -247,9 +507,10 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
         return invalid(`Channel "${name}" send options must be an object.`)
       }
       const send = adapter.send
-      if (typeof send !== "function") {
-        return invalid(`Channel "${name}" cannot send: its "${adapter.kind}" adapter only receives messages.`)
-      }
+      if (!capabilities.send) return [unsupportedOperation("CHANNEL", capabilities, "send"), undefined]
+      if (typeof send !== "function") return [unsupportedOperation("CHANNEL", capabilities, "send", `The "${adapter.kind}" adapter has no \`send()\`.`), undefined]
+      const thread: unknown = options === undefined ? undefined : Reflect.get(options, "thread")
+      if (thread !== undefined && !capabilities.thread) return [unsupportedOperation("CHANNEL", capabilities, "thread"), undefined]
       const idempotencyKey: unknown = options === undefined ? undefined : Reflect.get(options, "idempotencyKey")
       if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !idempotencyKey)) {
         return invalid(`Channel "${name}" send option \`idempotencyKey\` must be a non-empty string.`)
@@ -261,7 +522,7 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
           // SAFETY: parseDuration checks the value before it returns milliseconds.
           const milliseconds = parseDuration(interval as Duration, "interval", "ceil")
           if (milliseconds === 0) return invalid(`Channel "${name}" send option \`interval\` must be longer than 0.`)
-          pacing = sendPacing(name, milliseconds / 1000, store)
+          pacing = sendPacing(name, `${milliseconds}ms`, store)
         }
         catch (error) {
           return invalid(`Channel "${name}" send option \`interval\` is invalid. ${toError(error).message}`)
@@ -293,7 +554,9 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
           await pacing?.release()
           const cause = toError(thrown)
           logDelivery("outbound.failed", deliveryId, name, adapter.kind, () => ({ error: channelSendErrorMessage(cause) }))
-          return [channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+          const error = channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind })
+          if ("isRetryable" in cause && cause.isRetryable === false) Object.assign(error, { isRetryable: false })
+          return [error, undefined]
         }
       }
       if (idempotencyKey === undefined || adapter.handlesIdempotencyKey) return await deliver()
@@ -306,7 +569,7 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
           if (result[0]) throw (failed = result)[0]
           delivered = result[1]
           return replayReceipt(delivered)
-        }, { ttl: idempotencyTtlSeconds })
+        }, { ttl: idempotencyTtl })
         if (held && delivered) return [channelErrors.CHANNEL_RECEIPT_STORE_FAILED({ cause: held, channel: name, deliveryId: delivered.deliveryId }), undefined]
         if (held) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ cause: held, key: idempotencyKey }), undefined]
         return [undefined, delivered ?? receipt]
@@ -317,4 +580,9 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
       }
     },
   }
+  cursorReaders.set(client, async () => {
+    const [pull, firehose] = await Promise.all([cursors.get(cursorKey), cursors.get(firehoseKey)])
+    return { ...(typeof firehose === "string" ? { firehose } : {}), ...(typeof pull === "string" ? { pull } : {}) }
+  })
+  return client
 }

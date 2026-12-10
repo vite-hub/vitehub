@@ -14,9 +14,10 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(import.meta.dirname, "..")
 const workspaceRoot = resolve(packageRoot, "../..")
+const installTimeout = 180_000
 const packedPackages = await packedWorkspacePackages(workspaceRoot, ["agent", "env", "forge", "gateways", "markdown-template", "rate-limit", "runtime", "sandbox", "source", "workflow", "workspace"])
 
-async function runPnpm(args: string[], cwd: string): Promise<void> {
+async function runPnpm(args: string[], cwd: string, timeout = 60_000): Promise<void> {
   const npmExecPath = process.env.npm_execpath
   const command = npmExecPath?.includes("pnpm") ? npmExecPath : "corepack"
   const commandArgs = npmExecPath?.includes("pnpm") ? args : ["pnpm", ...args]
@@ -25,12 +26,12 @@ async function runPnpm(args: string[], cwd: string): Promise<void> {
       cwd,
       env: { ...process.env, CI: "true" },
       killSignal: "SIGKILL",
-      timeout: 60_000,
+      timeout,
     })
   }
   catch (error) {
-    const detail = error && typeof error === "object" && "stderr" in error ? String(error.stderr) : String(error)
-    throw new Error(`Command failed: ${command} ${commandArgs.join(" ")}\n${detail}`, { cause: error })
+    const output = error as Error & { stderr?: string, stdout?: string }
+    throw new Error([output.message, output.stdout, output.stderr].filter(Boolean).join("\n"), { cause: error })
   }
 }
 
@@ -70,7 +71,7 @@ async function waitForFile(path: string, value: string, attempts = 50): Promise<
   throw new Error(`Timed out waiting for ${JSON.stringify(value)} in ${path}`)
 }
 
-it("stops a packed Agent webhook queue through Nitro 3 Node shutdown and resumes it after restart", { timeout: 120_000 }, async () => {
+it("stops a packed Agent webhook queue through Nitro 3 Node shutdown and resumes it after restart", { timeout: installTimeout + 120_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nitro-shutdown-"))
   const statePath = join(root, "state.sqlite")
   const proofPath = join(root, "queue-proof.log")
@@ -103,7 +104,7 @@ it("stops a packed Agent webhook queue through Nitro 3 Node shutdown and resumes
       `
 import { appendFile, readFile } from "node:fs/promises"
 import { defineAgent } from "@vite-hub/agent"
-import { github } from "@vite-hub/agent/channels"
+import { github } from "@vite-hub/channels/adapters"
 
 export default defineAgent({
   channels: {
@@ -192,7 +193,7 @@ finally {
       packedPackages.map(name => `@vite-hub/${name}`),
     )
     await Promise.all(packedPackages.map(name => runPnpm(["pack", "--pack-destination", root], join(workspaceRoot, "packages", name))))
-    await runPnpm(["install", "--prefer-offline", "--ignore-scripts", "--no-frozen-lockfile"], root)
+    await runPnpm(["install", "--prefer-offline", "--ignore-scripts", "--no-frozen-lockfile"], root, installTimeout)
     await runPnpm(["exec", "node", "build.mjs"], root)
 
     const unownedPort = await availablePort()

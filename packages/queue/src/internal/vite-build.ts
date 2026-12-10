@@ -4,19 +4,22 @@ import { mkdir, readdir, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 
+import { parseDuration } from "@vite-hub/runtime"
 import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
 import { viteHubGeneratedCodeDir } from "@vite-hub/internal/build/vite"
 import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import { defaultLocalQueueBase, normalizeQueueOptions } from "../config.ts"
-import { isQueueConcurrency, isQueueMaxBatchSize } from "../definition.ts"
+import { isQueueBatchTimeout, isQueueConcurrency, isQueueDeadLetter, isQueueMaxBatchSize, isQueueRetryDelay } from "../definition.ts"
 import { discoverQueueDefinitions } from "../discovery.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 import { getCloudflareQueueName } from "./cloudflare-resource-name.ts"
 import { defaultQueueRetries } from "./retries.ts"
+import { locatedProperties, resolveExpression } from "./static-bindings.ts"
+import type { LocatedProperty } from "./static-bindings.ts"
 
 import type { DiscoveredQueueDefinition, QueueOptions } from "../types.ts"
 import type { QueueRuntimeOptions } from "./runtime/types.ts"
@@ -91,7 +94,10 @@ export interface QueueDatabaseIntegration {
   import?: string
   /** The Default Database is on Postgres, as the Database integration resolved it. */
   postgres?: boolean
-  /** The app has a Default Database, on any dialect. Cloudflare stores `idempotencyKey` values in it. */
+  /**
+   * The app has a Default Database, on any dialect. Cloudflare stores `idempotencyKey` values in it, and
+   * `send({ transaction })` keeps jobs in its outbox until the commit.
+   */
   default?: boolean
 }
 
@@ -130,28 +136,34 @@ function createCloudflareQueueDefinitionNames(definitions: DiscoveredQueueDefini
 }
 
 type QueueModuleScanner = typeof import("@vite-hub/internal/build/scan-module")
-type ScannedProperties = ReturnType<QueueModuleScanner["objectProperties"]>
 
 /** The Queue options that the build reads from a Definition file to configure the host. */
 export interface QueueBuildOptions {
   concurrency?: number
+  deadLetter?: string
   maxBatchSize?: number
+  maxBatchTimeoutSeconds?: number
+  retriesDelaySeconds?: number
   retriesLimit?: number
 }
 
 export type CloudflareQueueConsumer = {
+  dead_letter_queue?: string
   max_batch_size?: number
+  max_batch_timeout?: number
   max_concurrency?: number
   max_retries?: number
   queue: string
+  retry_delay?: number
 }
 
-function readLiteral(properties: ScannedProperties, key: string, valid: (value: unknown) => value is number, exported: boolean, invalid: () => never) {
+function readLiteral<T>(scanner: QueueModuleScanner, properties: LocatedProperty[], key: string, valid: (value: unknown) => value is T, exported: boolean, invalid: () => never): T | undefined {
   const property = properties.findLast(candidate => candidate.key === key)
   if (!property) return undefined
+  const value = property.value && resolveExpression(scanner, property.value)?.node
   if (!exported || property.node.type !== "Property" || property.node.kind !== "init" || property.node.method
-    || property.value?.type !== "Literal" || !valid(property.value.value)) return invalid()
-  return property.value.value
+    || value?.type !== "Literal" || !valid(value.value)) return invalid()
+  return value.value
 }
 
 function isQueueRetriesLimit(value: unknown): value is number {
@@ -160,11 +172,14 @@ function isQueueRetriesLimit(value: unknown): value is number {
 
 /**
  * Reads `concurrency`, `maxBatchSize`, and `retries.limit` from a default-exported Queue Definition. The Cloudflare
- * consumer and the Vercel trigger are configured at build time, so the build fails when it cannot prove a value: a
- * spread or computed key in those options, a value that is not a number literal, or the option on a `defineQueue()`
- * call that is not the default export.
+ * consumer and the Vercel trigger are configured at build time, so the build fails when it cannot prove a value. A value
+ * can be a literal, or a constant that holds one: a top-level `const` of the file, or an export of a file that it
+ * imports with a relative path. The options and `retries` can be such constants too, or spread from them. The build
+ * fails on a computed key, on a value that comes from a call, a package, or a variable that is not a `const`, and on the
+ * option of a `defineQueue()` call that is not the default export.
  */
-export function readQueueBuildOptions(file: string, { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule }: QueueModuleScanner): QueueBuildOptions {
+export function readQueueBuildOptions(file: string, scanner: QueueModuleScanner): QueueBuildOptions {
+  const { argumentExpression, defaultExportExpression, findCalls, scanModule } = scanner
   const module = scanModule(readFileSync(file, "utf8"), file)
   const unreadable = (): never => {
     throw queueErrorDiagnostics.QUEUE_BUILD_OPTIONS_UNREADABLE({ where: file })
@@ -174,6 +189,15 @@ export function readQueueBuildOptions(file: string, { argumentExpression, defaul
   }
   const invalidBatchSize = (): never => {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: file })
+  }
+  const invalidBatchTimeout = (): never => {
+    throw queueErrorDiagnostics.QUEUE_BATCH_TIMEOUT_INVALID({ where: file })
+  }
+  const invalidDeadLetter = (): never => {
+    throw queueErrorDiagnostics.QUEUE_DEAD_LETTER_INVALID({ where: file })
+  }
+  const invalidRetriesDelay = (): never => {
+    throw queueErrorDiagnostics.QUEUE_RETRIES_DELAY_INVALID({ where: file })
   }
   const invalidRetries = (): never => {
     throw queueErrorDiagnostics.QUEUE_RETRIES_LIMIT_INVALID({ where: file })
@@ -190,23 +214,33 @@ export function readQueueBuildOptions(file: string, { argumentExpression, defaul
   }
   const options: QueueBuildOptions = {}
   const calls = findCalls(module, names)
-  const definitions = calls.map(call => ({ options: argumentExpression(call.arguments[0]), exported: call === exported }))
-  if (exported?.type === "ObjectExpression") definitions.push({ options: exported, exported: true })
+  const definitions = calls.map((call) => {
+    const argument = argumentExpression(call.arguments[0])
+    return { options: argument && resolveExpression(scanner, { module, node: argument }), exported: call === exported }
+  })
+  if (exported?.type === "ObjectExpression") definitions.push({ options: { module, node: exported }, exported: true })
   for (const definition of definitions) {
-    if (definition.options?.type !== "ObjectExpression") return unreadable()
-    const properties = objectProperties(definition.options)
-    if (properties.some(property => property.key === undefined || property.computed)) return unreadable()
-    const concurrency = readLiteral(properties, "concurrency", isQueueConcurrency, definition.exported, invalidConcurrency)
+    if (definition.options?.node.type !== "ObjectExpression") return unreadable()
+    const properties = locatedProperties(scanner, { module: definition.options.module, node: definition.options.node })
+    if (!properties) return unreadable()
+    const concurrency = readLiteral(scanner, properties, "concurrency", isQueueConcurrency, definition.exported, invalidConcurrency)
     if (concurrency !== undefined) options.concurrency = concurrency
-    const maxBatchSize = readLiteral(properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, invalidBatchSize)
+    const maxBatchSize = readLiteral(scanner, properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, invalidBatchSize)
     if (maxBatchSize !== undefined) options.maxBatchSize = maxBatchSize
+    const batchTimeout = readLiteral(scanner, properties, "maxBatchTimeout", isQueueBatchTimeout, definition.exported, invalidBatchTimeout)
+    if (batchTimeout !== undefined) options.maxBatchTimeoutSeconds = parseDuration(batchTimeout) / 1000
+    const deadLetter = readLiteral(scanner, properties, "deadLetter", isQueueDeadLetter, definition.exported, invalidDeadLetter)
+    if (deadLetter !== undefined) options.deadLetter = deadLetter
     const retries = properties.findLast(candidate => candidate.key === "retries")
     if (!retries) continue
-    if (retries.node.type !== "Property" || retries.node.kind !== "init" || retries.node.method || retries.value?.type !== "ObjectExpression") return invalidRetries()
-    const retryProperties = objectProperties(retries.value)
-    if (retryProperties.some(property => property.key === undefined || property.computed)) return invalidRetries()
-    const limit = readLiteral(retryProperties, "limit", isQueueRetriesLimit, definition.exported, invalidRetries)
+    const retriesObject = retries.value && resolveExpression(scanner, retries.value)
+    if (retries.node.type !== "Property" || retries.node.kind !== "init" || retries.node.method || retriesObject?.node.type !== "ObjectExpression") return invalidRetries()
+    const retryProperties = locatedProperties(scanner, { module: retriesObject.module, node: retriesObject.node })
+    if (!retryProperties) return invalidRetries()
+    const limit = readLiteral(scanner, retryProperties, "limit", isQueueRetriesLimit, definition.exported, invalidRetries)
     if (limit !== undefined) options.retriesLimit = limit
+    const retryDelay = readLiteral(scanner, retryProperties, "delay", isQueueRetryDelay, definition.exported, invalidRetriesDelay)
+    if (retryDelay !== undefined) options.retriesDelaySeconds = parseDuration(retryDelay) / 1000
   }
   if (!definitions.some(definition => definition.exported)) return unreadable()
   return options
@@ -218,12 +252,15 @@ export async function readQueueDefinitionsBuildOptions(definitions: DiscoveredQu
   return definitions.map(definition => readQueueBuildOptions(definition.handler, scanner))
 }
 
-function cloudflareQueueConsumer(queue: string, { concurrency, maxBatchSize, retriesLimit }: QueueBuildOptions): CloudflareQueueConsumer {
+function cloudflareQueueConsumer(queue: string, { concurrency, deadLetter, maxBatchSize, maxBatchTimeoutSeconds, retriesDelaySeconds, retriesLimit }: QueueBuildOptions, namePrefix: string): CloudflareQueueConsumer {
   return {
+    ...(deadLetter === undefined ? {} : { dead_letter_queue: getCloudflareQueueName(deadLetter, namePrefix) }),
     ...(maxBatchSize === undefined ? {} : { max_batch_size: maxBatchSize }),
+    ...(maxBatchTimeoutSeconds === undefined ? {} : { max_batch_timeout: maxBatchTimeoutSeconds }),
     ...(concurrency === undefined ? {} : { max_concurrency: 1 }),
     ...(retriesLimit === undefined ? {} : { max_retries: retriesLimit }),
     queue,
+    ...(retriesDelaySeconds === undefined ? {} : { retry_delay: retriesDelaySeconds }),
   }
 }
 
@@ -245,8 +282,13 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
 
   createCloudflareQueueDefinitionNames(definitions, namePrefix)
   const options = await readQueueDefinitionsBuildOptions(definitions)
+  for (const [index, { deadLetter }] of options.entries()) {
+    if (deadLetter !== undefined && !definitions.some(definition => definition.name === deadLetter)) {
+      throw queueErrorDiagnostics.QUEUE_DEAD_LETTER_INVALID({ where: definitions[index]!.handler })
+    }
+  }
   return {
-    consumers: definitions.map((definition, index) => cloudflareQueueConsumer(getCloudflareQueueName(definition.name, namePrefix), options[index]!)),
+    consumers: definitions.map((definition, index) => cloudflareQueueConsumer(getCloudflareQueueName(definition.name, namePrefix), options[index]!, namePrefix)),
     producers: definitions.map(definition => ({
       binding: getCloudflareQueueBindingName(definition.name),
       queue: getCloudflareQueueName(definition.name, namePrefix),
@@ -254,7 +296,7 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   }
 }
 
-function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: false | QueueRuntimeOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string, idempotencyImport: string) {
+function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: false | QueueRuntimeOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string, idempotencyImport: string, outbox: boolean) {
   const cloudflareRuntime = queueConfig !== false && queueConfig.driver === "cloudflare"
   const vercelRuntime = queueConfig !== false && queueConfig.driver === "vercel"
   const netlifyRuntime = queueConfig !== false && queueConfig.driver === "netlify"
@@ -264,6 +306,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
   const cloudflare = cloudflareQueues && cloudflareRuntime
   const cloudflareGlobals = cloudflareRuntime && !development
   const cloudflareIdempotency = cloudflareRuntime && queueConfig.defaultDatabase
+  const databaseImports = [...(outbox ? ["useOutbox"] : []), ...(cloudflareIdempotency ? ["withIdempotency"] : [])]
   const runtimeClientFactory = cloudflareRuntime
     ? "createCloudflareQueueRuntimeClient"
     : vercelRuntime
@@ -286,8 +329,8 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(netlifyRuntime ? [`import { createNetlifyQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/netlify-client")))}`] : []),
     ...(postgresRuntime ? [`import { closePostgresQueues, createPostgresQueueRuntimeClient, readQueueWorkers, startPostgresQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/postgres-client")))}`] : []),
     ...(vercelRuntime ? [`import { createVercelQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/vercel-client")))}`] : []),
-    ...(cloudflareIdempotency ? [`import { withIdempotency } from ${JSON.stringify(idempotencyImport)}`] : []),
-    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, ${cloudflareIdempotency ? "setQueueRuntimeIdempotency, " : ""}setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
+    ...(databaseImports.length > 0 ? [`import { ${databaseImports.join(", ")} } from ${JSON.stringify(idempotencyImport)}`] : []),
+    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, ${cloudflareIdempotency ? "setQueueRuntimeIdempotency, " : ""}${outbox ? "setQueueRuntimeOutbox, " : ""}setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
     `import queueRegistry from ${JSON.stringify(createImportPath(pluginFile, registryFile))}`,
     "",
     ...(cloudflareGlobals ? ["const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }", ""] : []),
@@ -300,7 +343,8 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     `export default definePlugin((${cloudflare || localRuntime || postgresRuntime ? "nitro" : ""}) => {`,
     `  setQueueRuntimeConfig(queueConfig${runtimeClientFactory ? `, ${runtimeClientFactory}` : ""})`,
     "  setQueueRuntimeRegistry(queueRegistry)",
-    ...(cloudflareIdempotency ? ["  setQueueRuntimeIdempotency((key, send) => withIdempotency(key, send, { ttl: 86_400 }))"] : []),
+    ...(cloudflareIdempotency ? ['  setQueueRuntimeIdempotency((key, send, options) => withIdempotency(key, send, { ttl: options?.ttl ?? "1d" }))'] : []),
+    ...(outbox ? ["  setQueueRuntimeOutbox(() => useOutbox())"] : []),
     ...(cloudflareGlobals ? ["  setQueueRuntimeEventDefaults({ env: vitehubEnv, waitUntil: vitehubWaitUntil })"] : []),
     ...(cloudflare ? ["  nitro.hooks.hook('cloudflare:queue', ({ batch, context, env }) => queueWorker.queue(batch, env, context))"] : []),
     ...(localRuntime ? ["  startLocalQueue(queueConfig)", "  nitro.hooks.hook('close', closeLocalQueues)"] : []),
@@ -368,7 +412,7 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
   await Promise.all(staleVercelConsumerFiles.map((file) => rm(file, { force: true, recursive: true })))
   await Promise.all([
     writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
-    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport, idempotencyImport)),
+    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport, idempotencyImport, runtimeConfig !== false && database.default === true)),
     writeFileIfChanged(middlewareFile, renderNitroMiddleware(middlewareFile, runtimeConfig, definitions.length > 0, development)),
     ...(netlifyConsumer ? [writeFileIfChanged(netlifyConsumerFile, renderNetlifyQueueConsumerHandler(netlifyConsumerFile))] : []),
     ...vercelConsumers.map(async (consumer) => {

@@ -17,11 +17,10 @@ import {
 import { runProjectFixture, runRuleFixture } from "vite-doctor/testkit"
 
 import vitehubDoctorExtension from "../src/doctor.ts"
-import { codes, doctorTestTimeout } from "./doctor-helpers.ts"
+import { codes, doctorTestTimeout, lines } from "./doctor-helpers.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
 
-const lines = (...source: string[]) => `${source.join("\n")}\n`
 const manifest = (dependencies: Record<string, string>) => JSON.stringify({ type: "module", dependencies: { vite: "^8.0.0", ...dependencies } })
 
 describe("vitehub/realtime-carets", () => {
@@ -122,28 +121,31 @@ describe("vitehub/sandbox-runtime-options", () => {
   it("reports invalid runtimes and conflicting directories", async () => {
     expect(await codes(sandboxRuntimeOptions, {
       "server/utils/sandbox.ts": lines(
-        "import { resolveSandbox } from \"vite-hub/sandbox\"",
-        "export const a = await resolveSandbox({ runtime: \"cloudflare\" }, {})",
-        "export const b = await resolveSandbox({ runtime: { kind: \"docker\" } }, {})",
-        "export const c = await resolveSandbox({ runtime: \"trusted-host\", cwd: \"/srv\", checkout: { remote: \"r\", ref: \"main\", sha: \"x\" } }, {})",
-        "export const d = await resolveSandbox({ runtime: \"crabbox\" }, {})",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const a = useSandbox(\"id\", { driver: \"docker\" })",
+        "export const b = useSandbox(\"id\", { driver: { kind: \"docker\" } })",
+        "export const c = useSandbox(\"id\", { driver: \"trusted-host\", cwd: \"/srv\", checkout: { remote: \"r\", ref: \"main\", sha: \"x\" } })",
+        "export const d = useSandbox(\"id\", { driver: \"crabbox\" })",
       ),
       "server/agents/builder.ts": lines(
         "import { defineAgent } from \"vite-hub/agent\"",
         "export default defineAgent({ sandbox: { runtime: \"local\" } })",
+        "export const other = defineAgent({ sandbox: { runtime: \"cloudflare\" } })",
       ),
-    })).toEqual(["VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027"])
+    })).toEqual(["VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027"])
   })
 
   it("accepts valid runtimes and definitions it cannot read", async () => {
     expect(await codes(sandboxRuntimeOptions, {
       "server/utils/sandbox.ts": lines(
-        "import { resolveSandbox } from \"vite-hub/sandbox\"",
-        "export const a = await resolveSandbox({ runtime: { kind: \"cloudflare\", namespace: env.SANDBOX } }, {})",
-        "export const b = await resolveSandbox({ runtime: \"vercel\" }, {})",
-        "export const c = await resolveSandbox({ runtime: \"crabbox\", cwd: \"/srv/app\" }, {})",
-        "export const d = await resolveSandbox({ ...base, runtime: \"crabbox\" }, {})",
-        "export const e = await resolveSandbox({ runtime: customRuntime }, {})",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const a = useSandbox(\"id\", { driver: { kind: \"cloudflare\", namespace: env.SANDBOX } })",
+        "export const b = useSandbox(\"id\", { driver: \"vercel\" })",
+        "export const c = useSandbox(\"id\", { driver: \"crabbox\", cwd: \"/srv/app\" })",
+        "export const d = useSandbox(\"id\", { ...base, driver: \"crabbox\" })",
+        "export const e = useSandbox(\"id\", { driver: customRuntime })",
+        "export const f = useSandbox(\"id\", { driver: \"cloudflare\" })",
+        "export const g = useSandbox(\"id\", { driver: \"container\" })",
       ),
     })).toEqual([])
   })
@@ -229,6 +231,43 @@ describe("vitehub/no-owner-plugins", () => {
     }, "nuxt")).toEqual(["VHUB0040"])
   })
 
+  it("names the key of vitehub.config.ts when the file already sets it", async () => {
+    const result = await runRuleFixture({
+      rule: noOwnerPlugins,
+      framework: "vite",
+      files: {
+        "package.json": app,
+        "vitehub.config.ts": "export default { kv: true }\n",
+        "vite.config.ts": lines(
+          "import { hubKV } from \"@vite-hub/kv/vite\"",
+          "import { hubQueue } from \"@vite-hub/queue/vite\"",
+          "export default { plugins: [hubKV(), hubQueue()] }",
+        ),
+      },
+    })
+    const fixes = result.diagnostics.map(diagnostic => diagnostic.suggestion ?? "")
+    expect(fixes[0]).toContain("`kv` of `vitehub.config.ts`")
+    expect(fixes[1]).toContain("`vitehub({ queue: ... })`")
+  })
+
+  it("points owner-plugin options to the framework when it overrides the standalone file", async () => {
+    const result = await runRuleFixture({
+      rule: noOwnerPlugins,
+      framework: "vite",
+      files: {
+        "package.json": app,
+        "app/vitehub.config.ts": "export default { kv: true }",
+        "vite.config.ts": lines(
+          'import { vitehub } from "vite-hub"',
+          'import { hubKV } from "@vite-hub/kv/vite"',
+          'export default { root: "app", plugins: [vitehub({ kv: false }), hubKV()] }',
+        ),
+      },
+    })
+    expect(result.diagnostics[0]?.suggestion).toContain("`vitehub({ kv: ... })`")
+    expect(result.diagnostics[0]?.suggestion).not.toContain("vitehub.config.ts")
+  })
+
   it("accepts libraries without vite-hub, other files, and other hub names", async () => {
     const config = lines(
       "import { hubKV } from \"@vite-hub/kv/vite\"",
@@ -270,9 +309,30 @@ describe("vitehub/valid-vitehub-options", () => {
       "vite.config.ts": lines(
         "import { defineConfig } from \"vite\"",
         "import { vitehub } from \"vite-hub\"",
-        "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", sandbox: true, devtools: false, sandboxTask: { provider: \"vercel\" }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
+        "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", devtools: false, sandbox: { tasks: { provider: \"vercel\" } }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
       ),
-    })).toEqual(Array(7).fill("VHUB0031"))
+    })).toEqual(Array(6).fill("VHUB0031"))
+  })
+
+  it("reports keys that are not ViteHub options in vitehub.config.ts", async () => {
+    expect(await codes(validViteHubOptions, {
+      "vitehub.config.ts": lines(
+        "import { defineVitehubConfig } from \"vite-hub\"",
+        "export default defineVitehubConfig({ kv: true, kvv: true, logs: { evlog: {} } })",
+      ),
+    })).toEqual(Array(2).fill("VHUB0031"))
+    expect(await codes(validViteHubOptions, { "vitehub.config.ts": "export default { kv: true, queue: { concurrency: 2 } }\n" })).toEqual([])
+  })
+
+  it("only checks the selected standalone config and does not unwrap factories", async () => {
+    const files = {
+      "vite.config.ts": 'export default { root: "app" }',
+      "vitehub.config.ts": "export default { ignored: true }",
+      "app/vitehub.config.ts": "export default { kvv: true }",
+      "app/vitehub.config.mts": "export default { ignored: true }",
+    }
+    expect(await codes(validViteHubOptions, files)).toEqual(["VHUB0031"])
+    expect(await codes(validViteHubOptions, { ...files, "app/vitehub.config.ts": "export default defineVitehubConfig({ kvv: true })" })).toEqual([])
   })
 
   it("reports keys that are not ViteHub options, in Vite and in Nuxt", async () => {
@@ -345,7 +405,7 @@ describe("vitehub/valid-vitehub-options", () => {
       "vite.config.ts": lines(
         "import { defineConfig } from \"vite\"",
         "import { vitehub } from \"vite-hub\"",
-        "export default defineConfig({ plugins: [vitehub({ host: \"vercel\", sandboxTask: true, queue: { cache: true }, connections: true, logs: true, observability: { service: \"shop\" }, env: { prefix: \"APP_\", server: {} } })] })",
+        "export default defineConfig({ plugins: [vitehub({ host: \"vercel\", sandbox: { tasks: true }, queue: { cache: true }, connections: true, logs: true, observability: { service: \"shop\" }, env: { prefix: \"APP_\", server: {} } })] })",
       ),
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"], vitehub: { host: \"node\", env: { server: {} }, connections: false, queue: { driver: \"postgres\" } } })\n",
     }, "nuxt")).toEqual([])

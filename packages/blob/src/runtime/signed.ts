@@ -2,7 +2,8 @@ import { defineHandler } from "nitro/h3"
 
 import type { EventHandlerWithFetch } from "h3"
 
-import { blobSignedRoute, rejectSize, rejectTooLarge, verifyFsRequest } from "../internal/fs-sign.ts"
+import { rejectSize, rejectTooLarge, verifyFsRequest } from "../internal/fs-sign.ts"
+import { blobSignedRoute } from "../internal/signed-route.ts"
 import { blob } from "./storage.ts"
 
 type RouteRequest = Request & { context?: { params?: { _?: string } } }
@@ -53,7 +54,7 @@ export async function handleSignedBlobRequest(request: Request): Promise<Respons
   if (wrongSize && contentLength !== undefined) return rejectSize(contentLength)
   if (tooLarge && maxSize !== undefined) return rejectTooLarge(maxSize)
   if (error) throw error
-  return new Response(null, { headers: object.httpEtag ? { ETag: object.httpEtag } : {} })
+  return new Response(null, { headers: object.etag ? { ETag: object.etag } : {} })
 }
 
 /**

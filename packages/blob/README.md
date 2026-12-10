@@ -12,7 +12,7 @@
 ## Install
 
 ```sh
-pnpm add vite-hub @vite-hub/blob h3 valibot
+pnpm add vite-hub @vite-hub/blob nitro valibot
 pnpm add -D vite
 ```
 
@@ -53,17 +53,17 @@ export default defineConfig({
 })
 ```
 
-`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `httpEtag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, and S3 on AWS check the condition in the provider, and `fs` checks it in the process. Other drivers throw `BLOB_PUT_CONDITION_UNSUPPORTED`.
+`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `etag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, and S3 on AWS check the condition in the provider, and `fs` checks it in the process. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` first.
 
 To write a `ReadableStream` with no known length to R2 through its binding, such as a compressed or transformed stream, pass its exact byte length as `contentLength`. A stream of another length stores nothing and returns `BLOB_OPERATION_FAILED` with `BLOB_PUT_STREAM_INVALID` in `cause`.
 
-`blob.copy(from, to, { overwrite? })` copies a file in the same store with its content type and custom metadata, and returns the new `BlobObject`. A missing source returns `BLOB_NOT_FOUND`, and a file at `to` returns `BLOB_CONFLICT` unless `overwrite` is `true`. S3-compatible stores and Vercel Blob copy on the server, `fs` copies the file, R2 streams the object from the binding, and Netlify Blobs reads and writes it.
+`blob.copy(from, to, { overwrite? })` copies a file in the same store with its content type, cache control, and metadata, and returns the new `BlobObject`. A missing source returns `BLOB_NOT_FOUND`, and a file at `to` returns `BLOB_CONFLICT` unless `overwrite` is `true`. S3-compatible stores and Vercel Blob copy on the server, `fs` copies the file, R2 streams the object from the binding, and Netlify Blobs reads and writes it.
 
 ## Vite Integration
 
 `vitehub({ blob })` resolves blob config and exposes the `blob` runtime helper to server code. Nitro is the only host output. Blob adds its runtime plugin to the Nitro config, and Nitro bundles it into the server output for each host. On a Cloudflare host, it also adds the R2 bucket bindings to Nitro's `wrangler.json`. `@vite-hub/blob/vite` exports `hubBlob()`, the plugin that `vitehub({ blob })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
-Blob writes the keys of `blob.stores` to `.vitehub/types/blob.d.ts`. Include that file in your TypeScript project. `vite-hub` includes it through `.vitehub/types.d.ts`. With that file, a store name that is not configured is a type error in `blob.store()`, `file()`, and `image()`. Without it, any name type checks. At runtime, an unknown name throws `BLOB_R0027`, or `BLOB_R0028` in a generated host runtime, and the message lists the configured names.
+Blob writes the keys of `blob.stores` to `.vitehub/types/blob.d.ts`. Include that file in your TypeScript project. `vite-hub` includes it through `.vitehub/types.d.ts`. With that file, a store name that is not configured is a type error in `blob.store()`, `file()`, and `image()`. Without it, any name type checks. At runtime, an unknown name throws `BLOB_STORE_NOT_FOUND`, and the message lists the configured names.
 
 For an R2 bucket in a [jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions), set `jurisdiction: "eu"`, `"fedramp"`, or `"us"` on the `cloudflare` store, or set `R2_JURISDICTION` at build time. ViteHub adds it to the `r2_buckets` binding, sends the `cf-r2-jurisdiction` header when provisioning lists and creates buckets, and uses the `<account-id>.<jurisdiction>.r2.cloudflarestorage.com` host for HTTP fallback and signed URLs. A `wrangler` `r2_buckets` entry with the same `binding` and another jurisdiction fails the build.
 
@@ -106,8 +106,8 @@ export default defineConfig({
 With `remote: true`, `vite dev` uses the real store and prints `Blob store "<name>" is remote` on first use. Writes then change real data. `vitehub inspect definitions --kind blob` shows `Development: Remote`. On a `cloudflare` store, `remote: true` uses the R2 API and its HTTP credentials, not the local binding. Builds ignore `remote`. Another explicit `driver` is used in `vite dev` as configured, with or without `remote`. A `remote` value that is not a boolean fails with `BLOB_C0017`, and `remote: true` on a local `fs` store fails with `BLOB_C0018`.
 
 Set `blob.serve` to generate a Nitro route for serving Blob-backed assets. Each route says who may read the files: `serve: { access: "public" }` sends every object of the served store to anyone, and `serve: { authorize: true }` requires a signed-in session. A route without one of them, or with both, fails with `BLOB_C0021`. `authorize: false` does not make a route public and fails with `BLOB_C0021` too. The route is `/_vitehub/blob` by default. Use `serve.route` for product-facing paths such as `/assets`. Each store of `blob.stores` needs its own storage. Two stores on one `fs` folder, R2 binding or bucket, S3-style bucket, container, or Vercel Blob token share every object, so a route that serves one store would also send the files of the other. Config resolution fails with `BLOB_STORES_SHARE_LOCATION` in `vite dev`, `nuxt dev`, and the build.
-`put()` has no `access` option. One object cannot be private in a public store, so `put()` with `access` throws `BLOB_R0045`. Keep private files in a store that the route does not serve, or serve that store with `authorize: true`. On Vercel Blob, `access` on the store sets the provider access. It defaults to `"private"`, or to `"public"` when `serve: { access: "public" }` serves the store, and `access: "public"` on a store that `authorize: true` serves fails with `BLOB_C0022`.
-Objects from the served store receive an absolute URL when `serve.publicBaseUrl` is configured, or a route-relative URL otherwise.
+`put()` has no `access` option. One object cannot be private in a public store, so `put()` with `access` returns `BLOB_PUT_ACCESS_INVALID`. Keep private files in a store that the route does not serve, or serve that store with `authorize: true`. On Vercel Blob, `access` on the store sets the provider access. It defaults to `"private"`, or to `"public"` when `serve: { access: "public" }` serves the store, and `access: "public"` on a store that `authorize: true` serves fails with `BLOB_C0022`.
+Objects from the served store receive an absolute URL when `serve.publicBaseUrl` is configured, or the route path including the Nitro `baseURL` otherwise. `blob.url(pathname)` returns the same URL for a served store whose driver has no public URL, such as `fs` or an R2 binding. When the URL must be absolute, set `serve.publicBaseUrl` to the public base, including any mount path before `serve.route`.
 `servedBlobUrl(pathname, store?)` from `@vite-hub/blob/served` returns the same URL for a pathname from the generated Blob config, without loading the Blob runtime, so code such as `contentHead()` can link a stored image. It returns `undefined` when the store is not served, and in the browser, where the config is not loaded.
 Use `serve.headers` for static cache, security, and CORS headers. Blob metadata remains authoritative for content headers such as `Content-Type`, `Content-Length`, and `ETag`. Error responses of `serve()` and the route keep only the `Access-Control-` headers of `headers`, so another origin can read their status.
 A stored file has the content type that the uploader sent. `serve()` and the serve route send `X-Content-Type-Options: nosniff`, and send `Content-Security-Policy: sandbox` for types that a browser opens as a page: `text/html`, `application/xhtml+xml`, `image/svg+xml`, `text/xml`, `application/xml`, `text/xsl`, `text/rdf`, other `+xml` types, and `multipart/*` types, also when a content type names one of them in a list. A `Content-Security-Policy` from `headers` gets `sandbox` as a second policy. Pass `download: true`, or a file name, to `blob.serve()` to send `Content-Disposition: attachment`. In `ensureBlob()`, a broad type such as `image` or `text` does not accept these types. List them exactly, for example `types: ["image", "image/svg+xml"]`.
@@ -156,13 +156,13 @@ Blob stores binary objects and small object metadata. Keep catalogs, indexes, pe
 
 Pass the cursor returned by `blob.list()` unchanged to the next list call on the same Blob Store. Keep `prefix` and `folded` unchanged. Netlify Blobs listings fail if they cannot decode the cursor.
 
-`limit` must be a safe integer of 0 or more, or omitted. Another value, such as `-1`, `2.5`, `9007199254740992`, or `NaN` from `Number(query.limit)`, throws `BLOB_R0034` as an H3 `HTTPError` with status `400` before `list()` reads the store. With `limit: 0`, `fs`, files-sdk, Vercel Blob, and Netlify Blobs return no blobs, while a folded zero-limit page can still return folders.
+`limit` must be a safe integer of 0 or more, or omitted. Another value, such as `-1`, `2.5`, `9007199254740992`, or `NaN` from `Number(query.limit)`, returns `BLOB_LIST_LIMIT_INVALID` with status `400` before `list()` reads the store. With `limit: 0`, `fs`, files-sdk, Vercel Blob, and Netlify Blobs return no blobs, while a folded zero-limit page can still return folders.
 
 A Netlify Blobs listing makes one request for each page and returns the pathname, ETag, size, and upload time of each file, without its content type or custom metadata. Call `blob.head()` for those.
 
 With `folded: true`, files-sdk drivers (S3 and S3-compatible stores, R2, GCS, and Azure) ask the provider for the folders, so each page is one provider request. For a positive `limit`, a page holds at most `limit` blobs and folders together; with `limit: 0`, the page has no blobs and can still return folders.
 
-With a partial prefix such as `docs/re`, a native page can be empty while `hasMore` is true. Continue with the returned cursor to reach the matching entries.
+With a partial prefix such as `docs/re`, a native page can be empty while `cursor` is not `null`. Continue with the returned cursor to reach the matching entries.
 
 Filesystem listings sort keys by UTF-16 code unit, so `B.txt` comes before `a.txt`. The `fs`, `cloudflare` (R2 binding), and files-sdk drivers also sort folded `folders` by UTF-16 code unit. On `fs`, the cursor holds the last listed key, so a key added or removed between pages does not repeat or skip another key. A listing reads only the directories on the `prefix` path and the directories that the page reaches.
 
@@ -170,7 +170,7 @@ Filesystem listings skip child directories removed or replaced by files during t
 
 ## Read-only handles
 
-`blob.store(name, { mode: "read" })` returns a `ReadonlyBlobStorage` handle with `get()`, `head()`, `list()`, `serve()`, `sign()` for `GET` requests, and `media.get()`, `media.list()`, and `media.variants()`. Write methods are a type error and absent at runtime. `mode` defaults to `"write"`. Another value throws `BLOB_R0038`, and a `PUT` sign request throws `BLOB_R0037`.
+`blob.store(name, { mode: "read" })` returns a `ReadonlyBlobStorage` handle with `get()`, `head()`, `list()`, `serve()`, `sign()` for `GET` requests, and `media.get()`, `media.list()`, and `media.variants()`. Write methods are a type error and absent at runtime. `mode` defaults to `"write"`. Another value throws `BLOB_STORE_MODE_INVALID`, and a `PUT` sign request returns `BLOB_STORE_READ_ONLY`.
 
 ```ts
 import { blob } from "@vite-hub/blob"
@@ -187,9 +187,9 @@ The mode limits this API, not the host. The R2 binding or provider token keeps f
 
 `onBeforeUpload({ pathname, contentType, size, request })` runs for each file before anything is stored: throw to reject it, or return `{ pathname }` to change it. `onCompleted(object, request)` runs after each file is stored. With `direct: true`, the route also answers direct uploads: the client sends JSON `{ action: "sign", name, contentType, size }`, gets a signed `PUT` and a `ticket`, sends the file straight to storage, and then sends `{ action: "complete", ticket }`. `complete` reads the object with `head()`, deletes it and throws 400 when its size or type fails `ensure`, and runs `onCompleted`. The client reports the completion, so a closed tab skips `onCompleted`. The ticket is signed with `VITEHUB_SECRET` and binds the pathname and the route path. A store that cannot sign a `PUT`, such as Netlify Blobs, answers `{ action: "form" }`, and the client sends a form. R2, S3, GCS, and Azure buckets need a CORS rule that allows `PUT` from the app origin. `useUpload(url, { direct: true })` and `uploadFiles(url, files, { direct: true })` run the three steps.
 
-`blob.handleMultipartUpload(event, options)` serves `create`, `upload`, `complete`, and `abort` requests from a route with `action` and `pathname` params, such as `server/api/files/multipart/[action]/[...pathname].ts`. `blob.createMultipartUpload()` and `blob.resumeMultipartUpload()` drive an upload from server code. The `fs`, `cloudflare` (binding), and `vercel` drivers support multipart uploads. Other drivers throw `BLOB_R0030`. Pass `ensure` (`types`, `maxSize`) to limit an upload: `create` checks the content type and the size the client declares, `upload` rejects a larger part, and `complete` deletes an object whose size or stored content type fails the policy.
+`blob.handleMultipartUpload(event, options)` serves `create`, `upload`, `complete`, and `abort` requests from a route with `action` and `pathname` params, such as `server/api/files/multipart/[action]/[...pathname].ts`. `blob.createMultipartUpload()` and `blob.resumeMultipartUpload()` drive an upload from server code. Filesystem, Cloudflare R2 (binding or HTTP), Vercel, S3 and S3-compatible stores, MinIO, and Azure support multipart uploads. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.multipart` first. Pass `ensure` (`types`, `maxSize`) to limit an upload: `create` checks the content type and the size the client declares, `upload` rejects a larger part, and `complete` deletes an object whose size or stored content type fails the policy.
 
-Upload routes accept client-chosen pathnames. Authorize each request in the route. Blob methods decode a pathname once and reject empty pathnames, control characters, `%` followed by two hex digits, and `.` or `..` segments with `BLOB_R0034`, an H3 `HTTPError` with status `400`, so a route that lets it through answers `400`. So each pathname that `put()` or `list()` returns targets the same object when you pass it back. `put()` checks the final pathname after `prefix` and `addRandomSuffix`. A `cloudflare` store returns `BLOB_PATHNAME_TOO_LONG` for a pathname above the [R2 key limit](https://developers.cloudflare.com/r2/platform/limits/) of 1024 bytes. `handleUpload()` stores file names without URL-decoding, and replaces the `%` of each `%XX` sequence with `_`, adding a UUID suffix before the extension to avoid overwriting a different file.
+Upload routes accept client-chosen pathnames. Authorize each request in the route. Blob methods decode a pathname once and reject empty pathnames, control characters, `%` followed by two hex digits, and `.` or `..` segments with `BLOB_PATHNAME_INVALID`, an H3 `HTTPError` with status `400`, so a route that lets it through answers `400`. So each pathname that `put()` or `list()` returns targets the same object when you pass it back. `put()` checks the final pathname after `prefix` and `addRandomSuffix`. A `cloudflare` store returns `BLOB_PATHNAME_TOO_LONG` for a pathname above the [R2 key limit](https://developers.cloudflare.com/r2/platform/limits/) of 1024 bytes. `handleUpload()` stores file names without URL-decoding, and replaces the `%` of each `%XX` sequence with `_`, adding a UUID suffix before the extension to avoid overwriting a different file.
 
 Browser clients:
 
@@ -220,7 +220,8 @@ The JSON Schema `x-vitehub-blob` keyword tells a form to render a Blob picker. Z
 Pass the uploaded `file` from your app to this helper.
 
 ```ts
-import { blob, responsiveImage } from "@vite-hub/blob"
+import { blob } from "@vite-hub/blob"
+import { responsiveImage } from "@vite-hub/blob/media"
 
 export async function storeCover(file: Blob) {
   const [error] = await blob.media.put("posts/cover.jpg", file, { alt: "Cover", focal: { x: 0.7, y: 0.4 } })
@@ -274,13 +275,13 @@ export async function shareAudio(file: Blob) {
 }
 ```
 
-Blob operations return a `Result` from `@vite-hub/runtime`: `[error, undefined]` or `[undefined, value]`. Missing objects return `[undefined, null]` from `get()` and `head()`, including when a serving route is configured. Provider and storage failures return an error with a stable `BLOB_*` code, `why`, `fix`, `docs`, and the provider failure in `cause`. Invalid arguments, unknown stores, and unsupported signing capabilities throw Nostics diagnostics with package-owned `BLOB_C####`, `BLOB_B####`, or `BLOB_R####` codes. Catch these defects by code. See [Errors and diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics).
+Blob operations return a `Result` from `@vite-hub/runtime`: `[error, undefined]` or `[undefined, value]`. Missing objects return `[undefined, null]` from `get()` and `head()`, including when a serving route is configured. Provider and storage failures return an error with a stable `BLOB_*` code, `why`, `fix`, `docs`, and the provider failure in `cause`. Invalid options, such as a bad `limit` or `expiresIn`, return a named code with status `400`. An option that the driver does not support returns `BLOB_OPERATION_UNSUPPORTED` with status `501`. Unknown stores, unsafe pathnames, and setup defects throw Nostics diagnostics with named codes, or `BLOB_C####` and `BLOB_B####` codes. Catch these defects by code. See [Errors and diagnostics](https://vitehub.dev/docs/reference/errors-diagnostics).
 
 The returned headers are part of the request contract and must be sent unchanged. `createOnly` prevents overwriting an existing object when the driver can enforce a conditional upload.
 
 `maxSize`, such as `"8MB"`, limits the body of a `PUT`. Only the `fs` and `vercel` drivers bind it.
 
-The `fs` driver, the `cloudflare` driver, the files-sdk drivers, and the `vercel` driver sign requests. The `vercel` driver signs a `PUT` only, as a request to the Vercel Blob API with a client token from `BLOB_READ_WRITE_TOKEN`. The token binds the pathname, `contentType`, `maxSize`, `createOnly`, and the expiry. An `fs` store signs a link to the `/_vitehub/blob-signed/<store>/<pathname>` route of the app, which ViteHub adds only when a store uses the `fs` driver. The route checks the link, then serves the file with `serve()` or stores the body with `put()`. It answers `403` for an expired or changed link, or a body that is not `contentLength` bytes (`BLOB_R0042`, `BLOB_R0041`), `405` for another method, and `413` for a body larger than `maxSize` (`BLOB_R0043`). The HMAC-SHA256 key comes from `VITEHUB_SECRET` with the purpose `vitehub:blob:sign`. ViteHub does not read `NUXT_APP_SECRET`, so a Nuxt application sets `VITEHUB_SECRET` too. A link works on another instance only with the same secret and the same folder, such as a shared volume. Set `urlBaseUrl` on the store for absolute links, with the base URL of the app when it has one, such as `https://app.example/app`. `download` sets `Content-Disposition: attachment` on the signed `GET`, as on `serve()`. `contentLength` binds the exact body size of a `PUT`: the `fs` and `cloudflare` drivers bind it, and the other drivers fail. `maxSize` binds the largest size on the `fs` and `vercel` drivers only. The `fs` driver cannot bind `createOnly`. A files-sdk driver signs a `GET` only when its provider issues a URL with an exact expiry, and a `PUT` only when its provider issues a direct upload URL. Files-sdk drivers cannot bind `createOnly`. When the provider cannot sign the request, `sign()` returns a `BLOB_OPERATION_FAILED` error with the reason in `cause`.
+The `fs` driver, the `cloudflare` driver, the files-sdk drivers, and the `vercel` driver sign requests. The `vercel` driver signs a `PUT` only, as a request to the Vercel Blob API with a client token from `BLOB_READ_WRITE_TOKEN`. The token binds the pathname, `contentType`, `maxSize`, `createOnly`, and the expiry. An `fs` store signs a link to the `/_vitehub/blob-signed/<store>/<pathname>` route of the app, which ViteHub adds only when a store uses the `fs` driver. The route checks the link, then serves the file with `serve()` or stores the body with `put()`. It answers `403` for an expired or changed link, or a body that is not `contentLength` bytes (`BLOB_SIGNED_LINK_EXPIRED`, `BLOB_SIGNED_LINK_INVALID`), `405` for another method, and `413` for a body larger than `maxSize` (`BLOB_SIGNED_BODY_TOO_LARGE`). The HMAC-SHA256 key comes from `VITEHUB_SECRET` with the purpose `vitehub:blob:sign`. ViteHub does not read `NUXT_APP_SECRET`, so a Nuxt application sets `VITEHUB_SECRET` too. A link works on another instance only with the same secret and the same folder, such as a shared volume. Set `urlBaseUrl` on the store for absolute links, with the base URL of the app when it has one, such as `https://app.example/app`. `download` sets `Content-Disposition: attachment` on the signed `GET`, as on `serve()`. `contentLength` binds the exact body size of a `PUT`: the `fs` and `cloudflare` drivers bind it, and the other drivers fail. `maxSize` binds the largest size on the `fs` and `vercel` drivers only. The `fs` driver cannot bind `createOnly`. A files-sdk driver signs a `GET` only when its provider issues a URL with an exact expiry, and a `PUT` only when its provider issues a direct upload URL. Files-sdk drivers cannot bind `createOnly`. When the driver cannot sign the request, `sign()` returns `BLOB_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`.
 
 ## S3-compatible storage
 
@@ -318,7 +319,7 @@ Store S3 credentials in Server Env or the provider credential chain used by the 
 
 Without a `driver`, a build with `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET` (NuxtHub's names) uses this store before any host default. `S3_REGION` and `S3_ENDPOINT` apply when they are set. The server reads the keys from the same variables. `vite dev` keeps the local `fs` store unless the store sets `remote: true`.
 
-Blob never writes a credential into the server bundle. Leave `credentials` out so the SDK reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` at runtime, or set each credential option from `process.env`. ViteHub then writes only the name of the env variable that holds the value at build time, and reads that variable when the store starts. This applies to the credential options of every driver, such as `secretAccessKey`, `token`, `accountKey`, and `credentials.private_key`. A URL option with a user name, password, or query, and an option that the driver does not know, are also credentials. A literal credential fails `vite dev` and the build with `BLOB_C0019`. A value that more than one env variable holds fails with `BLOB_C0020`. A variable that the server does not have fails with `BLOB_R0044` when the store starts.
+Blob never writes a credential into the server bundle. Leave `credentials` out so the SDK reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` at runtime, or set each credential option from `process.env`. ViteHub then writes only the name of the env variable that holds the value at build time, and reads that variable when the store starts. This applies to the credential options of every driver, such as `secretAccessKey`, `token`, `accountKey`, and `credentials.private_key`. A URL option with a user name, password, or query, and an option that the driver does not know, are also credentials. A literal credential fails `vite dev` and the build with `BLOB_C0019`. A value that more than one env variable holds fails with `BLOB_C0020`. A variable that the server does not have fails with `BLOB_RUNTIME_ENV_MISSING` when the store starts.
 
 ## MinIO
 
@@ -360,6 +361,28 @@ blob: {
   forcePathStyle: true,
   secretAccessKey: process.env.MINIO_ROOT_PASSWORD,
 }
+```
+
+## Capabilities
+
+`blob.capabilities` and `blob.store(name).capabilities` tell which options the driver of the store supports. Each flag is a boolean. Read it before you call the method.
+
+| Flag | Option |
+| --- | --- |
+| `createOnly` | `put()` with `overwrite: false` |
+| `ifMatch` | `put()` with `ifMatch` |
+| `metadata` | `metadata` on `put()` and multipart uploads |
+| `cacheControl` | `cacheControl` on `put()` and multipart uploads |
+| `multipart` | `createMultipartUpload()` and `resumeMultipartUpload()` |
+| `signGet`, `signPut` | `sign()` with that method |
+| `signContentLength`, `signMaxSize`, `signCreateOnly` | `contentLength`, `maxSize`, and `createOnly` on a signed `PUT` |
+
+When a flag is `false`, the method returns `BLOB_OPERATION_UNSUPPORTED` with status `501` and does not throw. `error.data` has the `driver`, the `operation` (the flag name), and the `reason`. `@vite-hub/blob/capabilities` exports the flags of each driver, and `vitehub inspect capabilities blob` prints them.
+
+```ts
+import { blob } from "vite-hub/blob"
+
+export const canUploadInParts = blob.capabilities.multipart
 ```
 
 ## Failures in logs

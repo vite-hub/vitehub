@@ -1,13 +1,16 @@
 export { createRateLimiter } from "./limiter.ts"
 export { peekRateLimit, resetRateLimit } from "./counters.ts"
 export type { RateLimitCounterSnapshot, RateLimitPeekInspection, RateLimitResetInspection } from "./counters.ts"
-export { checkRateLimit, requireRateLimit } from "./guard.ts"
+export { checkRateLimit, requireRateLimit, useRateLimit } from "./guard.ts"
 
 export type {
-  CheckRateLimitErrorCode,
   CheckRateLimitOptions,
   CreateRateLimiterOptions,
+  RateLimitAlgorithm,
   RateLimitConsumeInput,
+  RateLimitCheckOptions,
+  RateLimitCounter,
+  RateLimitCounts,
   RateLimitCounterScope,
   RateLimitDeclaration,
   RateLimitDecision,
@@ -21,19 +24,26 @@ export type {
   RateLimitDriverRefundOutcome,
   RateLimitDriverResetOutcome,
   RateLimitDriverResult,
+  RateLimitError,
+  RateLimitErrorCode,
   RateLimitEnforcement,
   RateLimitFailurePolicy,
+  RateLimitHandle,
   RateLimiter,
+  RateLimiterCapabilities,
+  RateLimitLimitedData,
+  RateLimitLimitedError,
+  RateLimitOperationErrorCode,
   RateLimitDriverName,
   RateLimitOptions,
-  RateLimitPeekResult,
   RateLimitPolicy,
-  RateLimitRefundResult,
   RateLimitRejectedAttemptBehavior,
   RateLimitRequest,
   RateLimitRequestEvent,
-  RateLimitResetResult,
+  RateLimitResult,
   RateLimitRuntimeConfig,
+  RateLimitUnavailableData,
+  RateLimitUnavailableError,
   RequireRateLimitOptions,
   ResolvedRateLimitPolicy,
 } from "./types.ts"

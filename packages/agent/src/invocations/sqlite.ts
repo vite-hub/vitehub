@@ -193,6 +193,12 @@ function journalSchema(table: string) {
       `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
     ],
     triggers: [
+      `CREATE TRIGGER IF NOT EXISTS ${table}_capability_ids_update_v2
+        AFTER UPDATE OF record ON ${table}
+        WHEN NEW.capability_ids IS NOT NULL
+        BEGIN
+          UPDATE ${table} SET capability_ids = NULL WHERE sequence = NEW.sequence;
+        END`,
       `CREATE TRIGGER IF NOT EXISTS ${table}_stale_search_update
         AFTER UPDATE OF search, record ON ${table}
         WHEN NEW.search_version = OLD.search_version AND NEW.search_version <> 0

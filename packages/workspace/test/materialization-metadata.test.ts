@@ -11,7 +11,7 @@ import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { provideWorkspaceStoreTarget } from "../src/storage/target.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import { readWorkspaceSourceMaterializationStatus } from "../src/source-metadata.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
@@ -82,7 +82,6 @@ it.each(["sidecar", "tree"])("keeps cached Source paths read-only after losing t
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -122,7 +121,7 @@ it.each([
       await store.setMeta!(snapshotKey, { ...snapshot, configHash })
       await rm(join(root, ".vitehub", "file-metadata"), { recursive: true, force: true })
     }
-    const facade = useWorkspace(definition.name)
+    const facade = useWorkspaceFacade(definition.name)
     const workspace = overlay ? (await createWorkspaceSourceResolutionFacade(facade, definition, {
       overlay,
       invocation: {
@@ -145,7 +144,6 @@ it.each([
   finally {
     resetWorkspaceRegistry()
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -236,7 +234,7 @@ it.each([3600, 0])("restores legacy materialization ownership with cache maxAge 
     expect(getItem).toHaveBeenCalledTimes(2)
   }
   finally {
-    await Promise.all([root, sidecars, `${root}.meta.json`]
+    await Promise.all([root, sidecars]
       .map(path => rm(path, { recursive: true, force: true })))
   }
 })
@@ -295,7 +293,7 @@ it.each([3600, 0])("converges scoped legacy materialization ownership with cache
     await expect(createLocalWorkspaceStore(root).getMeta!(snapshotKey)).resolves.toMatchObject({ status: "ready", files: 2 })
   }
   finally {
-    await Promise.all([root, sidecars, `${root}.meta.json`]
+    await Promise.all([root, sidecars]
       .map(path => rm(path, { recursive: true, force: true })))
   }
 })
@@ -364,7 +362,6 @@ it.each(["enumeration", "item"])("preserves unowned legacy files after failed %s
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -489,13 +486,15 @@ it("does not inspect unrelated root-mounted inline Sources when listing a direct
   await materializeWorkspaceSources(definition, store)
   await store.writeFile("portal/index.ts", { path: "portal/index.ts", content: "export {}" })
   const stat = vi.spyOn(store, "stat")
+  const list = vi.spyOn(store, "list")
   const view = createWorkspaceSourceView(definition, store, { reuseStartupSnapshots: true })
 
   expect((await view.list("portal", { recursive: true })).map(({ path }) => path)).toEqual(["portal/index.ts"])
   expect(stat.mock.calls.map(([path]) => path)).not.toContain(skillPath)
+  expect(list.mock.calls.map(([path]) => path)).toEqual(["portal"])
 
   expect((await view.list(".agents/skills/coding", { recursive: true })).map(({ path }) => path)).toEqual([skillPath])
-  expect(stat.mock.calls.map(([path]) => path)).toContain(skillPath)
+  expect(list.mock.calls.map(([path]) => path)).toEqual(["portal", ".agents/skills/coding"])
 })
 
 it.each([false, true])("reconciles moved inline Source paths and preserves user edits=%s", async (edited) => {

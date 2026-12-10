@@ -13,7 +13,7 @@ import nightly from "../../templates/nuxt/jobs/server/schedules/nightly-review.t
 import { digest } from "../../templates/nuxt/jobs/server/utils/digest.ts"
 import reviewWorkflow from "../../templates/nuxt/jobs/server/workflows/review.ts"
 
-const { sendQueue, createRun, startReview, writes } = vi.hoisted(() => ({ sendQueue: vi.fn(), createRun: vi.fn(), startReview: vi.fn(), writes: [] as unknown[] }))
+const { send, createRun, startReview, writes } = vi.hoisted(() => ({ send: vi.fn(), createRun: vi.fn(), startReview: vi.fn(), writes: [] as unknown[] }))
 
 vi.mock("vite-hub/database", () => ({
   useDatabase: () => ({
@@ -23,7 +23,7 @@ vi.mock("vite-hub/database", () => ({
     },
   }),
 }))
-vi.mock("vite-hub/queue", () => ({ defineQueue: (definition: unknown) => definition, sendQueue }))
+vi.mock("vite-hub/queue", () => ({ defineQueue: (definition: unknown) => definition, useQueue: (name: string) => ({ send: (payload: unknown) => send(name, payload) }) }))
 vi.mock("vite-hub/runtime", () => ({ parseDuration: () => 1_000 }))
 vi.mock("vite-hub/schedule", () => ({ defineSchedule: (definition: unknown) => definition }))
 vi.mock("vite-hub/workflow", () => ({ defineWorkflow: (definition: unknown) => definition }))
@@ -62,10 +62,10 @@ it("finalizes a nightly run when Workflow start attempts are exhausted", async (
   startReview.mockRejectedValue(error)
   const job = { id: "message", payload: { runId: "run-late" } }
 
-  await expect(reviewQueue.handler({ ...job, attempts: 3 })).rejects.toThrow(error)
+  await expect(reviewQueue.run({ ...job, attempts: 3 })).rejects.toThrow(error)
   expect(digest).not.toHaveBeenCalled()
 
-  await expect(reviewQueue.handler({ ...job, attempts: 4 })).resolves.toBeUndefined()
+  await expect(reviewQueue.run({ ...job, attempts: 4 })).resolves.toBeUndefined()
   expect(digest).toHaveBeenCalledExactlyOnceWith({ runId: "run-late", failure: { step: "checkout", detail: "Workflow unavailable" } })
 })
 
@@ -77,7 +77,7 @@ it("stores every batch member before the first queue delivery", async () => {
     writes.push(run)
     return run
   })
-  sendQueue.mockImplementation(async (_queue, { runId }: { runId: string }) => {
+  send.mockImplementation(async (_queue: string, { runId }: { runId: string }) => {
     expect(writes).toEqual([
       { id: "run-early", trigger: "schedule", batch },
       { id: "run-late", trigger: "schedule", batch },
@@ -86,8 +86,8 @@ it("stores every batch member before the first queue delivery", async () => {
     expect(writes).toContainEqual({ id: runId, trigger: "schedule", batch })
     return []
   })
-  await expect(nightly.handler({ scheduledAt, id: "nightly-review", idempotencyKey: `schedule:nightly-review:${batch}`, waitUntil: vi.fn() })).resolves.toEqual({ batch, repositories: 2 })
-  expect(sendQueue.mock.calls).toEqual([["review", { runId: "run-early" }], ["review", { runId: "run-late" }]])
+  await expect(nightly.run({ attempt: 1, id: `srun_static_nightly-review_${batch}`, payload: undefined, scheduledAt, signal: new AbortController().signal, waitUntil: vi.fn() })).resolves.toEqual({ batch, repositories: 2 })
+  expect(send.mock.calls).toEqual([["review", { runId: "run-early" }], ["review", { runId: "run-late" }]])
 })
 
 it("reports a failed install without running repository scripts", async () => {

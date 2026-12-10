@@ -7,13 +7,9 @@ const dynamicError = {
 export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/schedule/diagnostics",
   codes: {
-    SCHEDULE_DEFINITION_NOT_FOUND: {
-      why: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
-      fix: "Pass the file name of a Schedule with `cron` in `server/schedules/`, such as `daily-report`. For a deployed app, set `console: { invoke: true }` (it is on in development).",
-    },
     SCHEDULE_OPERATION_FAILED: {
       why: "Schedule operation failed.",
-      fix: "Read `error.cause` for the error of the Schedule store or handler. Check that the store is reachable, then retry.",
+      fix: "Read `error.cause` for the error of the Schedule store or `run`. Check that the store is reachable, then retry.",
     },
     SCHEDULE_RUN_NOT_FOUND: {
       why: "Schedule Run was not found.",
@@ -23,7 +19,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Published numbered errors.
     SCHEDULE_C0001: {
       ...dynamicError,
-      fix: "Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", handler })`. Remove `cron` for a Schedule that only `startSchedule()` starts.",
+      fix: "Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", run })`. Remove `cron` for a Schedule that only `useSchedule(name).start()` starts.",
     },
     SCHEDULE_C0002: {
       ...dynamicError,
@@ -31,15 +27,15 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_C0003: {
       ...dynamicError,
-      fix: "Pass one object with a `handler` to `defineSchedule()`, such as `defineSchedule({ cron: \"0 9 * * *\", handler })`.",
+      fix: "Pass one object with a `run` function to `defineSchedule()`, such as `defineSchedule({ cron: \"0 9 * * *\", run })`.",
     },
     SCHEDULE_C0004: {
       ...dynamicError,
-      fix: "Use only the `cron`, `handler`, `manual`, and `timeZone` options in `defineSchedule()`, written in the object itself. Remove the other options.",
+      fix: "Use only the `cron`, `manual`, `retries`, `run`, `schema`, `timeZone`, and `timeout` options in `defineSchedule()`, written in the object itself. Remove the other options.",
     },
     SCHEDULE_C0005: {
       ...dynamicError,
-      fix: "Set `handler` in `defineSchedule()` to a function, such as `handler: async () => { ... }`.",
+      fix: "Set `run` in `defineSchedule()` to a function, such as `run: async () => { ... }`.",
     },
     SCHEDULE_C0006: {
       ...dynamicError,
@@ -71,7 +67,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_R0024: {
       ...dynamicError,
-      fix: "Set Schedule `runtime.leaseTtlMs` and `runtime.intervalMs` to numbers greater than zero, with `intervalMs` at most 60000, and `runtime.catchUpMs` to 0 or more. Or omit them to use the defaults.",
+      fix: "Set Schedule `runtime.leaseTtl` and `runtime.interval` to durations longer than zero, such as `\"1m\"`, with `interval` at most `\"1m\"`, and `runtime.catchUp` to a duration of `\"0s\"` or more. Or omit them to use the defaults.",
     },
     SCHEDULE_R0025: {
       ...dynamicError,
@@ -111,7 +107,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_R0035: {
       ...dynamicError,
-      fix: "Read `error.cause` for the value that the Schedule handler threw, and fix the handler in `server/schedules/<name>.ts`. Throw an `Error` so that the run keeps its stack.",
+      fix: "Read `error.cause` for the value that the Schedule `run` threw, and fix `run` in `server/schedules/<name>.ts`. Throw an `Error` so that the run keeps its stack.",
     },
     SCHEDULE_B0001: {
       ...dynamicError,
@@ -123,7 +119,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_B0003: {
       ...dynamicError,
-      fix: "Set `runtime.intervalMs` in `hubSchedule()` or in `vitehub({ schedule })` to a number greater than 0 and not more than `60000`, or remove it to use `60000`.",
+      fix: "Set `runtime.interval` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and at most `\"1m\"`, such as `\"30s\"`, or remove it to use `\"1m\"`.",
     },
     SCHEDULE_B0004: {
       ...dynamicError,
@@ -131,7 +127,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_B0005: {
       ...dynamicError,
-      fix: "Write the Schedule file that the message names as `export default defineSchedule({ cron: \"...\", handler })`, with literal option values and no spread or computed keys. If the file has a syntax error, correct it first.",
+      fix: "Write the Schedule file that the message names as `export default defineSchedule({ cron: \"...\", run })`, with literal option values and no spread or computed keys. If the file has a syntax error, correct it first.",
     },
     SCHEDULE_B0006: {
       ...dynamicError,
@@ -147,31 +143,31 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_B0009: {
       ...dynamicError,
-      fix: "Set Schedule `runtime.leaseTtlMs` to a finite number greater than zero, or omit it to use the 60000 ms default.",
+      fix: "Set Schedule `runtime.leaseTtl` to a duration longer than zero, such as `\"1m\"`, or omit it to use the `\"1m\"` default.",
     },
     SCHEDULE_CRON_UNSUPPORTED: {
       why: ({ cron, reason, where }: { cron: string, reason: string, where: string }) => `${where} uses cron "${cron}", which the Schedule runtime cannot read: ${reason}`,
-      fix: "Write `cron` with numbers, `*`, `,`, `-`, and `/`, such as `\"0 9 * * 1-5\"`. `L` and `?` are not supported. To run on the last day of a month, run on days 28-31 and return early in the handler when tomorrow is not the 1st.",
+      fix: "Write `cron` with numbers, `*`, `,`, `-`, and `/`, such as `\"0 9 * * 1-5\"`. `L` and `?` are not supported. To run on the last day of a month, run on days 28-31 and return early in `run` when tomorrow is not the 1st.",
     },
     SCHEDULE_DEFINITION_EXPORT_INVALID: {
-      why: ({ name }: { name: string }) => `Schedule "${name}" has no default export of defineSchedule() with a cron and a handler.`,
-      fix: "Default-export `defineSchedule({ cron, handler })` from the Schedule file that the message names, in `server/schedules/`.",
+      why: ({ name }: { name: string }) => `Schedule "${name}" has no default export of defineSchedule() with a cron and a run function.`,
+      fix: "Default-export `defineSchedule({ cron, run })` from the Schedule file that the message names, in `server/schedules/`.",
     },
     SCHEDULE_PROCESS_CLAIMS_IN_MEMORY: {
       why: "The Process Runtime claims each Schedule occurrence in memory, because the app has no Database. With several server processes, each one runs every occurrence.",
       fix: "Run one server only, or add a Postgres Database so that more than one server runs each occurrence once.",
     },
     SCHEDULE_RETENTION_TOO_SHORT: {
-      why: ({ catchUpMs, retention }: { catchUpMs: number, retention: string }) => `Schedule \`retention\` is ${retention}, which is zero or shorter than the ${catchUpMs} ms that catch-up and restart recovery read back.`,
-      fix: "Set `retention` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and not shorter than `runtime.catchUpMs`, or remove it to use the greater of 30 days and `runtime.catchUpMs`.",
+      why: ({ catchUp, retention }: { catchUp: string, retention: string }) => `Schedule \`retention\` is ${retention}, which is zero or shorter than the ${catchUp} that catch-up and restart recovery read back.`,
+      fix: "Set `retention` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and not shorter than `runtime.catchUp`, or remove it to use the greater of 30 days and `runtime.catchUp`.",
     },
     SCHEDULE_RUNS_IN_WORKER_MEMORY: {
-      why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `startSchedule()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
-      fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its handler.",
+      why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `useSchedule(name).start()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
+      fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its `run`.",
     },
-    SCHEDULE_RUNTIME_CATCH_UP_INVALID: {
-      why: "Schedule Process Runtime catchUpMs must be a non-negative number.",
-      fix: "Set `runtime.catchUpMs` in `hubSchedule()` or in `vitehub({ schedule })` to a number of 0 or more, or remove it to use one hour (`3600000`).",
+    SCHEDULE_WORKFLOW_MISSING: {
+      why: ({ names }: { names: string }) => `The Schedule Definitions ${names} have no \`cron\`, so only \`useSchedule(name).start()\` runs them. Started Schedules run on the \`vitehub/schedule-timers\` Workflow, and this build has no Workflow plugin.`,
+      fix: "Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or add the `hubWorkflow()` plugin. Or give each of these Definitions a `cron`.",
     },
   },
 })

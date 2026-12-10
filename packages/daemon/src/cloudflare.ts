@@ -4,6 +4,8 @@
  * storage. The Worker calls `ensure()` once per isolate, and an alarm starts `run()` again after a deploy or an
  * eviction. Cloudflare stops an object with no warning, so `onStop()` runs only on `restart()`.
  */
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { isRecord } from "@vite-hub/internal/object"
 import { createMemoryLeaseStore } from "@vite-hub/runtime"
 
 import { daemonErrors } from "./errors.ts"
@@ -70,7 +72,7 @@ function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
  * The work of one Daemon object. The object is the only holder of its Daemon, so it runs the Node host with a Lease
  * in memory, and keeps the record and the state in Durable Object storage.
  */
-export function createDaemonObject(state: DaemonObjectState, options: DaemonObjectOptions): DaemonObject {
+export function createDaemonObject(state: DaemonObjectState, options: DaemonObjectOptions, env?: Record<string, unknown>): DaemonObject {
   const alarmMs = options.alarmMs ?? daemonAlarmMs
   const store = createObjectStore(state.storage)
   let host: DaemonHost | undefined
@@ -79,28 +81,36 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
     return Object.hasOwn(options.daemons, name) ? options.daemons[name] : undefined
   }
 
+  async function runs(definition: DaemonDefinition | undefined): Promise<boolean> {
+    return definition?.instances !== 0 && await runWithActiveCloudflareEnv(env, () => definition?.disabled?.()) === undefined
+  }
+
   async function start(name: string): Promise<DaemonHost> {
     if (host) return host
     const definition = findDefinition(name)
     if (!definition) throw daemonErrors.DAEMON_NOT_FOUND({ name })
     await state.storage.put("name", name)
-    host = startDaemonHost({ name, definition, store, leases: createMemoryLeaseStore(), owner: state.id.toString(), timing: options.timing })
+    host = runWithActiveCloudflareEnv(env, () => startDaemonHost({ name, definition, store, leases: createMemoryLeaseStore(), owner: state.id.toString(), timing: options.timing }))
     return host
   }
 
   return {
     async ensure(name) {
+      if (!await runs(findDefinition(name))) return
       await start(name)
       if (await state.storage.getAlarm() === null) await state.storage.setAlarm(Date.now() + alarmMs)
     },
     async alarm() {
       const name = await state.storage.get("name")
-      if (typeof name !== "string" || !findDefinition(name)) return
+      if (typeof name !== "string") return
+      const definition = findDefinition(name)
+      if (!definition || !await runs(definition)) return
       await start(name)
       await state.storage.setAlarm(Date.now() + alarmMs)
     },
     async restart(name) {
-      return await (await start(name)).restart()
+      const current = await start(name)
+      return await runWithActiveCloudflareEnv(env, () => current.restart())
     },
     read: () => store.read(""),
   }
@@ -119,7 +129,7 @@ export function createDaemonObjectClass(Base: DurableObjectBase, options: Daemon
 
     constructor(state: DaemonObjectState, env: unknown) {
       super(state, env)
-      this.#daemon = createDaemonObject(state, options)
+      this.#daemon = createDaemonObject(state, options, isRecord(env) ? env : undefined)
     }
 
     ensure(name: string) {
@@ -163,18 +173,27 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
   let namespace: DaemonNamespace | undefined
   const id = (name: string) => namespace!.idFromName(name)
   const stub = (name: string) => namespace!.get(id(name))
+  const enabled: [string, DaemonDefinition][] = []
+  const reasons = new Map<string, string>()
+  const checks = new Map<string, Promise<string | undefined>>()
   for (const [name, definition] of Object.entries(options.daemons)) {
+    const disabled = definition.instances === 0
+    if (!disabled) enabled.push([name, definition])
     installDaemonHost({
       name,
       definition,
-      read: () => stub(name).read(),
+      read: async () => {
+        await checks.get(name)
+        return await stub(name).read()
+      },
       heartbeatMs: daemonTiming.heartbeatMs,
       gracefulStop: false,
       get owner() {
         return id(name).toString()
       },
-      role: () => "holder",
-      holder: () => id(name).toString(),
+      role: () => disabled || reasons.has(name) ? "off" : "holder",
+      disabled: () => reasons.get(name),
+      holder: () => disabled || reasons.has(name) ? undefined : id(name).toString(),
       restart: () => stub(name).restart(name),
       stop: async () => {},
     })
@@ -183,9 +202,20 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
   return (event) => {
     // SAFETY: the Cloudflare build binds `VITEHUB_DAEMON` to the `ViteHubDaemon` class.
     namespace ??= event.env[daemonBinding] as DaemonNamespace
-    if (ensured) return
+    if (ensured || !enabled.length) return
     ensured = true
-    event.context.waitUntil(Promise.all(Object.keys(options.daemons).map(name => stub(name).ensure(name))).catch((error: unknown) => {
+    event.context.waitUntil(runWithActiveCloudflareEnv(event.env, () => Promise.all(enabled.map(async ([name, definition]) => {
+      const check = Promise.resolve().then(async () => {
+        const reason = await definition.disabled?.()
+        if (reason !== undefined) {
+          if (!reasons.has(name)) console.info(`[vitehub:daemon] ${name} is off.${reason ? ` ${reason}` : ""}`)
+          reasons.set(name, reason)
+        }
+        return reason
+      })
+      checks.set(name, check)
+      if (await check === undefined) await stub(name).ensure(name)
+    }))).catch((error: unknown) => {
       ensured = false
       console.error("[vitehub:daemon] Could not start the Daemon objects:", error)
     }))

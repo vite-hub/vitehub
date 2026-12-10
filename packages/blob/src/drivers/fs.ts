@@ -8,12 +8,15 @@ import { number, object, optional, parse, record, safeParse, string } from "vali
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
+import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
 import { signFsRequest } from "../internal/fs-sign.ts"
 
 interface FsMultipartState {
+  cacheControl?: string
   contentType?: string
   customMetadata?: Record<string, string>
   pathname: string
@@ -31,7 +34,7 @@ const uploadIdPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12
 
 function resolveMultipartDir(root: string, uploadId: string) {
   if (!uploadIdPattern.test(uploadId)) {
-    throw blobErrorDiagnostics.BLOB_R0032({ message: `Unknown multipart upload: ${uploadId}` })
+    throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Unknown multipart upload: ${uploadId}` })
   }
   return resolve(root, ".vitehub", "multipart", uploadId)
 }
@@ -41,11 +44,13 @@ function partEtag(bytes: Uint8Array) {
 }
 
 interface FsBlobMetadata {
+  cacheControl?: string
   contentType?: string
   customMetadata?: Record<string, string>
 }
 
 const fsBlobMetadataSchema = object({
+  cacheControl: optional(string()),
   contentType: optional(string()),
   customMetadata: optional(record(string(), string())),
 })
@@ -73,8 +78,8 @@ function encodeCursor(after: string) {
   return Buffer.from(`${cursorPrefix}${after}`).toString("base64url")
 }
 
-function decodeCursor(cursor: string | undefined) {
-  if (cursor === undefined) return ""
+function decodeCursor(cursor: string | null | undefined) {
+  if (cursor === undefined || cursor === null) return ""
   if (!/^[A-Za-z0-9_-]*$/.test(cursor) || cursor.length % 4 === 1) throw blobErrors.BLOB_INVALID_CURSOR()
   const decodedBytes = Buffer.from(cursor, "base64url")
   const decoded = decodedBytes.toString("utf8")
@@ -103,12 +108,12 @@ function resolveRoot(options: ResolvedFsBlobStoreConfig) {
 function resolveBlobPath(root: string, pathname: string) {
   const path = resolve(root, pathname)
   if (!isInside(root, path)) {
-    throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname escapes the configured base: ${pathname}` })
+    throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname escapes the configured base: ${pathname}` })
   }
   const relativePath = relative(root, path)
   const normalizedRelativePath = relativePath.toLowerCase()
   if (normalizedRelativePath === ".vitehub" || normalizedRelativePath.startsWith(`.vitehub${sep}`)) {
-    throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname uses a reserved internal path: ${pathname}` })
+    throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname uses a reserved internal path: ${pathname}` })
   }
   return path
 }
@@ -122,10 +127,10 @@ async function assertNoSymlinkPath(root: string, path: string): Promise<BigIntSt
     try {
       stats = await lstat(current, { bigint: true })
       if (stats.isSymbolicLink()) {
-        throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a symbolic link: ${path}` })
+        throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname crosses a symbolic link: ${path}` })
       }
       if (stats.isFile() && stats.nlink > 1n) {
-        throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a hard link: ${path}` })
+        throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname crosses a hard link: ${path}` })
       }
     }
     catch (error) {
@@ -174,6 +179,21 @@ async function resolvePayload(root: string, pathname: string): Promise<{ path: s
 function ignoreNotFound(error: unknown): undefined {
   if (isNotFound(error)) return
   throw error
+}
+
+async function readBoundedPayload(path: string, pathname: string, maxBytes: number, stats: BigIntStats) {
+  checkBlobReadSize(pathname, maxBytes, Number(stats.size))
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow)
+  try {
+    const opened = await file.stat({ bigint: true })
+    if (fileVersion(opened) !== fileVersion(stats)) return
+    const body = file.readableWebStream()
+    // SAFETY: Node and DOM declare different method types for the same Web stream used by Response.
+    return await readBlobBytes(pathname, maxBytes, body as typeof body & ReadableStream)
+  }
+  finally {
+    await file.close()
+  }
 }
 
 async function currentVersion(path: string): Promise<string | undefined> {
@@ -250,7 +270,7 @@ async function readSidecarFile(root: string, path: string): Promise<string | und
     try {
       const stats = await file.stat()
       if (stats.isFile() && stats.nlink > 1) {
-        throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob metadata crosses a hard link: ${path}` })
+        throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob metadata crosses a hard link: ${path}` })
       }
       return await file.readFile("utf8")
     }
@@ -260,7 +280,7 @@ async function readSidecarFile(root: string, path: string): Promise<string | und
   }
   catch (error) {
     if (isNotFound(error) || hasCode(error, "EISDIR")) return
-    if (hasCode(error, "ELOOP")) throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob metadata crosses a symbolic link: ${path}` })
+    if (hasCode(error, "ELOOP")) throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob metadata crosses a symbolic link: ${path}` })
     throw error
   }
 }
@@ -296,13 +316,13 @@ async function sha256File(path: string) {
 
 function metadataKey(metadata: FsBlobMetadata) {
   const custom = Object.entries(metadata.customMetadata || {}).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-  return JSON.stringify([metadata.contentType ?? null, custom])
+  return JSON.stringify([metadata.cacheControl ?? null, metadata.contentType ?? null, custom])
 }
 
 function singleMetadata(candidates: FsBlobMetadata[]): FsBlobMetadata | undefined {
   const [first] = candidates
   if (!first || candidates.some(candidate => metadataKey(candidate) !== metadataKey(first))) return
-  return { contentType: first.contentType, customMetadata: first.customMetadata }
+  return { cacheControl: first.cacheControl, contentType: first.contentType, customMetadata: first.customMetadata }
 }
 
 async function readCopiedMetadata(root: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: Sidecars): Promise<FsBlobMetadata | undefined> {
@@ -491,10 +511,10 @@ function migrateSidecarsOnce(root: string): Promise<boolean> {
 
 function toBlobObject(entry: FsBlobEntry): BlobObject {
   return {
+    cacheControl: entry.meta.cacheControl,
     contentType: entry.meta.contentType,
-    customMetadata: entry.meta.customMetadata || {},
-    httpEtag: `"${entry.contentHash}"`,
-    httpMetadata: entry.meta.contentType ? { contentType: entry.meta.contentType } : {},
+    etag: `"${entry.contentHash}"`,
+    metadata: entry.meta.customMetadata || {},
     pathname: entry.path,
     size: entry.size,
     uploadedAt: entry.uploadedAt,
@@ -631,10 +651,10 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   const folded = Boolean(options.folded)
   const folders: string[] = []
   const selected: string[] = []
-  const items = walkKeys(root, { after, folded, hasFolderObject: folderObjectIndex(root), prefix: options.prefix || "" })
+  const keys = walkKeys(root, { after, folded, hasFolderObject: folderObjectIndex(root), prefix: options.prefix || "" })
   let hasMore = false
 
-  for await (const item of items) {
+  for await (const item of keys) {
     if (selected.length >= limit && (limit > 0 || !folded)) {
       hasMore = true
       break
@@ -647,10 +667,9 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   const entries = await listEntries(root, selected)
   const last = limit > 0 ? selected.at(-1) ?? after : after
   return {
-    blobs: entries.map(toBlobObject),
-    cursor: hasMore ? encodeCursor(last) : undefined,
-    ...(folded ? { folders } : {}),
-    hasMore,
+    cursor: hasMore ? encodeCursor(last) : null,
+    folders,
+    items: entries.map(toBlobObject),
   }
 }
 
@@ -677,6 +696,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       await mkdir(dirname(metadataPath), { recursive: true })
       await mkdir(dirname(folderObjectPath(root, pathname)), { recursive: true })
       await writeAtomic(root, metadataPath, JSON.stringify({
+        cacheControl: metadata.cacheControl,
         contentType: metadata.contentType,
         customMetadata: metadata.customMetadata,
         contentHash,
@@ -715,7 +735,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
               const partPath = resolve(dir, String(part.partNumber))
               await assertNoSymlinkPath(root, partPath)
               const input = await open(partPath, "r").catch((error: unknown) => {
-                if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_R0032({ message: `Multipart upload ${uploadId} has no part ${part.partNumber}.` })
+                if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Multipart upload ${uploadId} has no part ${part.partNumber}.` })
                 throw error
               })
               const etag = createHash("sha1")
@@ -735,7 +755,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
                 await input.close()
               }
               if (`"${etag.digest("hex")}"` !== part.etag) {
-                throw blobErrorDiagnostics.BLOB_R0032({ message: `Part ${part.partNumber} of multipart upload ${uploadId} does not match its etag.` })
+                throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Part ${part.partNumber} of multipart upload ${uploadId} does not match its etag.` })
               }
             }
           }
@@ -743,7 +763,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
             await output.close()
           }
           return contentHash.digest("hex")
-        }, { contentType: state.contentType, customMetadata: state.customMetadata })
+        }, { cacheControl: state.cacheControl, contentType: state.contentType, customMetadata: state.customMetadata })
         await rm(dir, { force: true, recursive: true })
         return object
       }),
@@ -766,7 +786,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     return await publish(pathname, async (temporary) => {
       await writeFile(temporary, bytes, { flag: "wx" })
       return sha256(bytes)
-    }, { contentType: putOptions.contentType || (isBlob(body) ? body.type : undefined), customMetadata: putOptions.customMetadata })
+    }, { cacheControl: putOptions.cacheControl, contentType: putOptions.contentType || (isBlob(body) ? body.type : undefined), customMetadata: putOptions.metadata })
   }
 
   async function oneWriteAtATime<T>(pathname: string, write: () => Promise<T>): Promise<T> {
@@ -778,8 +798,30 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     })
   }
 
+  async function get(pathname: string, maxBytes?: number) {
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const payload = await resolvePayload(root, pathname)
+        if (!payload) return null
+        const { path, stats: before } = payload
+        const bytes = await (maxBytes === undefined ? readFile(path) : readBoundedPayload(path, pathname, maxBytes, before)).catch(ignoreNotFound)
+        if (!bytes) continue
+        let hash: string | undefined
+        const meta = await readMetadata(root, path, before, async () => hash ??= sha256(bytes), await openSidecars(root, pathname))
+        if (fileVersion(before) !== await currentVersion(path)) continue
+        return new Blob([bytes], { type: meta.contentType || "" })
+      }
+      throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+    }
+    catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
+  }
+
   const driver: BlobDriverAdapter<ResolvedFsBlobStoreConfig> = {
     name: "fs",
+    capabilities: fsCapabilities,
     async checkHealth() {
       await assertNoSymlinkPath(root, root)
       const directory = await opendir(root).catch(ignoreNotFound)
@@ -792,8 +834,9 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       resolveBlobPath(root, pathname)
       const uploadId = randomUUID()
       const state: FsMultipartState = {
+        cacheControl: multipartOptions.cacheControl,
         contentType: multipartOptions.contentType,
-        customMetadata: multipartOptions.customMetadata,
+        customMetadata: multipartOptions.metadata,
         pathname,
       }
       const dir = resolveMultipartDir(root, uploadId)
@@ -815,11 +858,11 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         state = JSON.parse(await readFile(statePath, "utf8")) as FsMultipartState
       }
       catch (error) {
-        if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_R0032({ message: `Unknown multipart upload: ${uploadId}` })
+        if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Unknown multipart upload: ${uploadId}` })
         throw error
       }
       if (state.pathname !== pathname) {
-        throw blobErrorDiagnostics.BLOB_R0032({ message: `Multipart upload ${uploadId} belongs to another pathname.` })
+        throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Multipart upload ${uploadId} belongs to another pathname.` })
       }
       return multipartUpload(uploadId, state)
     },
@@ -856,26 +899,8 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         if (!removed.some(Boolean)) await removeMetadata(root, pathname)
       })))
     },
-    async get(pathname) {
-      try {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const payload = await resolvePayload(root, pathname)
-          if (!payload) return null
-          const { path, stats: before } = payload
-          const bytes = await readFile(path).catch(ignoreNotFound)
-          if (!bytes) continue
-          let hash: string | undefined
-          const meta = await readMetadata(root, path, before, async () => hash ??= sha256(bytes), await openSidecars(root, pathname))
-          if (fileVersion(before) !== await currentVersion(path)) continue
-          return new Blob([bytes], { type: meta.contentType || "" })
-        }
-        throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
-      }
-      catch (error) {
-        if (isNotFound(error)) return null
-        throw error
-      }
-    },
+    get: pathname => get(pathname),
+    getBounded: get,
     async getArrayBuffer(pathname) {
       try {
         const payload = await resolvePayload(root, pathname)
@@ -899,7 +924,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       }
       catch (error) {
         if (isNotFound(error)) {
-          return { blobs: [], hasMore: false }
+          return { cursor: null, folders: [], items: [] }
         }
         if (isDirectoryError(error)) {
           throw Object.assign(error as object, { code: "ENOTDIR" })

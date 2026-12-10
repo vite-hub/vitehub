@@ -1,3 +1,4 @@
+import { vercelStoreCapabilities } from "../../core/capabilities.ts"
 import { workspaceConflict, workspaceError } from "../../core/errors.ts"
 import { contentToBytes, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../../core/glob.ts"
@@ -173,6 +174,7 @@ async function importVercelBlobPeer(): Promise<VercelBlobSdk> {
 }
 
 class VercelBlobWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = vercelStoreCapabilities
   #baseline: WorkspaceSnapshot | undefined
   #options: VercelBlobWorkspaceStoreOptions
   #files: ReturnType<typeof createVercelBlobClient> | undefined

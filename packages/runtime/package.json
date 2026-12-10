@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/runtime",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Shared runtime context, capability, policy, approval, and tracing primitives for ViteHub.",
   "keywords": [
     "approvals",
@@ -32,6 +32,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./body": {
+      "types": "./dist/body.d.ts",
+      "import": "./dist/body.js",
+      "default": "./dist/body.js"
+    },
     "./capabilities": {
       "types": "./dist/capabilities.d.ts",
       "import": "./dist/capabilities.js",
@@ -62,6 +67,15 @@
       "import": "./dist/execution.js",
       "default": "./dist/execution.js"
     },
+    "./fetch": {
+      "types": "./dist/fetch.d.ts",
+      "workerd": "./dist/fetch.js",
+      "worker": "./dist/fetch.js",
+      "browser": "./dist/fetch.js",
+      "edge-light": "./dist/fetch.js",
+      "node": "./dist/fetch.node.js",
+      "default": "./dist/fetch.js"
+    },
     "./grammar": {
       "types": "./dist/grammar.d.ts",
       "import": "./dist/grammar.js",
@@ -86,6 +100,20 @@
       "types": "./dist/internal/drain.d.ts",
       "import": "./dist/internal/drain.js",
       "default": "./dist/internal/drain.js"
+    },
+    "./internal/egress": {
+      "types": "./dist/internal/egress.d.ts",
+      "import": "./dist/internal/egress.js",
+      "default": "./dist/internal/egress.js"
+    },
+    "./internal/egress-resolve": {
+      "types": "./dist/internal/egress-resolve.d.ts",
+      "workerd": "./dist/internal/egress-resolve.js",
+      "worker": "./dist/internal/egress-resolve.js",
+      "browser": "./dist/internal/egress-resolve.js",
+      "edge-light": "./dist/internal/egress-resolve.js",
+      "node": "./dist/internal/egress-resolve.node.js",
+      "default": "./dist/internal/egress-resolve.js"
     },
     "./internal/error-diagnostics": {
       "types": "./dist/internal/error-diagnostics.d.ts",
@@ -176,6 +204,7 @@
     "h3": "catalog:unjs",
     "nostics": "catalog:runtime",
     "standard-context": "catalog:runtime",
+    "undici": "8.13.1",
     "valibot": "catalog:runtime"
   },
   "devDependencies": {

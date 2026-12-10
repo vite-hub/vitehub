@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resolveSandbox, type SandboxRuntime } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
+import { type SandboxRuntime } from "../src/index.ts";
 import { openRemoteSandbox } from "../src/internal/remote.ts";
 import type { RuntimeSession } from "../src/internal/session.ts";
 import {
@@ -317,7 +318,7 @@ describe("trusted-host toolchain", () => {
     const runtime: SandboxRuntime = {
       name: "custom",
       async open() {
-        return { close, cwd: "/", executionAuthority: undefined as never, exec: async () => ({ code: 0, ok: true, stderr: "", stdout: "" }), files: {} as never, id: "custom" };
+        return { close, cwd: "/", executionAuthority: undefined as never, exec: async () => ({ code: 0, ok: true, stderr: "", stdout: "" }), fs: {} as never, id: "custom" };
       },
       async prepare(input) {
         return {

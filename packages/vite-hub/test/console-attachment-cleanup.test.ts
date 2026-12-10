@@ -15,7 +15,7 @@ const marker = (path: string) => path.replace(consoleAttachmentPrefix, cleanupPr
 
 function connect(base: string): Pick<BlobStorage, "put" | "delete" | "list" | "get"> {
   const filename = (path: string) => join(base, Buffer.from(path).toString("base64url"))
-  const metadata = (pathname: string): BlobObject => ({ pathname, contentType: "text/plain", httpEtag: undefined, uploadedAt: new Date(), httpMetadata: {}, customMetadata: {} })
+  const metadata = (pathname: string): BlobObject => ({ pathname, contentType: "text/plain", etag: undefined, uploadedAt: new Date(), metadata: {} })
   return {
     async put(path, body) {
       if (typeof body !== "string") throw new Error("Fixture expects strings")
@@ -39,7 +39,7 @@ function connect(base: string): Pick<BlobStorage, "put" | "delete" | "list" | "g
     async list(options) {
       const paths = (await readdir(base)).map(file => Buffer.from(file, "base64url").toString()).filter(path => path.startsWith(options?.prefix ?? "")).sort()
       const limit = options?.limit ?? paths.length
-      return [undefined, { blobs: paths.slice(0, limit).map(metadata), hasMore: paths.length > limit }]
+      return [undefined, { cursor: paths.length > limit ? "next" : null, folders: [], items: paths.slice(0, limit).map(metadata) }]
     },
   }
 }
@@ -57,7 +57,7 @@ it("retries a failed rollback after storage restart and preserves owned objects"
   expect(await rollbackConsoleAttachments({ ...storage, async delete() { throw failure } }, [abandoned])).toEqual([failure])
   const restarted = connect(base)
   await retryConsoleAttachmentCleanup(restarted)
-  expect((await restarted.list())[1]?.blobs.map(blob => blob.pathname)).toEqual([owned])
+  expect((await restarted.list())[1]?.items.map(blob => blob.pathname)).toEqual([owned])
 })
 
 it("keeps the cleanup record through another failed retry", async () => {
@@ -68,9 +68,9 @@ it("keeps the cleanup record through another failed retry", async () => {
   const unavailable = { ...storage, async delete() { throw failure } }
   await rollbackConsoleAttachments(unavailable, [abandoned])
   await expect(retryConsoleAttachmentCleanup(unavailable)).rejects.toBe(failure)
-  expect((await storage.list({ prefix: cleanupPrefix }))[1]?.blobs.map(blob => blob.pathname)).toEqual([marker(abandoned)])
+  expect((await storage.list({ prefix: cleanupPrefix }))[1]?.items.map(blob => blob.pathname)).toEqual([marker(abandoned)])
   await retryConsoleAttachmentCleanup(storage)
-  expect((await storage.list())[1]?.blobs).toEqual([])
+  expect((await storage.list())[1]?.items).toEqual([])
 })
 
 it("recovers a crash after object deletion but before record deletion", async () => {
@@ -78,7 +78,7 @@ it("recovers a crash after object deletion but before record deletion", async ()
   const abandoned = path()
   await storage.put(marker(abandoned), "pending")
   await retryConsoleAttachmentCleanup(connect(base))
-  expect((await storage.list())[1]?.blobs).toEqual([])
+  expect((await storage.list())[1]?.items).toEqual([])
 })
 
 it("still removes objects if the cleanup record cannot be written", async () => {
@@ -86,7 +86,7 @@ it("still removes objects if the cleanup record cannot be written", async () => 
   const abandoned = path()
   await storage.put(abandoned, "image")
   expect(await rollbackConsoleAttachments({ ...storage, async put() { throw new Error("Write failed") } }, [abandoned])).toEqual([])
-  expect((await storage.list())[1]?.blobs).toEqual([])
+  expect((await storage.list())[1]?.items).toEqual([])
 })
 
 it("bounds each pass and ignores malformed cleanup identifiers", async () => {
@@ -95,9 +95,9 @@ it("bounds each pass and ignores malformed cleanup identifiers", async () => {
   await storage.put(malformed, "pending")
   for (let i = 0; i < 101; i++) await storage.put(marker(path()), "pending")
   await retryConsoleAttachmentCleanup(storage)
-  expect((await storage.list())[1]?.blobs).toHaveLength(3)
+  expect((await storage.list())[1]?.items).toHaveLength(3)
   await retryConsoleAttachmentCleanup(storage)
-  expect((await storage.list())[1]?.blobs.map(blob => blob.pathname)).toEqual([malformed])
+  expect((await storage.list())[1]?.items.map(blob => blob.pathname)).toEqual([malformed])
 })
 
 it("recovers the entire batch when rollback stops during its first deletion", async () => {
@@ -117,7 +117,7 @@ it("recovers the entire batch when rollback stops during its first deletion", as
   await deleting
   const restarted = connect(base)
   await retryConsoleAttachmentCleanup(restarted)
-  expect((await restarted.list())[1]?.blobs.map(blob => blob.pathname)).toEqual([owned])
+  expect((await restarted.list())[1]?.items.map(blob => blob.pathname)).toEqual([owned])
 })
 
 it("recovers every batch member when interrupted during marker creation", async () => {
@@ -142,7 +142,7 @@ it("recovers every batch member when interrupted during marker creation", async 
   }
   expect(await isConsoleAttachmentPendingCleanup(restarted, owned.slice(consoleAttachmentPrefix.length))).toBe(false)
   await retryConsoleAttachmentCleanup(restarted)
-  expect((await restarted.list())[1]?.blobs.map(blob => blob.pathname)).toEqual([owned])
+  expect((await restarted.list())[1]?.items.map(blob => blob.pathname)).toEqual([owned])
 })
 
 it("retains the whole batch if a later deletion fails", async () => {
@@ -158,7 +158,7 @@ it("retains the whole batch if a later deletion fails", async () => {
     }) as BlobStorage["delete"],
   }, abandoned)).toEqual([failure])
   await retryConsoleAttachmentCleanup(connect(base))
-  expect((await storage.list())[1]?.blobs).toEqual([])
+  expect((await storage.list())[1]?.items).toEqual([])
 })
 
 it("rejects reuse when reading a batch body fails and recovers on retry", async () => {
@@ -179,9 +179,9 @@ it("rejects reuse when reading a batch body fails and recovers on retry", async 
     await expect(isConsoleAttachmentPendingCleanup(unreadable, object.slice(consoleAttachmentPrefix.length))).rejects.toBe(failure)
   }
   await expect(retryConsoleAttachmentCleanup(unreadable)).rejects.toBe(failure)
-  expect((await storage.list())[1]?.blobs).toHaveLength(3)
+  expect((await storage.list())[1]?.items).toHaveLength(3)
   await retryConsoleAttachmentCleanup(connect(base))
-  expect((await storage.list())[1]?.blobs).toEqual([])
+  expect((await storage.list())[1]?.items).toEqual([])
 })
 
 it.each(["{", "{}", "[]", '["not-an-id"]'])("rejects reuse when a batch record is corrupt: %s", async (body) => {
@@ -192,11 +192,11 @@ it.each(["{", "{}", "[]", '["not-an-id"]'])("rejects reuse when a batch record i
   await expect(isConsoleAttachmentPendingCleanup(storage, abandoned.slice(consoleAttachmentPrefix.length))).resolves.toBe(true)
   await expect(retryConsoleAttachmentCleanup(storage)).resolves.toBeUndefined()
   await expect(retryConsoleAttachmentCleanup(storage)).resolves.toBeUndefined()
-  expect((await storage.list({ prefix: cleanupPrefix }))[1]?.blobs).toEqual([])
-  const quarantined = (await storage.list({ prefix: consoleAttachmentQuarantinePrefix }))[1]!.blobs[0]!
+  expect((await storage.list({ prefix: cleanupPrefix }))[1]?.items).toEqual([])
+  const quarantined = (await storage.list({ prefix: consoleAttachmentQuarantinePrefix }))[1]!.items[0]!
   expect(await (await storage.get(quarantined.pathname))[1]!.text()).toBe(body)
   await expect(isConsoleAttachmentPendingCleanup(storage, abandoned.slice(consoleAttachmentPrefix.length))).rejects.toThrow("quarantined")
-  expect((await storage.list())[1]?.blobs).toHaveLength(2)
+  expect((await storage.list())[1]?.items).toHaveLength(2)
 })
 
 

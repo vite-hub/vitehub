@@ -6,6 +6,7 @@ import { consoleDiagnostic } from "../diagnostics";
 
 import { consoleErrorMessage, consoleListQueryFor, createConsoleDocumentsClient } from "../client/documents";
 import { provideConsoleMediaPicker } from "../client/media";
+import { provideConsoleReferences } from "../client/references";
 import { consoleMediaBase, consoleMediaFileUrl, consoleMediaTransformable, consoleMediaUrl, consoleMediaVariantUrl, createConsoleMediaClient, isConsoleMediaPathname } from "../client/media-library";
 import { ConsoleRequestError, isConsoleSignInRequired, requestConsole } from "../client/request";
 import { consoleQueryText } from "../client/route-query";
@@ -115,6 +116,23 @@ if (hasMedia) {
     },
   });
 }
+
+provideConsoleReferences({
+  async search(collection, query, cursor) {
+    const search = query.trim();
+    const page = await client.value.list(collection, { limit: 20, ...(search ? { search } : {}), ...(cursor ? { cursor } : {}) });
+    return { items: page.items.map(item => ({ id: item.id, title: item.title })), nextCursor: page.nextCursor };
+  },
+  async title(collection, id) {
+    const document = await client.value.get(collection, id);
+    if (!document) return null;
+    const target = collections.value.find(entry => entry.name === collection);
+    if (target?.kind === "singleton") return target.label;
+    const title = target?.titleField ? document.data[target.titleField] : undefined;
+    return String(title) === title && title.trim() ? title : id;
+  },
+  location: (collection, id) => ({ name: mainRouteName(), params: { collection, document: id.split("/") }, query: {} }),
+});
 
 async function loadMediaInfo(): Promise<void> {
   if (!hasMedia) return;

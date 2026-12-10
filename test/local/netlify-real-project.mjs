@@ -101,7 +101,7 @@ async function writeFixtureFiles(overrides, vitePlus) {
   await writeFile(join(appDir, "src", "lib", "reply.ts"), "export const replyMarker = \"netlify-alias-ok\"\n", "utf8")
   await writeFile(join(appDir, "server", "agents", "support.ts"), [
     "import { defineAgent } from \"@vite-hub/agent\"",
-    "import { webChat } from \"@vite-hub/agent/channels\"",
+    "import { webChat } from \"vite-hub/agent/channels\"",
     "import { replyMarker } from \"@/lib/reply\"",
     "",
     "export default defineAgent({",
@@ -136,7 +136,7 @@ async function writeFixtureFiles(overrides, vitePlus) {
     "    database: false,",
     "    env: false,",
     "    kv: false,",
-    "    sandboxTask: false,",
+    "    sandbox: { tasks: false },",
     "    schedule: false,",
     "    workflow: false,",
     "    workspace: false,",

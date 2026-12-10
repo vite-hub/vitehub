@@ -23,7 +23,7 @@ describe("Connections route access types", () => {
     createConnectionsHandler({ actor: () => true })
     expectTypeOf(createConnectionsHandler({ actor: "development" }).fetch).toEqualTypeOf<(request: Request) => Promise<Response>>()
     expectTypeOf(createConnectionsHandler({ actor: "development" })).toEqualTypeOf<ConnectionsHandler>()
-    expectTypeOf<ConnectionsAccessPolicy>().toEqualTypeOf<"development" | ((request: Request) => string | Response | undefined | Promise<string | Response | undefined>)>()
+    expectTypeOf<ConnectionsAccessPolicy>().toEqualTypeOf<"console-key" | "development" | ((request: Request) => string | Response | undefined | Promise<string | Response | undefined>)>()
   })
 
   it("accepts only an access from the check in a route body", async () => {

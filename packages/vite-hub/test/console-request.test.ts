@@ -217,12 +217,13 @@ describe("Console requests", () => {
     mocks.call.mockResolvedValue({ ok: true, value: { observations: [] } })
 
     await expect(requestConsole(
-      "/_vitehub/api/invocations/run-1?observationCount=100&observationCursor=cursor-100",
+      "/_vitehub/api/invocations/run-1?observationCount=100&observationCursor=cursor-100&summaryCursor=sum-1",
     )).resolves.toEqual({ observations: [] })
     expect(mocks.call).toHaveBeenCalledWith("invocations.get", {
       id: "run-1",
       observationCount: 100,
       observationCursor: "cursor-100",
+      summaryCursor: "sum-1",
     })
   })
 
@@ -278,7 +279,7 @@ describe("Console requests", () => {
   })
 
   it("routes Schedule runs and kebab-case operations through RPC", async () => {
-    mocks.call.mockResolvedValue({ ok: true, value: { run: { status: "succeeded" } } })
+    mocks.call.mockResolvedValue({ ok: true, value: { run: { status: "completed" } } })
 
     await requestConsole("/base/_vitehub/api/schedule-run", { body: { name: "sync" }, method: "POST" })
     await requestConsole("/base/_vitehub/api/invocation-capabilities")
@@ -309,7 +310,7 @@ describe("Console requests", () => {
     expect(failed).toEqual({ durationMs: 1_250, error: "mailbox unavailable", id: "srun_manual_sync_2026-09-29T10:00:00.000Z", status: "failed" })
     expect(consoleScheduleRunDescription(failed)).toBe("mailbox unavailable · 1.3s · srun_manual_sync_2026-09-29T10:00:00.000Z")
     expect(unavailable).toEqual({ error: "Schedule run is not available.", status: "unavailable" })
-    expect(consoleScheduleRunDescription({ durationMs: 42, status: "succeeded" })).toBe("42ms")
+    expect(consoleScheduleRunDescription({ durationMs: 42, status: "completed" })).toBe("42ms")
   })
 
   it("loads every KV page using the configured base and stops repeated cursors", async () => {
@@ -508,7 +509,7 @@ describe("Console storage actions", () => {
   })
 
   it("shows a failed write as the operation reports it", async () => {
-    mocks.call.mockResolvedValue({ code: "KV_UNSUPPORTED_OPERATION", message: "This store is read-only.", ok: false, status: 400 })
+    mocks.call.mockResolvedValue({ code: "KV_OPERATION_UNSUPPORTED", message: "This store is read-only.", ok: false, status: 400 })
     await expect(requestConsole("/_vitehub/api/kv", { body: { action: "delete", key: "a", store: "default" }, method: "POST" }))
       .rejects.toMatchObject({ status: 400, message: expect.stringContaining("read-only") })
   })

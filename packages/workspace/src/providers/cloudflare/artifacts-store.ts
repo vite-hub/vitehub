@@ -1,3 +1,4 @@
+import { cloudflareStoreCapabilities } from "../../core/capabilities.ts"
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
 import { boolean, check, object, optional, parse, pipe, record, string, unknown } from "valibot"
 
@@ -144,6 +145,7 @@ function isNonFastForward(error: unknown) {
 }
 
 class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = cloudflareStoreCapabilities
   #baseline: WorkspaceSnapshot | undefined
   #branch = "main"
   #digests = new WeakMap<Uint8Array, string>()

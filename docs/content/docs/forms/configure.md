@@ -75,7 +75,7 @@ export default defineForm({
 
 Forms with `store: false` do not reserve keys or deduplicate retries. See [Retries](/docs/forms/server-api#retries).
 
-When every form sets `store: false` inline in `defineForm()`, Forms adds no table to the Database, so the app can keep a Postgres Database. The `vitehub_form_submissions` table is SQLite only. If the table already exists, the inbox still shows past submissions, and Auth account deletion still removes the user's submissions.
+Forms stores submissions in the `vitehub_form_submissions` table of the default SQLite or Postgres Database. When every form sets `store: false` inline in `defineForm()`, Forms does not add the table. If the table already exists, the inbox still shows past submissions, and Auth account deletion still removes the user's submissions.
 
 ## Send an email for each message
 

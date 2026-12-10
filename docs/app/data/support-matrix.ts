@@ -71,7 +71,7 @@ export const supportMatrixHosts: SupportMatrixHost[] = [
     id: "nitro",
     label: "Nitro / UnJS",
     icon: "i-unjs-nitro-mark",
-    to: "/docs/frameworks-hosts/nitro-unjs",
+    to: "/docs/frameworks/nitro",
   },
   {
     id: "node",
@@ -191,7 +191,7 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("rateLimit", "Atomic request budgets", cell(
       "package",
-      "Cloudflare Nitro presets infer the Cloudflare binding. Vercel Nitro presets count in the KV store of the app.",
+      "Cloudflare Nitro presets count in a Durable Object. Vercel Nitro presets count in the KV store of the app.",
       "Cloudflare / KV",
     ), "rate-limit"),
     featureRow("realtime", "Authoritative collaborative rooms", cell(
@@ -199,14 +199,14 @@ const serverPrimitives: SupportMatrixGroup = {
       "Cloudflare Nitro output uses Durable Objects. Node servers and Vercel Functions share rooms through Postgres or Redis.",
       "Host driver",
     )),
-    featureRow("sandboxTask", "Isolated command execution", cell(
+    featureRow("sandbox", "Isolated command execution", cell(
       "package",
       "Uses Cloudflare Sandbox or Vercel Sandbox on those Nitro hosts, and a Docker container on the Node host.",
       "Cloudflare / Vercel / Docker",
-    ), "sandbox"),
+    )),
     featureRow("schedule", "Static schedules and schedules that code starts", cell(
       "available",
-      "Nitro Provider Wake, or the process runtime on a long-lived host. `startSchedule()` needs KV.",
+      "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
     featureRow("workflow", "Durable execution", cell(

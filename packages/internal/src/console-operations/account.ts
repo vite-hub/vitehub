@@ -12,6 +12,8 @@ export interface ConsoleWhoami {
   projectIds: string[] | null
   /** The CLI key of the call. Only a call with a key has it. An account-wide key acts on every team of the person. */
   key?: { id: string, expiresAt: number, accountWide: boolean }
+  /** The OAuth scopes of the MCP grant, and the tools that each missing scope unlocks. Only an MCP call has it. */
+  scopes?: { granted: string[], missing: { scope: string, tools: string[] }[] }
 }
 
 export const accountWhoami = defineConsoleOperation<ConsoleWhoami>()({

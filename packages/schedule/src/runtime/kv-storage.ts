@@ -1,3 +1,5 @@
+import type { Duration } from "@vite-hub/runtime"
+
 export interface ScheduleKVSetOptions {
   /** Seconds until the KV store deletes the value. A store that ignores it keeps the value. */
   ttl?: number
@@ -15,8 +17,8 @@ interface ViteHubKVStorage {
   delete(key: string): Promise<readonly [unknown, unknown]>
   get<T = unknown>(key: string): Promise<readonly [unknown, T | null | undefined]>
   has(key: string): Promise<readonly [unknown, boolean | undefined]>
-  list(options: { prefix?: string }): Promise<readonly [unknown, { keys: string[] } | undefined]>
-  set<T = unknown>(key: string, value: T, options?: ScheduleKVSetOptions): Promise<readonly [unknown, unknown]>
+  list(options: { prefix?: string }): Promise<readonly [unknown, { items: Array<{ key: string }> } | undefined]>
+  set<T = unknown>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
 }
 
 export function createScheduleKVStorage(kvStore: ViteHubKVStorage): ScheduleKVStorage {
@@ -38,10 +40,10 @@ export function createScheduleKVStorage(kvStore: ViteHubKVStorage): ScheduleKVSt
     async keys(base) {
       const [error, value] = await kvStore.list({ prefix: base && !/[:/\\]$/.test(base) ? `${base}:` : base })
       if (error) throw error
-      return value?.keys ?? []
+      return value?.items.map(item => item.key) ?? []
     },
     async set(key, value, options) {
-      const [error] = await kvStore.set(key, value, options)
+      const [error] = await kvStore.set(key, value, options?.ttl === undefined ? undefined : { ttl: `${options.ttl}s` })
       if (error) throw error
     },
   }

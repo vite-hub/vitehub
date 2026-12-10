@@ -123,6 +123,10 @@ describe("page route with Content drafts", () => {
   })
 
   it("renders the draft with a preview cookie, parsed like a published page and not cached", async () => {
+    const published = await request("/docs/kv")
+    expect(published.cacheControl).toBeNull()
+    expect(text(published.body)).not.toContain("The edited text.")
+
     state.active = true
     const { status, cacheControl, body } = await request("/docs/kv")
 

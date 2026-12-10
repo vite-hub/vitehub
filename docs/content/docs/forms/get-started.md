@@ -139,7 +139,7 @@ See [Forms in Vue](/docs/forms/vue) to style `AutoForm` or use custom markup.
 
 - A production build fails with [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) if the app has no Database and any form stores messages.
 - [Apply the migration to the deployed database](/docs/database/migrations#migrate-when-you-deploy) before the app accepts submissions. For a native Cloudflare D1 binding, use Wrangler or set `migrateOnDeploy: true`; the local migration command does not update the Worker's database.
-- Each server instance counts the rate limit in memory by default. See [Limit messages per address](/docs/forms/protect#limit-messages-per-address) to share one count across instances.
+- An app with a Database counts the rate limit there, so every instance shares one budget. Without a Database, each server instance counts in memory. See [Limit messages per address](/docs/forms/protect#limit-messages-per-address).
 
 ## Next steps
 

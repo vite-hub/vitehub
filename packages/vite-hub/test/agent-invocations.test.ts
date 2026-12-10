@@ -25,6 +25,7 @@ const libsqlModule = ownModule(import.meta.url, "internal/agent-invocations-libs
 const libsql = async () => await import("../src/internal/agent-invocations-libsql.ts")
 
 const driver = { run: () => "done" }
+const agentDefinitionSource = `import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({ driver: { run: () => "done" } })\n`
 const context = () => ({ memo: vi.fn(), runtime: "unknown" as const, waitUntil: vi.fn() })
 
 afterEach(() => {
@@ -368,6 +369,8 @@ describe("vitehub({ agent: { invocations } })", () => {
     const definition = (body: string) => writeFile(join(root, "server/databases/default.ts"), `import { defineDatabase } from "vite-hub/database"\nexport default defineDatabase({ ${body}schema: {} })\n`)
     try {
       await mkdir(join(root, "server/databases"), { recursive: true })
+      await mkdir(join(root, "server/agents"), { recursive: true })
+      await writeFile(join(root, "server/agents/support.ts"), agentDefinitionSource)
       await definition(`dialect: "postgresql", `)
       const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
       const plugins = vitehub({ agent: true, database: true, host: "node" })
@@ -396,6 +399,27 @@ describe("vitehub({ agent: { invocations } })", () => {
       const postgresUse = { name: "feature/vite", vitehub: { databases: [{ name: "feature", dialect: "postgresql", reason: "Test." }] } }
       await expect(agentInvocationsDatabaseContributions({ ...context, plugins: [...plugins, postgresUse] }, undefined)).resolves.toEqual([expect.objectContaining({ database: "default", dialect: "postgresql" })])
       await expect(agentInvocationsDatabaseContributions(context, undefined)).resolves.toEqual([])
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("adds no journal tables to an app without Agent Definitions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-no-agent-"))
+    try {
+      await mkdir(join(root, "server/databases"), { recursive: true })
+      await mkdir(join(root, "server/channels"), { recursive: true })
+      await writeFile(join(root, "server/databases/default.ts"), `import { defineDatabase } from "vite-hub/database"\nexport default defineDatabase({ dialect: "postgresql", schema: {} })\n`)
+      await writeFile(join(root, "server/channels/alerts.ts"), `import { defineChannel } from "vite-hub/channels"\nexport default defineChannel({ adapter: { kind: "log", send: () => ({}) } })\n`)
+      const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+      const formsTable = { name: "forms/vite", vitehub: { databases: [{ name: "forms", dialect: "postgresql", reason: "Test." }] } }
+      const plugins = [...vitehub({ agent: true, database: true, host: "node" }), formsTable]
+      const context = { plugins, projectRoot: root, root, rootDir: root }
+      const { tables, uses } = await collectDatabaseContributions(plugins, context)
+      expect(tables.map(table => table.name)).toEqual([])
+      expect(uses.map(use => use.name)).toEqual(["forms"])
+      await expect(agentInvocationsDatabaseContributions(context, undefined, "node")).resolves.toEqual([])
     }
     finally {
       await rm(root, { force: true, recursive: true })

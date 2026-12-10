@@ -5,13 +5,13 @@ import { Miniflare } from "miniflare"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { runIdempotent } from "../../database/src/runtime/idempotency.ts"
-import { createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
+import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
 
 import type { IdempotencyDatabase } from "../../database/src/runtime/idempotency.ts"
 import type { CloudflareQueueIdempotency } from "../src/types.ts"
 
 const registry = {} as { db: IdempotencyDatabase }
-const idempotency: CloudflareQueueIdempotency = (key, send) => runIdempotent(registry.db, key, send, { ttl: 86_400 })
+const idempotency: CloudflareQueueIdempotency = (key, send, options) => runIdempotent(registry.db, key, send, { ttl: options?.ttl ?? "1d" })
 
 let worker: Miniflare | undefined
 const pglite = new PGlite()
@@ -31,6 +31,15 @@ const databases: [string, () => Promise<IdempotencyDatabase>][] = [
   }],
 ]
 
+it.each([{}, { idempotencyKey: "" }])("rejects dedupeFor without a non-empty key (%j)", async (options) => {
+  const send = vi.fn(async () => {})
+  const claim = vi.fn(idempotency)
+  const client = createCloudflareQueueClient({ binding: { send, sendBatch: vi.fn(async () => {}) }, driver: "cloudflare", idempotency: claim })
+  expect(await client.send({}, { ...options, dedupeFor: "1h" })).toMatchObject([{ code: "QUEUE_DEDUPE_NEEDS_KEY" }, undefined])
+  expect(claim).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+})
+
 describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => {
   beforeAll(async () => { registry.db = await connect() })
 
@@ -43,12 +52,27 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => 
   it("sends one message for two sends with the same key", async () => {
     const { client, send } = createClient()
 
-    expect(await client.send({ id: 1 }, { idempotencyKey: "a" })).toEqual([undefined, { status: "queued" }])
-    expect(await client.send({ id: 1 }, { idempotencyKey: "a" })).toEqual([undefined, { status: "queued" }])
+    const first = await client.send({ id: 1 }, { idempotencyKey: "a" })
+    expect(first).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: first[1]?.messageId, payload: { id: 1 } }), expect.anything())
+    expect(await client.send({ id: 1 }, { idempotencyKey: "a" })).toEqual([undefined, { status: "duplicate" }])
     expect(send).toHaveBeenCalledTimes(1)
 
     await client.send({ id: 2 }, { idempotencyKey: "b" })
     expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it("holds the key for dedupeFor instead of one day", async () => {
+    const { client, send } = createClient("dedupe-for")
+    const options = { dedupeFor: "1s", idempotencyKey: "short" } as const
+
+    await client.send({ id: 1 }, options)
+    await client.send({ id: 1 }, options)
+    expect(send).toHaveBeenCalledTimes(1)
+    await new Promise(resolve => setTimeout(resolve, 1100))
+    await client.send({ id: 1 }, options)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenLastCalledWith(expect.anything(), {})
   })
 
   it("does not report acceptance while another send holds the key and then fails", async () => {
@@ -71,7 +95,7 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => 
       expect(await first).toMatchObject([{ code: "QUEUE_PROVIDER_FAILED" }, undefined])
     }
     expect(send).toHaveBeenCalledTimes(1)
-    expect(await client.send({}, { idempotencyKey: "race" })).toEqual([undefined, { status: "queued" }])
+    expect(await client.send({}, { idempotencyKey: "race" })).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
     expect(send).toHaveBeenCalledTimes(2)
   })
 
@@ -90,7 +114,7 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => 
     send.mockRejectedValueOnce(new Error("binding down"))
 
     expect(await client.send({}, { idempotencyKey: "retry" })).toMatchObject([{ code: "QUEUE_PROVIDER_FAILED" }, undefined])
-    expect(await client.send({}, { idempotencyKey: "retry" })).toEqual([undefined, { status: "queued" }])
+    expect(await client.send({}, { idempotencyKey: "retry" })).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
     expect(send).toHaveBeenCalledTimes(2)
   })
 })
@@ -106,6 +130,6 @@ describe("Cloudflare idempotencyKey without a Database", () => {
       fix: expect.stringContaining("Default Database"),
     })
     expect(send).not.toHaveBeenCalled()
-    expect(await client.send({})).toEqual([undefined, { status: "queued" }])
+    expect(await client.send({})).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
   })
 })

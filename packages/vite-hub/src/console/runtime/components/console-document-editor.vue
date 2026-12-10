@@ -33,6 +33,7 @@ import {
   consoleTranslationLabel,
   isConsoleConflict,
   isConsoleDocumentId,
+  isConsoleRenameTaken,
   consoleLocalScheduleTime,
   stableConsoleJSON,
 } from "../client/documents"
@@ -45,6 +46,7 @@ import {
 } from "../client/schema-form";
 import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
+import { consoleMarkdownFieldsKey, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
@@ -65,7 +67,7 @@ import ConsoleSeoPanel from "./console-seo-panel.vue";
 
 import type { RouteLocationRaw } from "vue-router";
 
-import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentPublished, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
+import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentLink, ConsoleDocumentPublished, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
 import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
 import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
@@ -134,6 +136,16 @@ const fieldErrors = ref<Record<string, string[]>>({});
 const conflict = ref<{ mine: Version, theirs: ConsoleDocument | null }>();
 const conflictOpen = ref(false);
 const deleteOpen = ref(false);
+const linkedFrom = ref<ConsoleDocumentLink[]>([]);
+const linkNote = computed(() => {
+  const count = new Set(linkedFrom.value.map(link => JSON.stringify([link.collection, link.id]))).size;
+  const summary = count === 1 ? "1 document links here." : `${count} documents link here.`;
+  const rename = count === 1 ? "It keeps the old name until you change it." : "They keep the old name until you change them.";
+  const remove = props.collection.locales?.length
+    ? "Deleting this version may change which language the links open or make the target unavailable."
+    : count === 1 ? "Its link breaks until you change it." : "Their links break until you change them.";
+  return { rename: `${summary} ${rename}`, remove: `${summary} ${remove}` };
+});
 const deleting = ref(false);
 const historyOpen = ref(false);
 const revisions = ref<ConsoleDocumentRevision[]>([]);
@@ -151,6 +163,8 @@ const siteConflictError = ref<string>();
 const siteConflictShared = ref<ConsoleDocument>();
 const resolvingSite = ref(false);
 const bodyEditor = ref<InstanceType<typeof ConsoleMarkdownEditor>>();
+const markdownFields = new Set<ConsoleMarkdownFieldEditor>();
+provide(consoleMarkdownFieldsKey, markdownFields);
 const titleInput = ref<HTMLTextAreaElement>();
 const mode = ref<"rich" | "source">("rich");
 const storedFile = ref<string>();
@@ -311,7 +325,7 @@ if (live) {
     if (stableConsoleJSON(compact(fields)) === stableConsoleJSON(compact(draft.value.data))) return;
     draft.value = { ...draft.value, data: clone(fields) };
   });
-  watch(() => live.saveStatus.value?.savedAt, (at, before) => {
+  watch(() => live.saveStatus.value?.savedAt?.toISOString(), (at, before) => {
     if (!at || at === before || !liveActive.value) return;
     savedAt.value = at;
     void refreshState();
@@ -477,7 +491,7 @@ const headerStatus = computed<{ action?: HeaderAction, label: string, pending?: 
     if (errorCount.value) return { action: "fields", label: `${errorCount.value === 1 ? "1 field needs" : `${errorCount.value} fields need`} attention`, tone: "error" };
     if (base.value?.conflict) return { action: "site", label: "Changed on the site too", tone: "warning" };
     if (!state.value) return undefined;
-    return { label: consoleDocumentStateLabel(state.value), savedAt: live.saveStatus.value?.savedAt ?? savedAt.value ?? base.value?.updatedAt ?? undefined, tone: consoleDocumentStateColor(state.value) };
+    return { label: consoleDocumentStateLabel(state.value), savedAt: live.saveStatus.value?.savedAt?.toISOString() ?? savedAt.value ?? base.value?.updatedAt ?? undefined, tone: consoleDocumentStateColor(state.value) };
   }
   if (conflict.value) return { action: "conflict", label: "Not saved · newer version", tone: "error" };
   if (errorCount.value) return { action: "fields", label: `${errorCount.value === 1 ? "1 field needs" : `${errorCount.value} fields need`} attention`, tone: "error" };
@@ -517,8 +531,8 @@ function listRoute() {
   return { name: route.name ?? undefined, params: { collection: props.collection.name, document: [] }, query: consoleListQueryFor(props.collection.name) };
 }
 
-function documentRoute(documentId: string) {
-  return { name: route.name ?? undefined, params: { collection: props.collection.name, document: documentId.split("/") }, query: {} };
+function documentRoute(documentId: string, collection = props.collection.name, locale?: string) {
+  return { name: route.name ?? undefined, params: { collection, document: documentId.split("/") }, query: locale ? { locale } : {} };
 }
 
 const seenDigests = new Set<string>();
@@ -555,6 +569,7 @@ async function load(): Promise<void> {
   loadError.value = undefined;
   try {
     const document = await props.client.get(props.collection.name, props.documentId!);
+    linkedFrom.value = document?.usedIn ?? [];
     if (document?.fallback) {
       openUntranslated(document);
       return;
@@ -635,6 +650,7 @@ let roomSaved: string | null = null;
 
 async function saveLive(): Promise<boolean> {
   if (!live) return false;
+  await commitEditors();
   saving.value = true;
   saveError.value = undefined;
   try {
@@ -654,7 +670,11 @@ async function saveLive(): Promise<boolean> {
 
 async function focusFirstInvalid(): Promise<void> {
   await nextTick();
-  const target = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const invalid = document.querySelector<HTMLElement>(".vitehub-document-editor [aria-invalid='true']");
+  const radio = "[role='radio']:not(:disabled):not([aria-disabled='true'])";
+  const target = invalid?.getAttribute("role") === "radiogroup"
+    ? invalid.querySelector<HTMLElement>(`${radio}[aria-checked='true']`) ?? invalid.querySelector<HTMLElement>(radio)
+    : invalid;
   target?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: "center", behavior: "instant" });
 }
@@ -688,7 +708,7 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
     return;
   }
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (creating.value && !isConsoleDocumentId(id.value)) {
     fieldErrors.value = { "": [id.value ? "Id can use letters, numbers, dashes, and slashes." : "Id is required."] };
     errorSnapshot = {};
@@ -900,7 +920,7 @@ async function publish(): Promise<void> {
     return;
   }
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   if (liveActive.value && !(await saveLive())) return;
   if (liveActive.value && errorCount.value) return;
@@ -960,7 +980,7 @@ function keepLocal(): void {
 async function startLocal(): Promise<void> {
   if (local.value || !canWrite.value || creating.value || !base.value) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -986,7 +1006,7 @@ async function startLocal(): Promise<void> {
 
 async function requestShared(): Promise<void> {
   if (!local.value) return;
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (localChanged.value || sharedGone.value) {
     localExitOpen.value = true;
     return;
@@ -1016,7 +1036,7 @@ async function discardLocal(): Promise<void> {
 
 async function applyLocal(ifDigest: string | null = localBase.value): Promise<void> {
   if (!local.value || applyingLocal.value || props.documentId === undefined) return;
-  await bodyEditor.value?.commit();
+  await commitEditors();
   const roomFor = Boolean(liveDefinition && hasBody.value && !liveFallback.value);
   if (!roomFor && !(await session.acquire())) {
     refuseLocal(() => void applyLocal(ifDigest));
@@ -1031,7 +1051,7 @@ async function applyLocal(ifDigest: string | null = localBase.value): Promise<vo
       session: consoleTabSession,
       ...(roomFor ? { live: true } : {}),
     });
-    await bodyEditor.value?.commit();
+    await commitEditors();
     const editedDuringApply = draft.value.body !== sent.body || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(sent.data);
     if (editedDuringApply) {
       takeState(saved);
@@ -1181,7 +1201,7 @@ let scheduleWarned: string | undefined;
 async function openSchedule(): Promise<void> {
   if (props.setup?.schedule) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   if (liveActive.value && !(await saveLive())) return;
   if (dirty.value) {
@@ -1228,6 +1248,53 @@ async function unscheduleDraft(): Promise<void> {
   catch (error) {
     toast.error(`Couldn't cancel the schedule. ${consoleErrorMessage(error, "Try again.")}`);
     void load();
+  }
+}
+
+const renaming = ref(false);
+const renameTo = ref("");
+const renameError = ref<string>();
+const renameBusy = ref(false);
+const canRename = computed(() => editable.value && !single.value && !local.value && !liveActive.value && !props.locale && state.value !== "deleted");
+
+function startRename(): void {
+  renameTo.value = id.value;
+  renameError.value = undefined;
+  renaming.value = true;
+}
+
+function cancelRename(): void {
+  if (renameBusy.value) return;
+  renaming.value = false;
+  renameError.value = undefined;
+}
+
+async function rename(): Promise<void> {
+  const to = renameTo.value.trim();
+  if (renameBusy.value) return;
+  if (to === id.value) return cancelRename();
+  if (!isConsoleDocumentId(to)) {
+    renameError.value = "Id can use letters, numbers, dashes, and slashes, such as hello-world or 2026/launch.";
+    return;
+  }
+  renameBusy.value = true;
+  renameError.value = undefined;
+  try {
+    if (dirty.value) await save();
+    await settled();
+    if (dirty.value || !base.value || !(await session.claim())) return;
+    const renamed = await props.client.rename(props.collection.name, id.value, to, base.value.digest, consoleTabSession);
+    renaming.value = false;
+    notifyChanged();
+    await router.replace(documentRoute(renamed.id));
+  }
+  catch (error) {
+    renameError.value = isConsoleRenameTaken(error)
+      ? "Already taken"
+      : isConsoleConflict(error) ? `This ${noun.value.toLowerCase()} changed since you opened it. Reload, then rename it.` : consoleErrorMessage(error, "Couldn't rename. Try again.");
+  }
+  finally {
+    renameBusy.value = false;
   }
 }
 
@@ -1318,7 +1385,7 @@ async function restore(): Promise<void> {
   if (!preview.value?.document) return;
   if (!(await session.claim())) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -1387,13 +1454,18 @@ async function loadStoredFile(): Promise<void> {
   }
 }
 
-async function saveFromShortcut(): Promise<void> {
+async function commitEditors(): Promise<void> {
   await bodyEditor.value?.commit();
-  if (dirty.value || conflict.value) await save();
+  for (const field of markdownFields) await field.commit();
+}
+
+async function saveFromShortcut(): Promise<void> {
+  await commitEditors();
+  if (dirty.value || conflict.value || (liveActive.value && markdownFields.size)) await save();
 }
 
 async function changeMode(next: "rich" | "source"): Promise<void> {
-  if (next === "source") await bodyEditor.value?.commit();
+  if (next === "source") await commitEditors();
   mode.value = next;
 }
 
@@ -1420,7 +1492,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
-  if (!dirty.value && !localChanged.value && !sharedGone.value) return;
+  if (!dirty.value && !localChanged.value && !sharedGone.value && ![...markdownFields].some(field => field.pending())) return;
   event.preventDefault();
 }
 
@@ -1467,7 +1539,7 @@ async function resolveSiteConflict(choice: "site" | "draft"): Promise<void> {
   }
   if (!(await session.claim())) return;
   clearTimeout(autosaveTimer);
-  await bodyEditor.value?.commit();
+  await commitEditors();
   await settled();
   const inRoom = liveActive.value;
   if (inRoom && !(await saveLive())) return;
@@ -1759,7 +1831,7 @@ watch(() => props.changes, (next, previous) => {
 });
 
 async function beforeLeaveDocument(): Promise<false | undefined> {
-  await bodyEditor.value?.commit();
+  await commitEditors();
   if (localChanged.value || sharedGone.value) {
     localExitOpen.value = true;
     return false;
@@ -1771,7 +1843,8 @@ async function beforeLeaveDocument(): Promise<false | undefined> {
 }
 onBeforeRouteLeave(beforeLeaveDocument);
 onBeforeRouteUpdate((to, from) => {
-  if (local.value && to.path !== from.path) return beforeLeaveDocument();
+  const leavingFields = markdownFields.size && !deleting.value && !(creating.value && saving.value);
+  if (to.path !== from.path && (local.value || leavingFields)) return beforeLeaveDocument();
   if (to.query.locale !== from.query.locale) return beforeLeaveDocument();
 });
 onMounted(() => {
@@ -1939,6 +2012,7 @@ const menuItems = computed(() => [[
         />
       </ConsoleTooltip>
       <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
+      <Button v-else-if="publishable && base?.pendingRename" data-variant="outline" data-size="sm" aria-description="Publish the new draft and the old id’s deletion together in the collection." @click="router.push(listRoute())"><span data-slot="label">Review rename in collection</span></Button>
       <!-- A split button: Publish now, or Schedule… from the arrow. A deleted document publishes its deletion now only. -->
       <div v-else-if="publishable" class="relative inline-flex -space-x-px" data-orientation="horizontal">
         <ConsoleTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount">
@@ -2129,14 +2203,36 @@ const menuItems = computed(() => [[
                 :aria-invalid="idError ? 'true' : undefined"
                 :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
                 @update:model-value="idEdited = true"
-              >
-                <template #trailing>
-                  <span id="field-id-hint" class="text-xs text-dimmed">{{ idEdited ? `${folders[folderIndex]?.folder ?? ''}${newId || '…'}${fileExtension}` : "From the title" }}</span>
-                </template>
-              </ConsoleInput>
+              />
+              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
             </ConsolePropertyRow>
-            <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File">
-              <span class="flex h-8 min-w-0 items-center px-2.5 font-mono text-xs text-muted" :title="base.path">
+            <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File" :control="renaming ? 'field-file' : undefined" :error="renaming ? renameError : undefined">
+              <template v-if="renaming">
+                <ConsoleInput
+                  id="field-file"
+                  v-model="renameTo"
+                  class="w-full font-mono"
+                  variant="ghost"
+                  autofocus
+                  :readonly="renameBusy"
+                  :aria-invalid="renameError ? 'true' : undefined"
+                  :aria-describedby="renameError ? 'field-file-error' : 'field-file-hint'"
+                  @keydown.enter.prevent="rename"
+                  @keydown.escape.stop.prevent="cancelRename"
+                  @blur="cancelRename"
+                />
+                <p v-if="!renameError" id="field-file-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs text-dimmed">Enter to rename, Esc to cancel. {{ linkedFrom.length ? linkNote.rename : "Links to the old name will stop working." }}</p>
+              </template>
+              <button
+                v-else-if="canRename"
+                type="button"
+                class="flex h-8 w-full min-w-0 items-center rounded-md px-2.5 text-start font-mono text-xs text-muted hover:bg-elevated"
+                :title="`${base.path}. Click to rename.`"
+                @click="startRename"
+              >
+                <span class="truncate">{{ base.path }}</span>
+              </button>
+              <span v-else class="flex h-8 min-w-0 items-center px-2.5 font-mono text-xs text-muted" :title="base.path">
                 <span class="truncate">{{ base.path }}</span>
               </span>
             </ConsolePropertyRow>
@@ -2182,6 +2278,7 @@ const menuItems = computed(() => [[
           :collection="collection.name"
           :components="collection.components"
           :document-id="id"
+          :page="base?.url ?? undefined"
           :disabled="!editable || Boolean(live?.readOnlyReason.value)"
           label="Body"
           @change="onBodyChange"
@@ -2200,6 +2297,7 @@ const menuItems = computed(() => [[
           :collection="collection.name"
           :components="collection.components"
           :document-id="creating ? undefined : id"
+          :page="base?.url ?? undefined"
           :disabled="!editable"
           label="Body"
           @outline="outline = $event"
@@ -2559,12 +2657,24 @@ const menuItems = computed(() => [[
   <ConsoleConfirm
     v-model:open="deleteOpen"
     :title="`Delete this ${noun.toLowerCase()}?`"
-    :description="`${title} is removed from the draft. It stays on the published site until you publish the deletion, and History can restore it.`"
     confirm-label="Delete"
     destructive
     :loading="deleting"
     @confirm="remove"
-  />
+  >
+    <p>{{ title }} is removed from the draft. It stays on the published site until you publish the deletion, and History can restore it.</p>
+    <template v-if="linkedFrom.length">
+      <p>{{ linkNote.remove }}</p>
+      <ul class="grid gap-px" aria-label="Documents that link here">
+        <li v-for="link in linkedFrom" :key="JSON.stringify([link.collection, link.id, link.locale])">
+          <RouterLink :to="documentRoute(link.id, link.collection, link.locale)" class="flex h-8 items-center gap-2 rounded-md px-2 text-highlighted hover:bg-elevated" @click="deleteOpen = false">
+            <Icon name="i-lucide-file-text" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+            <span class="min-w-0 truncate">{{ link.locale ? `${link.title} · ${consoleLocaleName(link.locale)}` : link.title }}</span>
+          </RouterLink>
+        </li>
+      </ul>
+    </template>
+  </ConsoleConfirm>
 
   <ConsoleDialog v-model:open="historyOpen" sheet title="History" :description="`Saves and publishes of ${id}`" :ui="{ content: 'sm:max-w-xl', footer: 'justify-end' }">
     <template #body>

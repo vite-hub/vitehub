@@ -154,7 +154,7 @@ function importsGitHubSource(source: string, file: string, parse: typeof parseAs
 
 /**
  * Content build integration. When the app defines `server/content.ts`, it adds the `vitehub content` commands, the
- * Content operations, and the Content Definition inspector. The `cms` preset and the infrastructure it needs come from
+ * Content operations, and the Content Definition inspector. The default store of `collections` and the infrastructure it needs come from
  * `@vite-hub/cms/vite`.
  *
  * A server build also parses the read-only `glob()` and `files()` Sources of `server/content.ts` once and ships the
@@ -331,8 +331,7 @@ export interface ContentConsoleOptions {
    */
   schedules?: readonly string[]
   /**
-   * False when the Workspace store of the collections cannot schedule publishes, such as the GitHub store of the
-   * `cms` preset. The Console then does not ask for a Schedule Definition that calls `content.publishDue()`.
+   * False when the Workspace store of the collections cannot schedule publishes, such as the GitHub store. The Console then does not ask for a Schedule Definition that calls `content.publishDue()`.
    */
   scheduling?: boolean
 }
@@ -356,7 +355,7 @@ function callsPublishDue(node: unknown): boolean {
 
 /**
  * The Schedule Definition that runs scheduled Content publishes: the first file that calls `publishDue()`, such as
- * `handler: () => content.publishDue()`. Discovery reads the files without running them, so the call must be in the
+ * `run: () => content.publishDue()`. Discovery reads the files without running them, so the call must be in the
  * Schedule Definition file itself. Returns undefined when no file calls it.
  */
 export async function findContentPublishRunner(schedules: readonly string[]): Promise<string | undefined> {
@@ -436,7 +435,7 @@ export interface ContentRealtimeContributionOptions {
   serverDirs?: string[]
   /** Module that exports `contentRealtime` and `installContentLive`, such as `vite-hub/content/realtime`. */
   contentImport: string
-  /** Module that exports `refreshRealtimeDocument`, such as `vite-hub/realtime/server`. */
+  /** Module that exports `useRealtime`, such as `vite-hub/realtime/server`. */
   realtimeImport: string
   /** The identity and access of the Console, when the Console edits Content: a module and its `consoleRealtimeAccess` export. */
   console?: { module: string, section: string }
@@ -476,21 +475,11 @@ export async function contributeContentRealtime(options: ContentRealtimeContribu
     ].join("\n")),
     writeFile(plugin, [
       `import { installContentLive } from ${JSON.stringify(options.contentImport)}`,
-      `import { refreshRealtimeDocument } from ${JSON.stringify(options.realtimeImport)}`,
-      ...(options.driver === "cloudflare"
-        ? [
-            'import { env } from "cloudflare:workers"',
-            "",
-            "export default function viteHubContentLive() {",
-            `  installContentLive({ definition: ${name}, refresh: documentId => refreshRealtimeDocument(${name}, documentId, { durableObjects: env.$DurableObject }) })`,
-            "}",
-          ]
-        : [
-            "",
-            "export default function viteHubContentLive() {",
-            `  installContentLive({ definition: ${name}, refresh: documentId => refreshRealtimeDocument(${name}, documentId) })`,
-            "}",
-          ]),
+      `import { useRealtime } from ${JSON.stringify(options.realtimeImport)}`,
+      "",
+      "export default function viteHubContentLive() {",
+      `  installContentLive({ definition: ${name}, refresh: documentId => useRealtime(${name}).room(documentId).refresh() })`,
+      "}",
       "",
     ].join("\n")),
   ])

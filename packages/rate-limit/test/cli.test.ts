@@ -13,7 +13,7 @@ import { operationRpcRequest, operationRpcResponse } from "../../internal/test-u
 
 const rootDir = "/app"
 
-const resetAt = Date.parse("2026-05-22T09:01:00.000Z")
+const resetAt = new Date("2026-05-22T09:01:00.000Z")
 
 function stream() {
   let value = ""
@@ -50,12 +50,12 @@ const known = {
   counters: [{ limit: 5, remaining: 3, resetAt, used: 2, window: "1m", windowMs: 60_000 }],
   key: "192.0.2.1",
   name: "login",
-  provider: "memory",
+  driver: "memory",
   scope: "process",
   status: "known",
 }
 
-const cloudflareReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location."
+const cloudflareReason = "The Cloudflare Rate Limiting binding of the cloudflare-binding driver exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location, so calls can pass the limit. Remove rateLimit.driver to count in the durable-object driver, which can."
 
 describe("Rate Limit review regressions", () => {
   it.each(["2147483648", "4294967296"])("rejects timeout %s before the call", async timeout => {
@@ -123,7 +123,7 @@ describe("Rate Limit review regressions", () => {
   })
 
   it("asks before it resets a counter, and refuses without an answer", async () => {
-    const reset = { key: "192.0.2.1", name: "login", provider: "memory", scope: "process", status: "reset" }
+    const reset = { key: "192.0.2.1", name: "login", driver: "memory", scope: "process", status: "reset" }
     const refused = context()
     const fetch = devServer(reset)
     await expect(runRateLimitCli(["reset", "login", "192.0.2.1"], refused.context, { fetch })).resolves.toBe(1)
@@ -159,7 +159,7 @@ describe("Rate Limit review regressions", () => {
 describe("vitehub rate-limit", () => {
   it.each([false, true])("forwards a confirmed reset through the Console with --yes: %s", async (yes) => {
     const output = context()
-    const fetch = devServer({ key: "192.0.2.1", name: "login", provider: "memory", scope: "process", status: "reset" })
+    const fetch = devServer({ key: "192.0.2.1", name: "login", driver: "memory", scope: "process", status: "reset" })
     const consoleRoute = async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" })
     const confirm = vi.fn(() => true)
 
@@ -202,7 +202,7 @@ describe("vitehub rate-limit", () => {
 
     expect(human.stdout.output()).toBe([
       "Rate Limit login, key 192.0.2.1",
-      "Provider: memory",
+      "Driver: memory",
       "Scope: process. The counter exists only in this server process.",
       "LIMIT  WINDOW  USED  REMAINING  RESETS AT",
       "5      1m      2     3          2026-05-22T09:01:00.000Z",
@@ -215,23 +215,37 @@ describe("vitehub rate-limit", () => {
 
     const json = context()
     await expect(runRateLimitCli(["peek", "login", "192.0.2.1", "--json"], json.context, { fetch: devServer(known) })).resolves.toBe(0)
-    expect(JSON.parse(json.stdout.output())).toEqual(known)
+    expect(JSON.parse(json.stdout.output())).toEqual(JSON.parse(JSON.stringify(known)))
+  })
+
+  it("prints the latest supported reset date as text and JSON", async () => {
+    const resetAt = new Date(8_640_000_000_000_000)
+    const counter = { ...known, counters: [{ ...known.counters[0], resetAt }] }
+    const fetch = devServer(counter)
+    const text = context()
+    const json = context()
+    const iso = "+275760-09-13T00:00:00.000Z"
+
+    await expect(runRateLimitCli(["peek", "login", "192.0.2.1"], text.context, { fetch })).resolves.toBe(0)
+    expect(text.stdout.output()).toContain(iso)
+    await expect(runRateLimitCli(["peek", "login", "192.0.2.1", "--json"], json.context, { fetch })).resolves.toBe(0)
+    expect(JSON.parse(json.stdout.output())).toMatchObject({ counters: [{ resetAt: iso }] })
   })
 
   it("prints an unused counter and a reset", async () => {
     const unused = context()
     await expect(runRateLimitCli(["peek", "login", "192.0.2.1"], unused.context, {
-      fetch: devServer({ key: "192.0.2.1", name: "login", provider: "memory", reason: "No request used this Rate Limit.", status: "unused" }),
+      fetch: devServer({ key: "192.0.2.1", name: "login", driver: "memory", reason: "No request used this Rate Limit.", status: "unused" }),
     })).resolves.toBe(0)
-    expect(unused.stdout.output()).toBe("Rate Limit login, key 192.0.2.1\nProvider: memory\nNo counter: No request used this Rate Limit.\n")
+    expect(unused.stdout.output()).toBe("Rate Limit login, key 192.0.2.1\nDriver: memory\nNo counter: No request used this Rate Limit.\n")
 
     const reset = context()
-    const fetch = devServer({ key: "192.0.2.1", name: "login", provider: "memory", scope: "process", status: "reset" })
+    const fetch = devServer({ key: "192.0.2.1", name: "login", driver: "memory", scope: "process", status: "reset" })
     await expect(runRateLimitCli(["reset", "login", "192.0.2.1", "--yes"], reset.context, { fetch })).resolves.toBe(0)
     expect(sentCall(fetch).body).toEqual({ input: { key: "192.0.2.1", name: "login" }, operation: "rate-limit.reset" })
     expect(reset.stdout.output()).toBe([
       "Reset Rate Limit login for key 192.0.2.1.",
-      "Provider: memory",
+      "Driver: memory",
       "Scope: process. The counter exists only in this server process.",
       "",
     ].join("\n"))
@@ -242,7 +256,7 @@ describe("vitehub rate-limit", () => {
     try {
       await mkdir(join(root, ".vitehub/rate-limit"), { recursive: true })
       await writeFile(join(root, ".vitehub/rate-limit/manifest.json"), JSON.stringify({ rateLimits: [{ name: "login" }, { name: "og" }], schemaVersion: 2 }))
-      const unused = (name: string) => devServer({ key: "a", name, provider: "memory", reason: "No request used this Rate Limit.", status: "unused" })
+      const unused = (name: string) => devServer({ key: "a", name, driver: "memory", reason: "No request used this Rate Limit.", status: "unused" })
 
       const unknown = context()
       await expect(runRateLimitCli(["peek", "nope", "a"], { ...unknown.context, rootDir: root }, { fetch: unused("nope") })).resolves.toBe(1)
@@ -275,7 +289,7 @@ describe("vitehub rate-limit", () => {
       const contribution = await collectViteHubCliContribution([plugin])
       const peek = contribution.namespaces[0]!.features[0]!
       const output = context()
-      const fetch = devServer({ key: "a", name: "nope", provider: "memory", reason: "No request used this Rate Limit.", status: "unused" })
+      const fetch = devServer({ key: "a", name: "nope", driver: "memory", reason: "No request used this Rate Limit.", status: "unused" })
       await expect(peek.run(["nope", "a"], { ...output.context, cwd: root, fetch, rootDir: root, spawn: vi.fn() })).resolves.toBe(1)
       expect(output.stderr.output()).toContain("Rate Limit nope is unknown: this app declares no Rate Limit.")
     }
@@ -285,14 +299,14 @@ describe("vitehub rate-limit", () => {
   })
 
   it("exits with 1 when the provider cannot read or reset the counter", async () => {
-    const unsupported = { key: "192.0.2.1", name: "login", provider: "cloudflare", reason: cloudflareReason, status: "unsupported" }
+    const unsupported = { key: "192.0.2.1", name: "login", driver: "cloudflare-binding", reason: cloudflareReason, status: "unsupported" }
     const peek = context()
     await expect(runRateLimitCli(["peek", "login", "192.0.2.1"], peek.context, { fetch: devServer(unsupported) })).resolves.toBe(1)
-    expect(peek.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nProvider: cloudflare\nCounter unknown: ${cloudflareReason}\n`)
+    expect(peek.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nDriver: cloudflare-binding\nCounter unknown: ${cloudflareReason}\n`)
 
     const reset = context()
     await expect(runRateLimitCli(["reset", "login", "192.0.2.1", "-y"], reset.context, { fetch: devServer(unsupported) })).resolves.toBe(1)
-    expect(reset.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nProvider: cloudflare\nNot reset: ${cloudflareReason}\n`)
+    expect(reset.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nDriver: cloudflare-binding\nNot reset: ${cloudflareReason}\n`)
 
     const json = context()
     await expect(runRateLimitCli(["reset", "login", "192.0.2.1", "--json", "--yes"], json.context, { fetch: devServer(unsupported) })).resolves.toBe(1)

@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PREPARE } from "@vite-hub/internal/build/vite"
 import { nitro } from "nitro/vite"
-import { resolveConfig } from "vite"
+import { createBuilder, resolveConfig } from "vite"
 
 const tempDirs: string[] = []
 
@@ -22,21 +22,26 @@ afterEach(async () => {
 
 describe("hubRealtime", () => {
   it.each([
-    { base: "/", nitro: {}, route: "/_vitehub/realtime/**" },
-    { base: "/portal/", nitro: {}, route: "/portal/_vitehub/realtime/**" },
-    { base: "/portal/", nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
-    { base: "/nested/portal/", nitro: { baseURL: "/nested/" }, route: "/portal/_vitehub/realtime/**" },
-    { base: "/assets/", define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") }, nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
-  ])("mounts Realtime for $base with Nitro $nitro", async ({ base, define, nitro, route }) => {
+    { base: "/", nitro: {}, route: "/_vitehub/realtime/**", served: "" },
+    { base: "/portal/", nitro: {}, route: "/_vitehub/realtime/**", served: "/portal" },
+    { base: "/portal/", nitro: { baseURL: "/" }, route: "/portal/_vitehub/realtime/**", served: "/portal" },
+    { base: "/portal/", nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**", served: "/portal" },
+    { base: "/nested/portal/", nitro: { baseURL: "/nested/" }, route: "/portal/_vitehub/realtime/**", served: "/nested/portal" },
+    { base: "https://cdn.example/assets/", nitro: { baseURL: "/api/" }, route: "/_vitehub/realtime/**", served: "/api" },
+    { base: "/assets/", define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") }, nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**", served: "/portal" },
+  ])("mounts Realtime for $base with Nitro $nitro", async ({ base, define, nitro, route, served }) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/comments.ts"), "export default {}\n")
     const { hubRealtime } = await import("../src/vite.ts")
     const config = { root, base, define, nitro }
-    const hook = hubRealtime({ driver: "memory" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
-    await hook(config)
+    const plugin = hubRealtime({ driver: "memory" })
+    const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await hook(config, { command: "build" })
     expect(config.nitro).toMatchObject({ handlers: [expect.objectContaining({ route })] })
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe(`export default { available: true, driver: "memory"${served ? `, routeBase: ${JSON.stringify(served)}` : ""} }\n`)
   })
 
   it("tells server code that the build has rooms", async () => {
@@ -47,8 +52,102 @@ describe("hubRealtime", () => {
     const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
     await hook({ root, nitro: { preset: "node" } }, { command: "build" })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true, driver: \"memory\" }\n")
   })
+
+  it.each(["inline", "file"])("targets the resolved Cloudflare room route with a Nitro base set in %s", async (source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+    if (source === "file") await writeFile(join(root, "nitro.config.ts"), 'export default { baseURL: "/api/" }\n')
+
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime()
+    const assertRoute = { name: "assert-realtime-route", nitro: { setup(nitro) {
+      expect(nitro.options.baseURL).toBe("/api/")
+      expect(nitro.options.handlers).toEqual(expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/realtime/**" })]))
+    } } } satisfies import("vite").Plugin
+    await resolveConfig({
+      base: "https://cdn.example/assets/",
+      configFile: false,
+      root,
+      nitro: { preset: "cloudflare" },
+      plugins: [plugin, nitro(source === "inline" ? { baseURL: "/api/" } : {}), assertRoute],
+    }, "build")
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe('import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject, routeBase: "/api" }\n')
+    expect(hookHandler(plugin.load).call({ environment: { config: { consumer: "client" } } }, id)).toMatch(/^export default \{"available":false,/)
+  })
+
+  it("clears generated types when the last definition is deleted", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    const definition = join(root, "server/realtime/comments.ts")
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(definition, "export default {}\n")
+    const { hubRealtime } = await import("../src/vite.ts")
+    const configure = () => (hubRealtime().config as unknown as (config: { root: string }) => Promise<void>)({ root })
+    const declaration = join(root, ".vitehub/realtime.d.ts")
+    await configure()
+    await expect(stat(declaration)).resolves.toBeDefined()
+    await rm(definition)
+    await configure()
+    await expect(stat(declaration)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("dispatches every room call under one Vite base in a built Worker", async () => {
+    const root = await mkdtemp(fileURLToPath(new URL("../.test-worker-", import.meta.url)))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}\n')
+    await writeFile(join(root, "index.html"), "<main>Realtime</main>\n")
+    await writeFile(join(root, "server/realtime/tabs.ts"), 'export default { access: "public", document: false, requests: true }\n')
+    const handler = join(root, "rooms.ts")
+    const serverEntry = fileURLToPath(new URL("../dist/server.js", import.meta.url))
+    await writeFile(handler, `
+      import { useRealtime } from ${JSON.stringify(serverEntry)}
+      export default async () => {
+        const room = useRealtime("tabs").room("one")
+        const [request] = await room.request({}, { wait: "0ms" })
+        const [notice, notified] = await room.notify({})
+        const [refresh, refreshed] = await room.refresh()
+        const [presence, people] = await room.people()
+        return { request: request?.code, notice: notice?.code, notified, refresh: refresh?.code, refreshed, presence: presence?.code, people }
+      }
+    `)
+    const { hubRealtime } = await import("../src/vite.ts")
+    const builder = await createBuilder({
+      root,
+      base: "/portal/",
+      configFile: false,
+      logLevel: "silent",
+      nitro: { preset: "cloudflare-module", handlers: [{ route: "/api/rooms", handler }] },
+      plugins: [hubRealtime({ handlerImport: fileURLToPath(new URL("../dist/internal/server.js", import.meta.url)) }), nitro()],
+    })
+    await builder.buildApp()
+    const server = join(root, ".output/server")
+    const files = await readdir(server, { recursive: true })
+    const { Miniflare } = await import("miniflare")
+    const worker = new Miniflare({
+      compatibilityDate: "2026-07-30",
+      compatibilityFlags: ["nodejs_compat"],
+      durableObjects: { $DurableObject: { className: "$DurableObject", useSQLite: true } },
+      modules: ["index.mjs", ...files.filter(file => file.endsWith(".mjs") && file !== "index.mjs")]
+        .map(file => ({ path: join(server, file), type: "ESModule" as const })),
+      modulesRoot: server,
+    })
+    try {
+      const response = await worker.dispatchFetch("http://localhost/portal/api/rooms")
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toEqual({
+        request: "REALTIME_ROOM_EMPTY", notified: { delivered: 0 }, refreshed: { reseeded: false }, people: [],
+      })
+    }
+    finally {
+      await worker.dispose()
+    }
+  }, 60_000)
 
   it("filters the resolveId and load hooks to the availability module", async () => {
     const { hubRealtime } = await import("../src/vite.ts")
@@ -118,7 +217,7 @@ describe("hubRealtime", () => {
 
     expect(config.nitro).toMatchObject({
       preset: "cloudflare-module",
-      handlers: [expect.objectContaining({ lazy: true, route: nuxt ? "/_vitehub/realtime/**" : "/wiki/_vitehub/realtime/**" })],
+      handlers: [expect.objectContaining({ lazy: true, route: "/_vitehub/realtime/**" })],
       cloudflare: {
         wrangler: {
           durable_objects: {
@@ -133,7 +232,7 @@ describe("hubRealtime", () => {
     })
     const plugins = (config.nitro as { plugins?: string[] }).plugins ?? []
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe('export default { available: true, noticeBase: "/wiki" }\n')
+    expect(hookHandler(plugin.load)(id)).toBe('import { env } from "cloudflare:workers"\nexport default { available: true, driver: "cloudflare", durableObjects: () => env.$DurableObject, routeBase: "/wiki" }\n')
     const durable = plugins.find(file => file.endsWith("durable-object.mjs"))
     expect(durable).toBeDefined()
     const { readFile } = await import("node:fs/promises")
@@ -295,7 +394,8 @@ describe("hubRealtime", () => {
     expect(await readFile(busPlugin, "utf8")).toContain("closeRealtimeBuses()")
     expect(config.nitro).toMatchObject({ plugins: [busPlugin], features: { websocket: true }, handlers: [expect.objectContaining({ lazy: false })] })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toContain("resolveRealtimeNodeDriver(")
+    expect(hookHandler(plugin.load).call({ environment: { config: { consumer: "client" } } }, id)).toMatch(/^export default \{"available":false,/)
   })
 
   it.each([
@@ -320,7 +420,7 @@ describe("hubRealtime", () => {
     expect(await readFile(join(root, ".vitehub/nitro/realtime/bus.mjs"), "utf8")).toContain(`logRealtimeNodeDriver(${JSON.stringify(expected)}, { namespace: ${namespace}, shared: true })`)
     expect(config.nitro).toMatchObject({ features: { websocket: true }, handlers: [expect.objectContaining({ lazy: false })] })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toContain("resolveRealtimeNodeDriver(")
   })
 
   it.each(["file", "inline"])("shares rooms when Nitro resolves Vercel from %s config", async (source) => {
@@ -520,11 +620,14 @@ describe("hubRealtime", () => {
     expect(contexts).toEqual([{ directory: join(root, ".vitehub/nitro/realtime"), driver, projectRoot: root, serverDirs: undefined }])
     const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))
     expect(registry).toContain("content.mjs")
+    const types = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/realtime.d.ts"), "utf8"))
+    expect(types).toContain('declare module "@vite-hub/realtime" {')
+    expect(types).toContain('"content": unknown')
     const durable = driver === "cloudflare" ? [join(root, ".vitehub/nitro/realtime/durable-object.mjs")] : []
     const bus = command === "build" && !("driver" in options) && driver === "memory" ? [join(root, ".vitehub/nitro/realtime/bus.mjs")] : []
     expect(config.nitro).toMatchObject({ plugins: [...durable, ...bus, join(root, ".vitehub/nitro/realtime/content-live.mjs")] })
     const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
-    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+    expect(hookHandler(plugin.load)(id)).toContain("export default { available: true, driver")
   })
 
   it.each(["netlify", "deno-deploy"])("leaves contributions out without an error on %s", async (preset) => {

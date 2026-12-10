@@ -3,7 +3,7 @@ import { createCloudflareHostedWorker } from "@vite-hub/internal/runtime/cloudfl
 import { normalizeQueueOptions } from "../../config.ts"
 import { getCloudflareQueueDefinitionName } from "../../integrations/cloudflare.ts"
 import { getCloudflareQueueName } from "../cloudflare-resource-name.ts"
-import { createCloudflareQueueBatchHandler } from "../../providers/cloudflare.ts"
+import { createCloudflareQueueBatchHandler } from "../../drivers/cloudflare.ts"
 
 import { createCloudflareRuntimeEvent, createQueueJob, runWithActiveCloudflareEnv, type CloudflareWorkerEnv, type CloudflareWorkerExecutionContext } from "../../runtime/cloudflare-shared.ts"
 import { createCloudflareQueueRuntimeClient } from "./cloudflare-client.ts"

@@ -117,6 +117,8 @@ The Daemon starts and stays on like this:
 - The record and `state` are in the Durable Object storage. A new object reads them.
 - `vitehub daemon restart` aborts `signal`, runs the `onStop()` callbacks, and starts `run()` again in the same object.
 
+With `instances: 0`, the Worker skips `ensure()` for that Daemon. An alarm left by an earlier deployment does not start `run()` or schedule another alarm.
+
 ::warning
 A deploy or an eviction stops the object with no warning. `signal` does not abort and `onStop()` does not run. `vitehub daemon get` shows `gracefulStop: false` on Cloudflare. Write the cursor to `state` as the work goes, not only in `onStop()`. The alarm is scheduled for 30 seconds later, but can arrive late. The Daemon restarts when the next alarm or startup call reaches it.
 ::
@@ -130,15 +132,17 @@ Vercel runs a Daemon in a container that stays on, next to the Functions of the 
 ### Set up
 
 1. Add a Database. The container and the Functions share the Daemon records and Leases only through it. Without a Database, the build fails with [`DAEMON_VERCEL_DATABASE_REQUIRED`](/docs/daemon/diagnostics/daemon_vercel_database_required). Use a Database that every container reaches: a [Postgres Database](/docs/database/postgres#define-a-postgres-database) with `dialect: 'postgresql'` and `connection: { url: process.env.DATABASE_URL }`, or a remote libSQL in `TURSO_DATABASE_URL`. The default Database is SQLite and skips a Postgres `DATABASE_URL`. A local SQLite file is not shared.
-2. Run `vitehub prepare`. If `vitehub()` sets no `host`, run `VITEHUB_HOST=vercel vitehub prepare`. The command writes these files in the project root:
+2. Run `VITEHUB_HOST=vercel VITEHUB_HOST_SOURCE=cli pnpm exec vitehub prepare`. For Yarn, Bun, or npm, replace `pnpm exec` with `yarn`, `bunx`, or `npx`. This selects Vercel even if `vitehub()` sets a different `host`. The command writes these files in the project root:
    - `vercel.json`: one entry in `daemons` for each Daemon. ViteHub keeps the other keys and the `daemons` entries that it did not write.
    - `Dockerfile.vitehub`: a stage that builds the app, a stage that runs it with `ca-certificates`, and one stage for each Daemon.
    - `Dockerfile.vitehub.dockerignore`.
 3. Commit the three files and deploy to production.
 
-The image runs the Vercel bundle on Node.js 24. Select a Node.js 22 or 24 Vercel runtime; Bun bundles cannot run in the generated image. ViteHub declares Docker build arguments for environment-backed `env.public` and `env.define` values that are not marked secret. Set those values in Vercel's project environment. The Dockerfile records only the names, in the build stage, and does not forward server secrets as build arguments.
+The image runs the Vercel bundle on Node.js 24. Set `engines.node` to `24.x` in `package.json`. This field takes precedence over the Vercel project setting, and a range such as `>=24.15` can still select Node.js 26. If `engines.node` is not set, select Node.js 24.x in the Vercel project settings. Remove `bunVersion` from `vercel.json`. The build fails early with [`DAEMON_VERCEL_RUNTIME_UNSUPPORTED`](/docs/daemon/diagnostics/daemon_vercel_runtime_unsupported) if the bundle targets Node.js 26 or Bun.
 
-Run `vitehub prepare` again after you add, remove, or rename a Daemon, or change its `memory` or `shutdownTimeout`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run `vitehub prepare` to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
+ViteHub declares Docker build arguments for environment-backed `env.public` and `env.define` values that are not marked secret. Set those values in Vercel's project environment. The Dockerfile records only the names, in the build stage, and does not forward server secrets as build arguments.
+
+Run the prepare command above again after you add, remove, or rename a Daemon, or change its `memory`, `shutdownTimeout`, or `instances`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run the same command to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). The build does not write them, because Vercel reads `vercel.json` and builds the image from the repository before and apart from this build. The error names the missing files and the exact command to run. `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
 
 Each entry in `daemons` looks like this:
 
@@ -157,7 +161,7 @@ Each entry in `daemons` looks like this:
 ```
 
 - The name comes from the Daemon name. `feeds/poller` becomes `feeds-poller`.
-- `instances` is 1 in the first region of `regions` in `vercel.json`, or in `iad1`.
+- `instances` is the `instances` of the Daemon, `1` by default, in the first region of `regions` in `vercel.json`, or in `iad1`. `instances: 0` writes `0`.
 - `memory` is the smallest Vercel size, `1Gi`, `2Gi`, `4Gi`, or `8Gi`, that holds the `memory` of the Daemon. The default is `1Gi`. More than 8 GB fails the build.
 - `terminationGracePeriodSeconds` is the `shutdownTimeout` plus 5 seconds. On a deploy or a stop, Vercel sends SIGTERM. The Daemon gets its `shutdownTimeout` for `onStop()`, and then the container exits.
 
@@ -167,10 +171,23 @@ Vercel runs Daemons only on production deployments. A preview build does not che
 
 ### Quota and cost
 
-On the Hobby plan, the Daemons of a team get 5 Active CPU hours and 420 GB-hours of memory each month. A Daemon of 1 GiB that runs all the time uses the 420 GB-hours in about 17 days. To stop a Daemon and keep its entry, scale it to 0:
+On the Hobby plan, the Daemons of a team get 5 Active CPU hours and 420 GB-hours of memory each month. A Daemon of 1 GiB that runs all the time uses the 420 GB-hours in about 17 days. To stop a Daemon and keep its entry, set `instances: 0` in `defineDaemon()` and run `vitehub prepare`:
+
+```ts [server/daemons/feeds/poller.ts] fragment
+export default defineDaemon({
+  instances: 0,
+  async run({ signal }) {
+    // ...
+  },
+})
+```
+
+The entry in `vercel.json` then has `"instances": { "iad1": 0 }`. Scaling from the Vercel CLI or dashboard does not change this file. It sets an override that takes precedence in the regions it changes and stays in effect across deployments. An override of `1` can keep a container allocated even after you deploy `instances: 0`, but ViteHub does not call `run()` in that container.
+
+To make the deployed count take effect again, clear the scaling overrides for the Daemon:
 
 ```bash [Terminal]
-vercel daemons scale feeds-poller iad1=0
+vercel daemons scale feeds-poller --reset
 ```
 
 ### Queue, Blob, and the token file

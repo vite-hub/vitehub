@@ -2,13 +2,16 @@ import { getActiveCloudflareBinding, getActiveCloudflareRequestScope } from "@vi
 import { withReplicas } from "drizzle-orm/pg-core/async/db"
 
 import { resolveConfigValue } from "../config-value.ts"
+import { databaseCapabilitiesKey, pgliteDatabaseCapabilities, postgresDatabaseCapabilities } from "./capabilities.ts"
+import { runPostgresBatch } from "./postgres-batch.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { postgresConnectionUrl } from "./postgres-connection.ts"
 import { readPostgresEnvKey } from "./postgres-env.ts"
-import { trackPostgresTransactionScopes } from "./postgres-transaction.ts"
+import { addPostgresQuery, trackPostgresTransactionScopes } from "./postgres-transaction.ts"
 import { keepOwnClient } from "./request-stats.ts"
 
 import type { AnyRelations } from "drizzle-orm"
+import type { BatchItem } from "drizzle-orm/batch"
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { DatabaseConfigValue, PostgresDatabaseDefinition, RuntimePostgresDatabase } from "../types.ts"
 import type { PostgresTransactionQueryOptions } from "./postgres-transaction.ts"
@@ -52,8 +55,10 @@ interface PostgresConnection {
 
 /** A database that serves a Postgres Definition without a server. The development runtime passes PGlite. */
 export interface LocalPostgresDatabase<TRelations extends AnyRelations> {
-  /** True for `driver: "pglite"`: the local database serves every query, even with a URL or PG* variables. */
-  always: boolean
+  /** Reports whether the local database serves every query, even with a URL or PG* variables: with `driver: "pglite"`, and in app tests. */
+  always: () => boolean
+  /** True when the local database serves the queries of a Definition without a connection. */
+  fallback: boolean
   /** Returns the database for the current query. In app tests, it changes after each reset. */
   get: () => PostgresDrizzle<TRelations>
 }
@@ -155,15 +160,16 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     for (const { db, transactionQueryOptions } of [primary, ...replicas]) trackPostgresTransactionScopes(db, transactionQueryOptions)
     const [first, ...rest] = replicas.map(replica => replica.db)
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db
+    addPostgresQuery(db, primary.db, primary.transactionQueryOptions)
     return { clients: [primary, ...replicas], db, key: connection.key }
   }
 
   function getDb() {
-    if (local?.always) return local.get()
+    if (local?.always()) return local.get()
     const scope = getActiveCloudflareRequestScope()
     const connection = resolveConnection(Boolean(scope))
     if (!connection) {
-      if (local) return local.get()
+      if (local?.fallback) return local.get()
       throw missingConnection(Boolean(scope))
     }
     if (scope) {
@@ -186,11 +192,17 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   return new Proxy({} as RuntimePostgresDatabase<TSchema, TRelations>, {
     get(_, property) {
       if (property === postgresConnectionUrl) return () => {
+        if (local?.always()) throw databaseErrorDiagnostics.DATABASE_CONNECTION_URL_ON_PGLITE({ database: definition.name })
         const connection = resolveConnection(false)
         if (!connection) throw missingConnection(false)
         return connection.url
       }
       if (property === "then") return
+      if (property === databaseCapabilitiesKey) {
+        const onPglite = local && (local.always() || (local.fallback && !resolveConnection(Boolean(getActiveCloudflareRequestScope()))))
+        return onPglite ? pgliteDatabaseCapabilities : postgresDatabaseCapabilities
+      }
+      if (property === "batch") return async (queries: readonly BatchItem<"pg">[]) => await runPostgresBatch(getDb(), queries)
       const instance = getDb()
       if (property === "$replica" && !Reflect.has(instance, "$replica")) return instance
       const value: unknown = Reflect.get(instance, property)

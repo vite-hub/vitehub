@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
-import { resolveActivityRetention } from "./internal/activity-retention.ts"
+import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
 
 import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
@@ -150,13 +150,13 @@ function toApproval(row: unknown): ConnectionApproval {
   const approval: ConnectionApproval = {
     action: stored.action,
     actor: stored.actor,
-    createdAt: stored.created_at,
+    createdAt: new Date(stored.created_at),
     id: stored.id,
     input: parseJson(stored.input),
     name: stored.name,
     status: stored.status,
   }
-  if (stored.decided_at) approval.decidedAt = stored.decided_at
+  if (stored.decided_at) approval.decidedAt = new Date(stored.decided_at)
   if (stored.decided_by) approval.decidedBy = stored.decided_by
   if (stored.error) approval.error = stored.error
   if (stored.invocation_id) approval.invocationId = stored.invocation_id
@@ -188,7 +188,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     if (db.postgres) return
     await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`)
   }
-  async function pruneActivity(limits: Required<ConnectionActivityRetention>): Promise<void> {
+  async function pruneActivity(limits: ResolvedActivityRetention): Promise<void> {
     await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
       activityIndexes = undefined
       throw error
@@ -340,7 +340,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async create(approval) {
         await initialize()
-        await db.run(sql`INSERT INTO vitehub_connection_approvals (id, name, actor, action, input, status, trace_id, invocation_id, created_at) VALUES (${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${JSON.stringify(approval.input ?? null)}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${approval.createdAt})`)
+        await db.run(sql`INSERT INTO vitehub_connection_approvals (id, name, actor, action, input, status, trace_id, invocation_id, created_at) VALUES (${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${JSON.stringify(approval.input ?? null)}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${approval.createdAt.toISOString()})`)
       },
       async get(id) {
         await initialize()

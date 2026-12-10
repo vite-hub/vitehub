@@ -9,7 +9,7 @@ import { normalizeQueueOptions } from "../src/config.ts"
 import { getNetlifyQueueEventName } from "../src/integrations/netlify.ts"
 import { createNetlifyQueueWorkloads, renderNetlifyQueueWorkload } from "../src/internal/vite-build.ts"
 import { setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createNetlifyQueueClient } from "../src/providers/netlify.ts"
+import { createNetlifyQueueClient } from "../src/drivers/netlify.ts"
 import { handleHostedNetlifyQueueRequest, isNetlifyQueueDeliveryAuthorized } from "../src/runtime/hosted-netlify.ts"
 import { hubQueue } from "../src/vite.ts"
 
@@ -79,7 +79,7 @@ describe("netlify provider", () => {
     const queue = await createNetlifyQueueClient({ client, driver: "netlify", event: "event" })
 
     const [error] = await queue.send({ id: 1 }, { idempotencyKey: "once" })
-    expect(error).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION" })
+    expect(error).toMatchObject({ code: "QUEUE_OPERATION_UNSUPPORTED" })
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -89,7 +89,7 @@ describe("netlify provider", () => {
       .mockResolvedValueOnce({ eventId: "", sendStatus: "failed" })
     const queue = await createNetlifyQueueClient({ client: { send }, driver: "netlify", event: "event" })
 
-    const [error] = await queue.sendBatch([{ body: 1 }, { body: 2, delay: "5s" }, { body: 3 }])
+    const [error] = await queue.sendBatch([{ payload: 1 }, { payload: 2, delay: "5s" }, { payload: 3 }])
     expect(error).toMatchObject({ code: "QUEUE_NETLIFY_SEND_REFUSED" })
     expect(send).toHaveBeenCalledTimes(2)
     expect(send.mock.calls[1]?.[1]).toMatchObject({ data: 2, delayUntil: expect.any(Number) })
@@ -128,10 +128,10 @@ describe("netlify delivery route", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     const handler = vi.fn(async ({ payload, retry }: QueueJob) => {
       const mode = isRecord(payload) ? payload.mode : undefined
-      if (mode === "retry") retry({ delay: 30 })
+      if (mode === "retry") retry({ delay: "30s" })
       if (mode === "throw") throw new Error("planned")
     })
-    setQueueRuntimeRegistry({ welcome: async () => ({ default: { handler, retries: { delay: "5s", limit: 1 } } }) })
+    setQueueRuntimeRegistry({ welcome: async () => ({ default: { run: handler, retries: { delay: "5s", limit: 1 } } }) })
 
     const run = async (attempt: number, mode: string) => await (await handleHostedNetlifyQueueRequest(delivery({ attempt, data: { mode }, id: "event-1", queue: "welcome" }))).json()
     expect(await run(0, "ok")).toEqual({ outcome: "done" })
@@ -160,7 +160,7 @@ describe("netlify build", () => {
     await mkdir(join(root, ".git"))
     vi.stubEnv("NETLIFY", undefined)
     vi.stubEnv("NETLIFY_LOCAL", undefined)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { retries: { limit: 5 }, handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { retries: { limit: 5 }, run: async () => undefined }\n")
     const config = { build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root }
     await (hubQueue({ driver: "netlify" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
 
@@ -186,7 +186,7 @@ describe("netlify build", () => {
   it("refuses a site with its own Netlify functions directory", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-netlify-functions-"))
     roots.push(root)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     await mkdir(join(root, "netlify/functions"), { recursive: true })
     const config = { command: "build", nitro: { preset: "netlify" }, root }
     await (hubQueue({ driver: "netlify" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -205,7 +205,7 @@ describe("netlify build", () => {
     await mkdir(root, { recursive: true })
     await mkdir(join(repo, ".git"))
     await writeFile(join(repo, "netlify.toml"), `[build]\nbase = "${base}"\n`)
-    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     const config = { command: "build", nitro: { preset: "netlify" }, root }
     await (hubQueue({ driver: "netlify" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
 

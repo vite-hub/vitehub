@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runWithCloudflareEnv } from "../src/server.ts"
 import { signWebhook, verifyWebhook } from "../src/webhook.ts"
+import type { Duration } from "@vite-hub/runtime"
 
 const stripeSecret = "whsec_formula100test"
 const body = JSON.stringify({ id: "evt_1", type: "checkout.session.completed", data: { object: { id: "cs_1" } } })
@@ -69,8 +70,14 @@ describe("verifyWebhook({ provider: 'stripe' })", () => {
     const old = Math.floor(Date.now() / 1000) - 301
     const [error] = await verifyWebhook(post({ "stripe-signature": stripeHeader(body, stripeSecret, old) }), { provider: "stripe", secret: "STRIPE_WEBHOOK_SECRET" })
     expect(error?.code).toBe("ENV_WEBHOOK_SIGNATURE_INVALID")
-    const [late] = await verifyWebhook(post({ "stripe-signature": stripeHeader(body, stripeSecret, old) }), { provider: "stripe", secret: "STRIPE_WEBHOOK_SECRET", toleranceSeconds: 600 })
+    const [late] = await verifyWebhook(post({ "stripe-signature": stripeHeader(body, stripeSecret, old) }), { provider: "stripe", secret: "STRIPE_WEBHOOK_SECRET", tolerance: "10m" })
     expect(late).toBeUndefined()
+  })
+
+  it("rejects a number tolerance with RUNTIME_DURATION_INVALID", async () => {
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", stripeSecret)
+    const tolerance = 600 as unknown as Duration
+    await expect(verifyWebhook(post({ "stripe-signature": stripeHeader(body, stripeSecret) }), { provider: "stripe", secret: "STRIPE_WEBHOOK_SECRET", tolerance })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"600ms"') })
   })
 
   it("accepts each secret of a comma-separated list, for rotation", async () => {

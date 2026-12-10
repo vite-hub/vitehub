@@ -533,7 +533,7 @@ describe("saves across instances", () => {
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const checkpoint = vi.fn(async (_context: RealtimeDocumentContext, options: { digest: string }) => {
       if (options.digest !== memory.store.get("page")!.digest) throw new Error("Stale checkpoint digest")
-      return { id: "checkpoint", createdAt: new Date().toISOString(), entries: {} }
+      return { id: "checkpoint", createdAt: new Date(), entries: {} }
     })
     const busA = network.bus()
     const [a, b] = [busA, network.bus()].map(bus => createTestServer({

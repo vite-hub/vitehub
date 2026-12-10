@@ -1,12 +1,19 @@
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
 import type { RealtimeAuthorizeContext, RealtimeDocumentDefinition, RealtimePresenceDefinition } from "../src/types.ts"
 import { localNotifiers } from "../src/request.ts"
-import { notifyRealtimeRoom, refreshRealtimeDocument } from "../src/server.ts"
+import { useRealtime } from "../src/server.ts"
 import { FakeSql, appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, settle } from "./harness.ts"
 
-const runtime = vi.hoisted(() => ({ available: true, noticeBase: "/portal" }))
+async function reseeded(definition: string, id: string): Promise<boolean | string> {
+  const [error, data] = await useRealtime(definition).room(id).refresh()
+  return error ? error.code : data.reseeded
+}
+
+
+const runtime = vi.hoisted(() => ({ available: true, routeBase: "/portal" }))
 vi.mock("#vitehub/realtime/availability", () => ({ default: runtime }))
 
 function presenceDefinition() {
@@ -31,7 +38,7 @@ describe("rooms of a definition without a document", () => {
     for (const action of ["save", "refresh", "checkpoint"] as const) {
       expect((await server.post("drops/abc", action, { state: Y.encodeStateAsUpdate(new Y.Doc()) })).status).toBe(404)
     }
-    expect(await refreshRealtimeDocument("docs", "drops/abc")).toBe(false)
+    expect(await reseeded("docs", "drops/abc")).toBe(false)
   })
 
   it("closes a client that sends a document update", async () => {
@@ -86,7 +93,7 @@ describe("rooms of a definition without a document", () => {
     const elsewhere = await server.connect("drops/other")
     await settle()
 
-    await notifyRealtimeRoom("docs", "drops/abc", { type: "threads" })
+    await useRealtime("docs").room("drops/abc").notify({ type: "threads" })
 
     expect(ada.notices).toEqual([{ type: "threads" }])
     expect(grace.notices).toEqual([{ type: "threads" }])
@@ -104,7 +111,7 @@ describe("rooms of a definition without a document", () => {
     localNotifiers().clear()
     try {
       const writer = createTestServer(presenceDefinition(), { handler: { bus: () => network.bus() } })
-      await notifyRealtimeRoom("docs", "drops/abc", "changed")
+      await useRealtime("docs").room("drops/abc").notify("changed")
       expect(writer.handler).toBeDefined()
     }
     finally {
@@ -118,17 +125,27 @@ describe("rooms of a definition without a document", () => {
   it("sends notices without sharing awareness in a notice-only room", async () => {
     const server = createTestServer({ ...presenceDefinition(), awareness: false })
     const ada = await server.connect("drops/abc")
-    const grace = await server.connect("drops/abc")
+    const grace = await server.connect("drops/abc?notices=1")
     createClientAwareness(ada).set({ user: { name: "Ada" } })
     await settle()
 
-    await notifyRealtimeRoom("docs", "drops/abc", "changed")
+    await useRealtime("docs").room("drops/abc").notify("changed")
 
     expect(presence(grace).has(ada.doc.clientID)).toBe(false)
     expect(grace.notices).toEqual(["changed"])
   })
 
-  it("sends a server notice through the Durable Object", async () => {
+  it("refuses notice subscriptions to request rooms without restricting ordinary clients", async () => {
+    const server = createTestServer({ ...presenceDefinition(), requests: true })
+    const subscriber = await server.connect("drops/abc?notices=1")
+    const client = await server.connect("drops/abc")
+
+    expect(subscriber.closed).toEqual({ code: 400, reason: "rejected" })
+    expect(client.closed).toBeUndefined()
+    client.close()
+  })
+
+  it("reaches the Durable Object below the app base for every room call", async () => {
     const sql = new FakeSql()
     const server = createTestServer(presenceDefinition(), { durable: sql })
     const page = await server.connect("drops/abc")
@@ -145,9 +162,14 @@ describe("rooms of a definition without a document", () => {
       }),
     }
 
-    await notifyRealtimeRoom("docs", "drops/abc", { type: "threads" }, { durableObjects })
+    const room = useRealtime("docs").room("drops/abc")
+    await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.notify({ type: "threads" }))
 
     expect(page.notices).toEqual([{ type: "threads" }])
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.people())).resolves.toEqual([undefined, []])
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.refresh())).resolves.toEqual([undefined, { reseeded: false }])
+    const [requestError] = await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.request({}, { wait: "0ms" }))
+    expect(requestError?.code).toBe("REALTIME_ROOM_REQUESTS_OFF")
   })
 
   it("notifies only the listed user rooms on Node", async () => {
@@ -159,7 +181,7 @@ describe("rooms of a definition without a document", () => {
     const [ada, grace, bob] = await Promise.all(["ada", "grace", "bob"].map(user => server.connect("page", { headers: { "x-person": user } })))
     await settle()
 
-    await notifyRealtimeRoom("docs", "page", "changed", { user: ["ada", "grace", "ada"] })
+    await useRealtime("docs").room("page").notify("changed", { users: ["ada", "grace", "ada"] })
 
     expect(ada!.notices).toEqual(["changed"])
     expect(grace!.notices).toEqual(["changed"])
@@ -181,7 +203,7 @@ describe("rooms of a definition without a document", () => {
     })
     const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch }) }
 
-    await notifyRealtimeRoom("docs", "page", "changed", { durableObjects, user: ["ada", "grace", "ada"] })
+    await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page").notify("changed", { users: ["ada", "grace", "ada"] }))
 
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(getWebSockets).toHaveBeenCalledTimes(1)
@@ -211,8 +233,8 @@ describe("notices to rooms of a document definition", () => {
     const loaded = load.mock.calls.length
     const controls = [...ada.controls]
 
-    await notifyRealtimeRoom("docs", "page", { type: "draft", rev: 1 })
-    await notifyRealtimeRoom("docs", "page", { type: "draft", rev: 2 })
+    await useRealtime("docs").room("page").notify({ type: "draft", rev: 1 })
+    await useRealtime("docs").room("page").notify({ type: "draft", rev: 2 })
     await settle()
 
     expect(ada.notices).toEqual([{ type: "draft", rev: 1 }, { type: "draft", rev: 2 }])
@@ -237,7 +259,7 @@ describe("notices to rooms of a document definition", () => {
     localNotifiers().clear()
     try {
       createTestServer(documentDefinition(memory).definition, { handler: { bus: () => network.bus() } })
-      await notifyRealtimeRoom("docs", "page", "changed")
+      await useRealtime("docs").room("page").notify("changed")
     }
     finally {
       for (const registration of registrations) localNotifiers().add(registration)
@@ -265,7 +287,7 @@ describe("notices to rooms of a document definition", () => {
       }),
     }
 
-    await notifyRealtimeRoom("docs", "page", { type: "draft", rev: 3 }, { durableObjects })
+    await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page").notify({ type: "draft", rev: 3 }))
 
     expect(page.notices).toEqual([{ type: "draft", rev: 3 }])
     expect(page.controls).toEqual(controls)

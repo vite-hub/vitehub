@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
+import { smtpCapabilities } from "../src/capabilities.ts"
+
 import type { EmailDriver, EmailMessage } from "../src/index.ts"
 import type { EmailDriverResult } from "../src/types.ts"
 
@@ -75,4 +77,20 @@ it("resolves a generated definition installed after the server module loads", as
 
   expect(fixture.initialize).toHaveBeenCalledOnce()
   expect(fixture.send).toHaveBeenCalledTimes(2)
+})
+
+it.each([false, true])("reports and enforces lazy provider capabilities with test mode %s", async (testMode) => {
+  const driver = () => ({ ...definition.driver, capabilities: smtpCapabilities })
+  vi.doMock("#vitehub/email/definition", () => ({ default: { driver } }))
+  const { email } = await import("../src/index.ts")
+  const mode = testMode ? enableViteHubTestMode() : undefined
+
+  expect(email.capabilities.tags).toBe(false)
+  await expect(email.send({ ...message, tags: [{ name: "campaign", value: "welcome" }] })).resolves.toMatchObject([
+    { code: "EMAIL_OPERATION_UNSUPPORTED", data: { driver: "smtp", operation: "tags" } }, undefined,
+  ])
+  expect(email.capabilities).toEqual(smtpCapabilities)
+  expect(fixture.initialize).not.toHaveBeenCalled()
+  expect(fixture.send).not.toHaveBeenCalled()
+  if (mode) expect(mode.peek<{ messages: EmailMessage[] }>("email")?.messages).toEqual([])
 })

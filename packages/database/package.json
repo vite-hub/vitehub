@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/database",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Vite-first Drizzle database primitives for ViteHub.",
   "keywords": [
     "cloudflare",
@@ -52,10 +52,20 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./cli": {
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js",
       "default": "./dist/cli.js"
+    },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "import": "./dist/cloudflare.js",
+      "default": "./dist/cloudflare.js"
     },
     "./config": {
       "types": "./dist/config.d.ts",
@@ -82,6 +92,11 @@
       "import": "./dist/nuxt.js",
       "default": "./dist/nuxt.js"
     },
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "import": "./dist/postgres.js",
+      "default": "./dist/postgres.js"
+    },
     "./runtime/libsql-drizzle": {
       "types": "./dist/runtime/libsql-drizzle.d.ts",
       "import": "./dist/runtime/libsql-drizzle.js",
@@ -106,6 +121,16 @@
       "types": "./dist/runtime/state.d.ts",
       "import": "./dist/runtime/state.js",
       "default": "./dist/runtime/state.js"
+    },
+    "./runtime/transaction": {
+      "types": "./dist/runtime/transaction.d.ts",
+      "import": "./dist/runtime/transaction.js",
+      "default": "./dist/runtime/transaction.js"
+    },
+    "./schedule-storage": {
+      "types": "./dist/schedule-storage.d.ts",
+      "import": "./dist/schedule-storage.js",
+      "default": "./dist/schedule-storage.js"
     },
     "./virtual": {
       "types": "./dist/virtual.d.ts",
@@ -146,6 +171,7 @@
     "drizzle-orm": "catalog:database",
     "esbuild": "catalog:tooling",
     "fast-check": "catalog:tooling",
+    "miniflare": "4.20260730.0",
     "pg": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

@@ -832,7 +832,7 @@ import { deleteUnusedMcpClients } from 'vite-hub/auth/mcp'
 
 export default defineSchedule({
   cron: '0 3 * * *',
-  async handler() {
+  async run() {
     const [error, result] = await deleteUnusedMcpClients()
     if (error) throw error
     console.log(`Deleted ${result.deleted} unused MCP clients`)

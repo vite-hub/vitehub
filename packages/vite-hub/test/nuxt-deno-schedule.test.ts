@@ -13,7 +13,7 @@ import { defineSchedule } from "vite-hub/schedule"
 
 export default defineSchedule({
   cron: "*/5 * * * *",
-  handler: () => {
+  run: () => {
     Reflect.set(globalThis, "heartbeatRuns", (Reflect.get(globalThis, "heartbeatRuns") ?? 0) + 1)
   },
 })

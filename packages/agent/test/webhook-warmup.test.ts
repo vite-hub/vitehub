@@ -4,7 +4,8 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { UserConfig } from "vite"
 
-import { channelAdapter, defineChannelTrigger, ignored } from "../src/channels.ts"
+import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
+import { ignored } from "@vite-hub/channels"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler, createAgentWebhookWarmup } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
@@ -178,6 +179,11 @@ describe("generated readiness route", () => {
     expect(preparationPlugin).toContain('onShutdown(nitroApp, "agent.preparation", () => preparation.stop())')
     expect(preparationPlugin).not.toContain('nitroApp.hooks.hook("close"')
     await expect(read("ready-route.ts")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("passes the preparation retry delay to Workspace preparation", async () => {
+    const { read } = await generate({ preparation: { retryDelay: "60s", workspace: "docs" } })
+    expect(await read("preparation.ts")).toContain('"retryDelay":"60s"')
   })
 
   it("registers /_vitehub/ready with Nitro unless preparation or the application owns it", async () => {

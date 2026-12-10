@@ -1,6 +1,6 @@
 /*
  * The Vercel output of Daemons: the `daemons` entries of vercel.json and Dockerfile.vitehub, which `vitehub prepare`
- * writes and a production build compares. Each Daemon is one Vercel Daemon with 1 instance in the first region of
+ * writes and a production build compares. Each Daemon is one Vercel Daemon with `instances` (1 or 0) in the first region of
  * vercel.json, the smallest Vercel memory size that fits `memory`, and a grace period of `shutdownTimeout` plus 5 s.
  * The image runs the server Function of the Vercel build with `VITEHUB_DAEMON=<name>`. It keeps the entries of
  * vercel.json that ViteHub did not write.
@@ -28,13 +28,15 @@ export interface VercelDaemonInput {
   name: string
   memory?: string
   shutdownTimeout?: string
+  /** `0` keeps the entry and runs no instance. Default: `1`. */
+  instances?: 0 | 1
 }
 
 /** A `daemons` entry of `vercel.json`. */
 export interface VercelDaemonEntry {
   root: "./"
   entrypoint: string
-  instances: Record<string, 1>
+  instances: Record<string, 0 | 1>
   resources: { requests: { memory: (typeof vercelMemory)[number] } }
   terminationGracePeriodSeconds: number
 }
@@ -64,7 +66,7 @@ export function vercelDaemonEntries(daemons: readonly VercelDaemonInput[], regio
     entries.set(name, {
       root: "./",
       entrypoint: `${vercelDaemonDockerfile}#${name}`,
-      instances: { [region]: 1 },
+      instances: { [region]: daemon.instances ?? 1 },
       resources: { requests: { memory: vercelDaemonMemory(daemon) } },
       terminationGracePeriodSeconds: grace,
     })
@@ -77,6 +79,12 @@ function buildCommands(projectRoot: string): { install: string, build: string } 
   if (existsSync(join(projectRoot, "yarn.lock"))) return { install: "corepack enable && yarn install --immutable", build: "yarn run build" }
   if (existsSync(join(projectRoot, "bun.lock"))) return { install: "npm install -g bun && bun install --frozen-lockfile", build: "bun run build" }
   return { install: existsSync(join(projectRoot, "package-lock.json")) ? "npm ci" : "npm install", build: "npm run build" }
+}
+
+/** The command that writes the files, for the package manager of the project. It selects Vercel even if `vitehub()` sets a different host. */
+export function vercelPrepareCommand(projectRoot: string): string {
+  const run = existsSync(join(projectRoot, "pnpm-lock.yaml")) ? "pnpm exec" : existsSync(join(projectRoot, "yarn.lock")) ? "yarn" : existsSync(join(projectRoot, "bun.lock")) ? "bunx" : "npx"
+  return `VITEHUB_HOST=vercel VITEHUB_HOST_SOURCE=cli ${run} vitehub prepare`
 }
 
 function renderVercelDaemonDockerfile(daemons: readonly VercelDaemonInput[], commands: { install: string, build: string }, buildArgs: readonly string[]): string {

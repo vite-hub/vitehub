@@ -51,6 +51,34 @@ describe("discovery", () => {
     expect(() => readDaemonOptions("const size = \"1GB\"\nexport default defineDaemon({ memory: size, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
     expect(() => readDaemonOptions("export default defineDaemon({ memory: \"lots\", run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
   })
+
+  it("reads the instances literal, 0 included", () => {
+    expect(readDaemonOptions("export default defineDaemon({ instances: 0, run() {} })", "reader.ts")).toEqual({ instances: 0 })
+    expect(readDaemonOptions("export default defineDaemon({ instances: 1, run() {} })", "reader.ts")).toEqual({ instances: 1 })
+    expect(readDaemonOptions("export default defineDaemon({ run() {} })", "reader.ts")).toEqual({})
+    expect(() => readDaemonOptions("const count = 0\nexport default defineDaemon({ instances: count, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+    expect(() => readDaemonOptions("export default defineDaemon({ instances: 2, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
+
+  it.each([
+    `import { defineDaemon as daemon } from "vite-hub/daemon"; export default daemon({ instances: 0, run() {} })`,
+    `import * as daemon from "@vite-hub/daemon"; export default daemon.defineDaemon({ instances: 0, run() {} })`,
+    "export default defineDaemon({ ...shared, instances: 0, run() {} })",
+    "export default defineDaemon({ instances: 1, ...{ instances: 0 }, run() {} })",
+    "export default { instances: 0, run() {} }",
+  ])("reads the final count from %s", (source) => {
+    expect(readDaemonOptions(source, "reader.ts")).toEqual({ instances: 0 })
+  })
+
+  it.each([
+    "export default defineDaemon({ ...shared, run() {} })",
+    "export default defineDaemon({ instances: 0, ...shared, run() {} })",
+    "export default defineDaemon({ instances: 0, [key]: 1, run() {} })",
+    "export default defineDaemon(shared)",
+    "export default shared",
+  ])("rejects an unread count in %s", (source) => {
+    expect(() => readDaemonOptions(source, "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
 })
 
 describe("hubDaemon", () => {
@@ -89,7 +117,7 @@ describe("hubDaemon", () => {
     const source = readFileSync(generated, "utf8")
     expect(source).toContain("startDaemons(nitroApp, {")
     expect(source).toContain("\"reader\": daemon0")
-    expect(source).toContain("store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases()")
+    expect(source).toContain("store: createDatabaseDaemonStore(() => useDatabase().db, { joinTransaction }), leases: useLeases()")
     const inspector = plugin.vitehub.inspect()?.definitions?.[0]
     expect(inspector?.kind).toBe("daemon")
     expect(await inspector?.list()).toEqual([{ name: "reader", file: "server/daemons/reader.ts", source: "server-daemons", fields: [{ label: "Shutdown timeout", value: "25s" }, { label: "Memory", value: "512MB" }] }])
@@ -108,6 +136,22 @@ describe("hubDaemon", () => {
     await configure(config)
     expect(Reflect.get(config, "nitro")).toBeUndefined()
     expect(existsSync(join(root, ".vitehub/nitro/daemon"))).toBe(false)
+  })
+
+  it("runs the Daemons that other ViteHub plugins contribute", async () => {
+    await file("server/daemons/reader.ts")
+    await file("generated/gateway.mjs", "export default { run() {} }\n")
+    const contributor = (name: string, module = join(root, "generated/gateway.mjs")) => ({
+      name: "contributor",
+      vitehub: { daemons: () => [{ name, definition: { module }, reason: "A Channel needs it." }] },
+    })
+    const plugin = await configure({ root, plugins: [contributor("gateway/support")] } as UserConfig)
+    expect(readFileSync(join(root, ".vitehub/nitro/daemon/plugin.mjs"), "utf8")).toContain(JSON.stringify(join(root, "generated/gateway.mjs")))
+    const [daemons] = plugin.vitehub.inspect()?.definitions ?? []
+    expect((await daemons?.list())?.map(daemon => [daemon.name, daemon.source])).toEqual([["gateway/support", "vite-plugin-contribution"], ["reader", "server-daemons"]])
+
+    await expect(configure({ root, plugins: [contributor("reader")] } as UserConfig)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, plugins: [contributor("gateway", "generated/gateway.mjs")] } as UserConfig)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
   })
 
   it.each([
@@ -236,6 +280,33 @@ describe("Vercel", () => {
     expect(() => vercelDaemonEntries([{ name: "a/b" }, { name: "a-b" }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
   })
 
+  it("writes the declared instances to vercel.json, 0 included, and keeps 1 as the default", async () => {
+    expect(vercelDaemonEntries([{ name: "idle", instances: 0 }, { name: "one", instances: 1 }, { name: "plain" }], "fra1")).toMatchObject({
+      idle: { instances: { fra1: 0 } },
+      one: { instances: { fra1: 1 } },
+      plain: { instances: { fra1: 1 } },
+    })
+
+    await file("server/daemons/idle.ts", `import { defineDaemon as daemon } from "vite-hub/daemon"; export default daemon({ instances: 0, run() {} })`)
+    await file("server/daemons/plain.ts")
+    const options = { database: true }
+    const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve", options)
+    await prepareFiles(plugin)
+    const written: { daemons: Record<string, { instances: Record<string, number> }> } = JSON.parse(await readFile(join(root, "vercel.json"), "utf8"))
+    expect(written.daemons.idle?.instances).toEqual({ iad1: 0 })
+    expect(written.daemons.plain?.instances).toEqual({ iad1: 1 })
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).resolves.toBeDefined()
+  })
+
+  it("rejects an unread count when preparing or checking Vercel files", async () => {
+    await file("server/daemons/reader.ts", "const shared = { instances: 1 }; export default defineDaemon({ instances: 0, ...shared, run() {} })")
+    const options = { database: true }
+    const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve", options)
+    await expect(prepareFiles(plugin)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, nitro: { preset: "node-server" } } as UserConfig)).resolves.toBeDefined()
+  })
+
   it("fails the build without a Database", async () => {
     await file("server/daemons/reader.ts")
     await expect(configure({ root, nitro: vercel } as UserConfig)).rejects.toMatchObject({ code: "DAEMON_VERCEL_DATABASE_REQUIRED" })
@@ -265,9 +336,13 @@ describe("Vercel", () => {
     expect(existsSync(join(root, "Dockerfile.vitehub"))).toBe(false)
   })
 
-  it("rejects the Bun runtime Nitro resolves before building the bundle", async () => {
+  it.each([
+    { name: "the Node.js 26 runtime Nitro resolves from a broad engines.node range", runtime: "nodejs26.x", engines: { node: ">=24.15" }, vercelJson: {} },
+    { name: "the Bun runtime Nitro resolves from vercel.json", runtime: "bun1.x", vercelJson: { bunVersion: "1.x" } },
+  ])("rejects $name before building the bundle and says how to pin Node.js 24", async ({ runtime, engines, vercelJson }) => {
     await file("server/daemons/reader.ts")
-    await file("vercel.json", JSON.stringify({ bunVersion: "1.x" }))
+    await file("package.json", JSON.stringify({ engines }))
+    await file("vercel.json", JSON.stringify(vercelJson))
     const options = { database: true }
     await prepareFiles(await configure({ root, nitro: vercel } as UserConfig, "serve", options))
     const config = { root, nitro: { ...vercel, rootDir: root } }
@@ -275,7 +350,11 @@ describe("Vercel", () => {
     const nitro = await createNitro(config.nitro)
     try {
       await nitro.hooks.callHook("build:before", nitro)
-      await expect(nitro.hooks.callHook("build:config", nitro, { builder: "vite", rollup: {} })).rejects.toMatchObject({ why: expect.stringContaining("bun1.x") })
+      await expect(nitro.hooks.callHook("build:config", nitro, { builder: "vite", rollup: {} })).rejects.toMatchObject({
+        code: "DAEMON_VERCEL_RUNTIME_UNSUPPORTED",
+        fix: expect.stringMatching(/Set `engines\.node` to `24\.x`.*If `engines\.node` is not set, select Node\.js 24\.x/),
+        why: expect.stringContaining(runtime),
+      })
     }
     finally {
       await nitro.close()
@@ -286,7 +365,11 @@ describe("Vercel", () => {
     await file("server/daemons/reader.ts", "export default defineDaemon({ memory: \"512MB\", shutdownTimeout: \"40s\", run() {} })\n")
     await file("pnpm-lock.yaml", "")
     await file("vercel.json", `${JSON.stringify({ regions: ["fra1"], daemons: { mine: { root: "./worker", entrypoint: "Dockerfile" } } })}\n`)
-    await expect(configure({ root, nitro: vercel } as UserConfig, "build", { database: true })).rejects.toMatchObject({ code: "DAEMON_VERCEL_CONFIG_STALE", why: expect.stringContaining("vercel.json, Dockerfile.vitehub") })
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", { database: true })).rejects.toMatchObject({
+      code: "DAEMON_VERCEL_CONFIG_STALE",
+      why: expect.stringMatching(/vercel\.json, Dockerfile\.vitehub.*Missing: Dockerfile\.vitehub\..*before the build/),
+      fix: expect.stringContaining("`VITEHUB_HOST=vercel VITEHUB_HOST_SOURCE=cli pnpm exec vitehub prepare`"),
+    })
 
     const config: UserConfig & { nitro?: { plugins?: string[] } } = { root, nitro: vercel } as UserConfig
     const options = { database: true, vercelBuildArgs: () => ["PUBLIC_TITLE"] }

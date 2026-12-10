@@ -232,9 +232,9 @@ const blobStores = {
   default: [
     {
       contentType: "image/png",
-      customMetadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" },
-      httpEtag: '"7d3f1c9a"',
-      httpMetadata: { cacheControl: "public, max-age=31536000" },
+      metadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" },
+      etag: '"7d3f1c9a"',
+      cacheControl: "public, max-age=31536000",
       pathname: "screenshots/console-empty-states/kv-dark.png",
       size: 184_320,
       uploadedAt: "2026-08-30T16:41:12.000Z",
@@ -242,9 +242,9 @@ const blobStores = {
     },
     {
       contentType: "image/png",
-      customMetadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" },
-      httpEtag: '"5b2e0a44"',
-      httpMetadata: { cacheControl: "public, max-age=31536000" },
+      metadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" },
+      etag: '"5b2e0a44"',
+      cacheControl: "public, max-age=31536000",
       pathname: "screenshots/console-empty-states/kv-light.png",
       size: 176_128,
       uploadedAt: "2026-08-30T16:41:13.000Z",
@@ -252,27 +252,24 @@ const blobStores = {
     },
     {
       contentType: "application/json",
-      customMetadata: {},
-      httpEtag: '"c01d2e3f"',
-      httpMetadata: {},
+      metadata: {},
+      etag: '"c01d2e3f"',
       pathname: "exports/usage-2026-08.json",
       size: 24_576,
       uploadedAt: "2026-08-29T06:00:00.000Z",
     },
     {
       contentType: "text/csv",
-      customMetadata: { source: "billing" },
-      httpEtag: '"9a8b7c6d"',
-      httpMetadata: { contentDisposition: 'attachment; filename="usage-september.csv"' },
+      metadata: { source: "billing" },
+      etag: '"9a8b7c6d"',
       pathname: "exports/usage-september.csv",
       size: 2_048,
       uploadedAt: "2026-09-01T06:00:00.000Z",
     },
     {
       contentType: "application/pdf",
-      customMetadata: {},
-      httpEtag: '"e4f5a6b7"',
-      httpMetadata: {},
+      metadata: {},
+      etag: '"e4f5a6b7"',
       pathname: "invoices/inv_2026_09.pdf",
       size: 96_201,
       uploadedAt: "2026-09-01T06:00:04.000Z",
@@ -282,9 +279,8 @@ const blobStores = {
   uploads: [
     {
       contentType: "image/svg+xml",
-      customMetadata: { attachment: "desktop-layout.svg" },
-      httpEtag: '"11aa22bb"',
-      httpMetadata: {},
+      metadata: { attachment: "desktop-layout.svg" },
+      etag: '"11aa22bb"',
       pathname: "attachments/ainv_image_previews/desktop-layout.svg",
       size: 1_842,
       uploadedAt: "2026-09-05T18:00:00.000Z",
@@ -292,9 +288,8 @@ const blobStores = {
     },
     {
       contentType: "image/svg+xml",
-      customMetadata: { attachment: "mobile-layout.svg" },
-      httpEtag: '"33cc44dd"',
-      httpMetadata: {},
+      metadata: { attachment: "mobile-layout.svg" },
+      etag: '"33cc44dd"',
       pathname: "attachments/ainv_image_previews/mobile-layout.svg",
       size: 1_311,
       uploadedAt: "2026-09-05T18:00:00.000Z",
@@ -811,7 +806,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
       id: `run_playground_${++scheduleRunCount}`,
       scheduleId: name,
       startedAt: startedAt.toISOString(),
-      status: "succeeded",
+      status: "completed",
     } })
     return true
   }
@@ -825,7 +820,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
       return true
     }
     const counterKey = `${policy.name}:${input.key}`
-    const target = { key: input.key, name: policy.name, provider: "memory" }
+    const target = { driver: "memory", key: input.key, name: policy.name }
     if (input.action === "reset") {
       rateLimitUsed.delete(counterKey)
       json(response, { ...target, scope: "process", status: "reset" })
@@ -838,7 +833,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     }
     const limit = Number(policy.fields.find(field => field.label === "Limit")?.value)
     const window = policy.fields.find(field => field.label === "Window")?.value
-    json(response, { ...target, counters: [{ limit, remaining: Math.max(limit - used, 0), resetAt: Date.now() + 45_000, used, window, windowMs: 60_000 }], scope: "process", status: "known" })
+    json(response, { ...target, counters: [{ limit, remaining: Math.max(limit - used, 0), resetAt: new Date(Date.now() + 45_000), used, window, windowMs: 60_000 }], scope: "process", status: "known" })
     return true
   }
 
@@ -869,9 +864,8 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     }
     const object = {
       contentType: typeof input.contentType === "string" ? input.contentType : "application/octet-stream",
-      customMetadata: {},
-      httpEtag: '"playground"',
-      httpMetadata: {},
+      metadata: {},
+      etag: '"playground"',
       pathname,
       size: typeof input.data === "string" ? Math.floor(input.data.length * 3 / 4) : 0,
       uploadedAt: new Date().toISOString(),
@@ -896,9 +890,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     const matching = blobStores[store].filter(blob => blob.pathname.startsWith(prefix))
     const page = matching.slice(offset, offset + limit)
     const hasMore = offset + limit < matching.length
-    const result: Record<string, unknown> = { blobs: page, hasMore, limit, prefix, store, stores: Object.keys(blobStores) }
-    if (hasMore) result.cursor = String(offset + limit)
-    json(response, result)
+    json(response, { cursor: hasMore ? String(offset + limit) : null, folders: [], items: page, limit, prefix, store, stores: Object.keys(blobStores) })
     return true
   }
 

@@ -56,6 +56,17 @@ function ownRuntime(path: string) {
 }
 
 describe("Vite schedule integration", () => {
+  it("fails the build when a Definition without cron has no Workflow plugin to run it", async () => {
+    const root = await temporaryDirectory("vitehub-schedule-workflow-missing-")
+    await mkdir(join(root, "server", "schedules"), { recursive: true })
+    await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => undefined })\n")
+    const config = hookHandler<(config: object, env: object) => Promise<unknown>>(hubSchedule().config)
+
+    await expect(config({ root }, { command: "build", mode: "production" })).rejects.toMatchObject({ code: "SCHEDULE_WORKFLOW_MISSING" })
+    await expect(config({ plugins: [[{ name: "@vite-hub/workflow/vite" }]], root }, { command: "build", mode: "production" })).resolves.not.toThrow()
+    await expect(config({ root }, { command: "serve", mode: "development" })).resolves.not.toThrow()
+  })
+
   it("uses current Definitions to explain unavailable manual runs", async () => {
     const root = await temporaryDirectory("vitehub-schedule-run-diagnostic-")
     const schedules = join(root, "server", "schedules")
@@ -63,7 +74,7 @@ describe("Vite schedule integration", () => {
     const renamed = join(schedules, "renamed.ts")
     const wakeName = "vitehub/started-schedules"
     await mkdir(join(schedules, "vitehub"), { recursive: true })
-    const definition = (manual: boolean) => `export default { cron: "0 8 * * *", handler() {}, options: { manual: ${manual} } }`
+    const definition = (manual: boolean) => `export default { cron: "0 8 * * *", run() {}, options: { manual: ${manual} } }`
     await writeFile(nightly, definition(false))
     await writeFile(join(schedules, "report.ts"), definition(true))
     await writeFile(join(schedules, `${wakeName}.ts`), definition(false))
@@ -108,7 +119,7 @@ describe("Vite schedule integration", () => {
   it("collects provider import aliases without a Workflow plugin", async () => {
     const root = await temporaryDirectory("vitehub-schedule-provider-aliases-")
     await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
     const getImportAliases = vi.fn(async () => ({}))
     const plugin = hubSchedule({ providerOutput: "standalone" })
 
@@ -145,7 +156,7 @@ describe("Vite schedule integration", () => {
       writeFile(join(scheduleDir, "cleanup.ts"), [
         "import { defineSchedule } from '@vite-hub/schedule'",
         "import { report } from '@app/server/lib/dist/report.mjs'",
-        "export default defineSchedule({ cron: '0 0 * * *', handler: report })",
+        "export default defineSchedule({ cron: '0 0 * * *', run: report })",
       ].join("\n")),
     ])
     const plugin = hubSchedule({ providerOutput: "standalone" })
@@ -240,7 +251,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "mirror.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '*/10 * * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '*/10 * * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -288,56 +299,51 @@ describe("Vite schedule integration", () => {
     await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "provider-registry.d.ts"), "utf8")).resolves.toContain("ScheduleRegistryDefinition")
   })
 
-  it("keeps the started Schedule tick alongside a time-zoned Static Definition", async () => {
+  it("installs started Schedules without a cron tick next to a time-zoned Static Definition", async () => {
     const root = await temporaryDirectory("vitehub-schedule-started-nitro-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "reminder.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ handler: ({ payload }) => console.log(payload) })",
+      "export default defineSchedule({ run: ({ payload }) => console.log(payload) })",
       "",
     ].join("\n"), "utf8")
 
-    await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
 
-    const userConfig: Record<string, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root }
+    const userConfig: Record<string, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, plugins: [{ name: "@vite-hub/workflow/vite" }], root }
     await (hubSchedule().config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
       userConfig,
       { command: "build", mode: "production" },
     )
 
-    expect(userConfig).toMatchObject({ nitro: { cloudflare: { wrangler: { triggers: { crons: ["0 6,7 * * *", "* * * * *"] } } } } })
+    expect(userConfig).toMatchObject({ nitro: { cloudflare: { wrangler: { triggers: { crons: ["0 6,7 * * *"] } } } } })
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
-    expect(pluginSource).toContain(`import { createKVStartedScheduleStore, installStartedSchedules } from ${JSON.stringify(ownRuntime("runtime"))}`)
-    expect(pluginSource).toContain(`import { scheduleKVStorage } from ${JSON.stringify(ownRuntime("runtime/kv"))}`)
-    expect(pluginSource).toContain("    catchUpMs: 0,")
-    expect(pluginSource).toContain("cloudflare:scheduled")
+    expect(pluginSource).toContain(`import { installStartedSchedules } from ${JSON.stringify(ownRuntime("runtime"))}`)
+    expect(pluginSource).toContain("installStartedSchedules({ registry: startedScheduleRegistry })")
+    expect(pluginSource).not.toContain("StartedScheduleStore")
     expect(pluginSource).toContain('timeZoneCrons: {"daily":"0 6,7 * * *"}')
     await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "started-registry.js"), "utf8")).resolves.toContain("[\"reminder\"]: async () => import(")
     const providerRegistry = await readFile(join(root, ".vitehub", "nitro", "schedule", "provider-registry.js"), "utf8")
-    expect(providerRegistry).toContain("[\"vitehub/started-schedules\"]")
+    expect(providerRegistry).not.toContain("started-schedules")
     expect(providerRegistry).not.toContain("[\"reminder\"]")
   })
 
-  it.each([
-    { retention: "7 days" as const, catchUpMs: 3_600_000, expectedRetention: "7 days" },
-    { retention: undefined, catchUpMs: 3_888_000_000, expectedRetention: "3888000000ms" },
-  ])("wires started Schedules and KV retention of $expectedRetention", async ({ retention, catchUpMs, expectedRetention }) => {
+  it("keeps the run retention of the Process Runtime and adds no started Schedule store", async () => {
     const root = await temporaryDirectory("vitehub-schedule-started-process-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n", "utf8")
 
-    const userConfig: Record<string, unknown> = { root }
-    await (hubSchedule({ retention, runtime: { catchUpMs, driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
+    const userConfig: Record<string, unknown> = { plugins: [{ name: "@vite-hub/workflow/vite" }], root }
+    await (hubSchedule({ retention: "7 days", runtime: { catchUp: "1h", driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
       userConfig,
       { command: "build", mode: "production" },
     )
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
-    expect(pluginSource).toContain(`    catchUpMs: ${catchUpMs},`)
-    expect(pluginSource).toContain("store: createKVStartedScheduleStore({ ...{\"prefix\":\"app:schedule\"}, kvStore: scheduleKVStorage }),")
-    expect(pluginSource).toContain(`const scheduleStoreOptions = { ...{\n  "prefix": "app:schedule",\n  "retention": "${expectedRetention}"\n}, kvStore: scheduleKVStorage }`)
-    expect(pluginSource.match(/import \{ scheduleKVStorage \}/g)).toHaveLength(1)
-    await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "static-registry.js"), "utf8")).resolves.toContain("schedule-started/tick.mjs")
+    expect(pluginSource).toContain(`const scheduleStoreOptions = { ...{\n  "prefix": "app:schedule",\n  "retention": "7 days"\n}, kvStore: scheduleKVStorage }`)
+    expect(pluginSource).toContain("installStartedSchedules({ registry: startedScheduleRegistry })")
+    expect(pluginSource).not.toContain("StartedScheduleStore")
+    await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "static-registry.js"), "utf8")).resolves.not.toContain("schedule-started")
   })
 
   it("installs an explicit Process Runtime through generated Nitro wiring", async () => {
@@ -345,7 +351,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "report.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '*/10 * * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '*/10 * * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -355,7 +361,7 @@ describe("Vite schedule integration", () => {
       runtime: {
         concurrency: 2,
         driver: "process",
-        intervalMs: 5_000,
+        interval: "5s",
         prefix: "brujula:schedule",
       },
     })
@@ -382,7 +388,7 @@ describe("Vite schedule integration", () => {
     expect(pluginSource).toContain("kvStore: scheduleKVStorage")
     expect(pluginSource).toContain("\"prefix\": \"brujula:schedule\"")
     expect(pluginSource).toContain("\"concurrency\": 2")
-    expect(pluginSource).toContain("\"intervalMs\": 5000")
+    expect(pluginSource).toContain("\"interval\": \"5s\"")
     expect(pluginSource).toContain("nitroApp.captureError")
     expect(pluginSource).not.toContain("hooks.hook('request'")
     expect(pluginSource).not.toContain("nitroApp.fetch")
@@ -437,9 +443,9 @@ describe("Vite schedule integration", () => {
     const root = await temporaryDirectory("vitehub-schedule-process-timings-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await Promise.all([
-      writeFile(join(root, "server", "schedules", "report.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8"),
-      writeFile(join(root, "server", "schedules", "cleanup.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '*/5 * * * *', handler: () => {} })\n", "utf8"),
-      writeFile(join(root, "server", "schedules", "dynamic.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nconst cron = process.env.CRON ?? '* * * * *'\nexport default defineSchedule({ cron, handler: () => {} })\n", "utf8"),
+      writeFile(join(root, "server", "schedules", "report.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * *', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8"),
+      writeFile(join(root, "server", "schedules", "cleanup.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nexport default defineSchedule({ cron: '*/5 * * * *', run: () => {} })\n", "utf8"),
+      writeFile(join(root, "server", "schedules", "dynamic.ts"), "import { defineSchedule } from '@vite-hub/schedule'\nconst cron = process.env.CRON ?? '* * * * *'\nexport default defineSchedule({ cron, run: () => {} })\n", "utf8"),
     ])
     const generate = async (command: "build" | "serve") => {
       const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process" } })
@@ -493,12 +499,12 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "dist", "client"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "report.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '*/10 * * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '*/10 * * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
     await writeFile(join(root, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -537,7 +543,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "src"), { recursive: true })
     await writeFile(join(root, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -558,7 +564,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "dist", "client"), { recursive: true })
     await writeFile(join(root, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -586,7 +592,7 @@ describe("Vite schedule integration", () => {
     const scheduleFile = join(root, "src", "cleanup.schedule.ts")
     await mkdir(join(root, "src"), { recursive: true })
     await mkdir(join(root, "dist", "client"), { recursive: true })
-    await writeFile(scheduleFile, "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(scheduleFile, "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
 
     const prepareSources = async (sources: { resolve: (path: string) => string }) => {
       const retainedFile = sources.resolve(scheduleFile)
@@ -607,7 +613,7 @@ describe("Vite schedule integration", () => {
     await (plugin.buildEnd as (this: never) => Promise<void>).call({} as never)
 
     await expect(readFile(scheduleFile, "utf8")).resolves.not.toContain("Owner decoration.")
-    await writeFile(scheduleFile, "export default defineSchedule({ cron: '5 0 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(scheduleFile, "export default defineSchedule({ cron: '5 0 * * *', run: () => {} })\n", "utf8")
     await (plugin.closeBundle as { handler: (this: never) => Promise<void> }).handler.call({} as never)
 
     await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.toContain("\"0 0 * * *\"")
@@ -638,7 +644,7 @@ describe("Vite schedule integration", () => {
     const root = await temporaryDirectory("vitehub-schedule-provider-output-invalid-")
     const scheduleFile = join(root, "src", "cleanup.schedule.ts")
     await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(scheduleFile, "export default defineSchedule({ cron: getCron(), handler: () => {} })\n", "utf8")
+    await writeFile(scheduleFile, "export default defineSchedule({ cron: getCron(), run: () => {} })\n", "utf8")
 
     const plugin = hubSchedule({ providerOutput: "standalone" })
     await (plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
@@ -670,7 +676,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "dist", "client"), { recursive: true })
     await writeFile(join(serverDir, "schedules", "daily.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 2 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 2 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -700,7 +706,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "dist", "client"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "report.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -727,7 +733,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "dist", "client"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "report.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -758,7 +764,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "report.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -780,7 +786,7 @@ describe("Vite schedule integration", () => {
   it("does not infer a Process Runtime from Nitro or discovered definitions", async () => {
     const root = await temporaryDirectory("vitehub-schedule-no-process-runtime-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "report.ts"), "export default defineSchedule({ cron: '* * * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "report.ts"), "export default defineSchedule({ cron: '* * * * *', run: () => {} })\n", "utf8")
 
     const plugin = hubSchedule()
     await (plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
@@ -813,11 +819,11 @@ describe("Vite schedule integration", () => {
   it("rejects invalid Process Runtime options before generating Nitro code", async () => {
     const root = await temporaryDirectory("vitehub-schedule-invalid-process-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "report.ts"), "export default defineSchedule({ cron: '* * * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "report.ts"), "export default defineSchedule({ cron: '* * * * *', run: () => {} })\n", "utf8")
 
     for (const runtime of [
-      { driver: "process", intervalMs: 0 },
-      { driver: "process", intervalMs: 60_001 },
+      { driver: "process", interval: "0s" },
+      { driver: "process", interval: "60001ms" },
       { concurrency: 0, driver: "process" },
       { driver: "process", prefix: 1 },
     ]) {
@@ -836,12 +842,12 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(appRoot, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
     await writeFile(join(root, "server", "schedules", "sync.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 4 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 4 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -881,7 +887,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "src"), { recursive: true })
     await writeFile(join(root, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -900,7 +906,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "src"), { recursive: true })
     await writeFile(join(root, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -940,7 +946,7 @@ describe("Vite schedule integration", () => {
   it("adds auto-selected standalone schedules to Vercel's Nitro output config", async () => {
     const root = await temporaryDirectory("vitehub-schedule-vercel-auto-")
     await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
 
     const nitro = await createScheduleNitroConfig({
       command: "build",
@@ -956,7 +962,7 @@ describe("Vite schedule integration", () => {
   it("does not add auto-selected Vercel crons when Process Runtime owns the schedule", async () => {
     const root = await temporaryDirectory("vitehub-schedule-vercel-auto-process-")
     await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
 
     const nitro = await createScheduleNitroConfig({
       command: "build",
@@ -971,7 +977,7 @@ describe("Vite schedule integration", () => {
   it.each(["NITRO_PRESET", "SERVER_PRESET"])("adds standalone schedules to Vercel Nitro config selected by %s", async (environmentVariable) => {
     const root = await temporaryDirectory("vitehub-schedule-vercel-env-")
     await mkdir(join(root, "src"), { recursive: true })
-    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
     vi.stubEnv(environmentVariable, "vercel")
     try {
       const nitro = await createScheduleNitroConfig({
@@ -993,7 +999,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "src"), { recursive: true })
     await writeFile(join(root, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -1025,7 +1031,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "mirror.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 4 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 4 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
     const calls: string[] = []
@@ -1063,7 +1069,7 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "dist", "client"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "sync.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 4 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 4 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -1118,12 +1124,12 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "dist", "client"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "sync.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 4 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 4 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
     await writeFile(join(root, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })",
       "",
     ].join("\n"), "utf8")
 
@@ -1167,8 +1173,8 @@ describe("Vite schedule integration", () => {
     const viteRoot = join(projectRoot, "apps", "web")
     await mkdir(join(viteRoot, "src"), { recursive: true })
     await mkdir(join(projectRoot, "apps", "sibling", "src"), { recursive: true })
-    await writeFile(join(viteRoot, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', handler: () => {} })\n")
-    await writeFile(join(projectRoot, "apps", "sibling", "src", "noise.schedule.ts"), "export default defineSchedule({ cron: '0 1 * * *', handler: () => {} })\n")
+    await writeFile(join(viteRoot, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n")
+    await writeFile(join(projectRoot, "apps", "sibling", "src", "noise.schedule.ts"), "export default defineSchedule({ cron: '0 1 * * *', run: () => {} })\n")
 
     const plugin = hubSchedule({ projectRoot })
     await (plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => unknown)({ root: viteRoot }, { command: "build", mode: "production" })
@@ -1184,7 +1190,7 @@ describe("Vite schedule integration", () => {
     const root = await temporaryDirectory("vitehub-schedule-vite-")
     await mkdir(join(root, "src"), { recursive: true })
     await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default null\n", "utf8")
-    await writeFile(join(root, "src", "reports.schedule.ts"), "export default defineSchedule({ cron: \"0 0 * * *\", handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "src", "reports.schedule.ts"), "export default defineSchedule({ cron: \"0 0 * * *\", run: () => {} })\n", "utf8")
 
     const plugin = hubSchedule({ projectRoot: root })
     await resolvePluginConfig(plugin, root)
@@ -1199,7 +1205,7 @@ describe("Vite schedule integration", () => {
   it("serves server schedules from the stable lazy registry", async () => {
     const root = await temporaryDirectory("vitehub-schedule-registry-server-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "sync.ts"), "export default defineSchedule({ cron: \"0 4 * * *\", handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "sync.ts"), "export default defineSchedule({ cron: \"0 4 * * *\", run: () => {} })\n", "utf8")
 
     const plugin = hubSchedule({ providerOutput: false })
     await resolvePluginConfig(plugin, root)
@@ -1227,7 +1233,7 @@ describe("Vite schedule integration", () => {
     it.each(["build", "serve"] as const)("rejects an unsupported Process Runtime cron in %s", async (command) => {
       const root = await temporaryDirectory("vitehub-schedule-unsupported-cron-")
       const file = join(root, "close-month.schedule.ts")
-      await writeFile(file, "export default defineSchedule({\n  cron: '59 23 L * *',\n  handler: () => {},\n})\n")
+      await writeFile(file, "export default defineSchedule({\n  cron: '59 23 L * *',\n  run: () => {},\n})\n")
 
       await expect(createScheduleNitroConfig({ command, root, runtime: { driver: "process" } })).rejects.toMatchObject({
         code: "SCHEDULE_CRON_UNSUPPORTED",
@@ -1237,7 +1243,7 @@ describe("Vite schedule integration", () => {
 
     it("checks only the last cron property in a JavaScript Definition", async () => {
       const root = await temporaryDirectory("vitehub-schedule-shadowed-cron-")
-      await writeFile(join(root, "cleanup.schedule.js"), "export default defineSchedule({ cron: '59 23 L * *', cron: '0 4 * * 1-5', handler: () => {} })\n")
+      await writeFile(join(root, "cleanup.schedule.js"), "export default defineSchedule({ cron: '59 23 L * *', cron: '0 4 * * 1-5', run: () => {} })\n")
 
       await expect(createScheduleNitroConfig({ command: "build", root, runtime: { driver: "process" } })).resolves.not.toBeNull()
     })
@@ -1248,7 +1254,7 @@ describe("Vite schedule integration", () => {
     ])("builds and dispatches a Cloudflare wake for $cron", async ({ cron, override }) => {
       const root = await temporaryDirectory("vitehub-schedule-cloudflare-effective-cron-")
       await mkdir(join(root, "server", "schedules"), { recursive: true })
-      await writeFile(join(root, "server", "schedules", "cleanup.ts"), `export default defineSchedule({ cron: ${JSON.stringify(cron)}, handler: () => {} })\n`)
+      await writeFile(join(root, "server", "schedules", "cleanup.ts"), `export default defineSchedule({ cron: ${JSON.stringify(cron)}, run: () => {} })\n`)
 
       const config = await createScheduleNitroConfig({ command: "build", cron: override, nitro: { preset: "cloudflare" }, root })
       const expectedTrigger = "0 4 * * MON,TUE,WED,THU,FRI"
@@ -1257,10 +1263,10 @@ describe("Vite schedule integration", () => {
       const scheduledAt = new Date("2026-11-30T04:00:00Z")
       await executeCloudflareStaticSchedules({ cron: expectedTrigger, scheduledTime: scheduledAt.getTime() }, {
         cronOverrides: override,
-        registry: { cleanup: async () => ({ default: defineSchedule({ cron, handler }) }) },
+        registry: { cleanup: async () => ({ default: defineSchedule({ cron, run: handler }) }) },
         triggerCrons: { cleanup: expectedTrigger },
       })
-      expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scheduleId: "cleanup", scheduledAt }))
+      expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: `srun_static_cleanup_${scheduledAt.toISOString()}`, scheduledAt }))
     })
 
     async function createHourlyCleanup(prefix: string) {
@@ -1269,7 +1275,7 @@ describe("Vite schedule integration", () => {
       await mkdir(join(root, "dist", "client"), { recursive: true })
       await writeFile(join(root, "server", "schedules", "cleanup.ts"), [
         "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '0 * * * *', handler: ({ cron }) => { globalThis.cleanupRuns = (globalThis.cleanupRuns ?? 0) + 1; globalThis.cleanupCron = cron } })",
+        "export default defineSchedule({ cron: '0 * * * *', run: () => { globalThis.cleanupRuns = (globalThis.cleanupRuns ?? 0) + 1 } })",
         "",
       ].join("\n"), "utf8")
       return root
@@ -1319,7 +1325,7 @@ describe("Vite schedule integration", () => {
         vi.unstubAllEnvs()
       }
       expect(response.statusCode).toBe(204)
-      expect((globalThis as { cleanupCron?: string }).cleanupCron).toBe("0 0 * * *")
+      expect(runs()).toBe(before + 2)
 
       const inspector = (plugin.vitehub!.inspect as () => { definitions: Array<{ list: () => Promise<Array<{ fields: unknown[] }>> }> })().definitions[0]!
       const [summary] = await inspector.list()
@@ -1333,7 +1339,7 @@ describe("Vite schedule integration", () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-nitro-vercel-")
       await rm(join(root, "server"), { force: true, recursive: true })
       await mkdir(join(root, "src"), { recursive: true })
-      await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 * * * *', handler: () => {} })\n", "utf8")
+      await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 * * * *', run: () => {} })\n", "utf8")
 
       const nitro = await createScheduleNitroConfig({
         command: "build",
