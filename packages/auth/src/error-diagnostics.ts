@@ -1,6 +1,6 @@
 import { defineDiagnostics } from "nostics"
 
-import { authClientErrorDiagnostics } from "./client-error-diagnostics.ts"
+import { authClientErrorDiagnostics, authRoleErrorDiagnostics } from "./client-error-diagnostics.ts"
 
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
@@ -223,4 +223,4 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
       fix: "Pass `--url` with the Auth base URL, such as `--url http://localhost:5173/api/auth`, or set VITEHUB_AUTH_URL.",
     },
   },
-}), authClientErrorDiagnostics)
+}), authClientErrorDiagnostics, authRoleErrorDiagnostics)

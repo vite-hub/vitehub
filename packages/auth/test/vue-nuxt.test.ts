@@ -1,7 +1,9 @@
+import { throws } from "node:assert/strict"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { createSSRApp, defineComponent, h, ref, watch } from "vue"
 import { renderToString } from "vue/server-renderer"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -390,8 +392,14 @@ describe("Nuxt session and page guard", () => {
   it("rejects an invalid role in page metadata before reading the session", async () => {
     await plugin.setup({ payload: mocks.payload })
 
-    expect(() => mocks.middleware?.({ path: "/dashboard", fullPath: "/dashboard", meta: { auth: { role: "" } } }))
-      .toThrow(expect.objectContaining({ code: "AUTH_ACCESS_ROLE_INVALID" }))
+    throws(() => mocks.middleware?.({ path: "/dashboard", fullPath: "/dashboard", meta: { auth: { role: "" } } }), (error: unknown) => {
+      expect(isRuntimeDiagnostic(error)).toBe(true)
+      expect(error).toMatchObject({
+        code: "AUTH_ACCESS_ROLE_INVALID",
+        why: "`definePageMeta()` auth.role must be a role name or a non-empty list of role names.",
+      })
+      return true
+    })
     expect(mocks.requestFetch).not.toHaveBeenCalled()
   })
 

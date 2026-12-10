@@ -14,7 +14,6 @@ export const authClientErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
     // Page guard and component config errors. `defineAuth()`, `hubAuth()`, and the Nuxt module throw them.
-    AUTH_ACCESS_ROLE_INVALID: withFix("Set `role` to a role name or a non-empty list of role names without commas, as Better Auth's `admin()` plugin stores them in `user.role`, for example `{ route: '/api/**', role: ['team', 'admin'] }` or `pages: { '/dashboard/**': { role: 'team' } }`."),
     AUTH_DUPLICATE_PLUGIN: {
       why: ({ plugin, files }: { plugin: string, files: string[] }) => files[0] === files[1]
         ? `${files[0]} adds the Better Auth plugin "${plugin}" twice.`
@@ -31,5 +30,12 @@ export const authClientErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Published numbered errors.
     AUTH_R0020: withFix("Add the named rule to `shared/abilities.ts` with `defineAbilities()`, or use an existing ability name."),
     AUTH_R0021: withFix("Return the result at once. Load data before the ability check and pass it as a rule argument; remove `async` from the rule."),
+  },
+})
+
+export const authRoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
+  docsBase: "https://vitehub.dev/docs/auth/diagnostics",
+  codes: {
+    AUTH_ACCESS_ROLE_INVALID: withFix("Set `role` to a role name or a non-empty list of role names without commas, as Better Auth's `admin()` plugin stores them in `user.role`, for example `{ route: '/api/**', role: ['team', 'admin'] }` or `pages: { '/dashboard/**': { role: 'team' } }`."),
   },
 })

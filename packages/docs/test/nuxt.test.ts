@@ -99,7 +99,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, layers: Array<{ cwd?: string, config: Record<string, unknown> }> = []) {
+async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, layers: Array<{ cwd?: string, config: Record<string, unknown> }> = [], iconOptions: Record<string, unknown> = {}) {
   const buildDir = mkdtempSync(join(tmpdir(), "docs-nuxt-"))
   templateDir = buildDir
   roots.push(buildDir)
@@ -108,7 +108,7 @@ async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, la
     srcDir: "/app", appDir: "/node_modules/nuxt-nightly/dist/app", dev, build: { transpile: [] }, appConfig: {}, extensions: [".js", ".ts", ".vue"], _layers: layers,
     experimental: { defaults: { nuxtLink: { prefetchOn: { visibility: true } as Record<string, boolean> } }, nitroViteEnvironment: true },
     app: { baseURL: appBase, head: {} }, runtimeConfig: { public: {} }, alias: {}, css: [],
-    imports: { dirs: [] }, watch: [] as string[], docs,
+    imports: { dirs: [] }, watch: [] as string[], docs, ...iconOptions,
   }
   const nuxt = {
     options,
@@ -375,7 +375,13 @@ describe("docs Nuxt setup", () => {
     expect(readdirSync(stylesDir)).toEqual([file])
   })
 
-  it("bundles shell and section icons without dumping markdown body or per-page icons into the client bundle", async () => {
+  it.each([
+    { name: "server provider", options: { appConfig: { icon: { provider: "server" } } }, bundleContent: false },
+    { name: "bundle-only provider", options: { appConfig: { icon: { provider: "none" } } }, bundleContent: true },
+    { name: "bundle-only client", options: { appConfig: { icon: { provider: { server: "server", client: "none" } } } }, bundleContent: true },
+    { name: "static generation", options: { _generate: true }, bundleContent: true },
+    { name: "static Nitro output", options: { nitro: { static: true } }, bundleContent: true },
+  ])("bundles the right icons for $name", async ({ options, bundleContent }) => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
     writeFileSync(join(app.dir, "docs/guide/.navigation.yml"), "title: Guide\nicon: i-lucide-compass\n")
     writeFileSync(join(app.dir, "docs/guide/index.md"), [
@@ -383,14 +389,14 @@ describe("docs Nuxt setup", () => {
       ":::product-feature-item{title=\"Locks\" icon=\"i-lucide-lock\"}", ":::", "",
       "Runs on :icon{name=\"i-simple-icons-nodedotjs\"} Node, not on multi-step-ui or i-.", "",
     ].join("\n"))
-    await setupDocs({ dir: app.dir })
+    await setupDocs({ dir: app.dir }, "/", false, [], options)
     const icons = new Set<string>()
     await callHook("icon:clientBundleIcons", icons)
     expect(icons).toContain("lucide:search")
     expect(icons).toContain("lucide:compass")
-    expect(icons).not.toContain("lucide:flame")
-    expect(icons).not.toContain("lucide:lock")
-    expect(icons).not.toContain("simple-icons:nodedotjs")
+    for (const icon of ["lucide:flame", "lucide:lock", "simple-icons:nodedotjs"]) {
+      expect(icons.has(icon), icon).toBe(bundleContent)
+    }
   })
 
   it("prefetches a link when the reader points at it or focuses it, not when it scrolls into view", async () => {

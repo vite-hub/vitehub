@@ -5,6 +5,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { resolveAuthMountPath } from "../application-path.ts"
+import { authRoleErrorDiagnostics } from "../client-error-diagnostics.ts"
 import { hasRole, isAuthRole } from "../roles.ts"
 import { setDefaultAuthBasePath, setNuxtAppResolver, setNuxtErrorFactory, setRequestFetchResolver, setSessionSeedResolver, setSignOutHandler } from "../nuxt-bridge.ts"
 
@@ -33,15 +34,6 @@ type PageEvent = {
 
 const stateKey = "vitehub:auth:session"
 const guardRouteKey = "vitehub:auth:guard-route"
-
-function invalidRoleError(message: string): Error & { code: "AUTH_ACCESS_ROLE_INVALID", docs: string, fix: string } {
-  return Object.assign(new Error(message), {
-    name: "AUTH_ACCESS_ROLE_INVALID",
-    code: "AUTH_ACCESS_ROLE_INVALID" as const,
-    docs: "https://vitehub.dev/docs/auth/diagnostics/auth_access_role_invalid",
-    fix: "Set `role` to a role name or a non-empty list of role names without commas, as Better Auth's `admin()` plugin stores them in `user.role`, for example `{ route: '/api/**', role: ['team', 'admin'] }` or `pages: { '/dashboard/**': { role: 'team' } }`.",
-  })
-}
 
 function hasSessionCookie(cookie: string | undefined): boolean {
   if (!cookie) return false
@@ -143,7 +135,7 @@ const viteHubAuthPlugin: unknown = defineNuxtPlugin({
       const redirectTo = typeof meta === "object" ? meta.redirectTo : undefined
       const role = typeof meta === "object" ? meta.role : undefined
       if (role !== undefined && !isAuthRole(role)) {
-        throw invalidRoleError("`definePageMeta()` auth.role must be a role name or a non-empty list of role names.")
+        throw authRoleErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: "`definePageMeta()` auth.role must be a role name or a non-empty list of role names." })
       }
       const isThisPage = (target: string) => {
         const page = (useRouter() as RouterLike).resolve(target)

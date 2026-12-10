@@ -6,6 +6,8 @@ import { docsIcons } from "./app/utils/docs-sidebar-icons.ts";
 import { capabilityReferences, expandCapabilityTools } from "./modules/vitehub-docs/capability-references.ts";
 import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown.ts";
 
+import type { ModuleOptions as IconOptions } from "@nuxt/icon";
+
 async function docsWorkerFirst(publicDir: string) {
   const rules = new Set(["/", "/*/", "/examples", "!/_nuxt/*", "!/robots.txt"]);
   const staticDirs = new Set(["_nuxt", "images", "og", "examples"]);
@@ -37,7 +39,42 @@ async function docsWorkerFirst(publicDir: string) {
 }
 
 export default defineNuxtConfig({
-  modules: ["./modules/diagnostics", "@vite-hub/docs/nuxt", "./modules/vitehub-docs", "nuxt-schema-org", "vite-hub/nuxt"],
+  modules: [
+    (_options, nuxt) => {
+      if (!nuxt.options._generate && !nuxt.options.nitro.static) return;
+      const options = nuxt.options as typeof nuxt.options & { icon?: IconOptions };
+      options.icon = {
+        ...options.icon,
+        clientBundle: {
+          scan: { globInclude: ["app/**/*.{vue,ts}"] },
+          icons: [
+            "lucide:calendar-check",
+            "lucide:calendar-plus",
+            "lucide:calendar-x",
+            "lucide:circle-play",
+            "lucide:clipboard-list",
+            "lucide:door-open",
+            "lucide:folder-plus",
+            "lucide:graduation-cap",
+            "lucide:hard-drive-download",
+            "lucide:hard-drive-upload",
+            "lucide:id-card",
+            "lucide:menu",
+            "lucide:message-circle-code",
+            "lucide:moon",
+            "lucide:square-terminal",
+            "lucide:sun",
+            "vscode-icons:file-type-js-official",
+            "vscode-icons:file-type-text",
+            "vscode-icons:file-type-toml",
+            "vscode-icons:file-type-typescript",
+            "vscode-icons:file-type-yaml",
+          ],
+        },
+      };
+    },
+    "./modules/diagnostics", "@vite-hub/docs/nuxt", "./modules/vitehub-docs", "nuxt-schema-org", "vite-hub/nuxt",
+  ],
   vitehub: {
     host: "cloudflare",
     auth: true,

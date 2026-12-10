@@ -40,7 +40,7 @@ import { checkDocsLinks, docsLinkError, docsLinkExclusion, docsOutputFile, type 
 import { checkDocsContent, docsAppPageLinks, docsContentLinkProblems, docsContentSeoLocation } from "./content-check.ts"
 import { docsDevFilesModule, docsFilesModule } from "./files.ts"
 import { docsAppManifest, docsAppManifestSource, docsAppPanelSource, readDocsContent, resolveDocsSources } from "./manifest.ts"
-import { docsAppPath, docsIndexedPages, docsManifestPages, docsPageIndexed, docsRailIcon, docsRawPath, docsSectionIcon, isDocsPath, isDocsWorkspaceLayout, normalizeDocsBase, normalizeDocsPath, type DocsGroup, type DocsIcons, type DocsLink } from "./navigation.ts"
+import { docsAppPath, docsIndexedPages, docsManifestPages, docsPageIcon, docsPageIndexed, docsRailIcon, docsRawPath, docsSectionIcon, isDocsPath, isDocsWorkspaceLayout, normalizeDocsBase, normalizeDocsPath, type DocsGroup, type DocsIcons, type DocsLink } from "./navigation.ts"
 import { docsContentSource, docsReportDetails, docsReportUrl } from "./agent-copy.ts"
 import { docsMount, replacesDocsPage } from "./page.ts"
 import { docsRedirectError, docsRedirectProblems, docsRedirects, docsServerRoutes, type DocsRouteRule, type DocsServerRoute } from "./redirects.ts"
@@ -803,6 +803,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     nuxt.options.css.unshift(docsCss.dst)
 
     Reflect.apply(nuxt.hook, nuxt, ["icon:clientBundleIcons", (icons: Set<string>) => {
+      const { _generate, nitro, appConfig } = nuxt.options
+      const provider = (appConfig as { icon?: { provider?: unknown } }).icon?.provider
+      const bundleContent = _generate || nitro?.static || provider === "none"
+        || (typeof provider === "object" && provider !== null && "client" in provider && provider.client === "none")
+      const pages = bundleContent ? docsManifestPages(manifest) : []
       const names = [
         ...shellIcons,
         ...Object.values(vitehubTheme.icons),
@@ -811,6 +816,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         ...[...config.start?.links ?? [], ...config.socials].map(link => link.icon),
         ...manifest.sections.flatMap(section => [docsSectionIcon(config.icons, section), docsRailIcon(config.icons, section)]),
         ...config.groups.map(group => group.icon),
+        ...pages.map(page => docsPageIcon(config.icons, page)),
+        ...pages.flatMap(page => readPage(page).match(markdownIconName) ?? []),
       ]
       for (const name of names) {
         const icon = name && iconifyName(name)
@@ -1064,6 +1071,8 @@ const shellIcons = [
   "i-vscode-icons-file-type-nuxt", "i-vscode-icons-file-type-node", "i-vscode-icons-file-type-text", "i-vscode-icons-file-type-typescript",
   "i-vscode-icons-file-type-vue", "i-vscode-icons-file-type-yaml",
 ]
+
+const markdownIconName = /(?<![\w-])i-[a-z0-9]+(?:-[a-z0-9]+)+/g
 
 function iconifyName(icon: string): string | null {
   const match = /^i-([a-z0-9]+(?:-icons)?)-(.+)$/.exec(icon)
